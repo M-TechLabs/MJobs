@@ -258,7 +258,7 @@ def test_reopened_mismatched_persisted_manifest_and_digests_fail_closed(tmp_path
     store, database, output, app_id = _create_application(
         tmp_path, name="binding-mismatch")
     fingerprint, documents = _insert_mocked_documents(store, app_id)
-    document_id, original_digest = documents[0]
+    document_id, _ = documents[0]
     base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
     manifest_url = base + "/application-kit-manifest"
     versions_url = base + "/application-kit-manifests"
@@ -311,20 +311,28 @@ def test_reopened_mismatched_persisted_manifest_and_digests_fail_closed(tmp_path
                 assert partial["artifacts"]["cover_letter"] == first["artifacts"]["cover_letter"]
                 assert partial["artifacts"]["draft_answers"] == first["artifacts"]["draft_answers"]
                 assert partial["artifacts"]["follow_up"] == first["artifacts"]["follow_up"]
-            refused = client.post(manifest_url)
-            assert refused.status_code == 409, refused.text
-            assert refused.json()["detail"]["code"] == (
-                "APPLICATION_KIT_MANIFEST_CHANGED")
+            regenerated = client.post(manifest_url)
+            assert regenerated.status_code == 200, regenerated.text
+            second = regenerated.json()
+            assert second["manifest_version"] == 2
+            assert "invalid_artifacts" not in second
+            assert second["manifest_id"] != first["manifest_id"]
+            assert second["profile"] == first["profile"]
+            assert second["job"] == first["job"]
+            assert second["artifacts"]["tailored_resume"]["sha256"] == {
+                "txt": "c" * 64}
+            assert second["artifacts"]["tailored_resume"]["artifact_id"] == (
+                first["artifacts"]["tailored_resume"]["artifact_id"])
+            for name in ("cover_letter", "draft_answers", "follow_up"):
+                assert second["artifacts"][name] == first["artifacts"][name], name
+            assert client.get(versions_url + "/latest").json() == second
+            old = client.get(versions_url + "/1").json()
+            assert old["manifest_id"] == first["manifest_id"]
+            assert old["invalid_artifacts"] == ["tailored_resume"]
             preview = client.get(manifest_url)
             assert preview.status_code == 200, preview.text
             assert preview.json()["artifacts"]["tailored_resume"]["sha256"] == {
                 "txt": "c" * 64}
-
-            with reopened.engine.begin() as connection:
-                connection.execute(update(m.documents).where(
-                    m.documents.c.id == document_id,
-                ).values(sha256={"txt": original_digest}))
-            assert client.get(versions_url + "/latest").json() == first
 
             with reopened.engine.begin() as connection:
                 connection.execute(update(m.documents).where(
@@ -344,32 +352,36 @@ def test_reopened_mismatched_persisted_manifest_and_digests_fail_closed(tmp_path
                 first["artifacts"]["cover_letter"])
             assert preview_body["artifacts"]["follow_up"] == (
                 first["artifacts"]["follow_up"])
-            for suffix in ("/latest", "/1"):
+            for suffix, version in (("/latest", second), ("/2", second),
+                                    ("/1", first)):
                 response = client.get(versions_url + suffix)
                 assert response.status_code == 200, response.text
                 partial = response.json()
-                assert partial["manifest_id"] == first["manifest_id"]
+                assert partial["manifest_id"] == version["manifest_id"]
                 assert partial["invalid_artifacts"] == ["tailored_resume"]
                 assert partial["artifacts"]["cover_letter"] == (
-                    first["artifacts"]["cover_letter"])
+                    version["artifacts"]["cover_letter"])
+                assert partial["artifacts"]["draft_answers"] == (
+                    version["artifacts"]["draft_answers"])
                 assert partial["artifacts"]["follow_up"] == (
-                    first["artifacts"]["follow_up"])
+                    version["artifacts"]["follow_up"])
             refused = client.post(manifest_url)
             assert refused.status_code == 409, refused.text
             assert refused.json()["detail"]["code"] == (
                 "APPLICATION_KIT_MANIFEST_CHANGED")
+            assert len(_kit_rows_for(reopened, app_id)) == 2
 
         with reopened.engine.connect() as connection:
             assert connection.execute(select(
                 m.application_kit_manifests.c.manifest_version,
             ).where(
                 m.application_kit_manifests.c.application_id == app_id,
-            )).scalars().all() == [1]
+            )).scalars().all() == [1, 2]
             audits = connection.execute(select(m.audit.c.id).where(
                 m.audit.c.entity_id == app_id,
                 m.audit.c.action == "APPLICATION_KIT_PREPARED",
             )).all()
-            assert len(audits) == 1
+            assert len(audits) == 2
             application = connection.execute(select(
                 m.applications.c.state, m.applications.c.submitted_at,
             ).where(m.applications.c.id == app_id)).one()
@@ -465,7 +477,19 @@ def test_reopened_readback_refuses_unbound_and_failed_artifact_bindings(tmp_path
                 unbound_ready["artifacts"]["tailored_resume"])
             assert_partial(
                 client.get(versions_url + "/2"), "tailored_resume", unbound_ready)
-            assert_mismatch(client.post(manifest_url))
+            regenerated = client.post(manifest_url)
+            assert regenerated.status_code == 200, regenerated.text
+            repaired = regenerated.json()
+            assert repaired["manifest_version"] == 3
+            assert "invalid_artifacts" not in repaired
+            for name in ("tailored_resume", "cover_letter",
+                         "draft_answers", "follow_up"):
+                assert repaired["artifacts"][name] == second["artifacts"][name], name
+            with reopened.engine.begin() as connection:
+                connection.execute(m.application_kit_manifests.delete().where(
+                    m.application_kit_manifests.c.application_id == app_id,
+                    m.application_kit_manifests.c.manifest_version == 3,
+                ))
             _replace_persisted_manifest(reopened, app_id, 2, deepcopy(second))
             assert client.get(versions_url + "/latest").json() == second
 
@@ -480,6 +504,8 @@ def test_reopened_readback_refuses_unbound_and_failed_artifact_bindings(tmp_path
             assert_partial(
                 client.get(versions_url + "/latest"), "follow_up", unbound_follow_up)
             assert_mismatch(client.get(versions_url + "/2/follow-up"))
+            assert_mismatch(client.post(manifest_url))
+            assert len(_kit_rows_for(reopened, app_id)) == 2
             _replace_persisted_manifest(reopened, app_id, 2, deepcopy(second))
 
             # The old failed-export shape (generation_failed with the prior
@@ -495,9 +521,18 @@ def test_reopened_readback_refuses_unbound_and_failed_artifact_bindings(tmp_path
                 client.get(versions_url + "/latest"), "draft_answers", failed_bound)
             assert_partial(
                 client.get(versions_url + "/2"), "draft_answers", failed_bound)
-            assert_mismatch(client.post(manifest_url))
-            # Earlier normal history remains readable while the failed binding
-            # is refused.
+            regenerated = client.post(manifest_url)
+            assert regenerated.status_code == 200, regenerated.text
+            repaired = regenerated.json()
+            assert repaired["manifest_version"] == 3
+            assert "invalid_artifacts" not in repaired
+            for name in ("tailored_resume", "cover_letter",
+                         "draft_answers", "follow_up"):
+                assert repaired["artifacts"][name] == second["artifacts"][name], name
+            assert client.get(versions_url + "/latest").json() == repaired
+            assert client.get(versions_url + "/2").json()["invalid_artifacts"] == [
+                "draft_answers"]
+            # Earlier normal history remains readable beside the repaired version.
             assert client.get(versions_url + "/1").json() == first
 
         with reopened.engine.connect() as connection:
@@ -505,7 +540,7 @@ def test_reopened_readback_refuses_unbound_and_failed_artifact_bindings(tmp_path
                 m.application_kit_manifests.c.manifest_version,
             ).where(
                 m.application_kit_manifests.c.application_id == app_id,
-            ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all() == [1, 2]
+            ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all() == [1, 2, 3]
             assert connection.execute(select(
                 m.applications.c.state, m.applications.c.submitted_at,
             ).where(m.applications.c.id == app_id)).one() == ("PREPARED", None)
@@ -684,28 +719,69 @@ def test_reopened_partial_invalid_artifact_readback_retains_valid_selected_artif
             assert client.get(versions_url + "/1").json() == partial
             assert client.get(versions_url + "/1/follow-up").content == follow_up_bytes
 
-            refused = client.post(manifest_url, json={
+            operator_text = "Operator text retained"
+            regenerated = client.post(manifest_url, json={
                 "generate": True,
                 "expected_profile_version": reopened.profile(PROFILE_ID)["version"],
                 "expected_manifest_version": 1,
-                "answers": [{"question": QUESTION, "text": "Operator text retained",
+                "answers": [{"question": QUESTION, "text": operator_text,
                              "reviewed": True}],
             })
-            assert refused.status_code == 409, refused.text
-            assert refused.json()["detail"]["code"] == (
-                "APPLICATION_KIT_MANIFEST_CHANGED")
-            assert [row["manifest_version"] for row in _kit_rows_for(
-                reopened, app_id)] == [1]
+            assert regenerated.status_code == 200, regenerated.text
+            second = regenerated.json()
+            assert second["manifest_version"] == 2
+            assert "invalid_artifacts" not in second
+            assert second["manifest_id"] != first["manifest_id"]
+            assert second["profile"] == first["profile"]
+            assert second["job"] == first["job"]
+            assert second["artifacts"]["tailored_resume"] == (
+                first["artifacts"]["tailored_resume"])
+            assert second["artifacts"]["follow_up"] == (
+                first["artifacts"]["follow_up"])
+            cover = second["artifacts"]["cover_letter"]
+            assert cover["artifact_id"] == (
+                first["artifacts"]["cover_letter"]["artifact_id"])
+            assert cover["version"] == 1
+            assert cover["sha256"] == {"txt": "c" * 64}
+            assert cover["state"] == "ready"
+            draft = second["artifacts"]["draft_answers"]
+            assert draft["version"] == 1
+            assert "generation_failed" not in draft["states"]
+            expected_bytes = (
+                f"Question: {QUESTION}\nAnswer: {operator_text}\n"
+            ).encode("utf-8")
+            assert draft["sha256"]["txt"] == hashlib.sha256(
+                expected_bytes).hexdigest()
+            download = client.get(
+                f"/profiles/{PROFILE_ID}/documents/{draft['artifact_id']}/txt")
+            assert download.status_code == 200
+            assert download.content == expected_bytes
+            assert client.get(versions_url + "/latest").json() == second
+            assert client.get(versions_url + "/1").json() == partial
+            assert client.get(versions_url + "/1/follow-up").content == follow_up_bytes
+            assert client.get(versions_url + "/2/follow-up").content == follow_up_bytes
 
         with reopened.engine.begin() as connection:
-            original_digest = first["artifacts"]["cover_letter"]["sha256"]["txt"]
-            connection.execute(update(m.documents).where(
-                m.documents.c.id == f"{app_id}-cover-letter",
-            ).values(sha256={"txt": original_digest}))
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == "partial-readback-job",
+            ).values(title="Synthetic Changed After Regeneration"))
         with _client(reopened, output) as client:
-            assert client.get(versions_url + "/latest").json() == first
-            assert "invalid_artifacts" not in client.get(
-                versions_url + "/latest").json()
+            for version_url in (versions_url + "/1/follow-up",
+                                versions_url + "/2/follow-up"):
+                changed = client.get(version_url)
+                assert changed.status_code == 409, changed.text
+                assert changed.json()["detail"]["code"] == (
+                    "APPLICATION_KIT_FOLLOW_UP_CHANGED")
+            assert client.get(versions_url + "/latest").json() == second
+        with reopened.engine.connect() as connection:
+            assert [row["manifest_version"] for row in _kit_rows_for(
+                reopened, app_id)] == [1, 2]
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+            ).where(m.applications.c.id == app_id)).one()
+            assert tuple(application) == ("PREPARED", None)
+            assert connection.execute(select(m.operations.c.id)).first() is None
+            assert connection.execute(select(m.attempts.c.id)).first() is None
     finally:
         reopened.engine.dispose()
 
@@ -717,3 +793,124 @@ def _kit_rows_for(store, app_id):
                 m.application_kit_manifests.c.application_id == app_id,
             ).order_by(m.application_kit_manifests.c.manifest_version)
         ).mappings()]
+
+
+def test_reopened_invalid_answer_artifact_regenerated_by_reviewed_edit_advances_lineage(tmp_path):
+    store, database, output, app_id = _create_application(
+        tmp_path, name="regenerate-answer", applied=True)
+    fingerprint, _ = _insert_mocked_documents(store, app_id)
+    version = store.profile(PROFILE_ID)["version"]
+    answer_id = f"{app_id}-answer-export"
+    with store.engine.begin() as connection:
+        connection.execute(m.documents.insert().values(
+            id=answer_id,
+            application_id=app_id,
+            kind="application-answer-export",
+            version=1,
+            profile_version=version,
+            files={},
+            fact_ids=[],
+            sha256={"txt": hashlib.sha256(b"initial answers").hexdigest()},
+            template="fixture",
+            created_at="2026-12-27T00:00:00Z",
+            generation_context={
+                "job_fingerprint": fingerprint,
+                "items": [{"question": QUESTION, "answer_id": None}],
+            },
+        ))
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+
+    with _client(store, output) as client:
+        prepared = client.post(manifest_url)
+        assert prepared.status_code == 200, prepared.text
+        first = prepared.json()
+        assert first["manifest_version"] == 1
+        assert first["artifacts"]["draft_answers"]["artifact_id"] == answer_id
+        follow_up = first["artifacts"]["follow_up"]
+        follow_up_bytes = client.get(versions_url + "/1/follow-up").content
+        assert hashlib.sha256(follow_up_bytes).hexdigest() == follow_up["sha256"]["txt"]
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        failed = deepcopy(first)
+        failed_draft = failed["artifacts"]["draft_answers"]
+        failed_draft["states"] = ["generation_failed", "unsupported"]
+        failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+        failed_draft["review_required"] = True
+        failed_id = _replace_persisted_manifest(reopened, app_id, 1, failed)
+        with _client(reopened, output) as client:
+            partial = client.get(versions_url + "/latest")
+            assert partial.status_code == 200, partial.text
+            partial_body = partial.json()
+            assert partial_body["manifest_id"] == failed_id
+            assert partial_body["invalid_artifacts"] == ["draft_answers"]
+            assert partial_body["artifacts"]["tailored_resume"] == (
+                first["artifacts"]["tailored_resume"])
+            assert partial_body["artifacts"]["cover_letter"] == (
+                first["artifacts"]["cover_letter"])
+            assert partial_body["artifacts"]["follow_up"] == (
+                first["artifacts"]["follow_up"])
+
+            operator_text = "Edited reviewed answer retained"
+            regenerated = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 1,
+                "answers": [{"question": QUESTION, "text": operator_text,
+                             "reviewed": True}],
+            })
+            assert regenerated.status_code == 200, regenerated.text
+            second = regenerated.json()
+            assert second["manifest_version"] == 2
+            assert "invalid_artifacts" not in second
+            assert second["manifest_id"] != failed_id
+            assert second["profile"] == first["profile"]
+            assert second["job"] == first["job"]
+            for name in ("tailored_resume", "cover_letter", "follow_up"):
+                assert second["artifacts"][name] == first["artifacts"][name], name
+            artifact = second["artifacts"]["draft_answers"]
+            assert artifact["version"] == 2
+            assert "generation_failed" not in artifact["states"]
+            expected_bytes = (
+                f"Question: {QUESTION}\nAnswer: {operator_text}\n"
+            ).encode("utf-8")
+            assert artifact["sha256"]["txt"] == hashlib.sha256(
+                expected_bytes).hexdigest()
+            download = client.get(
+                f"/profiles/{PROFILE_ID}/documents/{artifact['artifact_id']}/txt")
+            assert download.status_code == 200
+            assert download.content == expected_bytes
+            assert client.get(versions_url + "/latest").json() == second
+            assert client.get(versions_url + "/1").json() == partial_body
+            assert client.get(versions_url + "/1/follow-up").content == follow_up_bytes
+            assert client.get(versions_url + "/2/follow-up").content == follow_up_bytes
+
+        with reopened.engine.begin() as connection:
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == f"regenerate-answer-job",
+            ).values(title="Synthetic Changed After Regeneration"))
+        with _client(reopened, output) as client:
+            for version_url in (versions_url + "/1/follow-up",
+                                versions_url + "/2/follow-up"):
+                changed = client.get(version_url)
+                assert changed.status_code == 409, changed.text
+                assert changed.json()["detail"]["code"] == (
+                    "APPLICATION_KIT_FOLLOW_UP_CHANGED")
+            assert client.get(versions_url + "/latest").json() == second
+        with reopened.engine.connect() as connection:
+            assert connection.execute(select(
+                m.application_kit_manifests.c.manifest_version,
+            ).where(
+                m.application_kit_manifests.c.application_id == app_id,
+            ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all() == [1, 2]
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+            ).where(m.applications.c.id == app_id)).one()
+            assert tuple(application) == ("PREPARED", None)
+            assert connection.execute(select(m.operations.c.id)).first() is None
+            assert connection.execute(select(m.attempts.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()

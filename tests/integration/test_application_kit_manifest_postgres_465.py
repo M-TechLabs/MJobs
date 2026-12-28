@@ -347,7 +347,7 @@ class ApplicationKitManifestPostgres465Tests(unittest.TestCase):
             )).all()
             self.assertEqual(len(audits), 1)
 
-    def test_reopened_mismatched_and_failed_bound_manifests_fail_closed(self):
+    def test_reopened_mismatched_and_repaired_bound_manifests_keep_lineage(self):
         with self._client() as client:
             fingerprint = self._fingerprint(client)
             documents = self._insert_documents(fingerprint)
@@ -381,7 +381,7 @@ class ApplicationKitManifestPostgres465Tests(unittest.TestCase):
                     ).values(manifest_id=first["manifest_id"]))
                 self.assertEqual(client.get(self.versions_url + "/1").json(), first)
 
-                resume_id, original_digest = documents["resume"]
+                resume_id, _ = documents["resume"]
                 with reopened.engine.begin() as connection:
                     connection.execute(update(m.documents).where(
                         m.documents.c.id == resume_id,
@@ -397,49 +397,103 @@ class ApplicationKitManifestPostgres465Tests(unittest.TestCase):
                     for name in ("cover_letter", "draft_answers", "follow_up"):
                         self.assertEqual(
                             partial["artifacts"][name], first["artifacts"][name])
-                refused = client.post(self.prepare_url)
-                self.assertEqual(refused.status_code, 409, refused.text)
-                self.assertEqual(refused.json()["detail"]["code"],
-                                 "APPLICATION_KIT_MANIFEST_CHANGED")
+                first_partial = client.get(self.versions_url + "/1").json()
                 preview = client.get(self.prepare_url)
                 self.assertEqual(preview.status_code, 200, preview.text)
                 self.assertEqual(
                     preview.json()["artifacts"]["tailored_resume"]["sha256"],
                     {"txt": "c" * 64},
                 )
+                repaired_response = client.post(self.prepare_url)
+                self.assertEqual(repaired_response.status_code, 200,
+                                 repaired_response.text)
+                second = repaired_response.json()
+                self.assertEqual(second["manifest_version"], 2)
+                self.assertNotIn("invalid_artifacts", second)
+                self.assertEqual(second["profile"], first["profile"])
+                self.assertEqual(second["job"], first["job"])
+                self.assertEqual(
+                    second["artifacts"]["tailored_resume"]["artifact_id"],
+                    first["artifacts"]["tailored_resume"]["artifact_id"])
+                self.assertEqual(
+                    second["artifacts"]["tailored_resume"]["sha256"],
+                    {"txt": "c" * 64})
+                for name in ("cover_letter", "draft_answers", "follow_up"):
+                    self.assertEqual(
+                        second["artifacts"][name], first["artifacts"][name], name)
+                self.assertEqual(
+                    client.get(self.versions_url + "/latest").json(), second)
+                self.assertEqual(
+                    client.get(self.versions_url + "/1").json(), first_partial)
+
                 with reopened.engine.begin() as connection:
                     connection.execute(update(m.documents).where(
                         m.documents.c.id == resume_id,
-                    ).values(sha256={"txt": original_digest}))
-                self.assertEqual(client.get(self.versions_url + "/latest").json(), first)
-
-                failed_bound = deepcopy(first)
-                failed_draft = failed_bound["artifacts"]["draft_answers"]
-                failed_draft["states"] = ["generation_failed", "unsupported"]
-                failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
-                failed_draft["review_required"] = True
-                self._replace_manifest(reopened, 1, failed_bound)
-                for suffix in ("/latest", "/1"):
+                    ).values(sha256={"txt": "not-a-digest"}))
+                for suffix in ("/latest", "/2"):
                     response = client.get(self.versions_url + suffix)
                     self.assertEqual(response.status_code, 200, response.text)
                     partial = response.json()
-                    self.assertEqual(partial["manifest_id"], failed_bound["manifest_id"])
-                    self.assertEqual(partial["invalid_artifacts"], ["draft_answers"])
-                    for name in ("tailored_resume", "cover_letter", "follow_up"):
+                    self.assertEqual(partial["manifest_id"], second["manifest_id"])
+                    self.assertEqual(partial["invalid_artifacts"], ["tailored_resume"])
+                    for name in ("cover_letter", "draft_answers", "follow_up"):
                         self.assertEqual(
-                            partial["artifacts"][name], first["artifacts"][name])
+                            partial["artifacts"][name], second["artifacts"][name])
                 refused = client.post(self.prepare_url)
                 self.assertEqual(refused.status_code, 409, refused.text)
                 self.assertEqual(refused.json()["detail"]["code"],
                                  "APPLICATION_KIT_MANIFEST_CHANGED")
-                self._replace_manifest(reopened, 1, deepcopy(first))
-                self.assertEqual(client.get(self.versions_url + "/latest").json(), first)
+                self.assertEqual(
+                    [row["manifest_version"] for row in self._kit_rows(reopened)],
+                    [1, 2],
+                )
+
+                with reopened.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == resume_id,
+                    ).values(sha256={"txt": "c" * 64}))
+                self.assertEqual(
+                    client.get(self.versions_url + "/latest").json(), second)
+
+                failed_bound = deepcopy(second)
+                failed_draft = failed_bound["artifacts"]["draft_answers"]
+                failed_draft["states"] = ["generation_failed", "unsupported"]
+                failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+                failed_draft["review_required"] = True
+                failed_digest = self._replace_manifest(reopened, 2, failed_bound)
+                for suffix in ("/latest", "/2"):
+                    response = client.get(self.versions_url + suffix)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    partial = response.json()
+                    self.assertEqual(partial["manifest_id"], failed_digest)
+                    self.assertEqual(partial["invalid_artifacts"], ["draft_answers"])
+                    for name in ("tailored_resume", "cover_letter", "follow_up"):
+                        self.assertEqual(
+                            partial["artifacts"][name], second["artifacts"][name])
+                repaired_failed = client.post(self.prepare_url)
+                self.assertEqual(repaired_failed.status_code, 200,
+                                 repaired_failed.text)
+                third = repaired_failed.json()
+                self.assertEqual(third["manifest_version"], 3)
+                self.assertNotIn("invalid_artifacts", third)
+                for name in ("tailored_resume", "cover_letter",
+                             "draft_answers", "follow_up"):
+                    self.assertEqual(
+                        third["artifacts"][name], second["artifacts"][name], name)
+                self.assertEqual(
+                    client.get(self.versions_url + "/latest").json(), third)
+                self.assertEqual(
+                    client.get(self.versions_url + "/2").json()["invalid_artifacts"],
+                    ["draft_answers"])
+                self.assertEqual(
+                    client.get(self.versions_url + "/1").json(), first_partial)
             with reopened.engine.connect() as connection:
-                self.assertEqual(connection.execute(select(
-                    m.application_kit_manifests.c.manifest_version,
-                ).where(
-                    m.application_kit_manifests.c.application_id == self.application_id,
-                )).scalars().all(), [1])
+                rows = self._kit_rows(reopened)
+                self.assertEqual(
+                    [row["manifest_version"] for row in rows], [1, 2, 3])
+                self.assertEqual(rows[0]["manifest_id"], first["manifest_id"])
+                self.assertEqual(rows[1]["manifest_id"], failed_digest)
+                self.assertEqual(rows[2]["manifest_id"], second["manifest_id"])
                 application = connection.execute(select(
                     m.applications.c.state, m.applications.c.submitted_at,
                 ).where(

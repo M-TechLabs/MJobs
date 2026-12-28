@@ -498,7 +498,16 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
                          rehashed["artifacts"]["tailored_resume"])
         self.assertEqual(partial["artifacts"]["cover_letter"],
                          rehashed["artifacts"]["cover_letter"])
-        self.assertEqual(self._post().status_code, 409)
+        regenerated = self._post()
+        self.assertEqual(regenerated.status_code, 200, regenerated.text)
+        second = regenerated.json()
+        self.assertEqual(second["manifest_version"], 2)
+        self.assertNotIn("invalid_artifacts", second)
+        for name in ("tailored_resume", "cover_letter",
+                     "draft_answers", "follow_up"):
+            self.assertEqual(second["artifacts"][name],
+                             original["artifacts"][name], name)
+        self.assertEqual(self.client.get(collection + "/1").json(), partial)
 
         with self.store.engine.begin() as connection:
             connection.execute(m.application_kit_manifests.update().where(
@@ -514,7 +523,16 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         partial = response.json()
         self.assertEqual(partial["manifest_id"], original["manifest_id"])
         self.assertEqual(partial["invalid_artifacts"], ["tailored_resume"])
-        self.assertEqual(self._post().status_code, 409)
+        self.assertEqual(
+            self.client.get(collection + "/2").json()["invalid_artifacts"],
+            ["tailored_resume"])
+        refused = self._post()
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"],
+                         "APPLICATION_KIT_MANIFEST_CHANGED")
+        self.assertEqual(self.client.get(collection + "/1").json(), partial)
+        self.assertEqual(
+            [row["manifest_version"] for row in self._kit_rows()], [1, 2])
 
     def test_follow_up_download_refuses_mismatched_artifact_version(self):
         from services.applications import kit_manifest as kit_service
@@ -721,6 +739,10 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
 
         def restore():
             with self.store.engine.begin() as connection:
+                connection.execute(m.application_kit_manifests.delete().where(
+                    m.application_kit_manifests.c.application_id == "app",
+                    m.application_kit_manifests.c.manifest_version > 1,
+                ))
                 connection.execute(m.documents.update().where(
                     m.documents.c.id == "doc-resume").values(sha256={"txt": good}))
                 connection.execute(m.application_kit_manifests.update().where(
@@ -730,7 +752,7 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
                     manifest_id=original_manifest["manifest_id"],
                 ))
 
-        def assert_partial_readback(digest, expected_artifact):
+        def assert_partial_readback(digest, expected_artifact, *, regenerated):
             for suffix in ("/1", "/latest"):
                 response = self.client.get(collection + suffix)
                 self.assertEqual(response.status_code, 200, suffix)
@@ -741,7 +763,30 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
                 self.assertEqual(body["job"], original_manifest["job"])
                 self.assertEqual(body["artifacts"]["tailored_resume"],
                                  expected_artifact)
-            self.assertEqual(self._post().status_code, 409)
+            if not regenerated:
+                refused = self._post()
+                self.assertEqual(refused.status_code, 409, refused.text)
+                self.assertEqual(refused.json()["detail"]["code"],
+                                 "APPLICATION_KIT_MANIFEST_CHANGED")
+                self.assertEqual(
+                    [row["manifest_version"] for row in self._kit_rows()], [1])
+                return
+            response = self._post()
+            self.assertEqual(response.status_code, 200, response.text)
+            repaired = response.json()
+            self.assertEqual(repaired["manifest_version"], 2)
+            self.assertNotIn("invalid_artifacts", repaired)
+            for name in ("tailored_resume", "cover_letter",
+                         "draft_answers", "follow_up"):
+                self.assertEqual(repaired["artifacts"][name],
+                                 original_manifest["artifacts"][name], name)
+            old = self.client.get(collection + "/1").json()
+            self.assertEqual(old["manifest_id"], digest)
+            self.assertEqual(old["invalid_artifacts"], ["tailored_resume"])
+            self.assertEqual(old["artifacts"]["tailored_resume"],
+                             expected_artifact)
+            self.assertEqual(
+                [row["manifest_version"] for row in self._kit_rows()], [1, 2])
 
         with self.store.engine.begin() as connection:
             connection.execute(m.documents.update().where(
@@ -750,6 +795,7 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         assert_partial_readback(
             original_manifest["manifest_id"],
             original_manifest["artifacts"]["tailored_resume"],
+            regenerated=False,
         )
         restore()
 
@@ -763,7 +809,8 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             connection.execute(m.application_kit_manifests.update().where(
                 m.application_kit_manifests.c.id == row_id,
             ).values(manifest=corrupted, manifest_id=digest))
-        assert_partial_readback(digest, corrupted["artifacts"]["tailored_resume"])
+        assert_partial_readback(
+            digest, corrupted["artifacts"]["tailored_resume"], regenerated=False)
         restore()
 
         corrupted = json.loads(json.dumps(original_manifest))
@@ -775,7 +822,8 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             connection.execute(m.application_kit_manifests.update().where(
                 m.application_kit_manifests.c.id == row_id,
             ).values(manifest=corrupted, manifest_id=digest))
-        assert_partial_readback(digest, corrupted["artifacts"]["tailored_resume"])
+        assert_partial_readback(
+            digest, corrupted["artifacts"]["tailored_resume"], regenerated=True)
         restore()
 
         corrupted = json.loads(json.dumps(original_manifest))
@@ -785,7 +833,8 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             connection.execute(m.application_kit_manifests.update().where(
                 m.application_kit_manifests.c.id == row_id,
             ).values(manifest=corrupted, manifest_id=digest))
-        assert_partial_readback(digest, corrupted["artifacts"]["tailored_resume"])
+        assert_partial_readback(
+            digest, corrupted["artifacts"]["tailored_resume"], regenerated=True)
         restore()
 
         corrupted = json.loads(json.dumps(original_manifest))
@@ -795,11 +844,12 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             connection.execute(m.application_kit_manifests.update().where(
                 m.application_kit_manifests.c.id == row_id,
             ).values(manifest=corrupted, manifest_id=digest))
-        assert_partial_readback(digest, corrupted["artifacts"]["tailored_resume"])
+        assert_partial_readback(
+            digest, corrupted["artifacts"]["tailored_resume"], regenerated=True)
         restore()
         self.assertEqual(self.client.get(collection + "/1").json(), manifest)
 
-    def test_corrupt_latest_digest_map_blocks_append_and_preserves_older_revision(self):
+    def test_corrupt_latest_digest_map_is_regenerated_preserving_older_revision(self):
         good = "a" * 64
         fingerprint = self._get().json()["job"]["fingerprint"]
         self._document("resume", context={"job_fingerprint": fingerprint},
@@ -852,14 +902,34 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
                              second["artifacts"]["draft_answers"])
             self.assertEqual(body["artifacts"]["follow_up"],
                              second["artifacts"]["follow_up"])
-        self.assertEqual(self._post().status_code, 409)
+        self.assertEqual(self.client.get(collection + "/2").json(), body)
+        response = self._post()
+        self.assertEqual(response.status_code, 200, response.text)
+        third = response.json()
+        self.assertEqual(third["manifest_version"], 3)
+        self.assertNotIn("invalid_artifacts", third)
+        self.assertEqual(third["manifest_id"], second["manifest_id"])
+        for name in ("tailored_resume", "cover_letter",
+                     "draft_answers", "follow_up"):
+            self.assertEqual(third["artifacts"][name],
+                             second["artifacts"][name], name)
+        self.assertEqual(
+            self.client.get(collection + "/2").json()["manifest_id"], digest)
+        self.assertEqual(self.client.get(collection + "/latest").json(), third)
         rows = self._kit_rows()
-        self.assertEqual([row["manifest_version"] for row in rows], [1, 2])
+        self.assertEqual([row["manifest_version"] for row in rows], [1, 2, 3])
         self.assertEqual(rows[0]["manifest"], {
             key: value for key, value in first.items()
             if key not in {"application_id", "manifest_version", "created_at"}
         })
         self.assertEqual(rows[1]["manifest_id"], digest)
+        self.assertEqual(rows[1]["manifest"]["artifacts"]["tailored_resume"],
+                         corrupted["artifacts"]["tailored_resume"])
+        self.assertEqual(rows[2]["manifest_id"], second["manifest_id"])
+        self.assertEqual(rows[2]["manifest"], {
+            key: value for key, value in third.items()
+            if key not in {"application_id", "manifest_version", "created_at"}
+        })
         self.assertIs(first["submission_authorized"], False)
         self.assertIs(first["send_authorized"], False)
         with self.store.engine.connect() as connection:
@@ -871,7 +941,7 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             self.assertEqual(connection.execute(select(m.operations)).all(), [])
             self.assertEqual(connection.execute(select(m.attempts)).all(), [])
 
-    def test_corrupt_follow_up_digest_map_is_refused_on_read_and_download(self):
+    def test_corrupt_follow_up_digest_map_refuses_old_download_and_regenerates_valid_version(self):
         from services.tracking.applications import set_application_pipeline_status
 
         set_application_pipeline_status(
@@ -880,7 +950,9 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         follow_up = manifest["artifacts"]["follow_up"]
         self.assertEqual(set(follow_up["sha256"]), {"txt"})
         collection = COLLECTION_URL.format("fixture", "app")
-        self.assertEqual(self.client.get(collection + "/1/follow-up").status_code, 200)
+        initial_download = self.client.get(collection + "/1/follow-up")
+        self.assertEqual(initial_download.status_code, 200)
+        valid_bytes = initial_download.content
         with self.store.engine.connect() as connection:
             row = connection.execute(select(m.application_kit_manifests).where(
                 m.application_kit_manifests.c.application_id == "app",
@@ -914,10 +986,41 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         self.assertEqual(follow_up_response.status_code, 409)
         self.assertEqual(follow_up_response.json()["detail"]["code"],
                          "APPLICATION_KIT_MANIFEST_CHANGED")
-        self.assertEqual(self._post().status_code, 409)
+        response = self._post()
+        self.assertEqual(response.status_code, 200, response.text)
+        repaired = response.json()
+        self.assertEqual(repaired["manifest_version"], 2)
+        self.assertNotIn("invalid_artifacts", repaired)
+        for name in ("tailored_resume", "cover_letter",
+                     "draft_answers", "follow_up"):
+            self.assertEqual(repaired["artifacts"][name],
+                             manifest["artifacts"][name], name)
+        self.assertEqual(repaired["profile"], manifest["profile"])
+        self.assertEqual(repaired["job"], manifest["job"])
+        old = self.client.get(collection + "/1").json()
+        self.assertEqual(old["manifest_id"], digest)
+        self.assertEqual(old["invalid_artifacts"], ["follow_up"])
+        self.assertEqual(old["artifacts"]["follow_up"],
+                         corrupted["artifacts"]["follow_up"])
+        regenerated_download = self.client.get(collection + "/2/follow-up")
+        self.assertEqual(regenerated_download.status_code, 200,
+                         regenerated_download.text)
+        self.assertEqual(regenerated_download.content, valid_bytes)
         rows = self._kit_rows()
-        self.assertEqual(len(rows), 1)
+        self.assertEqual([row["manifest_version"] for row in rows], [1, 2])
         self.assertEqual(rows[0]["manifest_id"], digest)
+        self.assertEqual(rows[1]["manifest_id"], manifest["manifest_id"])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job").values(title="Senior Engineer Updated"))
+        old_changed = self.client.get(collection + "/1/follow-up")
+        self.assertEqual(old_changed.status_code, 409)
+        self.assertEqual(old_changed.json()["detail"]["code"],
+                         "APPLICATION_KIT_MANIFEST_CHANGED")
+        new_changed = self.client.get(collection + "/2/follow-up")
+        self.assertEqual(new_changed.status_code, 409)
+        self.assertEqual(new_changed.json()["detail"]["code"],
+                         "APPLICATION_KIT_FOLLOW_UP_CHANGED")
 
 
 if __name__ == "__main__":

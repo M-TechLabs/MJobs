@@ -187,6 +187,24 @@ def _validate_persisted_manifest(connection, row) -> dict:
     return manifest
 
 
+def _validate_regenerated_manifest(connection, row, latest_invalid) -> dict:
+    """A new version must bind-resolve every artifact invalid in the latest one.
+
+    Reopened kits may have an artifact that was formerly selected and later
+    failed verification. Regeneration may append a repaired immutable version
+    only when the candidate manifest is itself strict-valid and each formerly
+    invalid artifact is now a real bound artifact rather than missing.
+    """
+    manifest, candidate_invalid = _persisted_manifest_state(connection, row)
+    if candidate_invalid:
+        raise ApplicationKitManifestMismatch(row["application_id"])
+    for name in latest_invalid:
+        artifact = manifest["artifacts"].get(name)
+        if not isinstance(artifact, dict) or artifact.get("state") == "missing":
+            raise ApplicationKitManifestMismatch(row["application_id"])
+    return manifest
+
+
 def _fact_fingerprint(row: dict) -> str:
     payload = json.dumps(
         [row.get("kind"), row.get("text"), row.get("source"),
@@ -413,13 +431,16 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
             m.application_kit_manifests.c.application_id == application_id,
             m.application_kit_manifests.c.profile_id == profile_id,
         ).order_by(m.application_kit_manifests.c.manifest_version.desc()).limit(1)).mappings().one_or_none()
+        latest_invalid = []
         if latest is not None:
-            _validate_persisted_manifest(connection, latest)
+            _latest_manifest, latest_invalid = _persisted_manifest_state(
+                connection, latest)
         if _expected_manifest_version_mismatch(
                 connection, profile_id, application_id,
                 expected_manifest_version, latest):
             raise ApplicationKitManifestMismatch(application_id)
         if (latest is not None
+                and not latest_invalid
                 and latest["manifest_id"] == manifest["manifest_id"]
                 and latest["manifest"] == manifest):
             return _present_persisted(latest)
@@ -437,6 +458,8 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
             "manifest": manifest,
             "created_at": created_at,
         }
+        if latest_invalid:
+            _validate_regenerated_manifest(connection, row, latest_invalid)
         connection.execute(m.application_kit_manifests.insert().values(**row))
         _validate_persisted_manifest(connection, row)
         store._audit(connection, application_id, "APPLICATION_KIT_PREPARED", {

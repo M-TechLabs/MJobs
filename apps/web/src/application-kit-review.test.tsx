@@ -1020,4 +1020,103 @@ describe('ApplicationKitReview connected', () => {
     expect((getByRole(container, 'textbox', { name: 'Kit answer' }) as HTMLTextAreaElement).value)
       .toBe('Owner edit text retained');
   });
+
+  it('replaces a partial invalid readback with the regenerated version and keeps reviewed text', async () => {
+    const partialManifest = {
+      ...completeDownloadManifest(),
+      manifest_id: '2'.repeat(64),
+      identity_sha256: '2'.repeat(64),
+      manifest_version: 1,
+      invalid_artifacts: ['draft_answers'],
+    };
+    const regeneratedManifest = {
+      ...completeDownloadManifest(),
+      manifest_id: '3'.repeat(64),
+      identity_sha256: '3'.repeat(64),
+      manifest_version: 2,
+    };
+    mockedApi.mockImplementation((path, init) => {
+      const value = String(path);
+      if (value.endsWith('/application-kit-manifests/latest')) {
+        return Promise.resolve(partialManifest) as never;
+      }
+      if (value === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
+        return Promise.resolve({
+          id: APPLICATION_ID, job_id: JOB_ID, profile_version: PROFILE_VERSION,
+        }) as never;
+      }
+      if (init?.method === 'POST') {
+        return Promise.resolve(regeneratedManifest) as never;
+      }
+      return Promise.resolve(partialManifest) as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 1');
+    });
+    expect(container.textContent).toContain(
+      'Draft answers: Selected artifact failed integrity check');
+    expect(() => getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    })).toThrow();
+    expect(getByRole(container, 'button', {
+      name: 'Download Tailored resume PDF',
+    })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'textbox', { name: 'Kit question' })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), {
+        target: { value: 'Regenerated question?' },
+      });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), {
+        target: { value: 'Edited reviewed text retained' },
+      });
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 2');
+    });
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      '/profiles/p%201/applications/a%2F2/application-kit-manifest',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          generate: true,
+          expected_profile_version: PROFILE_VERSION,
+          expected_manifest_version: 1,
+          answers: [{
+            question: 'Regenerated question?',
+            text: 'Edited reviewed text retained',
+            reviewed: true,
+          }],
+        }),
+      },
+    );
+    expect(container.textContent).not.toContain(
+      'Selected artifact failed integrity check');
+    expect(getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    })).toBeTruthy();
+    expect((getByRole(container, 'textbox', {
+      name: 'Kit question',
+    }) as HTMLTextAreaElement).value).toBe('Regenerated question?');
+    expect((getByRole(container, 'textbox', {
+      name: 'Kit answer',
+    }) as HTMLTextAreaElement).value).toBe('Edited reviewed text retained');
+    expect((getByRole(container, 'checkbox', {
+      name: 'I reviewed this exact answer for this kit',
+    }) as HTMLInputElement).checked).toBe(true);
+    expect(container.textContent).toContain('1 reviewed answer');
+  });
 });
