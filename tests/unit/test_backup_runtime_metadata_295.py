@@ -1,5 +1,5 @@
 """Ambiguous backup metadata must be refused before restore boundaries."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -312,6 +312,34 @@ def test_recovered_receipt_metadata_readback_is_unambiguous():
     with pytest.raises(RuntimeError,
                        match="Recovered fixture receipt metadata is ambiguous or invalid"):
         compose_recovery._decode_recovered_receipt(duplicate)
+
+
+def test_recovered_receipt_program_preserves_duplicate_keys_for_strict_decode(monkeypatch):
+    import urllib.request
+
+    duplicate = ('{"application_id":"synthetic-app","receipt":"MOCK-synthetic",'
+                 '"submission_count":1,"submission_count":2}').encode("utf-8")
+    calls = []
+
+    class _Response:
+        def read(self):
+            return duplicate
+
+    def urlopen(url, timeout=None):
+        calls.append((url, timeout))
+        return _Response()
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(compose_recovery.sys, "argv",
+                        ["synthetic-recovered-receipt", "synthetic-app"])
+    output = io.StringIO()
+    with redirect_stdout(output):
+        exec(compose_recovery._RECOVERED_RECEIPT_PROGRAM, {})
+    assert calls == [("http://mock:8090/ats/receipts/synthetic-app", 5)]
+    assert output.getvalue() == duplicate.decode("utf-8")
+    with pytest.raises(RuntimeError,
+                       match="Recovered fixture receipt metadata is ambiguous or invalid"):
+        compose_recovery._decode_recovered_receipt(output.getvalue())
 
 
 class _ReadinessClock:

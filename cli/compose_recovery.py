@@ -82,6 +82,13 @@ def _decode_recovered_receipt(raw):
         raise RuntimeError("Recovered fixture receipt metadata is ambiguous or invalid") from None
 
 
+_RECOVERED_RECEIPT_PROGRAM = (
+    "import sys,urllib.request;"
+    "sys.stdout.write(urllib.request.urlopen("
+    "'http://mock:8090/ats/receipts/'+sys.argv[1],timeout=5).read().decode('utf-8'))"
+)
+
+
 # Version 3 binds new captures to the bounded completeness probe.
 # Legacy snapshots may be truncated even when their hashes match current data.
 JOB_INVENTORY_VERSION = 3
@@ -1291,9 +1298,9 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
                     or again.get("external_submission_enabled") is not False):
                 raise RuntimeError("Explicit mock run replay returned an unexpected operation")
             # Verify the restarted mock server's independently persisted receipt.
-            program = "import json,sys,urllib.request; print(json.dumps(json.load(urllib.request.urlopen('http://mock:8090/ats/receipts/'+sys.argv[1],timeout=5))))"
             receipt = _decode_recovered_receipt(compose(
-                project_name, port, "exec", "-T", "api", "python", "-c", program,
+                project_name, port, "exec", "-T", "api", "python", "-c",
+                _RECOVERED_RECEIPT_PROGRAM,
                 baseline["application_id"], config_files=config_files))
             assert receipt == baseline["confirmation"] and receipt["submission_count"] == 1
             # Compose up can replace a stopped worker. Reverify the complete
