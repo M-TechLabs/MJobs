@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "task_id": "task_bd0fa75d66ae",
+  "objective": "Finish issue #78 / MJ-REQ-077 ATS migration detection on protected main c90cb6d0: preserve donor 92b03a2d5a54e0403bd6727fcb4dd29271c15cbf, own the migration-specific service/CLI/tests, prove detected replacement and explicit revalidation before switching source identity, retain prior history, and hand exact-head gates to the lead.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/dsh-0155-78",
+  "head_sha": "39b7dde4b1ace0d1face2836fe98c47564ec787e",
+  "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "donor_commit": "92b03a2d5a54e0403bd6727fcb4dd29271c15cbf",
+  "preserved_candidate": {
+    "branch": "MulattoTech/paced-1117-78-migration",
+    "head_sha": "948a4f713d1604bdeb2d1fe7b48233806442ca83"
+  },
+  "routing_state": "VERIFY",
+  "created_at": "2026-12-28T07:57:41Z",
+  "next_action": "Lead gate required on exact tested head 39b7dde4b1ace0d1face2836fe98c47564ec787e: authorize feature-branch publication (remote write, not granted here), one-use pinned Gitleaks v8.30.1 scan on a fresh temporary clone, hosted CI / required and independent non-author review. Keep issue #78 OPEN/PARTIAL with Refs #78. No remote write, scan, ready, queue, settings change, paid feature or hosted event was attempted.",
+  "requirements": [
+    "MJ-REQ-077"
+  ],
+  "criterion_evidence": [
+    {
+      "criterion": "detected ATS replacement is review-only until explicit approval",
+      "result": "PASS",
+      "evidence": "Main-owned tests/integration/test_ats_migration_redirect_detection_78.py and tests/integration/test_verified_ats_migration_78.py pass. Supported Lever detection creates one pending COMPANY_SOURCE_MIGRATION_REVIEW receipt while the original Greenhouse CompanyJobSource stays enabled with history intact; Workday stays review-only and is not enrolled or collected."
+    },
+    {
+      "criterion": "explicit revalidation occurs before switching source identity",
+      "result": "PASS",
+      "evidence": "tests/integration/test_ats_migration_persisted_78.py::test_detected_replacement_requires_explicit_revalidation_before_switching_identity proves detection produces a pending proposal, revoking domain verification makes explicit approval raise ATS_MIGRATION_DOMAIN_UNVERIFIED with the old source enabled, zero approved audits and no identity switch, and restoring verification lets explicit approval revalidate then enable the Lever replacement and disable the old source after Store reopen."
+    },
+    {
+      "criterion": "explicit approval, refusal, stale/lease recovery and history retention",
+      "result": "PASS",
+      "evidence": "tests/integration/test_ats_migration_cli_78.py, tests/integration/test_ats_migration_preserved_hook_78.py and tests/integration/test_ats_migration_broken_source_78.py prove typed confirmation, stale/cancelled operation refusal, lease recovery and immutable earlier proposal, allowed approval after reopen, and retained prior jobs/postings/snapshots/routes/observations."
+    },
+    {
+      "criterion": "approved replacement revalidation after restart",
+      "result": "PASS",
+      "evidence": "Preserved donor tests/integration/test_approved_migration_revalidation_78.py and tests/integration/test_ats_migration_replacement_refresh_78.py prove the ordinary scheduled worker refreshes the approved replacement after restart/reopen, the replacement monitor becomes HEALTHY, the old source stays disabled, and previous job/history rows survive."
+    },
+    {
+      "criterion": "scope isolation and donor preservation",
+      "result": "PASS",
+      "evidence": "Diff from protected main c90cb6d0 adds only cli/ats_source_migration.py, services/company_discovery/ats_migration.py, issue-78 integration tests, preserved handoff docs and this handoff. endpoints.py, workers/, flywheel.py, monitoring.py, ats_enrollment.py and unrelated source files are untouched. Donor 92b03a2d5a54e0403bd6727fcb4dd29271c15cbf is an ancestor of HEAD."
+    }
+  ],
+  "tests": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0155-78 -ExpectedHead 39b7dde4b1ace0d1face2836fe98c47564ec787e",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest focused issue-78 suite: test_ats_migration_broken_source_78.py, test_ats_migration_cli_78.py, test_ats_migration_persisted_78.py, test_ats_migration_preserved_hook_78.py, test_ats_migration_replacement_refresh_78.py, test_ats_migration_secondary_retention_78.py, test_ats_migration_retention.py, test_ats_migration_redirect_detection_78.py, test_verified_ats_migration_78.py, test_approved_migration_revalidation_78.py",
+      "result": "PASS",
+      "detail": "38 passed in 26.24s with lock-matched Python 3.12.10/pytest 9.0.3 at 39b7dde4b1ace0d1face2836fe98c47564ec787e"
+    },
+    {
+      "command": "pytest affected suite: unit ATS detection/capability/priority tests and integration migration CLI, monitored replacement/change/approval, rediscovery reenrollment authority, redirect discovery, monitoring and company sources",
+      "result": "PASS",
+      "detail": "168 passed, 515 subtests passed in 61.75s at 39b7dde4b1ace0d1face2836fe98c47564ec787e"
+    },
+    {
+      "command": "python -m tools.ownership_index --check; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; python -m tools.verification.commit_provenance --commit HEAD; py_compile changed Python files; git diff --check",
+      "result": "PASS"
+    },
+    {
+      "command": "Full unit/integration/browser suite, PostgreSQL, Redis, Docker and headless browser",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Hosted CI / required, one-use Gitleaks v8.30.1 scan, independent non-author review, PR publication and merge",
+      "result": "NOT_RUN"
+    }
+  ],
+  "gates": [
+    "publication_remote_write_not_granted",
+    "one_use_pinned_gitleaks_scan_not_granted",
+    "hosted_ci_required_not_run",
+    "independent_non_author_review_not_run",
+    "workday_public_collector_deferred_by_owner_decision"
+  ],
+  "blockers": [],
+  "limitations": [
+    "MJ-REQ-077 remains PARTIAL and issue #78 remains OPEN; this slice does not build a Workday public job-list collector, which the owner deferred to after 1.0 unless Workday gives permission.",
+    "The migration-specific service and CLI are verified through synthetic bounded SQLite integration tests; no real provider, live network, hosted event or production deployment was exercised."
+  ]
+}
