@@ -3,8 +3,10 @@
 PR #1965's precedence/read-API work is already carried on protected main. These
 tests pin the reconciled contract across independent Store/API instances: an
 OCR-fallback-eligible review persists its precedence and review-only OCR record,
-a separately reopened store reads the same exact/latest payload, legacy receipts
-default to manual review, and corrupt persisted precedence fails closed.
+structured or rendered source data blocks local OCR, a missing local OCR backend
+stays review-only, a separately reopened store reads the same exact/latest
+payload, legacy receipts default to manual review, and corrupt persisted
+precedence fails closed.
 """
 from pathlib import Path
 import json
@@ -22,6 +24,7 @@ from services.applications import form_ocr
 from services.applications.form_source_precedence import (
     MANUAL_REVIEW_REQUIRED,
     OCR_FALLBACK_ELIGIBLE,
+    SOURCE_DATA_AVAILABLE,
 )
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -33,6 +36,13 @@ from workers.tasks import execute_operation
 
 ROUTE_URL = "https://boards.greenhouse.io/example/jobs/12345"
 REQUEST_ID = "ocr-isolated-readback"
+EMAIL_FIELD = {
+    "id": "email",
+    "name": "email",
+    "type": "email",
+    "required": True,
+    "review_reason": None,
+}
 
 
 class _FakeResponse:
@@ -157,6 +167,78 @@ def _reopen_client(database_url: str, root: Path):
     return reopened, TestClient(app)
 
 
+def _queue_and_run_case(
+    root: Path,
+    store,
+    database_url: str,
+    application_id: str,
+    *,
+    request_id: str,
+    analysis: dict,
+    dom_available: str = "ABSENT",
+    accessibility_available: str = "ABSENT",
+    capability: bool = True,
+    engine_path="/fake/",
+):
+    app = create_app(
+        store, "http://127.0.0.1:1", root, "redis://127.0.0.1:1/0",
+        operation_mode="FIXTURE",
+    )
+    path = f"/profiles/fixture/applications/{application_id}/form-reviews"
+    with TestClient(app) as client:
+        queued = client.post(path, json={"request_id": request_id})
+        assert queued.status_code == 202, queued.text
+        operation_id = queued.json()["operation_id"]
+
+    image = custom_rendered_form()
+
+    def forbidden_tool(executable, args, timeout, check=None):
+        raise AssertionError("Unexpected local OCR tool launch")
+
+    def handle_with_image(store_arg, operation, **kwargs):
+        return original_handle(
+            store_arg, operation, ocr_image=image, **kwargs,
+        )
+
+    which_patch = (
+        patch("services.applications.form_ocr.shutil.which", return_value=None)
+        if engine_path is None else
+        patch("services.applications.form_ocr.shutil.which",
+              side_effect=lambda name: engine_path + name)
+    )
+    with patch.dict("os.environ", {
+        "MJOBS_OPERATION_MODE": "FIXTURE",
+        "MJOBS_DATABASE_URL": database_url,
+        "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+        "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+        "MJOBS_OUTPUT_DIR": str(root / "documents"),
+    }), (
+        patch("workers.tasks.PublicCompanyClient", _FakePublicClient)
+    ), (
+        patch("workers.tasks.handle_form_review", side_effect=handle_with_image)
+    ), (
+        patch("workers.application_form_review.analyze_application_form",
+              return_value=analysis)
+    ), (
+        patch("workers.application_form_review._DOM_SOURCE_AVAILABLE",
+              dom_available)
+    ), (
+        patch("workers.application_form_review._ACCESSIBILITY_TREE_AVAILABLE",
+              accessibility_available)
+    ), (
+        patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY",
+              capability)
+    ), (
+        patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True)
+    ), which_patch, (
+        patch("services.applications.form_ocr._run_tool",
+              side_effect=forbidden_tool)
+    ):
+        result = execute_operation(operation_id)
+    assert result["status"] == "COMPLETED", result
+    return path
+
+
 def test_ocr_fallback_reads_back_from_isolated_reopened_store(tmp_path):
     store, database_url, application_id, root = _seed_application(tmp_path)
     try:
@@ -227,6 +309,117 @@ def test_legacy_and_corrupt_precedence_read_back_fail_closed_from_reopened_store
         corrupt = client.get(f"{path}/{REQUEST_ID}")
         assert corrupt.status_code == 409, corrupt.text
         assert corrupt.json()["detail"]["code"] == "FORM_REVIEW_ANALYSIS_INVALID"
+    finally:
+        client.close()
+        reopened.engine.dispose()
+
+
+def test_structured_metadata_skips_ocr_and_preserves_readback_across_reopen(tmp_path):
+    store, database_url, application_id, root = _seed_application(tmp_path)
+    analysis = {
+        "status": "ANALYZED",
+        "reason": None,
+        "fields": [dict(EMAIL_FIELD)],
+    }
+    try:
+        path = _queue_and_run_case(
+            root, store, database_url, application_id,
+            request_id="ocr-preserve-metadata", analysis=analysis,
+        )
+    finally:
+        store.engine.dispose()
+
+    reopened, client = _reopen_client(database_url, root)
+    try:
+        exact = client.get(f"{path}/ocr-preserve-metadata")
+        latest = client.get(path + "/latest")
+        assert exact.status_code == 200, exact.text
+        assert latest.status_code == 200, latest.text
+        payload = exact.json()
+        assert payload["state"] == "COMPLETED"
+        assert payload["source_precedence"] == SOURCE_DATA_AVAILABLE
+        assert payload["ocr"] is None
+        assert payload["analysis"] == analysis
+        assert latest.json() == payload
+        for text in (exact.text, latest.text):
+            assert "PRIVATE_CUSTOM_TEXT" not in text
+            assert "mjobs-form-ocr-" not in text
+    finally:
+        client.close()
+        reopened.engine.dispose()
+
+
+def test_usable_rendered_source_skips_local_ocr_and_preserves_readback(tmp_path):
+    store, database_url, application_id, root = _seed_application(tmp_path)
+    empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+    try:
+        path = _queue_and_run_case(
+            root, store, database_url, application_id,
+            request_id="ocr-preserve-rendered", analysis=empty_analysis,
+            dom_available="USABLE",
+        )
+    finally:
+        store.engine.dispose()
+
+    reopened, client = _reopen_client(database_url, root)
+    try:
+        exact = client.get(f"{path}/ocr-preserve-rendered")
+        latest = client.get(path + "/latest")
+        assert exact.status_code == 200, exact.text
+        assert latest.status_code == 200, latest.text
+        payload = exact.json()
+        assert payload["state"] == "COMPLETED"
+        assert payload["source_precedence"] == SOURCE_DATA_AVAILABLE
+        assert payload["ocr"] is None
+        assert payload["analysis"] == {
+            "status": "REVIEW_REQUIRED",
+            "reason": "NO_STRUCTURED_FORM_FIELDS",
+            "fields": [],
+        }
+        assert latest.json() == payload
+        for text in (exact.text, latest.text):
+            assert "PRIVATE_CUSTOM_TEXT" not in text
+            assert "mjobs-form-ocr-" not in text
+    finally:
+        client.close()
+        reopened.engine.dispose()
+
+
+def test_local_ocr_backend_unavailable_stays_review_only_across_reopen(tmp_path):
+    store, database_url, application_id, root = _seed_application(tmp_path)
+    empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+    try:
+        path = _queue_and_run_case(
+            root, store, database_url, application_id,
+            request_id="ocr-local-unavailable", analysis=empty_analysis,
+            engine_path=None,
+        )
+    finally:
+        store.engine.dispose()
+
+    reopened, client = _reopen_client(database_url, root)
+    try:
+        exact = client.get(f"{path}/ocr-local-unavailable")
+        latest = client.get(path + "/latest")
+        assert exact.status_code == 200, exact.text
+        assert latest.status_code == 200, latest.text
+        payload = exact.json()
+        assert payload["state"] == "COMPLETED"
+        assert payload["source_precedence"] == OCR_FALLBACK_ELIGIBLE
+        assert payload["analysis"] == {
+            "status": "REVIEW_REQUIRED",
+            "reason": "OCR_FALLBACK_REVIEW_REQUIRED",
+            "fields": [],
+        }
+        assert payload["ocr"]["reason"] == "OCR_BACKEND_UNAVAILABLE"
+        assert payload["ocr"]["invoked"] is False
+        assert payload["ocr"]["source_precedence"] == OCR_FALLBACK_ELIGIBLE
+        assert payload["ocr"]["engine"] is None
+        assert payload["ocr"]["lines"] == []
+        assert latest.json() == payload
+        for text in (exact.text, latest.text):
+            assert "PRIVATE_CUSTOM_TEXT" not in text
+            assert "mjobs-form-ocr-" not in text
     finally:
         client.close()
         reopened.engine.dispose()
