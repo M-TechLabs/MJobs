@@ -1,6 +1,90 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-## 2026-12-28 required artifact archive withdrawal and restoration recovery (current record)
+## 2026-12-28 active replacement document selection during archive withdrawal (current record)
+
+This section supersedes the prior candidate sections below as the current
+candidate record while preserving their tested revisions and history. Canonical
+ready PR #2350 now carries exact tested source revision
+`e6eaea9d34b1578fff4cef68789e51dbb98e8b5a` (tree
+`02ad5a016393ca4027dcb899969ca8e85e118c0c`) on `MulattoTech/sweep-1255-465`,
+following prior head `1a2bfef6d78b92d4a009c11146ee5c9e54d66f85`. Live main
+`fd49c00a234553d2323cedbd53c5517cadf2f7a0` merged cleanly in projection tree
+`d3c8df7d684acb1f666bd0d75a1c201f543fe6c6`.
+
+This kit-local continuation finishes archive withdrawal and restoration handling
+when an archived required generated document and a different valid replacement
+of the same kind/version coexist:
+
+- Kit-local `_build_manifest_on_connection` filters archived generated documents
+  out of `active_documents` before artifact binding, instead of iterating every
+  document and leaving a `DOCUMENT_ARCHIVED` failure that poisons a valid
+  selected replacement. Answer exports are selected from `version desc, id desc`
+  order using the latest active export; archived exports are considered only
+  when no active export exists. Archived required artifact names still produce
+  clean missing `generation_failed: DOCUMENT_ARCHIVED` entries only when no
+  active artifact or failure already explains that artifact.
+- Persisted readback and historical manifest validation are unchanged: archived
+  bound historical artifacts still surface through partial `invalid_artifacts`
+  while active replacement documents bind strictly in a new immutable manifest
+  version. Stale identical reviewed-answer retries still return truthful
+  `409 APPLICATION_KIT_MANIFEST_CHANGED` without side effects, follow-up refusal
+  stays strict (old invalid `409`, unresolved `404`), and current expected
+  version recovery binds the replacement and pending reviewed answer in one
+  new version with repeated retries reusing it exactly once.
+- Baseline reproduction: the new SQLite regression failed before the fix with
+  preview cover-letter state `review_required` instead of `ready` because the
+  archived document poisoned selection of the valid active replacement. Added
+  the SQLite regression
+  `test_reopened_different_valid_document_selected_during_archive_withdrawal_rebinds_once`
+  and guarded PostgreSQL regression
+  `test_reopened_selected_replacement_document_rebinds_pending_retry_once`.
+  The scenario archives required cover letter A through the ordinary
+  document-library route, inserts a valid replacement B sorting before A,
+  reopens, verifies preview selects B ready, stale retries expecting 1/2
+  conflict 409, answer text downloads exact bytes, follow-up 1/2/3 refuses
+  409/404/404, expected-version 3 retry appends v4 binding B and draft-answer
+  v3, repeated retries 3/4/4 return v4 unchanged, historical rows 1/2/3 stay
+  byte-identical, exports are [1,2,3], audits are 4 prepared / 2 exported / 1
+  archived, and application stays PREPARED with no operations/attempts.
+- The earlier 2026-12-28 headless browser attempt was aborted by the temporary
+  Lead maintenance hold immediately after claiming slot-1 before pytest
+  started, recorded as NOT_RUN and released with no process remaining. After
+  the hold release, one fresh eligible named lease and host admission ran the
+  exact-head mounted headless Chromium suite to completion; no other browser
+  lease was started.
+
+Exact-head commands and results on
+`e6eaea9d34b1578fff4cef68789e51dbb98e8b5a`:
+
+| Command | Result |
+| --- | --- |
+| Lock-matched Python preflight (`prepare-worker-python.ps1`, exact expected head) | PASS: isolated Python 3.12.10, `pip check` clean |
+| Focused kit pytest (11 files, including new active replacement archive regression) | 74 passed in 87.25s |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 69 tests passed in 32.21s |
+| `npm --prefix apps/web run build` | PASS in 437 ms; typecheck + Vite; `dist/assets/index-CDm9mMr0.js` 1,845,655 bytes (sha256 `01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f`); existing chunk advisory only |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 10.97s |
+| Guarded disposable PostgreSQL 17 under named lease (`test_application_kit_manifest_postgres_465.py`) | 9 passed, 6 subtests passed in 22.46s; fixture `mjobs-fixture-e1e9e239bdb7`, container `fc23f87454b22271afb6f73d774ac0bac7c867118e20773406cf117921d4aec1` on `127.0.0.1:12106`; disposed; guard audit exit 0 and empty; slot-2 claimed at 2026-12-28T17:13:08Z and released with exit 0 |
+| Mounted headless Chromium under one fresh named slot lease (12 tests across 7 application-kit browser files) | 12 passed in 110.57s; slot-1 claimed at 2026-12-28T17:31:54Z after fresh host admission and released at 2026-12-28T17:33:50Z with exit 0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider |
+| Catalogue, progress validate, progress_dashboard check, `git diff --check`, `commit_provenance --commit e6eaea9d3` | PASS / PASS / CURRENT / PASS / PASS (3 source files) |
+
+Details and receipts: `docs/evidence/2026-12-28-mj-ref-054-archive-replacement-selection.json`;
+PG logs `H:/DEV/MJobs-campaign/handoffs/pr2350-e6eaea9d-pg*.txt` and browser log
+`H:/DEV/MJobs-campaign/handoffs/pr2350-e6eaea9d-browser-release.txt`.
+Owned only kit-local service/465 tests plus kit-specific evidence/handoff; no
+#1/#148 document generator, #108 answers, #136 validation, #2019/#2205 answer
+execution/gates/autofill, #459 campaign, held shell, shared document-archive
+module, supporting-documents, shared endpoint/source-graph, queue/audit/owner
+hold or runner/settings changed. Named holds #2299, #2269, #2019 and #2205 and
+parked #2249 remain untouched at their observed heads. Hosted CI / PR secret
+scan, fresh independent non-author exact GO, audit-go/queue/auto-merge and issue
+#465 closure remain Lead/owner gates; external submission stays OFF and
+full/Redis/RQ/live-provider checks remain NOT_RUN. Prior archive
+withdrawal/restoration, reopen identical-retry, repeated-partial, partial
+repair, regenerated-artifact, partial readback, manifest-version concurrency,
+reviewed-answer ownership and 2026-12-27 chronology sections below remain as
+superseded historical candidate records.
+
+## Prior required artifact archive withdrawal and restoration recovery (2026-12-28, superseded as current record)
 
 This section supersedes the prior candidate sections below as the current
 candidate record while preserving their tested revisions and history. Canonical
