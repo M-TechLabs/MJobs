@@ -705,6 +705,24 @@ def _preflight(store, application, route, profile, document_kinds, client,
     result["document_version"] = application["document_version"]
     if reviewed_fingerprint is not None and result.get("metadata_fingerprint") != reviewed_fingerprint:
         result.update({"result": "UNKNOWN", "reason": "OWNED_ATS_REVIEW_STALE"})
+    dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
+    if not dynamic_modes:
+        fixture_mode = None
+    elif len(dynamic_modes) == 1 and dynamic_modes[0] in {"known", "unknown"}:
+        fixture_mode = dynamic_modes[0]
+    else:
+        fixture_mode = "unknown"
+    if result["result"] == "PASS":
+        from services.applications.form_classification_receipts import (
+            ordinary_mock_field_confidences,
+        )
+        field_confidences = ordinary_mock_field_confidences(
+            questionnaire, form_analysis, fixture_mode=fixture_mode,
+        )
+        if field_confidences is not None:
+            result["field_confidences"] = field_confidences
+            result["min_field_classification_confidence"] = min(
+                field_confidences.values())
     persist_preflight(store, application["id"], result)
     if result["result"] != "PASS":
         store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",
@@ -733,13 +751,6 @@ def _preflight(store, application, route, profile, document_kinds, client,
     # Internal admission snapshot only: persist_preflight allowlists audit fields
     # and does not store this transient value or any answer values.
     result["_answer_confidence_policy"] = policy
-    dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
-    if not dynamic_modes:
-        fixture_mode = None
-    elif len(dynamic_modes) == 1 and dynamic_modes[0] in {"known", "unknown"}:
-        fixture_mode = dynamic_modes[0]
-    else:
-        fixture_mode = "unknown"
     result["_form_analysis"] = analyze_visible_questionnaire(
         questionnaire, fixture_mode=fixture_mode)
     return result
@@ -1728,6 +1739,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         expected_analysis=preflight.get("_form_analysis"),
                         observed_analysis=analyze_rendered_stages(
                             pre_review_controls, confirmation_controls),
+                        field_confidences=preflight.get("field_confidences"),
                     )
                     decision = _authorize(
                         store, application_id,

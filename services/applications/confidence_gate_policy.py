@@ -97,6 +97,9 @@ UNRESOLVED_QUESTION_REASONS = frozenset({
 })
 _SENSITIVE_QUESTION_REASON = "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
 _ANSWER_REVIEW_SENSITIVE_REASON = "SENSITIVE_QUESTION"
+_SLOT_BOUND_ANSWER_QUESTIONS = frozenset({
+    "country", "remote", "fixture_question",
+})
 
 
 def _valid_confidence_score(value: object) -> bool:
@@ -302,6 +305,42 @@ def _preflight_requirement_values_valid(key: str, values: object) -> bool:
     return False
 
 
+def _canonical_answer_targets(expected_requirements: Mapping) -> frozenset[str]:
+    return frozenset(
+        value
+        for requirements in expected_requirements.values()
+        if isinstance(requirements, Mapping)
+        for value in requirements.get("answer_ids", [])
+        if isinstance(value, str)
+    )
+
+
+def _preflight_requirements_match(
+        identifier: str, requirements: Mapping, expected: Mapping,
+        canonical_answer_targets: frozenset[str],
+) -> bool:
+    if requirements == expected:
+        return True
+    if identifier not in _SLOT_BOUND_ANSWER_QUESTIONS:
+        return False
+    if any(
+        requirements.get(key, []) != expected.get(key, [])
+        for key in _MAPPING_REQUIREMENT_KEYS if key != "answer_ids"
+    ):
+        return False
+    expected_ids = expected.get("answer_ids", [])
+    supplied_ids = requirements.get("answer_ids", [])
+    if len(expected_ids) != 1 or len(supplied_ids) != 1:
+        return False
+    value = supplied_ids[0]
+    return (
+        isinstance(value, str)
+        and _REVIEW_IDENTIFIER.fullmatch(value) is not None
+        and (value == expected_ids[0]
+             or value not in canonical_answer_targets)
+    )
+
+
 def _preflight_mapping_rows_valid(preflight: Mapping) -> bool:
     """Validate present mapping rows without rejecting eligible extras.
 
@@ -317,6 +356,7 @@ def _preflight_mapping_rows_valid(preflight: Mapping) -> bool:
     expected_questions, _, expected_requirements = (
         _ordinary_mock_confidence_contract()
     )
+    canonical_answer_targets = _canonical_answer_targets(expected_requirements)
     expected_revision = 1
     dynamic_metadata = preflight.get("dynamic_form_metadata")
     if isinstance(dynamic_metadata, Mapping):
@@ -372,7 +412,10 @@ def _preflight_mapping_rows_valid(preflight: Mapping) -> bool:
                     or row.get("metadata_revision") != expected_revision):
                 return False
         if identifier in expected_questions:
-            if requirements != expected_requirements.get(identifier):
+            if not _preflight_requirements_match(
+                    identifier, requirements,
+                    expected_requirements.get(identifier, {}),
+                    canonical_answer_targets):
                 return False
             present_canonical.append(identifier)
         elif any(requirements.values()):
@@ -609,6 +652,8 @@ def preflight_questions_resolved(preflight: object) -> bool:
             expected_identities,
             expected_requirements,
         ) = _ordinary_mock_confidence_contract()
+        canonical_answer_targets = _canonical_answer_targets(
+            expected_requirements)
         mapping_identities = set()
         mapping_order = []
         for row in preflight["mappings"]:
@@ -638,7 +683,13 @@ def preflight_questions_resolved(preflight: object) -> bool:
                         or type(row.get("metadata_revision")) is not int
                         or row.get("metadata_revision") != 1):
                     return False
-            if {key: row.get(key, []) for key in _MAPPING_REQUIREMENT_KEYS} != expected_requirements.get(identifier):
+            row_requirements = {
+                key: row.get(key, []) for key in _MAPPING_REQUIREMENT_KEYS
+            }
+            if not _preflight_requirements_match(
+                    identifier, row_requirements,
+                    expected_requirements.get(identifier, {}),
+                    canonical_answer_targets):
                 return False
             mapping_identities.add(identifier)
             mapping_order.append(identifier)

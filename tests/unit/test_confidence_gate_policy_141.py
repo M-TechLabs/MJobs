@@ -206,6 +206,79 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             ).scalar_one()
         self.assertEqual(audit_count, 0)
 
+    def _canonical_mock_questionnaire(self):
+        return {
+            "provider": "mock-ats",
+            "tenant": "example",
+            "requisition": "confidence",
+            "revision": 1,
+            "questions": [
+                {"id": "name", "label": "Name", "required": True,
+                 "requirements": {"profile_paths": ["name"]}},
+                {"id": "email", "label": "Email", "required": True,
+                 "requirements": {"profile_paths": ["email"]}},
+                {"id": "resume", "label": "Resume", "required": True,
+                 "requirements": {"document_kinds": ["resume"]}},
+                {"id": "cover-letter", "label": "Cover letter", "required": True,
+                 "requirements": {"document_kinds": ["cover-letter"]}},
+                {"id": "country", "label": "Country", "required": True,
+                 "requirements": {"answer_ids": ["country"]}},
+                {"id": "remote", "label": "Remote role", "required": True,
+                 "requirements": {"answer_ids": ["remote"]}},
+                {"id": "fixture_question", "label": "Approved fixture answer",
+                 "required": True, "requirements": {"answer_ids": ["fixture_question"]}},
+                {"id": "application-id", "label": "Application ID", "required": True,
+                 "requirements": {"application_context": ["application_id"]}},
+                {"id": "optional_note", "label": "Optional note", "required": False,
+                 "requirements": {"answer_ids": ["optional_note"]}},
+                {"id": "region", "label": "State or province", "required": False,
+                 "requirements": {"answer_ids": ["state"]},
+                 "condition": {"question_id": "country", "equals": "United States"}},
+            ],
+        }
+
+    def _mock_route(self):
+        return {
+            "id": self.route_id,
+            "provider": "mock-ats",
+            "tenant": "example",
+            "requisition": "confidence",
+            "url": "http://127.0.0.1:9/ats/apply/confidence",
+        }
+
+    def _run_ordinary_preflight(self):
+        from services.applications import mock_adapter
+        from tests.answer_review_fixtures import record_mock_slot_reviews
+
+        questionnaire = self._canonical_mock_questionnaire()
+        route = self._mock_route()
+        record_mock_slot_reviews(
+            self.store, self.application_id, "http://127.0.0.1:9",
+            route=route, questionnaire=questionnaire,
+        )
+
+        class Response:
+            status_code = 200
+
+            def json(self):
+                return questionnaire
+
+        class Client:
+            origin = "http://127.0.0.1:9"
+
+            def allowed(self, url):
+                return True
+
+            def get(self, url):
+                return Response()
+
+        application = self.store.application(self.application_id)
+        profile = self.store.profile(self.profile_id)
+        return mock_adapter._preflight(
+            self.store, application, route, profile,
+            {"resume", "cover-letter"}, Client(),
+        )
+
     def test_current_valid_fixture_admission_remains_available(self):
         decision = self._admit()
         self.assertTrue(decision.allowed, decision.reasons)
@@ -213,6 +286,125 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             self.store.application(self.application_id)["state"],
             "SUBMITTING",
         )
+
+    def test_ordinary_mock_preflight_produces_per_field_confidence(self):
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+        )
+        from services.applications.preflight import latest_preflight
+
+        result = self._run_ordinary_preflight()
+
+        self.assertEqual(result["result"], "PASS", result.get("reason"))
+        scores = result.get("field_confidences")
+        self.assertIsInstance(scores, dict)
+        self.assertEqual(set(scores), set(_MOCK_STAGE_IDENTITIES))
+        self.assertTrue(all(score >= 80 for score in scores.values()))
+        self.assertEqual(
+            result.get("min_field_classification_confidence"),
+            min(scores.values()),
+        )
+        stored = latest_preflight(self.store, self.application_id)
+        self.assertEqual(stored.get("field_confidences"), scores)
+        self.assertEqual(
+            stored.get("min_field_classification_confidence"),
+            min(scores.values()),
+        )
+        self.assertTrue(preflight_questions_resolved(stored))
+        strict_policy = Policy(
+            minimum_match=0,
+            minimum_confidence=96,
+            hourly_limit=100,
+            daily_limit=100,
+            company_limit=100,
+            max_application_routes_per_canonical_job=100,
+        )
+        decision = authorize_submission(
+            self.store, self.application_id, 100,
+            policy=strict_policy, active_attempt_id=self.attempt_id,
+        )
+        self.assertFalse(decision.allowed)
+        self.assertIn(
+            "FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",
+            decision.reasons,
+        )
+        self.assertEqual(
+            self.store.application(self.application_id)["state"],
+            "READY_TO_SUBMIT",
+        )
+
+    def test_ordinary_mock_field_confidences_fail_closed_on_weak_metadata(self):
+        from services.applications.form_analysis import analyze_questionnaire
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+            ordinary_mock_field_confidences,
+        )
+
+        questionnaire = self._canonical_mock_questionnaire()
+        analysis = analyze_questionnaire(questionnaire)
+        scores = ordinary_mock_field_confidences(questionnaire, analysis)
+        self.assertEqual(set(scores), set(_MOCK_STAGE_IDENTITIES))
+        self.assertGreaterEqual(min(scores.values()), 80.0)
+        self.assertIsNone(ordinary_mock_field_confidences(
+            questionnaire, {"status": "UNKNOWN", "fields": []},
+        ))
+        self.assertIsNone(ordinary_mock_field_confidences(
+            {**questionnaire, "template_version": "native-form-v1",
+             "contract_sha256": "a" * 64, "owned_native": {}},
+            analysis,
+        ))
+
+        weak = copy.deepcopy(analysis)
+        for field in weak["fields"]:
+            if field.get("id") == "name":
+                field.update({
+                    "labels": [], "name": None, "id": None, "aria_label": None,
+                    "placeholder": None, "input_type": None,
+                    "nearby_text": "Name", "semantic_field_id": None,
+                })
+        weak_scores = ordinary_mock_field_confidences(questionnaire, weak)
+        self.assertIsNotNone(weak_scores)
+        self.assertLess(weak_scores["name"], 80.0)
+
+        ambiguous = copy.deepcopy(analysis)
+        ambiguous["fields"][0]["ambiguous"] = True
+        self.assertIsNone(ordinary_mock_field_confidences(
+            questionnaire, ambiguous,
+        ))
+
+    def test_bound_reviewed_answer_ids_remain_valid_with_confidence_evidence(self):
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+        )
+
+        payload = copy.deepcopy(
+            self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")["payload"]
+        )
+        bound_ids = {
+            "country": "ui-country-answer-1",
+            "remote": "ui-remote-answer-2",
+            "fixture_question": "ui-fixture-answer-3",
+        }
+        for row in payload["mappings"]:
+            if row.get("question_id") in bound_ids:
+                row["answer_ids"] = [bound_ids[row["question_id"]]]
+        payload["field_confidences"] = {
+            identity: 95.0 for identity in _MOCK_STAGE_IDENTITIES
+        }
+        payload["min_field_classification_confidence"] = 95.0
+        self.assertTrue(preflight_questions_resolved(payload))
+
+        legacy = copy.deepcopy(payload)
+        legacy.pop("field_confidences")
+        legacy.pop("min_field_classification_confidence")
+        self.assertTrue(preflight_questions_resolved(legacy))
+
+        redirected = copy.deepcopy(payload)
+        next(
+            row for row in redirected["mappings"]
+            if row.get("question_id") == "country"
+        )["answer_ids"] = ["remote"]
+        self.assertFalse(preflight_questions_resolved(redirected))
 
     def test_document_validation_requires_recognized_validator(self):
         row = self._latest_audit("DOCUMENTS_VALIDATED")
