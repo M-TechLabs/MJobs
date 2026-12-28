@@ -213,7 +213,7 @@ def read_mock_run(store, profile_id, application_id, request_id):
         return _view(row, replayed=True)
 
 
-def _legal_profile_changed(connection, application):
+def _legal_profile_changed(connection, application, *, allow_missing_pinned=False):
     """Fail closed when a queued operation pins withdrawn legal input."""
     profile_id = application["profile_id"]
     pinned_version = application["profile_version"]
@@ -222,19 +222,22 @@ def _legal_profile_changed(connection, application):
     )).scalar_one_or_none()
     def version_row(version):
         if not isinstance(version, str) or not version:
-            return None
+            return None, "invalid"
         try:
             return connection.execute(select(m.profile_versions.c.contact).where(
                 m.profile_versions.c.profile_id == profile_id,
                 m.profile_versions.c.version == version,
-            )).scalar_one_or_none()
+            )).scalar_one_or_none(), "ok"
         except MultipleResultsFound:
             # Ambiguous persisted inputs must block, even when values agree.
-            return None
+            return None, "ambiguous"
 
-    pinned = version_row(pinned_version)
-    if pinned is None:
+    pinned, pinned_state = version_row(pinned_version)
+    if pinned_state == "ambiguous":
         return True
+    if pinned is None:
+        # Legacy outbox requests may predate stored profile-version snapshots.
+        return not allow_missing_pinned
     def legal_preferences(contact):
         if not isinstance(contact, dict):
             return None
@@ -257,11 +260,82 @@ def _legal_profile_changed(connection, application):
         return True
     if current_version == pinned_version:
         return False
-    current = version_row(current_version)
+    current, _ = version_row(current_version)
     if current is None:
         return True
     current_legal = legal_preferences(current)
     return current_legal is None or pinned_legal != current_legal
+
+
+def _approved_fact_values(connection, profile_id, version, fact_ids=None):
+    if not isinstance(version, str) or not version:
+        return None
+    if not connection.dialect.has_table(connection, m.facts.name):
+        return []
+    query = select(
+        m.facts.c.fact_id, m.facts.c.kind, m.facts.c.text, m.facts.c.source,
+        m.facts.c.verified, m.facts.c.user_approved, m.facts.c.confidence,
+    ).where(
+        m.facts.c.profile_id == profile_id,
+        m.facts.c.version == version,
+    )
+    if fact_ids is not None:
+        query = query.where(m.facts.c.fact_id.in_(fact_ids))
+    return list(connection.execute(query).mappings())
+
+
+def _approved_facts_revoked(connection, application):
+    fact_ids = application.get("fact_ids")
+    if not isinstance(fact_ids, list):
+        return False
+    wanted = sorted({
+        fact_id for fact_id in fact_ids
+        if isinstance(fact_id, str) and fact_id
+    })
+    if not wanted:
+        return False
+    profile_id = application["profile_id"]
+    pinned_version = application["profile_version"]
+    current_version = connection.execute(select(m.profiles.c.version).where(
+        m.profiles.c.id == profile_id,
+    )).scalar_one_or_none()
+    if current_version == pinned_version:
+        return False
+    pinned = _approved_fact_values(connection, profile_id, pinned_version, wanted)
+    if not pinned:
+        return False
+    current = _approved_fact_values(connection, profile_id, current_version)
+    if current is None:
+        return True
+
+    def approved(row):
+        kind = row["kind"]
+        text = row["text"]
+        source = row["source"]
+        verified = row["verified"]
+        user_approved = row["user_approved"]
+        confidence = row["confidence"]
+        if (verified is not True or user_approved is not True
+                or not isinstance(text, str) or not text.strip()
+                or not isinstance(source, str) or not source.strip()
+                or not isinstance(confidence, (int, float))
+                or isinstance(confidence, bool) or confidence < 80):
+            return None
+        return kind, text, source, confidence
+
+    current_approved = {}
+    for row in current:
+        value = approved(row)
+        if value is not None:
+            current_approved[value] = current_approved.get(value, 0) + 1
+    for row in pinned:
+        value = approved(row)
+        if value is None:
+            continue
+        if current_approved.get(value, 0) <= 0:
+            return True
+        current_approved[value] -= 1
+    return False
 
 
 def _validate_inputs(connection, operation, application):
@@ -270,7 +344,11 @@ def _validate_inputs(connection, operation, application):
         connection, application["id"], submit=params.get("submit", False))
     if blocker:
         raise AttemptConflict(blocker)
-    if _legal_profile_changed(connection, application):
+    if _legal_profile_changed(
+            connection, application,
+            allow_missing_pinned="run_contract_version" not in params):
+        raise AttemptConflict("APPLICATION_RUN_INPUT_CHANGED")
+    if _approved_facts_revoked(connection, application):
         raise AttemptConflict("APPLICATION_RUN_INPUT_CHANGED")
     route = connection.execute(select(m.routes).where(
         m.routes.c.id == application["route_id"])).mappings().one()
