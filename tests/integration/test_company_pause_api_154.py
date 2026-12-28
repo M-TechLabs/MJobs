@@ -28,7 +28,8 @@ from services.discovery.pause import (
     paused_company_ids,
 )
 from services.discovery.sources.collect import configure_source
-from services.tracking.job_tasks import create_job_task, queue_due_job_task_reminders
+from services.discovery import scheduler as scheduler_module
+from services.tracking.job_tasks import create_job_task
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -149,9 +150,14 @@ class CompanyPauseApi154Tests(unittest.TestCase):
         self.assertEqual(fetched.json()["match"], job["match"])
 
         now = datetime(2026, 10, 1, 17, tzinfo=timezone.utc)
-        reminders = queue_due_job_task_reminders(self.store, "fixture", at=now)
+        with (patch.object(scheduler_module, "_job_task_reminder_cursor", None),
+              patch.object(scheduler_module, "schedule_due_sources", return_value={}),
+              patch.object(scheduler_module, "publish_scheduler_heartbeat")):
+            first = scheduler_module.scheduler_tick(self.store, object(), at=now)
+            second = scheduler_module.scheduler_tick(self.store, object(), at=now)
+        reminders = first["job_task_reminders"]["profiles"][0]["pending"]
         self.assertEqual([row["task_id"] for row in reminders], [task["id"]])
-        self.assertEqual(queue_due_job_task_reminders(self.store, "fixture", at=now), reminders)
+        self.assertEqual(second["job_task_reminders"]["profiles"][0]["pending"], reminders)
         visible = self.client.get("/profiles/fixture/task-reminders")
         self.assertEqual(visible.status_code, 200, visible.text)
         self.assertEqual([row["reminder_id"] for row in visible.json()],
