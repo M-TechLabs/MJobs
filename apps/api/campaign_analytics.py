@@ -28,6 +28,9 @@ _SAMPLE_SIZE_FIELDS = (
 )
 _COUNT_FIELDS = ("applications", "responses", "interviews")
 _OUTCOME_FIELDS = ("offers", "rejections", "withdrawals", "unknown")
+_RESPONSE_TARGETS = frozenset({
+    "MOCK", "REAL", "EXTERNAL_REPORTED", "UNKNOWN",
+})
 _DRILLDOWN_LIST_FIELDS = (
     "search_runs", "qualified_matches", "applications",
     "responses", "interviews",
@@ -164,6 +167,10 @@ def _valid_source(value) -> bool:
     )
 
 
+def _valid_target(value) -> bool:
+    return isinstance(value, str) and value in _RESPONSE_TARGETS
+
+
 def _valid_configuration_version(value) -> bool:
     return value is None or (
         isinstance(value, str) and _CONFIGURATION_VERSION.fullmatch(value) is not None
@@ -178,7 +185,7 @@ def _valid_application_record(value, start, end) -> bool:
         and _nonempty_text(value.get("job_id"))
         and _in_window(_response_moment(value.get("created_at")), start, end)
         and _nonempty_text(value.get("state"))
-        and _nonempty_text(value.get("target"))
+        and _valid_target(value.get("target"))
         and value.get("lineage_status") in _LINEAGE_STATUSES
         and _valid_configuration_version(
             value.get("campaign_configuration_version"),
@@ -226,10 +233,28 @@ def _valid_event_record(value, allowed_kinds, start, end) -> bool:
         and isinstance(kind, str) and kind in allowed_kinds.get(record_kind, ())
         and _in_window(_response_moment(value.get("occurred_at")), start, end)
         and value.get("attribution") in _USER_ATTRIBUTIONS
+        and _valid_target(value.get("target"))
         and _valid_configuration_version(
             value.get("campaign_configuration_version"),
         )
     )
+
+
+def _valid_local_only_counts(value) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    if set(value) != {"applications", "responses", "interviews", "outcomes"}:
+        return False
+    if any(not _nonnegative_int(value.get(field)) for field in _COUNT_FIELDS):
+        return False
+    outcomes = value.get("outcomes")
+    if not isinstance(outcomes, Mapping) or set(outcomes) != set(_OUTCOME_FIELDS):
+        return False
+    return all(_nonnegative_int(outcomes.get(field)) for field in _OUTCOME_FIELDS)
+
+
+def _mock_target_count(records: list) -> int:
+    return sum(1 for record in records if record.get("target") == "MOCK")
 
 
 def _valid_match_record(value, start, end) -> bool:
@@ -356,6 +381,16 @@ def _validate_campaign_analytics_response(
             for field in _OUTCOME_FIELDS
         ):
             raise _response_invalid()
+        if "local_only" in group:
+            local_only = group["local_only"]
+            if not _valid_local_only_counts(local_only):
+                raise _response_invalid()
+            if (local_only["applications"] > group["applications"]
+                    or local_only["responses"] > group["responses"]
+                    or local_only["interviews"] > group["interviews"]
+                    or any(local_only["outcomes"][field] > outcomes[field]
+                           for field in _OUTCOME_FIELDS)):
+                raise _response_invalid()
         if campaign_id is None and sample_sizes.get("match_batches") != 0:
             raise _response_invalid()
         if sample_sizes.get("match_batches") == 0 and (
@@ -577,6 +612,35 @@ def _validate_campaign_analytics_response(
             raise _response_invalid()
         if not truncated:
             if set(unknown_ids) != set(application_ids) - outcome_event_ids:
+                raise _response_invalid()
+        if "local_only" in group:
+            local_only = group["local_only"]
+            observed = {
+                "applications": _mock_target_count(drilldown["applications"]),
+                "responses": _mock_target_count(drilldown["responses"]),
+                "interviews": _mock_target_count(drilldown["interviews"]),
+                "outcomes": {
+                    field: _mock_target_count(drilldown_outcomes[field])
+                    for field in _OUTCOME_FIELDS
+                },
+            }
+            if truncated:
+                checks = (
+                    (local_only["applications"], observed["applications"],
+                     group["applications"]),
+                    (local_only["responses"], observed["responses"],
+                     group["responses"]),
+                    (local_only["interviews"], observed["interviews"],
+                     group["interviews"]),
+                ) + tuple(
+                    (local_only["outcomes"][field],
+                     observed["outcomes"][field], outcomes[field])
+                    for field in _OUTCOME_FIELDS
+                )
+                if any(expected < seen or expected > total
+                       for expected, seen, total in checks):
+                    raise _response_invalid()
+            elif local_only != observed:
                 raise _response_invalid()
 
 

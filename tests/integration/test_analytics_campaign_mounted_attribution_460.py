@@ -1214,6 +1214,42 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
                 body, None, "feed-a",
             ).update(source_label="feed-a"),
         )
+        add(
+            "application carries an unrecognized target",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["applications"][0].update(target="MODEL"),
+        )
+        add(
+            "event lacks a target label",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].pop("target"),
+        )
+        add(
+            "event carries an unrecognized target",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(target="MODEL"),
+        )
+        add(
+            "local-only breakdown lacks required fields",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            ).update(local_only={"applications": 0}),
+        )
+        add(
+            "local-only breakdown exceeds reported totals",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["local_only"].update(responses=99),
+        )
+        add(
+            "local-only breakdown disagrees with mock drilldown records",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(target="MOCK"),
+        )
 
         for label, mutated in mutations:
             with self.subTest(label=label):

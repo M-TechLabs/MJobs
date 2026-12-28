@@ -29,7 +29,14 @@ export type CampaignFunnelEvent = {
   kind: string;
   occurred_at: string;
   attribution: string;
+  target?: string;
   campaign_configuration_version: string | null;
+};
+export type CampaignLocalOnlyCounts = {
+  applications: number;
+  responses: number;
+  interviews: number;
+  outcomes: {offers: number; rejections: number; withdrawals: number; unknown: number};
 };
 type CampaignSearchRun = {
   run_id: string;
@@ -76,6 +83,7 @@ export type CampaignAnalyticsGroup = {
   responses: number;
   interviews: number;
   outcomes: {offers: number; rejections: number; withdrawals: number; unknown: number};
+  local_only?: CampaignLocalOnlyCounts;
   configurations: CampaignConfiguration[];
   time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null}[];
   attribution_coverage: 'DISCOVERY_ONLY' | 'DISCOVERY_AND_FUNNEL' | 'UNATTRIBUTED';
@@ -103,6 +111,7 @@ type StageSpec = {
   count: number | null;
   denominator: string | null;
   displayed: number;
+  localOnly: number | null;
 };
 type Request = (path: string) => Promise<CampaignAnalyticsReport>;
 const defaultRequest: Request = path => api<CampaignAnalyticsReport>(path);
@@ -534,9 +543,80 @@ function ConfigurationVersion({version}: {version: string}) {
   return <span title={version}>config {shortConfigVersion(version)}</span>;
 }
 
+function isLocalOnlyTarget(target?: string | null): boolean {
+  return target === 'MOCK';
+}
+
+function isExternalReportedTarget(target?: string | null): boolean {
+  return target === 'EXTERNAL_REPORTED';
+}
+
+function isKnownTarget(target?: string | null): boolean {
+  return target === 'MOCK' || target === 'REAL' || isExternalReportedTarget(target);
+}
+
+function LocalOnlyMarker() {
+  return <> · <strong>Local-only mock</strong></>;
+}
+
+function ExternalReportedMarker() {
+  return <> · <strong>Externally reported</strong></>;
+}
+
+function TargetStatusMarker({target}: {target?: string | null}) {
+  if (isLocalOnlyTarget(target)) return <LocalOnlyMarker/>;
+  if (isExternalReportedTarget(target)) return <ExternalReportedMarker/>;
+  if (isKnownTarget(target)) return null;
+  return <> · <strong>Target not recorded</strong></>;
+}
+
+type LocalOnlyBreakdown =
+  | {status: 'available'; counts: CampaignLocalOnlyCounts}
+  | {status: 'unavailable'; reason: 'truncated' | 'missing-target'};
+
+function localOnlyBreakdown(campaign: CampaignAnalyticsGroup): LocalOnlyBreakdown {
+  if (campaign.local_only) {
+    return {status: 'available', counts: campaign.local_only};
+  }
+  const applications = campaign.drilldown.applications;
+  const responses = campaign.drilldown.responses;
+  const interviews = campaign.drilldown.interviews;
+  const offers = campaign.drilldown.outcomes.offers;
+  const rejections = campaign.drilldown.outcomes.rejections;
+  const withdrawals = campaign.drilldown.outcomes.withdrawals;
+  const unknown = campaign.drilldown.outcomes.unknown;
+  const records = [
+    ...applications, ...responses, ...interviews, ...offers,
+    ...rejections, ...withdrawals, ...unknown,
+  ];
+  if (campaign.drilldown.truncated) {
+    return {status: 'unavailable', reason: 'truncated'};
+  }
+  if (records.some(record => !isKnownTarget(record.target))) {
+    return {status: 'unavailable', reason: 'missing-target'};
+  }
+  const count = (records: Array<{target?: string | null}>) =>
+    records.filter(record => isLocalOnlyTarget(record.target)).length;
+  return {
+    status: 'available',
+    counts: {
+      applications: count(applications),
+      responses: count(responses),
+      interviews: count(interviews),
+      outcomes: {
+        offers: count(offers),
+        rejections: count(rejections),
+        withdrawals: count(withdrawals),
+        unknown: count(unknown),
+      },
+    },
+  };
+}
+
 function FunnelEventRecord({label, record}: {label: string; record: CampaignFunnelEvent}) {
   return <li>{label} · {record.application_id} · {record.kind} · {record.occurred_at}
     {' · '}{record.attribution || 'attribution unknown'}{' · '}{record.record_kind || 'record kind unknown'}
+    <TargetStatusMarker target={record.target}/>
     {record.campaign_configuration_version && <> · <ConfigurationVersion version={record.campaign_configuration_version}/></>}
   </li>;
 }
@@ -570,6 +650,15 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
     campaign.applications > 0 && cohort.status === 'aligned'
       ? `${campaign.applications} apps`
       : null;
+  const localOnly = localOnlyBreakdown(campaign);
+  const localOnlyCounts = localOnly.status === 'available' ? localOnly.counts : null;
+  const hasLocalOnly = localOnlyCounts !== null && (
+    localOnlyCounts.applications > 0 || localOnlyCounts.responses > 0
+    || localOnlyCounts.interviews > 0 || localOnlyCounts.outcomes.offers > 0
+    || localOnlyCounts.outcomes.rejections > 0
+    || localOnlyCounts.outcomes.withdrawals > 0
+    || localOnlyCounts.outcomes.unknown > 0
+  );
   const stages: StageSpec[] = [
     {
       key: 'qualified_matches',
@@ -579,6 +668,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
         ? `${campaign.sample_sizes.match_results} captured`
         : null,
       displayed: campaign.drilldown.qualified_matches.length,
+      localOnly: localOnlyCounts ? 0 : null,
     },
     {
       key: 'applications',
@@ -586,6 +676,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.applications,
       denominator: null,
       displayed: campaign.drilldown.applications.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.applications : null,
     },
     {
       key: 'responses',
@@ -593,6 +684,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.responses,
       denominator: applicationDenominator(responseCohort),
       displayed: campaign.drilldown.responses.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.responses : null,
     },
     {
       key: 'interviews',
@@ -600,6 +692,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.interviews,
       denominator: applicationDenominator(interviewCohort),
       displayed: campaign.drilldown.interviews.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.interviews : null,
     },
     {
       key: 'offers',
@@ -607,6 +700,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.outcomes.offers,
       denominator: applicationDenominator(offerCohort),
       displayed: campaign.drilldown.outcomes.offers.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.outcomes.offers : null,
     },
     {
       key: 'rejections',
@@ -614,6 +708,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.outcomes.rejections,
       denominator: applicationDenominator(rejectionCohort),
       displayed: campaign.drilldown.outcomes.rejections.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.outcomes.rejections : null,
     },
     {
       key: 'withdrawals',
@@ -621,6 +716,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.outcomes.withdrawals,
       denominator: applicationDenominator(withdrawalCohort),
       displayed: campaign.drilldown.outcomes.withdrawals.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.outcomes.withdrawals : null,
     },
     {
       key: 'unknown',
@@ -628,6 +724,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       count: campaign.outcomes.unknown,
       denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
       displayed: campaign.drilldown.outcomes.unknown.length,
+      localOnly: localOnlyCounts ? localOnlyCounts.outcomes.unknown : null,
     },
   ];
   const maxStageCount = stages.reduce(
@@ -664,6 +761,15 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
     <p>Known newly discovered jobs: {campaign.known_new_jobs}. {campaign.discovered_jobs === null ? 'Complete discovered-job total is unknown because some runs have no count.' : `Discovered jobs: ${campaign.discovered_jobs}.`}</p>
     <p>{campaign.qualified_matches === null ? 'Qualified matches: unknown (no captured campaign match batches in this window).' : `Qualified matches: ${campaign.qualified_matches} from ${campaign.sample_sizes.match_results} captured match results.`}</p>
     <p>Applications: {campaign.applications}; responses: {campaign.responses}; interviews: {campaign.interviews}; outcomes: {campaign.outcomes.offers} offers, {campaign.outcomes.rejections} rejections, {campaign.outcomes.withdrawals} withdrawals, {campaign.outcomes.unknown} unknown.</p>
+    {localOnly.status === 'unavailable'
+      ? <p className="campaign-analytics-local-only">
+        Local-only mock breakdown unavailable: {localOnly.reason === 'truncated'
+          ? 'capped drill-through rows are incomplete'
+          : 'some legacy records do not record a target'}.
+      </p>
+      : hasLocalOnly && localOnlyCounts && <p className="campaign-analytics-local-only">
+        Local-only mock records included in these totals and rates (not real employer outcomes): {localOnlyCounts.applications} application{localOnlyCounts.applications === 1 ? '' : 's'}, {localOnlyCounts.responses} response{localOnlyCounts.responses === 1 ? '' : 's'}, {localOnlyCounts.interviews} interview{localOnlyCounts.interviews === 1 ? '' : 's'}, {localOnlyCounts.outcomes.offers} offer{localOnlyCounts.outcomes.offers === 1 ? '' : 's'}, {localOnlyCounts.outcomes.rejections} rejection{localOnlyCounts.outcomes.rejections === 1 ? '' : 's'}, {localOnlyCounts.outcomes.withdrawals} withdrawal{localOnlyCounts.outcomes.withdrawals === 1 ? '' : 's'}, {localOnlyCounts.outcomes.unknown} unknown outcome{localOnlyCounts.outcomes.unknown === 1 ? '' : 's'}.
+      </p>}
     <p className="campaign-analytics-denominators">
       Sample sizes: {campaign.sample_sizes.match_batches} campaign match batch{campaign.sample_sizes.match_batches === 1 ? '' : 'es'}; {campaign.sample_sizes.raw_application_events} raw application event{campaign.sample_sizes.raw_application_events === 1 ? '' : 's'} deduplicated to {campaign.sample_sizes.deduplicated_application_events}. Observational rates: qualified {qualifiedRate}, response {responseRate}, interview {interviewRate}, unknown outcome {unknownOutcomeRate}.
     </p>
@@ -702,6 +808,7 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
             <span className="campaign-funnel-value">
               {isUnknown ? 'Unknown' : stage.count}
               {stage.denominator ? <small> / {stage.denominator}</small> : null}
+              {stage.localOnly !== null && stage.localOnly > 0 ? <small> · {stage.localOnly} local-only mock</small> : null}
             </span>
           </button>;
         })}
@@ -748,13 +855,13 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
           ? <p>{activeStageSpec ? `No records for ${activeStageSpec.label.toLowerCase()} in this window.` : 'No attributed funnel records in this window.'}</p>
           : <ul className="campaign-drilldown-list">
             {show('qualified_matches') && campaign.drilldown.qualified_matches.map((record, index) => <li key={`match:${index}:${record.job_id}:${record.evaluated_at}`}>Qualified match · job {record.job_id} · score {record.score} · evaluated {record.evaluated_at}</li>)}
-            {show('applications') && campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status}{record.campaign_configuration_version && <> · <ConfigurationVersion version={record.campaign_configuration_version}/></>} · created {record.created_at || 'unknown'}</li>)}
+            {show('applications') && campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status}<TargetStatusMarker target={record.target}/>{record.campaign_configuration_version && <> · <ConfigurationVersion version={record.campaign_configuration_version}/></>} · created {record.created_at || 'unknown'}</li>)}
             {show('responses') && campaign.drilldown.responses.map(record => <FunnelEventRecord key={`response:${record.event_id}`} label="Response" record={record}/>)}
             {show('interviews') && campaign.drilldown.interviews.map(record => <FunnelEventRecord key={`interview:${record.event_id}`} label="Interview" record={record}/>)}
             {show('offers') && campaign.drilldown.outcomes.offers.map(record => <FunnelEventRecord key={`offer:${record.event_id}`} label="Offer" record={record}/>)}
             {show('rejections') && campaign.drilldown.outcomes.rejections.map(record => <FunnelEventRecord key={`rejection:${record.event_id}`} label="Rejection" record={record}/>)}
             {show('withdrawals') && campaign.drilldown.outcomes.withdrawals.map(record => <FunnelEventRecord key={`withdrawal:${record.event_id}`} label="Withdrawal" record={record}/>)}
-            {show('unknown') && campaign.drilldown.outcomes.unknown.map((record, index) => <li key={`unknown:${index}:${record.application_id}`}>Unknown outcome · {record.application_id} · job {record.job_id} · {record.lineage_status} · created {record.created_at || 'unknown'}</li>)}
+            {show('unknown') && campaign.drilldown.outcomes.unknown.map((record, index) => <li key={`unknown:${index}:${record.application_id}`}>Unknown outcome · {record.application_id} · job {record.job_id} · {record.lineage_status}<TargetStatusMarker target={record.target}/> · created {record.created_at || 'unknown'}</li>)}
           </ul>}
     </section>
     <p>{campaign.attribution_coverage === 'DISCOVERY_ONLY' ? 'Campaign attribution covers discovery runs only.' : campaign.attribution_coverage === 'DISCOVERY_AND_FUNNEL' ? 'Campaign attribution includes explicit downstream lineage records.' : 'This activity is unattributed to a campaign; records without deterministic campaign lineage are shown here as unknown/unattributed.'}</p>
