@@ -113,7 +113,11 @@ def build_daily_review_batch(rows: list[dict], *, day: date, timezone_name: str,
 
 
 def read_review_decisions(store, profile_id: str, job_ids: list[str]) -> dict:
-    """Return the latest profile-scoped inbox decision per canonical job."""
+    """Return the effective profile-scoped inbox decision per canonical job.
+
+    ``REVIEWED`` is durable and terminal: a later ``SNOOZED`` row for the same
+    canonical job does not reinstate the item after the snooze time passes.
+    """
     store.profile(profile_id)
     if not job_ids:
         return {}
@@ -124,16 +128,28 @@ def read_review_decisions(store, profile_id: str, job_ids: list[str]) -> dict:
             m.audit.c.action == "DAILY_REVIEW_DECISION",
         )).mappings()
     latest = {job_id: None for job_id in entities.values()}
+    latest_reviewed = {job_id: None for job_id in entities.values()}
     for row in rows:
         job_id = entities[row["entity_id"]]
         payload = row["payload"]
+        rank = (payload.get("sequence", 0), row["timestamp"], row["id"])
+        entry = (rank, {
+            "status": payload["status"], "snooze_until": payload.get("snooze_until"),
+            "timestamp": row["timestamp"],
+        })
         current = latest[job_id]
-        if current is None or (payload.get("sequence", 0), row["timestamp"], row["id"]) > current[0]:
-            latest[job_id] = ((payload.get("sequence", 0), row["timestamp"], row["id"]), {
-                "status": payload["status"], "snooze_until": payload.get("snooze_until"),
-                "timestamp": row["timestamp"],
-            })
-    return {job_id: value[1] for job_id, value in latest.items() if value is not None}
+        if current is None or rank > current[0]:
+            latest[job_id] = entry
+        if payload.get("status") == "REVIEWED":
+            current_reviewed = latest_reviewed[job_id]
+            if current_reviewed is None or rank > current_reviewed[0]:
+                latest_reviewed[job_id] = entry
+    result = {}
+    for job_id, latest_entry in latest.items():
+        effective = latest_reviewed[job_id] or latest_entry
+        if effective is not None:
+            result[job_id] = effective[1]
+    return result
 
 
 def record_review_decision(store, profile_id: str, job_id: str, status: str,

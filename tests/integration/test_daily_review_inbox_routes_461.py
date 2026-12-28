@@ -1959,6 +1959,79 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._decision_event_state(), events)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_older_review_remains_durable_over_later_timed_snooze_across_boundary(self):
+        current_time = [datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc)]
+        self.client.close()
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time[0],
+        ))
+        self.client = TestClient(app)
+        version = self._get("profile-a").json()["profile_version"]
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="older-review",
+            profile_version=version,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["status"], "REVIEWED")
+        # A later upstream/stale timed snooze spans the local day boundary.
+        later_snooze = persist_daily_review_decision(
+            self.store, "profile-a", "job-1", "SNOOZED", "later-timed-snooze",
+            snooze_until="2026-12-15T06:00:00+00:00",
+            expected_profile_version=version,
+        )
+        events = self._decision_event_state()
+        self.assertEqual(sorted(row[2]["sequence"] for row in events), [1, 2])
+        self.assertEqual(
+            {row[2]["sequence"]: row[2]["status"] for row in events},
+            {1: "REVIEWED", 2: "SNOOZED"},
+        )
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        reopened_app = FastAPI()
+        reopened_app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time[0],
+        ))
+        self.client = TestClient(reopened_app)
+
+        current_time[0] = datetime(2026, 12, 15, 5, 59, 59, tzinfo=timezone.utc)
+        before_boundary = self._get("profile-a")
+        self.assertEqual(before_boundary.status_code, 200, before_boundary.text)
+        self.assertEqual(before_boundary.json()["items"], [])
+
+        # After the local day boundary the snooze has expired, but the older
+        # durable review must still keep the canonical job hidden on cutoff replay.
+        current_time[0] = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+        cutoff_replay = self._get("profile-a")
+        self.assertEqual(cutoff_replay.status_code, 200, cutoff_replay.text)
+        self.assertEqual(cutoff_replay.json()["cutoff_start"], "2026-12-14T06:00:00+00:00")
+        self.assertEqual(cutoff_replay.json()["cutoff_end"], "2026-12-15T06:00:00+00:00")
+        self.assertEqual(cutoff_replay.json()["items"], [])
+
+        replay_review = self._decision(
+            "profile-a", status="REVIEWED", request_id="older-review",
+            profile_version=version,
+        )
+        self.assertEqual(replay_review.status_code, 200, replay_review.text)
+        self.assertEqual(replay_review.json(), reviewed.json())
+        replay_snooze = self._decision(
+            "profile-a", status="SNOOZED", request_id="later-timed-snooze",
+            profile_version=version, snooze_until="2026-12-15T06:00:00+00:00",
+        )
+        self.assertEqual(replay_snooze.status_code, 200, replay_snooze.text)
+        self.assertEqual(replay_snooze.json(), reviewed.json())
+        refused = self._decision(
+            "profile-a", status="REVIEWED", request_id="new-after-review",
+            profile_version=version,
+        )
+        self.assertEqual(refused.status_code, 404, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "DAILY_REVIEW_JOB_NOT_SELECTED")
+        self.assertEqual(later_snooze["status"], "REVIEWED")
+        self.assertEqual(self._decision_event_state(), events)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()
