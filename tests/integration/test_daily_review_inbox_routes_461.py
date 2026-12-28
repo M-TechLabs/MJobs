@@ -3128,6 +3128,184 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(new_request.status_code, 404, new_request.text)
         self.assertEqual(self._decision_event_state(), events)
 
+    def test_merged_job_distinct_blockers_review_and_reopen_across_cutoff(self):
+        from services.audit_history import record_job_merged
+
+        self._add_match_event_job(
+            "job-merged-order", "Merged Order Role",
+            matched_at="2026-12-14T15:00:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-merged-order", "application-merged-order",
+        )
+        self._transition_to(
+            "application-merged-order", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 15, 59, 56, tzinfo=timezone.utc),
+        )
+        self._persist_preflight(
+            "application-merged-order", observed_at="2026-12-14T17:00:00+00:00",
+        )
+        self._persist_document(
+            "application-merged-order", created_at="2026-12-14T18:00:00+00:00",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.insert(), {
+                "id": "merged-order-alias-posting", "job_id": "job-merged-order",
+                "source": "Fixture Board Alias",
+                "source_job_id": "merged-order-source-alias",
+                "source_url": "https://jobs.example.invalid/merged-order-alias",
+                "application_url": "https://jobs.example.invalid/merged-order-alias",
+                "raw": {"posted_at": "2026-12-14"},
+                "fetched_at": "2026-12-14T15:30:00+00:00",
+            })
+            record_job_merged(
+                connection, "profile-a", "job-merged-order",
+                "merged-order-alias-posting",
+            )
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(items["job-merged-order"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-merged-order"]["event_at"], "2026-12-14T18:00:00+00:00",
+        )
+        self.assertEqual(
+            items["job-merged-order"]["match_rationale"],
+            ["Merged Order Role"],
+        )
+        version = self.store.profile("profile-a")["version"]
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="order-review-1",
+            profile_version=version, job_id="job-merged-order",
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store,
+            clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
+        ))
+        self.client = TestClient(app)
+        day2 = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": "2026-12-15", "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(day2.status_code, 200, day2.text)
+        self.assertEqual(day2.json()["items"], [])
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="order-review-1",
+            profile_version=version, job_id="job-merged-order",
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+
+    def test_merged_job_blocker_timestamp_ignores_nonblocking_document_time(self):
+        from services.audit_history import record_job_merged
+
+        self._add_match_event_job(
+            "job-merged-timestamp", "Merged Timestamp Role",
+            matched_at="2026-12-14T15:00:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-merged-timestamp", "application-merged-timestamp",
+        )
+        self._transition_to(
+            "application-merged-timestamp", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 15, 59, 56, tzinfo=timezone.utc),
+        )
+        version = self.store.profile("profile-a")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-merged-timestamp",
+            ).values(document_version=2))
+            upsert(connection, m.documents, {
+                "id": "document-merged-timestamp-resume-2",
+                "application_id": "application-merged-timestamp",
+                "kind": "resume", "version": 2, "profile_version": version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "not-a-timestamp",
+                "generation_model": None,
+                "generation_context": {},
+            })
+            upsert(connection, m.documents, {
+                "id": "document-merged-timestamp-cover-2",
+                "application_id": "application-merged-timestamp",
+                "kind": "cover-letter", "version": 2, "profile_version": version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T18:30:00+00:00",
+                "generation_model": None,
+                "generation_context": {"claim_validation": {
+                    "strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+                    "claims": [{"fact_id": "python", "decision": "PRESERVED_EXACT"}],
+                }},
+            })
+            connection.execute(m.postings.insert(), {
+                "id": "merged-timestamp-alias-posting",
+                "job_id": "job-merged-timestamp",
+                "source": "Fixture Board Alias",
+                "source_job_id": "merged-timestamp-source-alias",
+                "source_url": "https://jobs.example.invalid/merged-timestamp-alias",
+                "application_url": (
+                    "https://jobs.example.invalid/merged-timestamp-alias"
+                ),
+                "raw": {"posted_at": "2026-12-14"},
+                "fetched_at": "2026-12-14T15:30:00+00:00",
+            })
+            record_job_merged(
+                connection, "profile-a", "job-merged-timestamp",
+                "merged-timestamp-alias-posting",
+            )
+        self._persist_preflight(
+            "application-merged-timestamp",
+            observed_at="2026-12-14T17:00:00+00:00",
+        )
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(items["job-merged-timestamp"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-merged-timestamp"]["event_at"],
+            "2026-12-14T17:00:00+00:00",
+        )
+        self.assertEqual(
+            items["job-merged-timestamp"]["match_rationale"],
+            ["Merged Timestamp Role"],
+        )
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="merged-timestamp-review",
+            profile_version=version, job_id="job-merged-timestamp",
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store,
+            clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
+        ))
+        self.client = TestClient(app)
+        day2 = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": "2026-12-15", "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(day2.status_code, 200, day2.text)
+        self.assertEqual(day2.json()["items"], [])
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="merged-timestamp-review",
+            profile_version=version, job_id="job-merged-timestamp",
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+
 
 if __name__ == "__main__":
     unittest.main()

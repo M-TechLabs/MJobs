@@ -443,21 +443,26 @@ def _current_application_attention_times(store, profile_id: str, profile_version
     current_document_applications = {row["application_id"] for row in document_rows}
     document_times: dict[str, datetime] = {}
     fallback_document_times: dict[str, datetime] = {}
+    problem_document_applications: set[str] = set()
     for document in document_rows:
+        application_id = document["application_id"]
         occurred = _event_time(document["created_at"])
         if occurred:
-            application_id = document["application_id"]
             previous = fallback_document_times.get(application_id)
             if previous is None or occurred > previous:
                 fallback_document_times[application_id] = occurred
-            if _document_has_validation_problem(document, stored_facts):
+        if _document_has_validation_problem(document, stored_facts):
+            problem_document_applications.add(application_id)
+            if occurred:
                 previous = document_times.get(application_id)
                 if previous is None or occurred > previous:
                     document_times[application_id] = occurred
     for application_id, occurred in fallback_document_times.items():
         # Preserve attention if a future validation rule flags a document
-        # without matching one of the current problem shapes.
-        document_times.setdefault(application_id, occurred)
+        # without matching one of the current problem shapes; a known
+        # blocking document must never borrow another document's timestamp.
+        if application_id not in problem_document_applications:
+            document_times.setdefault(application_id, occurred)
 
     result: dict[str, datetime] = {}
     for row in active:
