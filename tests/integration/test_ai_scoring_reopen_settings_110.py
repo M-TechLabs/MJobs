@@ -77,5 +77,16 @@ def test_scoring_after_store_reopen_refuses_disabled_then_uses_saved_model():
         assert len(requests) == 1
         assert requests[0]["model"] == "synthetic-scoring-reopened"
         assert "synthetic-other-task" not in json.dumps(requests[0])
+        reopen()
+        history_url = "/profiles/fixture/ai-cost-plan/evaluations"
+        history = case.client.get(history_url)
+        assert history.status_code == 200, history.text
+        evaluation = history.json()["runs"][0]["evaluations"][0]
+        assert evaluation["input_status"] == "CURRENT"
+        assert evaluation["category"] == "REVIEW"
+        assert evaluation["rationale"] == "Synthetic advisory result."
+        other = case.client.get(history_url.replace("/fixture/", "/other/"))
+        assert other.status_code == 200, other.text
+        assert other.json()["runs"] == []
     finally:
         case.doCleanups()
