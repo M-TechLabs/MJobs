@@ -205,6 +205,37 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
         by_id = {field["id"]: field for field in report["fields"]}
         self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
 
+    def test_label_association_matches_rendered_scope_with_empty_or_hidden_legend(self):
+        cases = (
+            ("wrapping_label_first_control",
+             '<form><label>Social Security number'
+             '<fieldset><legend></legend>'
+             '<input id="first_q" name="first_q" type="text">'
+             '<input id="second_q" name="second_q" type="text">'
+             '</fieldset></label></form>',
+             {"first_q": "SENSITIVE_FIELD", "second_q": "UNKNOWN_QUESTION"}),
+            ("explicit_for_while_wrapping",
+             '<form><label for="target_q">Social Security number'
+             '<fieldset><legend hidden></legend>'
+             '<input id="wrapped_q" name="wrapped_q" type="text"></fieldset></label>'
+             '<input id="target_q" name="target_q" type="text"></form>',
+             {"wrapped_q": "UNKNOWN_QUESTION", "target_q": "SENSITIVE_FIELD"}),
+            ("external_for_label",
+             '<label for="target_q">Social Security number</label>'
+             '<form><fieldset><legend></legend>'
+             '<input id="target_q" name="target_q" type="text"></fieldset></form>',
+             {"target_q": "SENSITIVE_FIELD"}),
+        )
+        for case_name, markup, expected in cases:
+            with self.subTest(case=case_name):
+                report = self.adapter.analyze_form(markup)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                by_id = {field["id"]: field for field in report["fields"]}
+                for field_id, reason in expected.items():
+                    self.assertEqual(by_id[field_id]["review_reason"], reason)
+                self.assertNotIn("Social Security number", json.dumps(report))
+
 
 if __name__ == "__main__":
     unittest.main()

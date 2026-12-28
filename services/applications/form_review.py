@@ -68,7 +68,12 @@ class _FormMetadataParser(HTMLParser):
                 self._context.start_form()
             return
         if tag == "label":
-            self._labels.append({"for": values.get("for"), "parts": []})
+            self._labels.append({
+                "for": values.get("for"),
+                "has_for": "for" in values,
+                "first_control": None,
+                "parts": [],
+            })
             if self._active_form:
                 self._context.start_tag(tag, values)
             return
@@ -82,6 +87,9 @@ class _FormMetadataParser(HTMLParser):
             if len(self.controls) >= MAX_CONTROLS + 1:
                 self.invalid = True
                 return
+            for label in self._labels:
+                if not label["has_for"] and label["first_control"] is None:
+                    label["first_control"] = len(self.controls)
             control = {
                 "tag": tag,
                 "labels": [],
@@ -126,9 +134,12 @@ class _FormMetadataParser(HTMLParser):
             if len(text) > MAX_METADATA_LENGTH:
                 self.invalid = True
             elif text:
-                self._label_text.setdefault(label["for"], []).append(text)
-                if label["for"] is None and self.controls:
-                    self.controls[-1]["labels"].append(text)
+                if label["has_for"]:
+                    if label["for"]:
+                        self._label_text.setdefault(label["for"], []).append(text)
+                elif (isinstance(label["first_control"], int)
+                      and 0 <= label["first_control"] < len(self.controls)):
+                    self.controls[label["first_control"]]["labels"].append(text)
         if tag == "option" and self._option is not None:
             text = " ".join(" ".join(self._option["parts"]).split())
             if text and self._select is not None:

@@ -341,6 +341,66 @@ class ApplicationFormReviewTests(unittest.TestCase):
         for marker in ("Contact details", "Social Security number"):
             self.assertNotIn(marker, json.dumps(report))
 
+    def test_label_association_matches_rendered_scope_with_empty_or_hidden_legend(self):
+        first_control_cases = (
+            ("empty_legend",
+             '<form><label>Social Security number'
+             '<fieldset><legend></legend>'
+             '<input id="first_q" name="first_q" type="text">'
+             '<input id="second_q" name="second_q" type="text">'
+             '</fieldset></label></form>'),
+            ("hidden_legend",
+             '<form><label>Social Security number'
+             '<fieldset><legend hidden></legend>'
+             '<input id="first_q" name="first_q" type="text">'
+             '<input id="second_q" name="second_q" type="text">'
+             '</fieldset></label></form>'),
+            ("heading_and_aria_context",
+             '<form><section><h2>Applicant details</h2>'
+             '<label>Social Security number'
+             '<fieldset><legend hidden></legend>'
+             '<input id="first_q" name="first_q" type="text" '
+             'aria-label="Contact details">'
+             '<input id="second_q" name="second_q" type="text" '
+             'aria-label="Contact details">'
+             '</fieldset></label></section></form>'),
+        )
+        for case_name, html in first_control_cases:
+            with self.subTest(case=case_name):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                by_id = {field["id"]: field for field in report["fields"]}
+                self.assertEqual(by_id["first_q"]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                self.assertIsNone(by_id["second_q"]["review_reason"])
+                serialized = json.dumps(report)
+                for marker in ("Social Security number", "Applicant details",
+                               "Contact details"):
+                    self.assertNotIn(marker, serialized)
+
+        explicit_and_external = (
+            ("explicit_for_while_wrapping",
+             '<form><label for="target_q">Social Security number'
+             '<fieldset><legend></legend>'
+             '<input id="wrapped_q" name="wrapped_q" type="text"></fieldset></label>'
+             '<input id="target_q" name="target_q" type="text"></form>'),
+            ("external_for_label",
+             '<label for="target_q">Social Security number</label>'
+             '<form><fieldset><legend hidden></legend>'
+             '<input id="target_q" name="target_q" type="text"></fieldset></form>'),
+        )
+        for case_name, html in explicit_and_external:
+            with self.subTest(case=case_name):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                by_id = {field["id"]: field for field in report["fields"]}
+                if "wrapped_q" in by_id:
+                    self.assertIsNone(by_id["wrapped_q"]["review_reason"])
+                self.assertEqual(by_id["target_q"]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                self.assertNotIn("Social Security number", json.dumps(report))
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'

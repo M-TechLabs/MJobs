@@ -187,6 +187,7 @@ class _GenericControlParser(HTMLParser):
         self.required = []
         self.labels_by_for = {}
         self._label_for = None
+        self._label_has_for = False
         self._label_parts = None
         self._implicit_label_control = None
         self._implicit_label_parts = None
@@ -227,17 +228,28 @@ class _GenericControlParser(HTMLParser):
             if self.form_count == 1:
                 self._context.start_form()
             return
-        if tag == "label" and self.form_open:
+        if tag == "label":
             if self._label_parts is not None:
                 self.malformed = True
                 return
             self._label_for = values.get("for")
+            self._label_has_for = "for" in values
             self._label_parts = []
             self._implicit_label_control = None
             self._implicit_label_parts = []
-            self._context.start_tag(tag, values)
+            if self.form_open:
+                self._context.start_tag(tag, values)
             return
         if not self.form_open or tag not in {"input", "select", "textarea"}:
+            if (tag in {"input", "select", "textarea"}
+                    and self._label_parts is not None
+                    and not self._label_has_for
+                    and self._implicit_label_control is None):
+                raw_type = values.get("type") if tag == "input" else tag
+                outside_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
+                if not (tag == "input" and outside_type in {
+                        "hidden", "submit", "reset", "button", "image"}):
+                    self._implicit_label_control = -1
             if self.form_open:
                 self._context.start_tag(tag, values)
             return
@@ -257,7 +269,8 @@ class _GenericControlParser(HTMLParser):
             "aria_label": values.get("aria-label"),
             "labels": [],
         }
-        if self._label_parts is not None:
+        if (self._label_parts is not None and not self._label_has_for
+                and self._implicit_label_control is None):
             self._implicit_label_control = len(self.controls)
         self.controls.append(control)
         self.required.append("required" in values)
@@ -295,16 +308,19 @@ class _GenericControlParser(HTMLParser):
         if tag == "label" and self._label_parts is not None:
             text = " ".join("".join(self._label_parts).split())
             if text:
-                if isinstance(self._label_for, str) and self._label_for:
-                    self.labels_by_for.setdefault(self._label_for, []).append(text)
-                if (type(self._implicit_label_control) is int
-                        and self._implicit_label_control < len(self.controls)):
+                if self._label_has_for:
+                    if isinstance(self._label_for, str) and self._label_for:
+                        self.labels_by_for.setdefault(self._label_for, []).append(text)
+                elif (type(self._implicit_label_control) is int
+                        and 0 <= self._implicit_label_control < len(self.controls)):
                     self.controls[self._implicit_label_control]["labels"].append(text)
             self._label_for = None
+            self._label_has_for = False
             self._label_parts = None
             self._implicit_label_control = None
             self._implicit_label_parts = None
-            self._context.end_tag(tag)
+            if self.form_open:
+                self._context.end_tag(tag)
             return
         if self.form_open:
             self._context.end_tag(tag)
