@@ -857,15 +857,27 @@ def _queue(connection, request, website, authorization, evidence, *, audit_detai
     return {'status': 'QUEUED', 'operation_id': operation_id, 'revision': revision}
 
 
+_REQUEST_TRIGGER_PRIORITY = (
+    'USER_SAVED_COMPANY',
+    'USER_PREFERRED_COMPANY',
+    'USER_ADDED_COMPANY',
+    'HIGH_MATCH_JOB',
+    'REPEATED_AGGREGATOR_APPEARANCE',
+    'NEW_ATS_TENANT',
+    'KNOWN_SOURCE_BROKEN',
+    'MATCH_ELIGIBLE_JOB',
+)
+
+
 def _request_trigger_reason(reasons):
-    """Preserve the reviewed request's primary trigger in queued operation readback."""
-    for reason in (
-            'USER_SAVED_COMPANY',
-            'USER_PREFERRED_COMPANY',
-            'HIGH_MATCH_JOB',
-            'MATCH_ELIGIBLE_JOB',
-            'NEW_ATS_TENANT',
-            'REPEATED_AGGREGATOR_APPEARANCE'):
+    """Preserve the reviewed request's primary trigger in queued operation readback.
+
+    Explicit user actions and high-match jobs retain their existing precedence.
+    Distinct reviewed discovery triggers (repeated aggregator appearance and
+    new ATS tenant) outrank only the generic match-eligibility reason so a
+    reviewed redirect or aggregator request keeps its own trigger readback.
+    """
+    for reason in _REQUEST_TRIGGER_PRIORITY:
         if reason in reasons:
             return reason
     return 'PREVIOUSLY_UNSEEN_COMPANY'

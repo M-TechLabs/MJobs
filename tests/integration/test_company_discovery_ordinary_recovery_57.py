@@ -252,11 +252,11 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
-    def _approve_blocked_redirect(self):
+    def _approve_blocked_redirect(self, match_score=50.0):
         with self.case.store.engine.begin() as connection:
             connection.execute(update(m.matches).where(
                 m.matches.c.id == "match-57",
-            ).values(score=50.0))
+            ).values(score=match_score))
             connection.execute(update(m.posting_value_candidates).where(
                 m.posting_value_candidates.c.id == "cand-57",
             ).values(normalized={"attributes": {
@@ -282,7 +282,9 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         self.assertEqual(body["status"], "BLOCKED")
         discovery = body["discovery_request"]
         self.assertEqual(discovery["state"], "NEEDS_ORIGIN_REVIEW")
-        self.assertEqual(discovery["reasons"], ["NEW_ATS_TENANT"])
+        expected_reasons = (["MATCH_ELIGIBLE_JOB", "NEW_ATS_TENANT"]
+                            if match_score >= 60 else ["NEW_ATS_TENANT"])
+        self.assertEqual(sorted(discovery["reasons"]), expected_reasons)
 
         record_company_domain(
             self.case.store, "comp-57", "acme57.example",
@@ -315,6 +317,39 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
                 operation['params'] = {**original, field: value}
                 with self.assertRaisesRegex(PublicFetchError, 'DISCOVERY_AUTHORIZATION_CHANGED'):
                     authorize_discovery_request(self.case.store, operation)
+
+    def test_reviewed_new_ats_tenant_trigger_survives_match_eligible_reason(self):
+        discovery, queued = self._approve_blocked_redirect(match_score=70.0)
+        queued_request = self._request(discovery["id"])
+        self.assertEqual(
+            sorted(queued_request["reasons"]),
+            ["MATCH_ELIGIBLE_JOB", "NEW_ATS_TENANT"],
+        )
+        operation = self._operation(queued["operation_id"])
+        self.assertEqual(operation["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        self.assertEqual(operation["params"]["dispatch_priority"], "NORMAL")
+        public_operation = self._read_public(f"/operations/{queued['operation_id']}")
+        self.assertEqual(public_operation.status_code, 200, public_operation.text)
+        self.assertEqual(
+            public_operation.json()["params"]["trigger_reason"], "NEW_ATS_TENANT",
+        )
+        request_readback = self._read_public(
+            "/company-discovery/requests", profile_id="fixture",
+        )
+        self.assertEqual(request_readback.status_code, 200, request_readback.text)
+        matching = [
+            row for row in request_readback.json()["requests"]
+            if row["id"] == discovery["id"]
+        ]
+        self.assertEqual(len(matching), 1, request_readback.json())
+        self.assertEqual(
+            sorted(matching[0]["reasons"]), ["MATCH_ELIGIBLE_JOB", "NEW_ATS_TENANT"],
+        )
+        foreign_readback = self._read_public(
+            "/company-discovery/requests", profile_id="foreign-profile-57",
+        )
+        self.assertEqual(foreign_readback.status_code, 200, foreign_readback.text)
+        self.assertEqual(foreign_readback.json()["requests"], [])
 
     def test_recovered_foreign_profile_operation_is_blocked_before_discovery(self):
         discovery, queued = self._approve_blocked_redirect()
@@ -379,6 +414,11 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         ]
         self.assertEqual(len(matching), 1, request_readback.json())
         self.assertEqual(matching[0]["reasons"], ["NEW_ATS_TENANT"])
+        foreign_readback = self._read_public(
+            "/company-discovery/requests", profile_id="foreign-profile-57",
+        )
+        self.assertEqual(foreign_readback.status_code, 200, foreign_readback.text)
+        self.assertEqual(foreign_readback.json()["requests"], [])
         self.assertEqual(pending_operation["params"]["discovery_request_id"], request_id)
         self.assertEqual(
             pending_operation["params"]["discovery_request_revision"],
