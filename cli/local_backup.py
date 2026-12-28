@@ -83,6 +83,15 @@ RUNTIME_SETTING_NAMES_BY_VERSION = {
 WORKER_LOG_LEVELS = frozenset(("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"))
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError()
+        result[key] = value
+    return result
+
+
 def require_stopped_writers(states: dict[str, str]) -> None:
     """Require a quiescent application before pairing a dump with document files."""
     if states.get("postgres") != "running":
@@ -111,19 +120,9 @@ def _required_receipt_ids(project: str, environment: dict[str, str]) -> set[str]
         raise BackupError("Fixture receipt history could not be validated") from None
 
 
-def _unique_json_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError()
-        result[key] = value
-    return result
-
-
 def _read_receipts(path: Path) -> dict:
     if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_RECEIPT_SNAPSHOT_BYTES:
         raise BackupError("Fixture receipt snapshot is missing, unsafe or exceeds its size limit")
-
     try:
         receipts = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
         if not isinstance(receipts, dict):
@@ -745,7 +744,13 @@ def _service_states(project: str, environment: dict[str, str]) -> dict[str, str]
     for line in raw.splitlines():
         if not line.strip():
             continue
-        row = json.loads(line)
+        try:
+            row = json.loads(line, object_pairs_hook=_unique_json_object)
+        except (UnicodeError, ValueError):
+            raise BackupError("Project services could not be inspected") from None
+        if (not isinstance(row, dict) or not isinstance(row.get("Service"), str)
+                or not isinstance(row.get("State"), str)):
+            raise BackupError("Project services could not be inspected")
         service, state = row["Service"], row["State"]
         if service not in states or state == "running":
             states[service] = state
@@ -908,10 +913,10 @@ def _wait_ready(port: int) -> None:
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/readiness", timeout=5) as response:
-                status = json.load(response)
+                status = json.load(response, object_pairs_hook=_unique_json_object)
             if status.get("status") == "ready":
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/settings", timeout=5) as response:
-                    settings = json.load(response)
+                    settings = json.load(response, object_pairs_hook=_unique_json_object)
                 if settings.get("external_submission_enabled") is False:
                     return
                 raise BackupError("Restored application did not keep external submission disabled")

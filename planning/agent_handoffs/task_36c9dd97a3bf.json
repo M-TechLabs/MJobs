@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "task_id": "task_36c9dd97a3bf",
+  "objective": "Own source HTTP worker-budget enforcement and post-cancellation regression coverage for issue #5 (MJ-REQ-004), preserving #2340 pipeline and #2257 held paths, with ordinary-caller tests and exact-commit per-criterion evidence.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/sweep-1250-5",
+  "head_sha": "6540264b027610493dd05d80a90d68422b047a2f",
+  "routing_state": "VERIFY",
+  "next_action": "Review and publish commit 6540264b0 with its docs evidence/handoff follow-up only after authorized hosted CI/secret scan and independent non-author review; MJ-REQ-004 stays PARTIAL with Refs #5, #2340 pipeline remains read-only, and #2257 remains held.",
+  "created_at": "2026-12-27T20:14:00Z",
+  "requirements": [
+    "MJ-REQ-004"
+  ],
+  "tests": [
+    {
+      "command": "Exact commit 6540264b0 focused unit suite (new budget/post-cancel module plus source HTTP/shared adapter/cancellation modules) with pinned Python 3.12.10 and process-local cached pypdf 7.2.0",
+      "result": "PASS",
+      "detail": "203 passed, 42 subtests passed in 5.88s"
+    },
+    {
+      "command": "Exact commit 6540264b0 affected adapter source suite (Arbeitnow, TestedRecruits, USAJobs, YubHub)",
+      "result": "PASS",
+      "detail": "456 passed in 4.04s"
+    },
+    {
+      "command": "Exact commit 6540264b0 targeted integration (Greenhouse 11 cases, Remotive 3 cases)",
+      "result": "PASS",
+      "detail": "14 passed in 6.05s"
+    },
+    {
+      "command": "Pre-fix old-module read-only probe at d33d49a90 source: exhausted non-late budget and non-late raw late failure",
+      "result": "FAIL",
+      "detail": "exhausted budget dispatched requests=1 with SOURCE_TIME_LIMIT; raw late ConnectError propagated instead of configured budget stop"
+    },
+    {
+      "command": "git diff --check; commit_provenance --commit 6540264b0",
+      "result": "PASS"
+    },
+    {
+      "command": "Hosted CI, Gitleaks/secret scan (NO SCAN GRANT), real transport/provider, PostgreSQL/Redis/Docker/browser, independent review, publication and merge",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

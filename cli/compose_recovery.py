@@ -59,9 +59,34 @@ def _unique_json_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("Duplicate JSON key in baseline metadata")
+            raise ValueError("Duplicate JSON key in recovery metadata")
         result[key] = value
     return result
+
+
+def _response_json(response):
+    """Decode one HTTP JSON readback without accepting duplicate object keys."""
+    return response.json(object_pairs_hook=_unique_json_object)
+
+
+def _request_json(client, method, path, **kwargs):
+    response = client.request(method, path, **kwargs)
+    response.raise_for_status()
+    return _response_json(response)
+
+
+def _decode_recovered_receipt(raw):
+    try:
+        return json.loads(raw, object_pairs_hook=_unique_json_object)
+    except (UnicodeError, ValueError, TypeError):
+        raise RuntimeError("Recovered fixture receipt metadata is ambiguous or invalid") from None
+
+
+_RECOVERED_RECEIPT_PROGRAM = (
+    "import sys,urllib.request;"
+    "sys.stdout.write(urllib.request.urlopen("
+    "'http://mock:8090/ats/receipts/'+sys.argv[1],timeout=5).read().decode('utf-8'))"
+)
 
 
 # Version 3 binds new captures to the bounded completeness probe.
@@ -332,7 +357,7 @@ def inspect_container(project_name, service, container_id, *, config_files=None,
     if len(pieces) != 3:
         raise RuntimeError("Project recovery container inspection was malformed")
     try:
-        labels = json.loads(pieces[0])
+        labels = json.loads(pieces[0], object_pairs_hook=_unique_json_object)
         count = int(pieces[1])
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise RuntimeError("Project recovery container inspection was malformed") from exc
@@ -672,7 +697,7 @@ def capture_redis_snapshot(project_name, port, operation_id=None, *, config_file
     if len(raw) > RECOVERY_DIAGNOSTIC_MAX_OUTPUT_BYTES:
         return {"error": "Redis snapshot output exceeded the bounded limit"}
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(raw, object_pairs_hook=_unique_json_object)
     except (TypeError, ValueError):
         return {"error": "Redis snapshot output was malformed"}
     if not isinstance(parsed, dict):
@@ -704,12 +729,13 @@ def capture_container_snapshot(project_name, port, *, config_files=None):
     if stripped:
         try:
             if stripped.startswith("["):
-                parsed = json.loads(stripped)
+                parsed = json.loads(stripped, object_pairs_hook=_unique_json_object)
                 if not isinstance(parsed, list):
                     return {"error": "Container snapshot output was malformed"}
                 rows = parsed
             else:
-                rows = [json.loads(line) for line in stripped.splitlines() if line.strip()]
+                rows = [json.loads(line, object_pairs_hook=_unique_json_object)
+                        for line in stripped.splitlines() if line.strip()]
         except (TypeError, ValueError):
             return {"error": "Container snapshot output was malformed"}
     containers = []
@@ -806,8 +832,9 @@ def validate_implementation_progress(progress):
         if not progress_path.is_file():
             raise ValueError(f"Implementation progress file does not exist: {progress}")
         try:
-            progress = json.loads(progress_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"),
+                                  object_pairs_hook=_unique_json_object)
+        except (OSError, ValueError) as exc:
             raise ValueError(f"Implementation progress file is corrupt: {progress}") from exc
     if not isinstance(progress, dict):
         raise ValueError("Implementation progress must be a dictionary")
@@ -1167,9 +1194,7 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
                             else compare_public_job_inventory(baseline, None, None))
     with httpx.Client(base_url=api, timeout=15, trust_env=False) as client:
         def request(method, path, **kwargs):
-            response = client.request(method, path, **kwargs)
-            response.raise_for_status()
-            return response.json()
+            return _request_json(client, method, path, **kwargs)
 
         def until(predicate):
             deadline = time.monotonic() + DEFAULT_RECOVERY_WAIT_SECONDS
@@ -1216,7 +1241,7 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
             if operation_id == "UNKNOWN":
                 raise RuntimeError("Queued recovery operation identifier was invalid")
             degraded = client.get("/readiness")
-            assert degraded.status_code == 503 and degraded.json()["checks"]["queue"] is False
+            assert degraded.status_code == 503 and _response_json(degraded)["checks"]["queue"] is False
             def api_is_unhealthy():
                 probe = container_health(initial_targets["api"]["container_id"])
                 return probe if probe == {"status": "running", "health": "unhealthy"} else False
@@ -1273,9 +1298,10 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
                     or again.get("external_submission_enabled") is not False):
                 raise RuntimeError("Explicit mock run replay returned an unexpected operation")
             # Verify the restarted mock server's independently persisted receipt.
-            program = "import json,sys,urllib.request; print(json.dumps(json.load(urllib.request.urlopen('http://mock:8090/ats/receipts/'+sys.argv[1],timeout=5))))"
-            receipt = json.loads(compose(project_name, port, "exec", "-T", "api", "python", "-c", program,
-                                         baseline["application_id"], config_files=config_files))
+            receipt = _decode_recovered_receipt(compose(
+                project_name, port, "exec", "-T", "api", "python", "-c",
+                _RECOVERED_RECEIPT_PROGRAM,
+                baseline["application_id"], config_files=config_files))
             assert receipt == baseline["confirmation"] and receipt["submission_count"] == 1
             # Compose up can replace a stopped worker. Reverify the complete
             # project/service/config-file identity before inspecting fresh IDs.

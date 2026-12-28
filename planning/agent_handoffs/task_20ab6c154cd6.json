@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "task_id": "task_20ab6c154cd6",
+  "objective": "Reconcile tested 6540264b and handoff 9c52846a for issue #5 (MJ-REQ-004), inspect the uncovered public-source ordinary caller most relevant to HTTP/source budget, and fix only a verified disjoint regression preserving #2340 pipeline and #2257 held paths.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/sweep-1250-5",
+  "head_sha": "fb876bed0191f26264b5aa7c5e4069014eeda06d",
+  "routing_state": "VERIFY",
+  "next_action": "Review and publish commit fb876bed0 with its docs evidence/handoff follow-up only after authorized hosted CI/secret scan and independent non-author review; MJ-REQ-004 stays PARTIAL with Refs #5, #2340 pipeline remains read-only, and #2257 remains held.",
+  "created_at": "2026-12-27T20:44:00Z",
+  "requirements": [
+    "MJ-REQ-004"
+  ],
+  "tests": [
+    {
+      "command": "Exact commit fb876bed0 focused unit suite (new public-client worker budget module plus public-client, TestedRecruits, source HTTP/shared adapter, aggregator bootstrap and boundary modules) with pinned Python 3.12.10 and process-local cached pypdf 7.2.0",
+      "result": "PASS",
+      "detail": "505 passed, 157 subtests passed in 8.29s"
+    },
+    {
+      "command": "Pre-fix synthetic probes on reconciled tree: remaining_seconds=0 PublicCompanyClient dispatch and remaining_seconds=4 socket timeout",
+      "result": "FAIL",
+      "detail": "dispatched status 200 with socket connect/wire at zero budget; socket timeout 10.0 despite 4.0 remaining"
+    },
+    {
+      "command": "git diff --check; commit_provenance --commit fb876bed0",
+      "result": "PASS",
+      "detail": "provenance complete for 3 source files"
+    },
+    {
+      "command": "Hosted CI, Gitleaks/secret scan (NO SCAN GRANT), real transport/provider, PostgreSQL/Redis/Docker/browser, independent review, publication and merge",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}
