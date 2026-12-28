@@ -13,11 +13,14 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -30,7 +33,8 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.application_form_review import handle_form_review
-from workers.operations import claim, recover_expired
+from workers.dispatch import enqueue_operation
+from workers.operations import OperationCancelled, claim, recover_expired
 
 
 SAFE_ANALYSIS = {
@@ -125,6 +129,23 @@ class FormReviewCancelRecovery008Tests(unittest.TestCase):
         self.store = Store(self.database_url)
         self.store.bind_workspace_mode("FIXTURE")
         return self.store
+
+    def _wait_for_owned_child_marker(self, process, marker_path, timeout=30):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if marker_path.exists():
+                try:
+                    return json.loads(marker_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    pass
+            if process.poll() is not None:
+                stderr = process.stderr.read() if process.stderr else ""
+                self.fail(
+                    f"owned child exited before marker: rc={process.returncode} "
+                    f"stderr={stderr}",
+                )
+            time.sleep(0.05)
+        self.fail("timed out waiting for owned child marker")
 
     def _audit_events(self, store, operation_id):
         with store.engine.connect() as connection:
@@ -312,6 +333,146 @@ store.engine.dispose()
             self.assertIsNone(saved["lease_expires_at"])
         self.assertIsNone(claim(reopened, operation["id"]))
         self.assertEqual(self._audit_events(reopened, operation["id"]), [])
+
+    def test_worker_crash_before_receipt_resumes_attempt_and_fences_stale_worker(self):
+        params = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "route_id": self.route_id,
+            "route_url": self.route_url,
+            "provider": "greenhouse",
+            "request_id": "cancel-008-crash-before-receipt",
+            "input_fingerprint": "c" * 64,
+        }
+        operation_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", self.application_id, params,
+        )
+        marker = self.root / "crash-before-receipt-ready.json"
+        token = uuid4().hex
+        child_script = """
+import json, os, sys, time
+from pathlib import Path
+from packages.persistence.store import Store
+from workers.application_form_review import handle_form_review
+from workers.operations import claim
+store = Store(sys.argv[1])
+store.bind_workspace_mode('FIXTURE')
+operation = claim(store, sys.argv[2])
+if operation is None:
+    raise SystemExit('claim refused')
+target = Path(sys.argv[3])
+def fetch_html(_url):
+    temporary = target.with_suffix('.tmp')
+    temporary.write_text(json.dumps({
+        'pid': os.getpid(),
+        'owner_pid': os.getppid(),
+        'token': sys.argv[4],
+        'operation_id': operation['id'],
+        'attempt_count': operation['attempt_count'],
+        'state': operation['state'],
+    }), encoding='utf-8')
+    temporary.replace(target)
+    time.sleep(120)
+    return '<form></form>'
+handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
+"""
+        process = subprocess.Popen(
+            [sys.executable, "-c", child_script,
+             self.database_url, operation_id, str(marker), token],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            ready = self._wait_for_owned_child_marker(process, marker)
+            self.assertEqual(ready["token"], token)
+            self.assertIsNone(process.poll(), "owned child must remain paused at fetch")
+            if os.name == "nt":
+                # The Windows workspace venv launcher starts the interpreter
+                # as its direct child; the marker records that child's parent.
+                self.assertEqual(ready["owner_pid"], process.pid)
+            else:
+                self.assertEqual(ready["pid"], process.pid)
+                self.assertEqual(ready["owner_pid"], os.getpid())
+            self.assertEqual(ready["operation_id"], operation_id)
+            self.assertEqual(ready["attempt_count"], 1)
+            self.assertEqual(ready["state"], "RUNNING")
+            process.kill()
+            process.wait(timeout=15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=15)
+
+        reopened = self._reopen_store()
+        with reopened.engine.connect() as connection:
+            stale_operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(stale_operation["state"], "RUNNING")
+        self.assertEqual(stale_operation["attempt_count"], 1)
+        self.assertFalse(stale_operation["cancel_requested"])
+        self.assertEqual(self._audit_events(reopened, operation_id), [])
+
+        self._expire_lease(operation_id)
+        self.assertEqual(recover_expired(reopened), 1)
+        with reopened.engine.connect() as connection:
+            recovered = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["error"], "LEASE_EXPIRED")
+        self.assertFalse(recovered["cancel_requested"])
+        self.assertEqual(recovered["attempt_count"], 1)
+        self.assertEqual(recovered["recovery_metadata"], {"action": "RESUME"})
+        self.assertIsNone(recovered["lease_expires_at"])
+        self.assertIsNone(recovered["completed_at"])
+        self.assertEqual(recovered["retry_count"], 1)
+
+        claimed = claim(reopened, operation_id)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["state"], "RUNNING")
+        self.assertEqual(claimed["attempt_count"], 2)
+        self.assertIsNotNone(claimed["lease_expires_at"])
+
+        stale_fetch = Mock(side_effect=AssertionError("stale worker must not fetch"))
+        with self.assertRaises(OperationCancelled):
+            handle_form_review(
+                reopened, stale_operation, fetch_html=stale_fetch, check=lambda: None,
+            )
+        stale_fetch.assert_not_called()
+        self.assertEqual(self._audit_events(reopened, operation_id), [])
+
+        parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
+        with patch("workers.application_form_review.analyze_application_form", parser):
+            completed = handle_form_review(
+                reopened, claimed,
+                fetch_html=lambda _: "<form><input type='email' name='email'></form>",
+                check=lambda: None,
+            )
+        self.assertEqual(completed["status"], "REVIEW_REQUIRED")
+        self.assertEqual(parser.call_count, 1)
+        self.assertEqual(len(self._audit_events(reopened, operation_id)), 1)
+
+        self._expire_lease(operation_id)
+        self.assertEqual(recover_expired(reopened), 1)
+        with reopened.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(saved["state"], "COMPLETED")
+        self.assertIsNone(saved["error"])
+        self.assertFalse(saved["cancel_requested"])
+        self.assertEqual(saved["progress"], 100)
+        self.assertEqual(saved["current_step"], "COMPLETED")
+        self.assertEqual(saved["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(saved["attempt_count"], 2)
+        self.assertIsNone(saved["lease_expires_at"])
+        self.assertIsNotNone(saved["completed_at"])
+        self.assertIsNone(claim(reopened, operation_id))
+
+        replay_fetch = Mock(side_effect=AssertionError("receipt must prevent another fetch"))
+        replayed = handle_form_review(
+            reopened, claimed, fetch_html=replay_fetch, check=lambda: None,
+        )
+        self.assertEqual(replayed, completed)
+        replay_fetch.assert_not_called()
+        self.assertEqual(len(self._audit_events(reopened, operation_id)), 1)
 
 
 if __name__ == "__main__":
