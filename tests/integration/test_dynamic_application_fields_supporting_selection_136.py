@@ -102,7 +102,7 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
             "revision_ids": revision_ids, "request_id": request_id,
         })
 
-    def _persist_passing_preflight(self, *, revised=False):
+    def _passing_preflight_result(self, *, revised=False):
         application = self.store.application(self.application_id)
         with self.store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(
@@ -159,10 +159,28 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         _include_question_shape(
             result, questionnaire, analyze_questionnaire(questionnaire),
         )
+        return result
+
+    def _persist_passing_preflight(self, *, revised=False):
+        result = self._passing_preflight_result(revised=revised)
         persist_preflight(self.store, self.application_id, result)
         stored = latest_preflight(self.store, self.application_id)
         self.assertTrue(stored["is_current"])
         return stored
+
+    def _persist_superseded_required_mappings(self, result, updates):
+        superseded = deepcopy(result)
+        rows = {row.get("question_id"): row
+                for row in superseded.get("mappings", [])
+                if isinstance(row, dict)}
+        for question_id, change in updates.items():
+            row = rows[question_id]
+            if callable(change):
+                change(row)
+            else:
+                row.update(change)
+        persist_preflight(self.store, self.application_id, superseded)
+        return latest_preflight(self.store, self.application_id)
 
     def _progress(self):
         application = self.store.application(self.application_id)
@@ -408,6 +426,164 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
             latest_preflight(self.store, self.application_id)["event_id"],
             preflight["event_id"],
         )
+
+    def test_superseded_required_stored_mappings_refuse_old_fingerprint_after_reopen(self):
+        support = self._upload_support("mapping-supersede")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-mapping-supersede",
+        ).status_code, 200)
+        result = self._passing_preflight_result()
+        persist_preflight(self.store, self.application_id, result)
+        first_preflight = latest_preflight(self.store, self.application_id)
+        before = self._progress()
+        ready = self.client.get(self.fields_url)
+        self.assertEqual(ready.status_code, 200, ready.text)
+        first_json = ready.json()
+        self.assertNotEqual(first_json.get("status"), "REVIEW_REQUIRED")
+        first_fingerprint = first_json["fingerprint"]
+
+        self._reopen()
+        # A later stored preflight can supersede required mapping targets while
+        # the form metadata fingerprint and selected supporting revision stay
+        # unchanged.  The required mapping target for the name question is
+        # superseded from profile name to the approved profile email.
+        second_preflight = self._persist_superseded_required_mappings(
+            result, {"name": {"profile_paths": ["email"]}},
+        )
+        self.assertNotEqual(
+            second_preflight["event_id"], first_preflight["event_id"],
+        )
+
+        refused = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(
+            refused.json()["detail"]["code"], "DYNAMIC_FIELDS_STALE",
+        )
+        self.assertNotIn("fields", refused.json()["detail"])
+        refreshed = self.client.get(self.fields_url)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        refreshed_json = refreshed.json()
+        self.assertNotEqual(refreshed_json.get("status"), "REVIEW_REQUIRED")
+        self.assertRegex(refreshed_json["fingerprint"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(
+            refreshed_json["fingerprint"], first_fingerprint,
+        )
+
+        after = self._progress()
+        self.assertEqual(after["application"], before["application"])
+        self.assertEqual(after["documents"], before["documents"])
+        self.assertEqual(after["attempts"], 0)
+        self.assertEqual(after["operations"], 0)
+        self.assertEqual(
+            [row["id"] for row in after["preflights"]],
+            [row["id"] for row in before["preflights"]] + [
+                second_preflight["event_id"],
+            ],
+        )
+        self.assertEqual(
+            after["preflights"][0]["payload"],
+            before["preflights"][0]["payload"],
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+
+        self._reopen()
+        reopened_refused = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(reopened_refused.status_code, 409, reopened_refused.text)
+        reopened_current = self.client.get(self.fields_url)
+        self.assertEqual(reopened_current.status_code, 200, reopened_current.text)
+        self.assertEqual(
+            reopened_current.json()["fingerprint"],
+            refreshed_json["fingerprint"],
+        )
+        self.assertEqual(self._progress(), after)
+
+    def test_superseded_required_mapping_without_current_target_fails_closed_after_reopen(self):
+        support = self._upload_support("mapping-unavailable")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-mapping-unavailable",
+        ).status_code, 200)
+        result = self._passing_preflight_result()
+        persist_preflight(self.store, self.application_id, result)
+        first_preflight = latest_preflight(self.store, self.application_id)
+        before = self._progress()
+        ready = self.client.get(self.fields_url)
+        self.assertEqual(ready.status_code, 200, ready.text)
+        self.assertNotEqual(ready.json().get("status"), "REVIEW_REQUIRED")
+        first_fingerprint = ready.json()["fingerprint"]
+
+        self._reopen()
+        cases = {
+            "unavailable_profile_value": {
+                "name": {"profile_paths": ["preferences.salary_expectations"]},
+            },
+            "unavailable_answer_id": {
+                "name": {"profile_paths": [], "answer_ids": ["withdrawn-answer"]},
+            },
+            "empty_required_mapping": {
+                "resume": {"document_kinds": []},
+            },
+        }
+        empty = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "fingerprint": None,
+            "status": "REVIEW_REQUIRED",
+            "fields": [],
+        }
+        for name, updates in cases.items():
+            with self.subTest(case=name):
+                superseded = self._persist_superseded_required_mappings(
+                    result, updates,
+                )
+                self.assertNotEqual(
+                    superseded["event_id"], first_preflight["event_id"],
+                )
+                for params in ({}, {"expected_fingerprint": first_fingerprint}):
+                    refused = self.client.get(self.fields_url, params=params)
+                    self.assertEqual(refused.status_code, 200, refused.text)
+                    self.assertEqual(refused.json(), empty)
+                    self.assertNotIn("Name", refused.text)
+                    self.assertNotIn("Country", refused.text)
+
+        with self.store.engine.connect() as connection:
+            preflight_ids = [
+                row["id"] for row in connection.execute(select(
+                    m.audit.c.id,
+                ).where(
+                    m.audit.c.entity_id == self.application_id,
+                    m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+                ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings()
+            ]
+        after = self._progress()
+        self.assertEqual(after["application"], before["application"])
+        self.assertEqual(after["documents"], before["documents"])
+        self.assertEqual(after["attempts"], 0)
+        self.assertEqual(after["operations"], 0)
+        self.assertEqual(
+            [row["id"] for row in after["preflights"]],
+            [row["id"] for row in before["preflights"]] + preflight_ids[1:],
+        )
+        self.assertEqual(
+            after["preflights"][0]["payload"],
+            before["preflights"][0]["payload"],
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+
+        self._reopen()
+        self.assertEqual(self.client.get(self.fields_url).json(), empty)
+        self.assertEqual(self._progress(), after)
 
 
 if __name__ == "__main__":

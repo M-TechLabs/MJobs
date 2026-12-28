@@ -18,7 +18,13 @@ from apps.api.application_form_review import (
     _input_fingerprint,
 )
 from packages.persistence import models as m
-from services.applications.preflight import latest_preflight
+from services.applications.preflight import (
+    _APPLICATION_CONTEXT,
+    _DOCUMENT_KINDS,
+    _PROFILE_PATH,
+    _PROFILE_PATHS,
+    latest_preflight,
+)
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -40,6 +46,21 @@ _BLOCKED_PREFLIGHT_REASONS = (
 _SUPPORTING_SELECTION_ACTIONS = (
     "APPLICATION_SUPPORTING_DOCUMENTS_SELECTED",
 )
+_MAPPING_TARGET_KEYS = (
+    "fact_ids",
+    "answer_ids",
+    "profile_paths",
+    "document_kinds",
+    "application_context",
+)
+_MAX_MAPPING_TARGETS = 50
+_MAPPING_TARGET_PATTERN = {
+    "fact_ids": (_IDENTIFIER, None),
+    "answer_ids": (_IDENTIFIER, None),
+    "profile_paths": (_PROFILE_PATH, _PROFILE_PATHS),
+    "document_kinds": (_IDENTIFIER, _DOCUMENT_KINDS),
+    "application_context": (_IDENTIFIER, _APPLICATION_CONTEXT),
+}
 
 
 def _snapshot(report: Mapping) -> dict:
@@ -330,7 +351,8 @@ def _field_fingerprint(profile_id: str, application_id: str,
                        fields: list[dict], optional_sections: list[dict],
                        repeatable_groups: list[dict], *,
                        form_revision=None,
-                       supporting_context: Mapping | None = None) -> str:
+                       supporting_context: Mapping | None = None,
+                       stored_mappings: list[dict] | None = None) -> str:
     content = {
         "schema_version": 1,
         "profile_id": profile_id,
@@ -343,6 +365,7 @@ def _field_fingerprint(profile_id: str, application_id: str,
         "supporting_documents": (
             dict(supporting_context) if isinstance(supporting_context, Mapping) else None
         ),
+        "required_form_mappings": stored_mappings,
         "fields": fields,
         "optional_sections": optional_sections,
         "repeatable_groups": repeatable_groups,
@@ -514,6 +537,145 @@ def _validated_dynamic_snapshot(report: Mapping) -> tuple[dict | None, bool]:
             for section in snapshot_sections]:
         return None, False
     return dict(snapshot), True
+
+
+def _mapping_row_valid(row) -> bool:
+    if (not isinstance(row, Mapping)
+            or not isinstance(row.get("question_id"), str)
+            or not _IDENTIFIER.fullmatch(row["question_id"])
+            or not isinstance(row.get("question"), str)
+            or not row["question"].strip()
+            or len(row["question"]) > _MAX_TEXT):
+        return False
+    for key in _MAPPING_TARGET_KEYS:
+        values = row.get(key)
+        pattern, allowed = _MAPPING_TARGET_PATTERN[key]
+        if (not isinstance(values, list) or len(values) > _MAX_MAPPING_TARGETS
+                or any(not isinstance(value, str) or not value
+                       or len(value) > _MAX_TEXT for value in values)
+                or len(set(values)) != len(values)):
+            return False
+        if any(not pattern.fullmatch(value)
+               or (allowed is not None and value not in allowed)
+               for value in values):
+            return False
+    return True
+
+
+def _profile_path_available(profile: Mapping, path: str) -> bool:
+    if path in {"name", "email"}:
+        value = profile.get(path)
+    elif path.startswith("preferences."):
+        preferences = profile.get("preferences")
+        value = (preferences.get(path.split(".", 1)[1])
+                 if isinstance(preferences, Mapping) else None)
+    else:
+        return False
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _approved_ids(rows) -> set[str]:
+    approved = set()
+    if not isinstance(rows, list):
+        return approved
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        identifier = row.get("fact_id", row.get("id"))
+        confidence = row.get("confidence")
+        if (isinstance(identifier, str) and identifier
+                and row.get("verified") is True
+                and row.get("user_approved") is True
+                and type(confidence) in (int, float)
+                and confidence >= 80
+                and isinstance(row.get("source"), str) and row["source"].strip()
+                and isinstance(row.get("text"), str) and row["text"].strip()):
+            approved.add(identifier)
+    return approved
+
+
+def _validated_required_mappings(store, application: Mapping, profile: Mapping,
+                                 report: Mapping,
+                                 snapshot_metadata: Mapping) -> tuple[list[dict] | None, bool]:
+    """Validate stored form mappings against the selected form snapshot and current inputs."""
+    if snapshot_metadata is None:
+        return None, True
+    mappings = report.get("mappings")
+    fields = snapshot_metadata.get("fields")
+    if (not isinstance(mappings, list) or len(mappings) > _MAX_FIELDS
+            or not isinstance(fields, list) or not fields):
+        return None, False
+    by_question = {}
+    for row in mappings:
+        if not _mapping_row_valid(row):
+            return None, False
+        question_id = row["question_id"]
+        if question_id in by_question:
+            return None, False
+        by_question[question_id] = row
+    fields_by_question = {}
+    for field in fields:
+        if not isinstance(field, Mapping):
+            return None, False
+        question_id = field.get("question_id")
+        if (not isinstance(question_id, str)
+                or not _IDENTIFIER.fullmatch(question_id)
+                or question_id in fields_by_question):
+            return None, False
+        fields_by_question[question_id] = field
+    if set(by_question) != set(fields_by_question):
+        return None, False
+
+    available_document_kinds = None
+    approved_fact_ids = None
+    approved_answer_ids = None
+    pass_result = report.get("result") == "PASS"
+    canonical = []
+    for question_id in sorted(by_question):
+        row = by_question[question_id]
+        field = fields_by_question[question_id]
+        if "field_id" in row and row["field_id"] != field.get("field_id"):
+            return None, False
+        targets = {key: sorted(row[key]) for key in _MAPPING_TARGET_KEYS}
+        if pass_result and field.get("required") is True:
+            if not any(targets.values()):
+                return None, False
+            if targets["fact_ids"]:
+                if approved_fact_ids is None:
+                    approved_fact_ids = _approved_ids(profile.get("facts"))
+                if not set(targets["fact_ids"]).issubset(approved_fact_ids):
+                    return None, False
+            if targets["answer_ids"]:
+                if approved_answer_ids is None:
+                    approved_answer_ids = _approved_ids(profile.get("answers"))
+                if not set(targets["answer_ids"]).issubset(approved_answer_ids):
+                    return None, False
+            if any(not _profile_path_available(profile, path)
+                   for path in targets["profile_paths"]):
+                return None, False
+            if targets["document_kinds"]:
+                if available_document_kinds is None:
+                    with store.engine.connect() as connection:
+                        available_document_kinds = {
+                            item["kind"] for item in connection.execute(select(
+                                m.documents.c.kind,
+                            ).where(
+                                m.documents.c.application_id == application.get("id"),
+                                m.documents.c.version == application.get("document_version"),
+                            )).mappings()
+                        }
+                if not set(targets["document_kinds"]).issubset(available_document_kinds):
+                    return None, False
+            if targets["application_context"] and not (
+                    isinstance(application.get("id"), str)
+                    and bool(application["id"].strip())):
+                return None, False
+        canonical.append({
+            "question_id": question_id,
+            "question": " ".join(row["question"].split()),
+            "targets": targets,
+        })
+    return canonical, True
 
 
 def _latest_workday_dynamic_review(store, profile_id: str, application_id: str,
@@ -729,7 +891,10 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
         fields = _fields(report)
         result = report.get("result")
         snapshot_metadata, snapshot_valid = _validated_dynamic_snapshot(report)
-        if (not snapshot_valid or fields is None
+        stored_mappings, mappings_valid = _validated_required_mappings(
+            store, application, current_profile, report, snapshot_metadata,
+        )
+        if (not snapshot_valid or not mappings_valid or fields is None
                 or not isinstance(result, str)
                 or result not in {"PASS", "FAIL", "UNKNOWN"}):
             return {
@@ -757,6 +922,7 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
                 if snapshot_metadata is not None else None
             ),
             supporting_context=supporting_context,
+            stored_mappings=stored_mappings,
         )
         if expected_fingerprint is not None and expected_fingerprint != current_fingerprint:
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
