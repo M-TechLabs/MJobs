@@ -1,0 +1,140 @@
+# MJ-REQ-172 / Issue #173 — defensive web safeguards candidate
+
+- Requirement: `MJ-REQ-172` (Security — Web), GitHub issue #173.
+- Disposition: **OPEN / PARTIAL**. Issue #173 stays open; canonical planning
+  and acceptance matrices are unchanged. This record is author evidence, not
+  independent review, hosted CI, deployment proof, or owner-approved closure.
+- UTC: 2026-12-28T11:34:59Z.
+- Worktree: `H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish`, branch
+  `MulattoTech/dsh-0505-173-finish`.
+- Assigned protected base:
+  `c90cb6d0a014fa2e704ddd369671bdc349fe8265`. Read-only `origin/main` at
+  preparation time was `c556cfebc14ad62e61aab27ef839063f17a1f5f4`, whose first
+  parent is `c90cb6d0a` and whose only delta is five unrelated issue #232
+  fixture-guard commits (`tests/unit/test_dev_fixture_guard.py`,
+  `tools/dev_fixture_guard.py`). The assigned base is an ancestor of both this
+  candidate and the observed main.
+- Candidate code head tested:
+  `9763a2a0fdfe503a281387fb20076ead95ef9d70` (tree
+  `3be59abdc2fb0f1157b090a9b2b6009d8dc61cf7`), followed only by this
+  docs-only evidence record. The final published head is recorded in the PR
+  description.
+- Preserved prior work: the old `finishline-173-preview-followthrough`
+  worktree (whose base-child commit `47fa8c361` is adopted unchanged),
+  `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
+  `sweep-1221-173`, `sweep-1237-173`, and `MulattoTech/finish-173-security`
+  were not modified or deleted. Held PR #2299, authentication ownership, and
+  all existing safeguards were untouched. Open PR #1964 overlaps
+  `docs/security/web_request_boundary.md`, so that file was deliberately left
+  unchanged.
+
+## Candidate commits
+
+1. `47fa8c361` — `fix(discovery): exclude embedded content from posting text`:
+   `structured_text` decomposes `iframe`, `object`, and `embed` alongside
+   `script`, `style`, `noscript`, and `template`, so embedded fallback content
+   never enters third-party job-description text. Added inert synthetic unit
+   coverage.
+2. `71db098e9` — `chore(web): reuse safeExternalHref for source evidence links`:
+   selected-application and preserved-route links in `SourceValueEvidence` use
+   the shared credential-free HTTP(S) `safeExternalHref` guard; malformed and
+   credentialed values stay inert while surrounding copy is unchanged.
+3. `76fb326ba` — `test(api): cover fixed AI validation error envelopes`: two
+   synthetic fixed-code/shape controls for AI task settings and cost policy.
+4. `b6d43a853` — `test(security): pin public error envelopes and validation
+   privacy`: ordinary body, query, and malformed-JSON validation privacy,
+   fixed credential/AI envelopes, handled 403/404/405 JSON errors with
+   security headers, public-host HSTS, `no-store`, no `Set-Cookie`, and
+   unchanged persisted profile on synthetic local/public hosts.
+5. `c3a906781` — `test(web): cover profile validation recovery`: an ordinary
+   synthetic configured-public-host caller is rejected on invalid profile
+   input without echo or persisted change, then saves a versioned valid update
+   with API and SQLite readback and no `Set-Cookie`.
+6. `05214b9b4` — `test(web): mount inert posting quote rendering proof`:
+   mounted DOM test with an inert synthetic safe-format posting-quote fixture
+   proves job-description quote HTML remains text and creates no `strong`
+   element.
+7. `9763a2a0f` — `fix(web): validate scoped resume preview links`: measured PDF
+   preview links must match the selected profile, job, preview, and
+   `resume.pdf` path before review or generation is offered; otherwise the link
+   is marked unavailable and generation stays disabled.
+
+## Focused lock-matched validation (exact code candidate `9763a2a0f`)
+
+Runs were headless, offline, synthetic, and sequential; no browser GUI/dialog,
+WSL, Docker, live-network probe, exploit, or full suite was used. Free physical
+memory was 19.92–22.66 GiB and committed memory 62.4–65.5% before runs (8 GiB
+free and 90% committed boundaries preserved).
+
+- Python environment: workspace `.venv` (Python 3.12.10) with
+  `requirements.lock` -> `requirements.txt` effective SHA256
+  `0D2B46F83633CEA05C38E2C09F7CA1BE4C675423E3B93E30EDD722D0B373EF1E` and
+  `.github/test-requirements.txt` SHA256
+  `809D42169B35D0909DB670A73E8649C342294ECAEB879870BF152802BBE59941`
+  identical to the preserved worktree source. The protected
+  `H:\DEV\MJobs-campaign\handoffs\prepare-worker-python.ps1 -Worktree
+  H:\DEV\Orca\workspaces\MJobs\dsh-0505-173-finish -ExpectedHead <exact head>
+  -CheckOnly` check passed (exit 0): worktree root and exact HEAD verified,
+  workspace interpreter is Git-ignored and not a link, isolated Python 3.12.10
+  at the workspace `.venv`, lock/test-requirement dry-run resolution produced
+  no install diff, and `pip check` reported `No broken requirements found.`
+  The focused Python checks below used that protected workspace interpreter.
+- Focused pytest:
+  `tests/unit/test_job_description_active_embeds_173.py`,
+  `tests/unit/test_structured_text_web_security_sustain_173.py`,
+  `tests/unit/test_structured_posting_descriptions.py`,
+  `tests/unit/test_validation_error_privacy.py`,
+  `tests/integration/test_web_error_envelope_privacy_173.py`,
+  `tests/integration/test_web_validation_recovery_173.py`
+  -> `29 passed, 9 subtests passed in 6.31s`.
+- Affected existing web boundary pytest:
+  `tests/integration/test_web_security_sustain_173.py`,
+  `tests/integration/test_web_security_remote_boundary_173.py`,
+  `tests/unit/test_request_security_boundary.py`,
+  `tests/unit/test_public_host_deployment.py`,
+  `tests/unit/test_security_boundary_contract.py`
+  -> `147 passed, 122 subtests passed in 18.61s`. This covers normal
+  local-host reads, public-host same-origin authorization, refusal to trust
+  spoofed Access/proxy/cookie headers, Host allow-list, CSP, and no API-issued
+  session cookie.
+- Lock-matched web dependencies: `apps/web/node_modules` copied from an idle
+  worktree whose `package-lock.json` SHA256
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C` matches
+  this base; Vitest 5.0.3. `vitest run` on
+  `src/source-value-evidence.test.tsx`, `src/safe-external-url.test.ts`,
+  `src/resume-page-fit.test.tsx`, `src/resume-page-fit-job-scope.test.tsx`,
+  `src/ai-job-evidence-dom-173.test.tsx`, `src/ai-job-evidence.test.tsx`, and
+  `src/ai-search-provenance.test.tsx`
+  -> `7 files passed (7)`, `79 tests passed (79)`. The 0% coverage summary is
+  not a coverage measurement.
+- Web static/compile checks: `tsc --noEmit` exit 0; targeted `eslint` on the
+  changed web files exit 0; `vite build` exit 0 from the exact source bytes
+  (ignored `apps/web/dist`).
+- Mounted synthetic browser check:
+  `tests/browser/test_third_party_job_description_rendering_173.py`
+  -> `1 passed in 8.64s` using headless Chromium against the local loopback API
+  and built assets, with zero external requests and synthetic provider data.
+- Hygiene: `git diff --check c90cb6d0a..HEAD` clean;
+  `python -m tools.verification.commit_provenance --commit <sha>` PASS on all
+  seven code/test commits.
+
+## Remaining blocked / owner-controlled evidence (NOT_RUN)
+
+- Deployed-host authentication and authorization: complete Cloudflare Access
+  application/policy list including external-evaluation decisions, Access JWT
+  enforcement, tunnel ingress, remote sign-in allow/deny, and identity/workspace
+  isolation.
+- Edge HTTPS enforcement and TLS certificate validity; HTTP-to-HTTPS redirect;
+  deployed security/HSTS headers and exact deployed revision readback after an
+  authorized deployment.
+- Deployed session-cookie attributes (`Secure`, `HttpOnly`, `SameSite`, `Path`,
+  lifetime) and JavaScript invisibility of the Cloudflare Access cookie, plus
+  deployed-host browser confirmation.
+- Hosted `CI / required`, PR CI secret scan, independent non-author review, and
+  publication remain pending; full suites, PostgreSQL/Redis/Docker/Compose
+  fixtures, and any separately requested pinned-Docker gitleaks diagnostic scan
+  are NOT_RUN.
+- Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
+  Project status, ready/queue/merge actions, and external submission remain
+  unchanged. `MJ-REQ-172` stays `PARTIAL` until the owner supplies live-edge
+  evidence and separately authorizes any acceptance change.
