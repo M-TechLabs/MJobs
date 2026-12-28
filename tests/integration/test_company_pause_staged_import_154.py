@@ -368,6 +368,145 @@ class CompanyPauseStagedImport154Tests(unittest.TestCase):
         _, _, replay_counts = self._snapshot(restarted)
         self.assertEqual(replay_counts, final_counts)
 
+    def test_ordered_origin_and_staged_source_pause_clears_import_once(self):
+        from tests.integration.test_aggregator_bootstrap_worker import (
+            AggregatorBootstrapWorkerTests,
+        )
+
+        for index, order in enumerate((("origin", "staged"), ("staged", "origin"))):
+            with self.subTest(order=order):
+                if index == 0:
+                    worker = self.worker
+                else:
+                    worker = AggregatorBootstrapWorkerTests(
+                        "test_v2_actual_worker_completes_without_changing_listing_policy",
+                    )
+                    worker.setUp()
+                    self.addCleanup(worker.doCleanups)
+                    worker._fresh_v2_family()
+                store = worker.case.store
+                request = deepcopy(worker.request)
+                company_id = request["company_id"]
+                operation_id = request["operation_id"]
+                original_board = worker._greenhouse_board
+                paused = {"done": False}
+
+                def pause_during_import(
+                    worker_self, suffix, params=None,
+                    *, _original_board=original_board, _paused=paused,
+                    _store=store, _company_id=company_id,
+                ):
+                    response = _original_board(suffix, params)
+                    if not _paused["done"]:
+                        _paused["done"] = True
+                        pause_company(
+                            _store, _company_id,
+                            reason="Pause staged company import", expected_revision=0,
+                        )
+                    return response
+
+                worker._greenhouse_board = types.MethodType(pause_during_import, worker)
+                first = worker._execute()
+                self.assertEqual(first["status"], "PAUSED", first)
+                with store.engine.connect() as connection:
+                    staged_op = dict(connection.execute(select(m.operations).where(
+                        m.operations.c.id == operation_id,
+                    )).mappings().one())
+                    staged_request = dict(connection.execute(
+                        select(m.company_discovery_requests).where(
+                            m.company_discovery_requests.c.id == request["id"],
+                        )
+                    ).mappings().one())
+                    staged_source = dict(connection.execute(select(m.company_sources).where(
+                        m.company_sources.c.company_id == company_id,
+                        m.company_sources.c.provider == "greenhouse",
+                    )).mappings().one())
+                    staged_counts = {
+                        name: int(connection.execute(
+                            select(func.count()).select_from(table),
+                        ).scalar_one())
+                        for name, table in {
+                            "domains": m.company_domains,
+                            "sources": m.company_sources,
+                            "jobs": m.jobs,
+                            "postings": m.postings,
+                            "observations": m.source_quality_observations,
+                        }.items()
+                    }
+                origin_source_id = staged_request["domain_evidence"][0]["binding"]["company_source_id"]
+                staged_evidence = deepcopy(staged_request["domain_evidence"])
+
+                url = store.url
+                store.engine.dispose()
+                reopened = Store(url)
+                worker.case.store = reopened
+                set_company_source_enabled(reopened, origin_source_id, enabled=False)
+                set_company_source_enabled(reopened, staged_source["id"], enabled=False)
+                with reopened.engine.connect() as connection:
+                    state = company_pause_state(connection, company_id)
+                resume_company(
+                    reopened, company_id,
+                    reason="Resume company", expected_revision=state["revision"],
+                )
+                for cleared in order:
+                    if cleared == "origin":
+                        set_company_source_enabled(reopened, origin_source_id, enabled=True)
+                    else:
+                        set_company_source_enabled(reopened, staged_source["id"], enabled=True)
+                    result = worker._execute()
+                    retried = worker._execute() if cleared == order[0] else None
+                    with reopened.engine.connect() as connection:
+                        operation = dict(connection.execute(select(m.operations).where(
+                            m.operations.c.id == operation_id,
+                        )).mappings().one())
+                        row_request = dict(connection.execute(
+                            select(m.company_discovery_requests).where(
+                                m.company_discovery_requests.c.id == request["id"],
+                            )
+                        ).mappings().one())
+                        counts = {
+                            name: int(connection.execute(
+                                select(func.count()).select_from(table),
+                            ).scalar_one())
+                            for name, table in {
+                                "domains": m.company_domains,
+                                "sources": m.company_sources,
+                                "jobs": m.jobs,
+                                "postings": m.postings,
+                                "observations": m.source_quality_observations,
+                            }.items()
+                        }
+                    if cleared == order[0]:
+                        self.assertEqual(result["status"], "PAUSED", result)
+                        self.assertEqual(result["error"], "SOURCE_PAUSED", result)
+                        self.assertEqual(retried["status"], "PAUSED", retried)
+                        self.assertEqual(retried["error"], "SOURCE_PAUSED", retried)
+                        self.assertEqual(
+                            (operation["state"], operation["error"],
+                             operation["attempt_count"], operation["retry_count"]),
+                            ("QUEUED", COMPANY_PAUSED_CODE, 1, 0),
+                        )
+                        self.assertEqual(operation["recovery_metadata"], {"action": "RESUME"})
+                        self.assertEqual(operation["params"], staged_op["params"])
+                        self.assertEqual(row_request["domain_evidence"], staged_evidence)
+                        self.assertEqual(counts, staged_counts)
+                        self.assertIsNone(claim(reopened, operation_id))
+                        reopened.engine.dispose()
+                        reopened = Store(url)
+                        worker.case.store = reopened
+                    else:
+                        self.assertEqual(result["status"], "COMPLETED", result)
+                        self.assertEqual(
+                            (operation["state"], operation["error"],
+                             operation["attempt_count"], operation["retry_count"]),
+                            ("COMPLETED", None, 2, 0),
+                        )
+                        self.assertEqual(operation["params"], staged_op["params"])
+                        self.assertEqual(row_request["domain_evidence"], staged_evidence)
+                        self.assertEqual(counts["postings"], staged_counts["postings"] + 1)
+                        self.assertEqual(counts["observations"], staged_counts["observations"] + 1)
+                reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()
