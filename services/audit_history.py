@@ -19,11 +19,11 @@ def history_timestamp(value) -> datetime | None:
     normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
     try:
         parsed = datetime.fromisoformat(normalized)
-    except ValueError:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        return None
-    return parsed.astimezone(timezone.utc)
 
 
 def history_order_key(timestamp, event_id) -> tuple:
@@ -75,12 +75,27 @@ def _history_key_expression(connection):
                  r"\1:\2")),
             else_=truncated,
         )
+        parsed = case(
+            (func.pg_input_is_valid(normalized, literal("timestamptz")),
+             cast(normalized, TIMESTAMP(timezone=True))),
+            else_=None,
+        )
+        min_instant = literal(
+            datetime(1, 1, 1, tzinfo=timezone.utc),
+            type_=TIMESTAMP(timezone=True),
+        )
+        max_instant = literal(
+            datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc),
+            type_=TIMESTAMP(timezone=True),
+        )
         valid = and_(
             timestamp.op("~")(_HISTORY_TZ_SUFFIX),
-            func.pg_input_is_valid(normalized, literal("timestamptz")),
+            parsed.is_not(None),
+            parsed >= min_instant,
+            parsed <= max_instant,
         )
         return case(
-            (valid, cast(normalized, TIMESTAMP(timezone=True))),
+            (valid, parsed),
             else_=None,
         )
     raise ValueError("Unsupported persistence backend")
