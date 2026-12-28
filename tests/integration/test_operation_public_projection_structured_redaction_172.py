@@ -1,4 +1,5 @@
 """Synthetic private values under structured operation parameters stay redacted."""
+from copy import deepcopy
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from apps.api.main import create_app
+from packages.domain.operation_errors import operation_error_category
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.aggregator_bootstrap import canonical_digest
@@ -456,6 +458,147 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                 self.assertNotIn("next_step", result["recovery_metadata"])
                 self.assertNotIn("manual_auth_owner", result["recovery_metadata"])
                 self.assertNotIn("private_note", result["recovery_metadata"])
+
+    def test_token_shaped_private_error_is_redacted_but_known_codes_are_preserved(self):
+        identifier = "token-shaped-error-172"
+        request_id = f"request-{identifier}"
+        self._insert(identifier)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.update().where(
+                m.operations.c.id == identifier).values(error=self.sentinel))
+        before = self._rows(identifier)
+        responses = {
+            "detail": self.client.get(f"/operations/{identifier}"),
+            "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+            "request": self.client.get(
+                "/operations", params={"profile_id": "fixture", "request_id": request_id}),
+            "dead_letter": self.client.get(
+                "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+        }
+        for label, response in responses.items():
+            with self.subTest(readback=label):
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIn(self.sentinel, response.text)
+                if label == "detail":
+                    body = response.json()
+                elif label == "request":
+                    self.assertEqual(len(response.json()["operations"]), 1)
+                    body = response.json()["operations"][0]
+                else:
+                    body = next(row for row in response.json()["operations"]
+                                if row["id"] == identifier)
+                self.assertIsNone(body["error"])
+                self.assertIsNone(body["error_category"])
+        self.assertEqual(self._rows(identifier), before)
+        for code in (
+            "NETWORK_ERROR", "RETRY_LIMIT", "RuntimeError", "ValueError",
+            "SOURCE_HTTP_503", "SourceCollectionBoundaryError",
+            "SAVED_SEARCH_PAUSED", "BROWSER_RELEASE_UNCONFIRMED",
+        ):
+            with self.subTest(code=code):
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.operations.update().where(
+                        m.operations.c.id == identifier).values(error=code))
+                response = self.client.get(f"/operations/{identifier}")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["error"], code)
+                self.assertEqual(response.json()["error_category"],
+                                 operation_error_category(code))
+
+    def test_campaign_snapshot_keeps_only_allowlisted_definition_fields(self):
+        configuration = {
+            "schema_version": 1,
+            "configuration_version": "sha256:" + "a" * 64,
+            "document_policy": {
+                "mode": "APPROVED_PROFILE_ONLY", "require_user_review": True,
+                "private_policy_note": f"{self.sentinel}_POLICY",
+            },
+            "automation_policy": {
+                "allow_scheduled_discovery": True, "require_user_review": True,
+                "external_submission_enabled": False,
+                "private_automation_note": f"{self.sentinel}_AUTOMATION",
+            },
+            "limits": {"hourly": 1, "daily": 2, "company": None,
+                       "private_limit_note": f"{self.sentinel}_LIMIT"},
+            "private_configuration_note": f"{self.sentinel}_CONFIGURATION",
+        }
+        criteria = {
+            "include_titles": ["Synthetic Engineer"],
+            "exclude_titles": ["Synthetic Intern"],
+            "required_keywords": ["python"],
+            "technology_aliases": {"python": ["py", "python3"]},
+            "remote": "ANY",
+            "countries": ["US"],
+            "remote_residence_state": "OH",
+            "salary_min": 100000.0,
+            "salary_max": 200000.0,
+            "max_travel_percent": 25.0,
+            "scheduler": {
+                "enabled": True, "interval_seconds": 300,
+                "window": {"time_zone": "UTC", "start_local": "09:00", "end_local": "17:00",
+                           "private_window_note": f"{self.sentinel}_WINDOW"},
+                "private_scheduler_note": f"{self.sentinel}_SCHEDULER",
+            },
+            "job_filters": {
+                "q": "Synthetic query", "remote_type": "REMOTE",
+                "provider": "mock-ats", "sort": "score", "title": "Engineer",
+                "private_filter_note": f"{self.sentinel}_FILTER",
+            },
+            "campaign_configuration": configuration,
+            "private_criteria_note": f"{self.sentinel}_CRITERIA",
+        }
+        snapshot = {
+            "id": "campaign-172",
+            "name": "Synthetic campaign",
+            "criteria": criteria,
+            "source_ids": ["source-172"],
+            "updated_at": "2026-12-27T00:00:00Z",
+            "private_snapshot_note": f"{self.sentinel}_SNAPSHOT",
+        }
+        public_configuration = {
+            "schema_version": 1,
+            "configuration_version": "sha256:" + "a" * 64,
+            "document_policy": {"mode": "APPROVED_PROFILE_ONLY", "require_user_review": True},
+            "automation_policy": {
+                "allow_scheduled_discovery": True, "require_user_review": True,
+                "external_submission_enabled": False,
+            },
+            "limits": {"hourly": 1, "daily": 2, "company": None},
+        }
+        expected_snapshot = {
+            "id": "campaign-172",
+            "name": "Synthetic campaign",
+            "criteria": {
+                "include_titles": ["Synthetic Engineer"],
+                "exclude_titles": ["Synthetic Intern"],
+                "required_keywords": ["python"],
+                "technology_aliases": {"python": ["py", "python3"]},
+                "remote": "ANY",
+                "countries": ["US"],
+                "remote_residence_state": "OH",
+                "salary_min": 100000.0,
+                "salary_max": 200000.0,
+                "max_travel_percent": 25.0,
+                "scheduler": {
+                    "enabled": True, "interval_seconds": 300,
+                    "window": {"time_zone": "UTC", "start_local": "09:00",
+                               "end_local": "17:00"},
+                },
+                "job_filters": {
+                    "q": "Synthetic query", "remote_type": "REMOTE",
+                    "provider": "mock-ats", "sort": "score", "title": "Engineer",
+                },
+                "campaign_configuration": public_configuration,
+            },
+            "source_ids": ["source-172"],
+            "updated_at": "2026-12-27T00:00:00Z",
+        }
+        before = deepcopy(snapshot)
+        result = operation_public_record({"params": {"campaign_snapshot": snapshot}})
+        self.assertEqual(result["params"]["campaign_snapshot"], expected_snapshot)
+        self.assertEqual(result["public_params_sha256"], canonical_digest(result["params"]))
+        self.assertNotIn(self.sentinel, json.dumps(result, sort_keys=True))
+        self.assertEqual(snapshot, before)
 
     def test_invalid_tier_is_independent_on_ordinary_and_progress_readback(self):
         identifier = "priority-tier-172"
