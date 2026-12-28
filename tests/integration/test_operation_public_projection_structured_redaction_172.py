@@ -59,9 +59,9 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             },
             "collection_contract": {
                 "expected_count": 2,
-                "tail_key": "id",
-                "expected_tail": "tail-2",
-                "required_item_fields": ["id", "title"],
+                "tail_key": f"{sentinel}_TAIL_KEY",
+                "expected_tail": f"{sentinel}_TAIL",
+                "required_item_fields": [f"{sentinel}_FIELD"],
                 "private_note": f"{sentinel}_CONTRACT",
                 "tail_key_private": {"private": f"{sentinel}_NESTED_TAIL"},
             },
@@ -95,9 +95,6 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             },
             "collection_contract": {
                 "expected_count": 2,
-                "tail_key": "id",
-                "expected_tail": "tail-2",
-                "required_item_fields": ["id", "title"],
             },
             "browser_admission_binding": {
                 "version": 1,
