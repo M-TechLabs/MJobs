@@ -290,6 +290,41 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_honors_nested_white_space_overrides(self):
+        result = structured_text(
+            "<pre style='white-space: normal'>  a   b\n c  </pre>"
+            "<p style='white-space: pre-line'>  line  one\n    line two  </p>"
+            "<pre>  outer  <span style='white-space: normal'>  inner   text  </span>"
+            "  tail  </pre>"
+        )
+
+        self.assertEqual(
+            result,
+            "a b c\nline one\nline two\n  outer   inner text   tail  ",
+        )
+
+    def test_structured_text_decodes_css_escapes_for_hidden_and_preformatted_styles(self):
+        result = structured_text(
+            "<p>Visible "
+            "<span style='clip-path: \\69 nset(50%)'>escape clip sentinel</span>"
+            "text</p>"
+            "<div style='display: n\\6f ne'>escape display sentinel</div>"
+            "<div style='visibility: h\\69 dden'>escape visibility sentinel</div>"
+            "<div style='dis\\70 lay: none'>escape property sentinel</div>"
+            "<div style='display:none !\\69mportant'>escape important sentinel</div>"
+            "<p style='white-space: p\\72 e'>  kept  </p>"
+        )
+
+        self.assertEqual(result, "Visible text\n  kept  ")
+        for sentinel in (
+            "escape clip sentinel",
+            "escape display sentinel",
+            "escape visibility sentinel",
+            "escape property sentinel",
+            "escape important sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

@@ -22,6 +22,7 @@ _CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
 _CLIP_ELLIPSE = re.compile(r"^ellipse\(\s*([^)]*?)\s*\)$", re.I | re.S)
 _CSS_LENGTH = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-z%]*)$", re.I)
 _ZERO_LENGTH = re.compile(r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z%]+)?$", re.I)
+_CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
     "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
@@ -30,6 +31,47 @@ _BLOCK_TAGS = {
     "thead", "tr", "ul",
 }
 _MAX_ENTITY_DECODE_PASSES = 8
+
+
+def _decode_css_escapes(value):
+    result = []
+    index = 0
+    length = len(value)
+    while index < length:
+        character = value[index]
+        if character != "\\":
+            result.append(character)
+            index += 1
+            continue
+        index += 1
+        if index >= length:
+            break
+        character = value[index]
+        if character in {"\n", "\r", "\f"}:
+            if character == "\r" and index + 1 < length and value[index + 1] == "\n":
+                index += 2
+            else:
+                index += 1
+            continue
+        if character in _CSS_HEX_DIGITS:
+            start = index
+            end = min(length, index + 6)
+            while index < end and value[index] in _CSS_HEX_DIGITS:
+                index += 1
+            code_point = int(value[start:index], 16)
+            if index < length and value[index] in " \t\n\r\f":
+                if value[index] == "\r" and index + 1 < length and value[index + 1] == "\n":
+                    index += 2
+                else:
+                    index += 1
+            if code_point == 0 or code_point > 0x10FFFF or 0xD800 <= code_point <= 0xDFFF:
+                result.append("\ufffd")
+            else:
+                result.append(chr(code_point))
+            continue
+        result.append(character)
+        index += 1
+    return "".join(result)
 
 
 def _style_declarations(style):
@@ -58,6 +100,11 @@ def _style_declarations(style):
                 break
             index = end + 2
             continue
+        if character == "\\" and index + 1 < len(style):
+            current.append(character)
+            current.append(style[index + 1])
+            index += 2
+            continue
         if character in {"'", '"'}:
             quote = character
             current.append(character)
@@ -78,10 +125,12 @@ def _style_declarations(style):
     winners = {}
     for part in parts:
         property_name, separator, value = part.partition(":")
-        property_name = property_name.strip().casefold()
-        if not separator or not property_name:
+        if not separator:
             continue
-        value = value.strip()
+        property_name = _decode_css_escapes(property_name.strip()).casefold()
+        if not property_name:
+            continue
+        value = _decode_css_escapes(value.strip()).strip()
         important = bool(_CSS_IMPORTANT.search(value))
         if important:
             value = _CSS_IMPORTANT.sub("", value).strip()
@@ -217,13 +266,26 @@ def _overflow_clip_is_hidden(declarations):
     )
 
 
-def _is_preformatted(element):
-    if element.name in _PREFORMATTED_TAGS:
-        return True
+def _collapse_pre_line(value):
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    collapsed = re.sub(r"[^\S\n]+", " ", value)
+    return re.sub(r" *\n *", "\n", collapsed)
+
+
+def _white_space_mode(element, inherited):
     style = element.get("style")
-    if not isinstance(style, str):
-        return False
-    return _style_declarations(style).get("white-space", "") in _PREFORMATTED_WHITE_SPACE
+    declared = _style_declarations(style).get("white-space") if isinstance(style, str) else None
+    if declared in {"inherit", "unset"}:
+        return inherited
+    if declared == "initial":
+        return "normal"
+    if declared in _PREFORMATTED_WHITE_SPACE:
+        return "pre"
+    if declared == "pre-line":
+        return "pre-line"
+    if declared in {"normal", "nowrap"}:
+        return "normal"
+    return "pre" if element.name in _PREFORMATTED_TAGS else inherited
 
 
 def _placeholder_marker(*texts):
@@ -321,20 +383,36 @@ def structured_text(value):
         elif isinstance(child, Tag) and not prune_hidden_visibility(child, True):
             child.decompose()
 
-    def collapse_source_whitespace(element, preserve=False):
+    white_space_modes = {}
+
+    def resolve_white_space(element, inherited):
+        mode = _white_space_mode(element, inherited)
+        white_space_modes[id(element)] = mode
+        for child in element.children:
+            if isinstance(child, Tag):
+                resolve_white_space(child, mode)
+
+    for child in parsed.children:
+        if isinstance(child, Tag):
+            resolve_white_space(child, "normal")
+
+    def collapse_source_whitespace(element):
+        mode = white_space_modes.get(id(element), "normal")
         for child in list(element.children):
             if isinstance(child, Comment):
                 continue
             if isinstance(child, NavigableString):
-                if not preserve:
-                    text = str(child)
+                text = str(child)
+                if mode == "pre":
+                    collapsed = text
+                elif mode == "pre-line":
+                    collapsed = _collapse_pre_line(text)
+                else:
                     collapsed = _SOURCE_WHITESPACE.sub(" ", text)
-                    if collapsed != text:
-                        child.replace_with(NavigableString(collapsed))
+                if collapsed != text:
+                    child.replace_with(NavigableString(collapsed))
             elif isinstance(child, Tag):
-                collapse_source_whitespace(
-                    child, preserve or _is_preformatted(child),
-                )
+                collapse_source_whitespace(child)
 
     collapse_source_whitespace(parsed)
 
@@ -357,7 +435,7 @@ def structured_text(value):
             placeholder_prefix += "x"
     placeholders = {}
     for element in list(parsed.find_all(True)):
-        if element.parent is None or not _is_preformatted(element):
+        if element.parent is None or white_space_modes.get(id(element)) != "pre":
             continue
         captured = element.get_text("", strip=False)
         if not captured:
