@@ -220,7 +220,8 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
                         and deployment["commit"] == functional.get("revision")
                         and source_matches and clean)
     functional_status = exit_status(functional)
-    cleanup_passed = functional.get("cleanup", {}).get("status") == "PASS"
+    cleanup_evidence = functional.get("cleanup")
+    cleanup_passed = isinstance(cleanup_evidence, dict) and cleanup_evidence.get("status") == "PASS"
     passed = (before["ready"] and after["ready"] and identity_matches
               and functional_status == 0 and cleanup_passed)
     return {
@@ -246,7 +247,18 @@ def print_functional(result):
     print(f"Execution: {result['execution_mode']}")
     for name, row in result["checks"].items():
         print(f"[{row['status']}] {name}: {row['reason']}")
-    cleanup = result.get("cleanup", {"status": "NOT_RUN", "reason": "no owned execution admitted"})
+    cleanup = result.get("cleanup")
+    if "cleanup" in result:
+        if not isinstance(cleanup, dict):
+            cleanup = {"status": "BLOCKED", "reason": "malformed cleanup evidence"}
+        else:
+            status = cleanup.get("status")
+            reason = cleanup.get("reason")
+            if (not isinstance(status, str) or status not in {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}
+                    or not isinstance(reason, str) or not reason):
+                cleanup = {"status": "BLOCKED", "reason": "malformed cleanup evidence"}
+    else:
+        cleanup = {"status": "NOT_RUN", "reason": "no owned execution admitted"}
     print(f"[{cleanup['status']}] Isolated cleanup: {cleanup['reason']}")
 
 

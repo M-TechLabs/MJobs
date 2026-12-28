@@ -82,6 +82,8 @@ def validate_report(report, expected, *, pid):
     """Only accept the just-launched child's report for the exact invocation."""
     if not isinstance(report, dict):
         raise ValueError("invalid connected evidence")
+    if "cleanup" in report:
+        raise ValueError("connected evidence must not supply cleanup")
     for key in ("schema_version", "invocation_id", "revision", "source_sha256", "started_at", "execution_mode"):
         if report.get(key) != expected[key]:
             raise ValueError("connected evidence identity mismatch")
@@ -270,10 +272,17 @@ def exit_status(report):
         return 1
     if "cleanup" in report:
         cleanup = report["cleanup"]
-        status = cleanup.get("status") if isinstance(cleanup, dict) else None
+        if not isinstance(cleanup, dict):
+            return 1
+        status = cleanup.get("status")
+        reason = cleanup.get("reason")
         if not isinstance(status, str) or status not in {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}:
             return 1
+        if not isinstance(reason, str) or not reason:
+            return 1
         if status in {"FAIL", "BLOCKED"}:
+            return 1
+        if status == "NOT_RUN" and statuses == {"PASS"}:
             return 1
     if statuses & {"FAIL", "BLOCKED"}:
         return 1
