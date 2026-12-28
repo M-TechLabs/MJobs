@@ -44,6 +44,11 @@ from services.discovery.sources.registry import (
     SourceAdapterRegistry,
 )
 from services.discovery.matching import recalculate
+from services.discovery.match_handoff import (
+    consume_match_handoff,
+    find_operation_match_handoff,
+    stage_match_handoff,
+)
 from services.documents.generate import prepare, PreparationError
 from services.documents.comparison import ComparisonUnavailable
 from services.career_profile.durable_extraction import (
@@ -511,7 +516,8 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
     return search_profile
 
 
-def _saved_search_candidate_job_ids(store, source_id, search_profile, *, captured_job_ids=None):
+def _saved_search_candidate_job_ids(store, source_id, search_profile, *, captured_job_ids=None,
+                                    connection=None):
     """Filter only the current source or explicitly captured fixture jobs."""
     from services.discovery.cheap_prefilter_pipeline import prefilter_search_profile_postings
     from services.discovery.lifecycle import job_has_no_known_closure
@@ -553,8 +559,11 @@ def _saved_search_candidate_job_ids(store, source_id, search_profile, *, capture
         )),
         job_has_no_known_closure(),
     ).order_by(m.postings.c.id)
-    with store.engine.connect() as connection:
+    if connection is not None:
         postings = [dict(row) for row in connection.execute(statement).mappings()]
+    else:
+        with store.engine.connect() as reader:
+            postings = [dict(row) for row in reader.execute(statement).mappings()]
     result = prefilter_search_profile_postings(postings, search_profile)
     candidates = filter_jobs(result["candidates"], search_profile["criteria"])
     return tuple(sorted({posting["job_id"] for posting in candidates}))
@@ -804,6 +813,26 @@ def execute_operation(operation_id, *, registry_module=None,
                         search_profile is not None
                         and "campaign_configuration" in search_profile["criteria"]
                     )
+                    # Ordinary saved-search collection defers matching to a durable
+                    # handoff staged in the same transaction as normalization and
+                    # deduplication. Campaign snapshots keep their existing replay
+                    # checkpoint path.
+                    handoff_enabled = (
+                        search_profile is not None and not configured_campaign
+                    )
+                    staged_handoff_id = None
+                    resumed_handoff = None
+                    if handoff_enabled:
+                        resumed_handoff = find_operation_match_handoff(
+                            store, operation_id,
+                        )
+                        if resumed_handoff is not None and (
+                                resumed_handoff["profile_id"] != primary
+                                or resumed_handoff["source_id"] != params["source_id"]
+                                or resumed_handoff["search_profile_id"]
+                                != search_profile["id"]):
+                            raise ValueError("MATCH_HANDOFF_SCOPE_MISMATCH")
+                    handoff_to_consume = None
                     collection_options = {}
                     baseline_counts = {
                         profile_id: len(job_ids) for profile_id, job_ids in before_job_ids.items()
@@ -823,6 +852,39 @@ def execute_operation(operation_id, *, registry_module=None,
                             }))
 
                         collection_options["persist_resume_checkpoint"] = persist_campaign_checkpoint
+                    if handoff_enabled:
+                        def persist_match_handoff(connection, job_ids, result):
+                            nonlocal staged_handoff_id
+                            summary = _resume_collection_checkpoint(
+                                result, baseline_counts,
+                            )
+                            if summary is None:
+                                raise ValueError("MATCH_HANDOFF_SUMMARY_INVALID")
+                            candidates = _saved_search_candidate_job_ids(
+                                store, params["source_id"], search_profile,
+                                captured_job_ids=set(job_ids),
+                                connection=connection,
+                            )
+                            staged_profile_version = store.profile(
+                                primary, params.get("profile_version"),
+                                connection=connection,
+                            )["version"]
+                            staged = stage_match_handoff(
+                                connection,
+                                operation_id=operation_id,
+                                profile_id=primary,
+                                profile_version=staged_profile_version,
+                                source_id=params["source_id"],
+                                search_profile_id=search_profile["id"],
+                                scoring_criteria=search_profile["criteria"],
+                                job_ids=candidates,
+                                collection_summary=summary,
+                            )
+                            staged_handoff_id = staged["handoff_id"]
+
+                        collection_options["persist_match_handoff"] = (
+                            persist_match_handoff
+                        )
                     if source_registry is not DEFAULT_SOURCE_ADAPTER_REGISTRY:
                         collection_options["registry"] = source_registry
                     if collection_contract is not None:
@@ -837,7 +899,27 @@ def execute_operation(operation_id, *, registry_module=None,
                         _validated_resume_collection_checkpoint(params)
                         if operation["attempt_count"] > 1 else None
                     )
-                    if resume_checkpoint is not None:
+                    if resumed_handoff is not None:
+                        # Collection committed with a durable normalization/dedupe
+                        # handoff on an earlier attempt. Resume at matching without
+                        # contacting the provider again.
+                        checkpoint = _validated_resume_collection_checkpoint({
+                            _RESUME_COLLECTION_CHECKPOINT:
+                                resumed_handoff["collection_summary"],
+                        })
+                        if checkpoint is None:
+                            raise ValueError("MATCH_HANDOFF_SUMMARY_INVALID")
+                        collection_validation = checkpoint["collection_result"]
+                        if collection_validation is not None:
+                            collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
+                        history_results = checkpoint["jobs_seen"]
+                        history_duplicate_count = checkpoint["duplicates"]
+                        history_posting_activity = checkpoint["posting_activity"]
+                        resumed_history_baseline = checkpoint["baseline_match_counts"]
+                        _record_supported_collection_candidates(
+                            store, operation_id, params["source_id"], profile_ids)
+                        handoff_to_consume = resumed_handoff
+                    elif resume_checkpoint is not None:
                         # Collection already committed before a saved-search pause.
                         # Resume local scoring without re-collecting under cooldown.
                         collection_validation = resume_checkpoint["collection_result"]
@@ -905,16 +987,28 @@ def execute_operation(operation_id, *, registry_module=None,
                         collection_checkpoint = _resume_collection_checkpoint(
                             collection_result, baseline_counts,
                         )
+                        if handoff_enabled and staged_handoff_id is not None:
+                            handoff_to_consume = {
+                                "handoff_id": staged_handoff_id,
+                            }
                     if search_profile is not None:
-                        candidate_job_ids = _saved_search_candidate_job_ids(
-                            store, params["source_id"], search_profile
-                        )
-                        recalculate(
-                            store, primary, profile_version=params.get("profile_version"),
-                            check=check, candidate_job_ids=candidate_job_ids,
-                            scoring_criteria=search_profile["criteria"],
-                            allow_source_less_discovery=False,
-                        )
+                        if handoff_to_consume is not None:
+                            consume_match_handoff(
+                                store, handoff_to_consume["handoff_id"],
+                                check=check,
+                                profile_version=params.get("profile_version"),
+                                allow_source_less_discovery=False,
+                            )
+                        else:
+                            candidate_job_ids = _saved_search_candidate_job_ids(
+                                store, params["source_id"], search_profile
+                            )
+                            recalculate(
+                                store, primary, profile_version=params.get("profile_version"),
+                                check=check, candidate_job_ids=candidate_job_ids,
+                                scoring_criteria=search_profile["criteria"],
+                                allow_source_less_discovery=False,
+                            )
                     for profile_id in profile_ids[1:]:
                         check()
                         recalculate(store, profile_id, check=check,
