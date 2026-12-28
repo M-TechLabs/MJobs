@@ -24,12 +24,12 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `c9618b7742685d3f9d6dc3059f89856927acb9ee` (tree
-  `4cab4a05cf2179b9f5b6e234c6f04c83864983a3`), followed only by this
+  `cc2da4895daf22b4c286ef1f7946359ce94b09ca` (tree
+  `55b96954a1462add37c12bd96774e66dc1fbdffa`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
-  `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, and `e74772dbf...` remain
-  preserved in history. The final published head is recorded in the PR
-  description.
+  `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`, and
+  `c9618b774...` remain preserved in history. The final published head is
+  recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -281,6 +281,38 @@ free and 90% committed boundaries preserved).
   lease/fresh host admission was requested for this continuation), live probe,
   exploit, browser GUI, real data, or nested worker was used.
 
+## Continuation preformatted whitespace boundary preservation (exact code head `cc2da4895`)
+
+- `cc2da4895` — `fix(discovery): preserve visible preformatted whitespace
+  boundaries (Refs #173)`: `structured_text` previously let the final
+  line-normalization pass collapse `pre`/`textarea` and inline
+  `white-space: pre` code text, losing visible indentation, repeated spaces,
+  tabs, and blank lines at ordinary-inline/pre boundaries. Visible
+  preformatted text is now captured after active-content and hidden-content
+  removal, ordinary lines are normalized, and the captured text is restored
+  exactly; hidden descendants and visibility-hidden content remain suppressed,
+  and the HTML leading newline after `pre`/`textarea` start tags is stripped.
+  Added inert synthetic regressions for an inline/pre boundary with
+  indentation and blank lines, inline `white-space: pre` `<code>` boundaries,
+  and hidden-attribute/visibility-hidden content inside preformatted text.
+- Three new preformatted-whitespace regressions failed before the fix
+  (indentation/blank lines collapsed; inline preformatted code spaces
+  collapsed; preformatted hidden-content fixture lost preformatted spacing)
+  and passed after it. Exact-head focused and affected group on
+  `cc2da4895daf22b4c286ef1f7946359ce94b09ca`: `754 passed, 337 subtests passed
+  in 27.53s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  cc2da4895daf22b4c286ef1f7946359ce94b09ca` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  cc2da4895daf22b4c286ef1f7946359ce94b09ca` PASS; `git diff --check` clean.
+  Free physical memory was 17.83 GiB with 71% committed; no full suite,
+  PostgreSQL/Redis/Docker/WSL, browser readback (no named isolated lease/fresh
+  host admission requested), live probe, exploit, browser GUI, real data, or
+  nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -295,10 +327,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `c9618b7742685d3f9d6dc3059f89856927acb9ee`) must be confirmed on that exact
+  `cc2da4895daf22b4c286ef1f7946359ce94b09ca`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `01b0378257e615bee1b11d67d2ec3ab93a9af011`; because code changed after that
+  `9fb3beae8acd3a22f9ee53aebc0ac314b67ff713`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. The
   headless mounted browser readback is NOT_RUN on this continuation (no named
   isolated lease/fresh host admission requested; combined with the locked web
