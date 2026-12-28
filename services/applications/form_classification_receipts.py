@@ -146,16 +146,11 @@ def _receipt_id(application_id: str, attempt_id: str) -> str:
 
 def _preflight_has_resolved_required_questions(preflight: object) -> bool:
     """A PASS preflight must also prove no unresolved required question remains."""
-    if not isinstance(preflight, dict) or preflight.get("missing") != []:
-        return False
-    if "answer_review" in preflight:
-        review = preflight["answer_review"]
-        if not isinstance(review, list):
-            return False
-        if any(not isinstance(row, dict) or row.get("review_required") is not False
-               for row in review):
-            return False
-    return True
+    from services.applications.confidence_gate_policy import (
+        preflight_questions_resolved,
+    )
+
+    return preflight_questions_resolved(preflight)
 
 
 def has_current_mock_pass(connection, application: dict, route: dict,

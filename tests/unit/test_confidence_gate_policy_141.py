@@ -1,0 +1,410 @@
+"""MJ-REQ-140 (#141): fail-closed confidence-gate evidence policy.
+
+Synthetic offline SQLite inputs only. These tests prove that an unresolved
+required question or an unvalidated document refuses submission authorization
+at the existing admission and auto-submit fact decision points. No browser,
+provider, external submission, or automatic final submission is involved.
+"""
+
+from __future__ import annotations
+
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+
+from sqlalchemy import func, select, update
+
+from packages.domain.safety import Policy
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.applications import auto_submit_facts
+from services.applications.confidence_gate_policy import (
+    document_validation_acceptable,
+    preflight_questions_resolved,
+    preflight_sensitive_review_required,
+)
+from services.applications.submission_admission import authorize_submission
+from services.documents.validation import VALIDATOR
+from tests.integration.mock_admission_review_fixture import (
+    prepare_mock_admission_review,
+)
+from tests.integration.test_spine import PROFILE
+
+EVALUATED_AT = "2026-12-28T12:00:00+00:00"
+
+
+class ConfidenceGatePolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-confidence-policy-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = Store(
+            f"sqlite:///{(self.root / 'confidence.db').as_posix()}"
+        )
+        self.store.migrate()
+        self.addCleanup(self.store.engine.dispose)
+        self.store.bind_workspace_mode("FIXTURE")
+        self.profile_id = "confidence-policy-profile"
+        self.profile_version = self.store.save_profile({
+            **PROFILE,
+            "id": self.profile_id,
+            "email": f"{self.profile_id}@example.test",
+        })
+        self.company_id = "confidence-policy-company"
+        self.application_id = "confidence-policy-application"
+        self.route_id = "confidence-policy-route"
+        self._seed_application()
+        self.attempt_id = prepare_mock_admission_review(
+            self.store, self.application_id, request_id="confidence-policy",
+        )
+        self.policy = Policy(
+            minimum_match=0,
+            minimum_confidence=80,
+            hourly_limit=100,
+            daily_limit=100,
+            company_limit=100,
+            max_application_routes_per_canonical_job=100,
+        )
+
+    def _seed_application(self):
+        job_id = "confidence-policy-job"
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id=self.company_id,
+                name="Fictional Confidence Company",
+                domain="confidence.example.test",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id=job_id,
+                company_id=self.company_id,
+                requisition="confidence",
+                title="Fictional Confidence Role",
+                description="Synthetic confidence gate fixture.",
+                skills=[],
+                location="Fixture",
+                remote_type="REMOTE",
+                attributes={"status": "OPEN"},
+            ))
+            connection.execute(m.routes.insert().values(
+                id=self.route_id,
+                job_id=job_id,
+                company_id=self.company_id,
+                provider="mock-ats",
+                tenant="example",
+                requisition="confidence",
+                url="http://127.0.0.1:9/ats/apply/confidence",
+            ))
+            connection.execute(m.matches.insert().values(
+                id="confidence-policy-match",
+                job_id=job_id,
+                profile_id=self.profile_id,
+                profile_version=self.profile_version,
+                score=100,
+                missing=[],
+                components={},
+            ))
+            connection.execute(m.applications.insert().values(
+                id=self.application_id,
+                job_id=job_id,
+                route_id=self.route_id,
+                profile_id=self.profile_id,
+                profile_version=self.profile_version,
+                state="READY_TO_SUBMIT",
+                target="MOCK",
+                fact_ids=[],
+                trace=[],
+                document_version=1,
+                confirmation=None,
+                created_at=EVALUATED_AT,
+            ))
+            for kind in ("resume", "cover-letter"):
+                connection.execute(m.documents.insert().values(
+                    id=f"confidence-policy-document-{kind}",
+                    application_id=self.application_id,
+                    kind=kind,
+                    version=1,
+                    profile_version=self.profile_version,
+                    files={},
+                    fact_ids=[],
+                    sha256={"txt": ("a" if kind == "resume" else "b") * 64},
+                    template="fixture",
+                    created_at=EVALUATED_AT,
+                ))
+            documents = [dict(row) for row in connection.execute(
+                select(m.documents).where(
+                    m.documents.c.application_id == self.application_id,
+                    m.documents.c.version == 1,
+                ).order_by(m.documents.c.id)
+            ).mappings()]
+            connection.execute(m.audit.insert().values(
+                id="confidence-policy-document-validation",
+                entity_id=self.application_id,
+                action="DOCUMENTS_VALIDATED",
+                timestamp=EVALUATED_AT,
+                payload={
+                    "validator": VALIDATOR,
+                    "profile_version": self.profile_version,
+                    "documents": [{
+                        "id": document["id"],
+                        "fact_ids": document["fact_ids"],
+                        "sha256": document["sha256"],
+                        "claim_validation": (
+                            document.get("generation_context") or {}
+                        ).get("claim_validation"),
+                    } for document in documents],
+                },
+            ))
+
+    def _latest_audit(self, action):
+        with self.store.engine.connect() as connection:
+            row = connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == self.application_id,
+                    m.audit.c.action == action,
+                ).order_by(
+                    m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+                ).limit(1)
+            ).mappings().one()
+        return dict(row)
+
+    def _rewrite_audit(self, row, payload):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == row["id"],
+            ).values(payload=payload))
+
+    def _admit(self):
+        return authorize_submission(
+            self.store, self.application_id, 100,
+            policy=self.policy, active_attempt_id=self.attempt_id,
+        )
+
+    def _assert_no_submission_claim(self, decision):
+        self.assertFalse(decision.allowed)
+        self.assertEqual(
+            self.store.application(self.application_id)["state"],
+            "READY_TO_SUBMIT",
+        )
+        with self.store.engine.connect() as connection:
+            audit_count = connection.execute(
+                select(func.count()).select_from(m.audit).where(
+                    m.audit.c.entity_id == self.application_id,
+                    m.audit.c.action.in_(
+                        ["SUBMITTING", "APPLICATION_SUBMITTED"],
+                    ),
+                )
+            ).scalar_one()
+        self.assertEqual(audit_count, 0)
+
+    def test_current_valid_fixture_admission_remains_available(self):
+        decision = self._admit()
+        self.assertTrue(decision.allowed, decision.reasons)
+        self.assertEqual(
+            self.store.application(self.application_id)["state"],
+            "SUBMITTING",
+        )
+
+    def test_document_validation_requires_recognized_validator(self):
+        row = self._latest_audit("DOCUMENTS_VALIDATED")
+        for validator in (None, "UNRECOGNIZED_VALIDATOR"):
+            payload = copy.deepcopy(row["payload"])
+            if validator is None:
+                payload.pop("validator", None)
+            else:
+                payload["validator"] = validator
+            with self.subTest(validator=validator):
+                self._rewrite_audit(row, payload)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+
+    def test_document_validation_rejects_extra_unbound_evidence_keys(self):
+        row = self._latest_audit("DOCUMENTS_VALIDATED")
+        payload = copy.deepcopy(row["payload"])
+        payload["validator"] = VALIDATOR
+        payload["unbound"] = True
+        self._rewrite_audit(row, payload)
+        decision = self._admit()
+        self._assert_no_submission_claim(decision)
+        self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+
+    def test_pass_preflight_with_unresolved_reason_refuses_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        self.assertEqual(payload["result"], "PASS")
+        payload["reason"] = "UNMAPPED_REQUIRED_QUESTION"
+        self._rewrite_audit(row, payload)
+        decision = self._admit()
+        self._assert_no_submission_claim(decision)
+        self.assertEqual(
+            decision.reasons, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+        )
+
+    def test_pass_preflight_answer_review_unresolved_reason_refuses_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        self.assertEqual(payload["result"], "PASS")
+        payload["answer_review"] = [{
+            "question_id": "sensitive",
+            "fingerprint": "a" * 64,
+            "reason": "SENSITIVE_QUESTION",
+            "review_required": False,
+        }]
+        self._rewrite_audit(row, payload)
+        decision = self._admit()
+        self._assert_no_submission_claim(decision)
+        self.assertEqual(
+            decision.reasons, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+        )
+
+    def test_pass_preflight_malformed_answer_review_refuses_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        for answer_review in (
+            [{
+                "question_id": "name",
+                "fingerprint": "b" * 64,
+                "reason": None,
+                "review_required": False,
+                "unexpected": True,
+            }],
+            "not-a-list",
+        ):
+            payload = copy.deepcopy(row["payload"])
+            self.assertEqual(payload["result"], "PASS")
+            payload["answer_review"] = answer_review
+            with self.subTest(answer_review=answer_review):
+                self._rewrite_audit(row, payload)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+
+    def test_auto_submit_facts_do_not_certify_inconsistent_preflight(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        payload["reason"] = "UNMAPPED_REQUIRED_QUESTION"
+        self._rewrite_audit(row, payload)
+        with self.store.engine.connect() as connection:
+            application = self.store.application(self.application_id)
+            facts, basis = auto_submit_facts.build_auto_submit_facts(
+                connection, application,
+            )
+        self.assertIs(facts["required_questions_resolved"], False)
+        self.assertEqual(
+            basis["required_questions_resolved"], "CURRENT_PREFLIGHT",
+        )
+        self.assertIsNot(facts["sensitive_review_required"], False)
+
+    def test_persist_preflight_downgrades_contradictory_pass_evidence(self):
+        from services.applications.preflight import (
+            latest_preflight,
+            persist_preflight,
+        )
+
+        base = dict(latest_preflight(self.store, self.application_id))
+        base.pop("event_id", None)
+        base.pop("is_current", None)
+        for overrides in (
+            {"missing": [{"question_id": "unresolved"}]},
+            {"missing": "not-a-list"},
+            {"reason": "UNMAPPED_REQUIRED_QUESTION"},
+            {
+                "answer_review": [{
+                    "question_id": "name",
+                    "fingerprint": "a" * 64,
+                    "reason": "SENSITIVE_QUESTION",
+                    "review_required": False,
+                }],
+            },
+        ):
+            with self.subTest(overrides=overrides):
+                persist_preflight(
+                    self.store, self.application_id,
+                    {**base, **overrides, "result": "PASS", "reason": overrides.get("reason")},
+                )
+                stored = latest_preflight(self.store, self.application_id)
+                self.assertNotEqual(stored["result"], "PASS")
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+
+    def test_preflight_policy_rejects_malformed_or_contradictory_evidence(self):
+        valid = {
+            "result": "PASS", "reason": None, "missing": [],
+            "answer_review": [{
+                "question_id": "name",
+                "fingerprint": "a" * 64,
+                "reason": None,
+                "review_required": False,
+            }],
+        }
+        self.assertTrue(preflight_questions_resolved(valid))
+        self.assertIs(preflight_sensitive_review_required(valid), False)
+        for malformed in (
+            None,
+            {**valid, "result": "FAIL"},
+            {**valid, "reason": "UNMAPPED_REQUIRED_QUESTION"},
+            {**valid, "missing": None},
+            {**valid, "missing": [{"question_id": "name"}]},
+            {**valid, "answer_review": "not-a-list"},
+            {**valid, "answer_review": [{**valid["answer_review"][0], "reason": "SENSITIVE_QUESTION"}]},
+            {**valid, "answer_review": [{**valid["answer_review"][0], "review_required": True}]},
+            {**valid, "answer_review": [{**valid["answer_review"][0], "unbound": True}]},
+            {**valid, "answer_review": [valid["answer_review"][0], valid["answer_review"][0]]},
+        ):
+            with self.subTest(malformed=malformed):
+                self.assertFalse(preflight_questions_resolved(malformed))
+        self.assertIs(
+            preflight_sensitive_review_required({
+                **valid,
+                "answer_review": [{
+                    **valid["answer_review"][0],
+                    "reason": "SENSITIVE_QUESTION",
+                }],
+            }),
+            True,
+        )
+        self.assertIsNone(preflight_sensitive_review_required({
+            **valid, "answer_review": "not-a-list",
+        }))
+
+    def test_document_policy_rejects_unbound_or_malformed_evidence(self):
+        documents = [{
+            "id": "document-a",
+            "fact_ids": ["fact-a"],
+            "sha256": {"pdf": "c" * 64},
+            "generation_context": {"claim_validation": {"claims": []}},
+        }]
+        valid = {
+            "validator": VALIDATOR,
+            "profile_version": "v1",
+            "documents": [{
+                "id": "document-a",
+                "fact_ids": ["fact-a"],
+                "sha256": {"pdf": "c" * 64},
+                "claim_validation": {"claims": []},
+            }],
+        }
+        self.assertTrue(document_validation_acceptable(
+            valid, profile_version="v1", documents=documents,
+        ))
+        for malformed, bound_documents in (
+            (None, documents),
+            ({**valid, "validator": "fixture"}, documents),
+            ({**valid, "validator": None}, documents),
+            ({**valid, "unbound": True}, documents),
+            ({**valid, "profile_version": "v2"}, documents),
+            ({**valid, "documents": []}, documents),
+            ({**valid, "documents": [{**valid["documents"][0], "unbound": True}]}, documents),
+            ({**valid, "documents": [valid["documents"][0], valid["documents"][0]]}, documents),
+            (valid, []),
+            (valid, ["not-a-document"]),
+        ):
+            with self.subTest(malformed=malformed, documents=bound_documents):
+                self.assertFalse(document_validation_acceptable(
+                    malformed,
+                    profile_version="v1",
+                    documents=bound_documents,
+                ))
+
+
+if __name__ == "__main__":
+    unittest.main()
