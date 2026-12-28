@@ -100,6 +100,27 @@ def _pinned_jobs(connection, job_ids):
         m.professional_contact_links.c.entity_type == "job",
         m.professional_contact_links.c.entity_id.in_(tuple(job_ids)),
     )).scalars())
+    # A job whose route target is under review owns that review instruction and
+    # the receipt-bearing application pinned to the route. Keeping it as the
+    # survivor ensures later source re-resolution sees the same owned route id
+    # and preserves the exact instruction instead of selecting another job's
+    # route. Both jobs claiming distinct review states fail closed.
+    for job_id in job_ids:
+        attributes = connection.execute(select(m.jobs.c.attributes).where(
+            m.jobs.c.id == job_id)).scalar_one_or_none()
+        if not isinstance(attributes, dict):
+            continue
+        resolution = attributes.get("source_resolution")
+        if (not isinstance(resolution, dict)
+                or resolution.get("route_review_required") is not True):
+            continue
+        route_id = resolution.get("preserved_route_id")
+        if isinstance(route_id, str) and connection.execute(select(
+                m.routes.c.id).where(
+                    m.routes.c.id == route_id,
+                    m.routes.c.job_id == job_id,
+                )).first() is not None:
+            pinned.add(job_id)
     return pinned
 
 

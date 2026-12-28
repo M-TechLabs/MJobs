@@ -702,13 +702,13 @@ class _DuplicateMergeFixture(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 200, response.text)
             body = response.json()
-            self.assertEqual(body["merged_into_job_id"], employer_job)
-            self.assertEqual(body["merge"]["applications_moved"], 2)
+            self.assertEqual(body["merged_into_job_id"], aggregator_job)
+            self.assertEqual(body["merge"]["applications_moved"], 0)
             self.assertEqual(body["merge"]["routes_moved"], 1)
             self.assertEqual(body["merge"]["postings_moved"], 1)
         self._reopen()
 
-        job = self.store.job(employer_job, "fixture")
+        job = self.store.job(aggregator_job, "fixture")
         resolution = job["attributes"]["source_resolution"]
         self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
         self.assertTrue(resolution["route_review_required"])
@@ -727,7 +727,11 @@ class _DuplicateMergeFixture(unittest.TestCase):
                 m.routes.c.id == aggregator_job,
             )).mappings().one())
             self.assertEqual(route_after["url"], historical_url)
-            self.assertEqual(route_after["job_id"], employer_job)
+            self.assertEqual(route_after["job_id"], aggregator_job)
+            employer_route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == employer_job,
+            )).mappings().one())
+            self.assertEqual(employer_route["job_id"], aggregator_job)
             self.assertEqual(route_after["provider"], route_before["provider"])
             self.assertEqual(route_after["tenant"], route_before["tenant"])
             self.assertEqual(route_after["requisition"], route_before["requisition"])
@@ -747,7 +751,7 @@ class _DuplicateMergeFixture(unittest.TestCase):
 
         confirmed = self.store.application(confirmed_application)
         self.assertEqual(confirmed["id"], confirmed_application)
-        self.assertEqual(confirmed["job_id"], employer_job)
+        self.assertEqual(confirmed["job_id"], aggregator_job)
         self.assertEqual(confirmed["route_id"], aggregator_job)
         self.assertEqual(confirmed["state"], "CONFIRMED")
         self.assertEqual(confirmed["target"], confirmed_before["target"])
@@ -762,7 +766,7 @@ class _DuplicateMergeFixture(unittest.TestCase):
         )
         prepared = self.store.application(prepared_application)
         self.assertEqual(prepared["id"], prepared_application)
-        self.assertEqual(prepared["job_id"], employer_job)
+        self.assertEqual(prepared["job_id"], aggregator_job)
         self.assertEqual(prepared["route_id"], aggregator_job)
         self.assertEqual(prepared["state"], "PREPARED")
         self.assertEqual(prepared["target"], prepared_before["target"])
@@ -773,7 +777,7 @@ class _DuplicateMergeFixture(unittest.TestCase):
 
         with TestClient(self._api()) as client:
             refused = client.post("/applications", json={
-                "job_id": employer_job,
+                "job_id": aggregator_job,
                 "profile_id": other_profile["id"],
                 "request_id": "historical-route-default",
                 "expected_profile_version": self.store.profile(
@@ -784,19 +788,110 @@ class _DuplicateMergeFixture(unittest.TestCase):
                              "APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED")
             self.assertEqual(self.store.count("worker_operations"), 0)
         with self.assertRaises(PreparationError) as refused_prepare:
-            prepare(self.store, employer_job, other_profile["id"], self.root)
+            prepare(self.store, aggregator_job, other_profile["id"], self.root)
         self.assertEqual(refused_prepare.exception.code,
                          "APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED")
         self.assertEqual(
             prepare(
-                self.store, employer_job, other_profile["id"], self.root,
+                self.store, aggregator_job, other_profile["id"], self.root,
                 route_mode="THIS_ROUTE", route_id=aggregator_job,
             ),
             prepared_application,
         )
         self.assertEqual(
             prepare(
-                self.store, employer_job, "fixture", self.root,
+                self.store, aggregator_job, "fixture", self.root,
+                route_mode="THIS_ROUTE", route_id=aggregator_job,
+            ),
+            confirmed_application,
+        )
+        self.assertEqual(
+            self.store.application(confirmed_application), confirmed,
+        )
+        self.assertEqual(self.store.count("applications"), 2)
+        with self.store.engine.connect() as connection:
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()], choice_rows)
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.documents,
+            ).order_by(m.documents.c.id)).mappings()], document_rows)
+
+        prior_resolution = {
+            key: resolution[key]
+            for key in (
+                "route_review_required", "preserved_route_id",
+                "preserved_route_url", "selected_application_url",
+                "authority", "selected_posting_id",
+            )
+        }
+        with self.store.engine.connect() as connection:
+            review_audit_before = [dict(row) for row in connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                ).order_by(m.audit.c.id)
+            ).mappings()]
+        # A later source-owner metadata edit retargets the edited source, then
+        # applying the posting again must retain the exact prior review
+        # instruction and receipt-bearing application idempotently.
+        edited_source = upsert_company_job_source(
+            self.store, company_id="company", provider="rss",
+            tenant_identifier="aggregator", career_url="https://indeed.com/company",
+            feed_url="https://indeed.com/jobs-v2.xml",
+            collection_strategy="RSS", discovered_automatically=True,
+        )
+        self.assertEqual(edited_source["id"], self.aggregator["id"])
+        reapplication_item = {
+            "guid": "listing-999",
+            "title": "Python Developer (Remote)",
+            "description": "Aggregator copy with extra details about Python systems.",
+            "location": "Remote - United States",
+            "link": "https://indeed.com/redirect/listing-999-v2",
+            "status": "ACTIVE",
+        }
+        for _ in range(2):
+            import_company_feed_jobs(
+                self.store, company_id="company",
+                source_id=edited_source["id"], provider="rss",
+                tenant="aggregator", endpoint=edited_source["endpoint"],
+                strategy="RSS", items=[reapplication_item],
+                profile_id="fixture", fetch_available=True,
+            )
+            reapplied = self.store.job(aggregator_job, "fixture")
+            reapplied_resolution = reapplied["attributes"]["source_resolution"]
+            self.assertEqual({
+                key: reapplied_resolution[key] for key in prior_resolution
+            }, prior_resolution)
+            self.assertEqual(
+                {route["id"] for route in reapplied["routes"]},
+                {aggregator_job, employer_job},
+            )
+        with TestClient(self._api()) as client:
+            refused_after_edit = client.post("/applications", json={
+                "job_id": aggregator_job,
+                "profile_id": other_profile["id"],
+                "request_id": "historical-route-after-owner-edit",
+                "expected_profile_version": self.store.profile(
+                    other_profile["id"])["version"],
+            })
+            self.assertEqual(refused_after_edit.status_code, 409,
+                             refused_after_edit.text)
+            self.assertEqual(
+                refused_after_edit.json()["detail"],
+                "APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED",
+            )
+            self.assertEqual(self.store.count("worker_operations"), 0)
+        self.assertEqual(
+            prepare(
+                self.store, aggregator_job, other_profile["id"], self.root,
+                route_mode="THIS_ROUTE", route_id=aggregator_job,
+            ),
+            prepared_application,
+        )
+        self.assertEqual(
+            prepare(
+                self.store, aggregator_job, "fixture", self.root,
                 route_mode="THIS_ROUTE", route_id=aggregator_job,
             ),
             confirmed_application,
@@ -818,12 +913,18 @@ class _DuplicateMergeFixture(unittest.TestCase):
                 f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
             )
             self.assertEqual(replay.status_code, 200, replay.text)
-            self.assertEqual(replay.json()["merged_into_job_id"], employer_job)
+            self.assertEqual(replay.json()["merged_into_job_id"], aggregator_job)
         self.assertEqual(self.store.count("canonical_jobs"), 1)
         self.assertEqual(self.store.count("job_postings"), 2)
         self.assertEqual(self.store.count("application_routes"), 2)
         self.assertEqual(self.store.count("applications"), 2)
         with self.store.engine.connect() as connection:
+            self.assertEqual([dict(row) for row in connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                ).order_by(m.audit.c.id)
+            ).mappings()], review_audit_before)
             self.assertEqual(connection.execute(select(func.count()).select_from(
                 m.audit).where(
                     m.audit.c.entity_id == review["id"],
