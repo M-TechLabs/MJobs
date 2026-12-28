@@ -200,7 +200,7 @@ def review_native_form_matches(page, adapter, *, check):
     return {"status": result["status"], "fields": result["fields"]}
 
 
-def _observe(page, native, check, adapter=None):
+def _observe(page, native, check, adapter=None, *, decision_sink=None):
     check()
     if page.locator("[data-auth-required]").count():
         raise OwnedATSFixtureError("OWNED_ATS_AUTH_REQUIRED")
@@ -247,6 +247,24 @@ def _observe(page, native, check, adapter=None):
         raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
     template = page.content()
     control_required = control_required_binding(fields, shape["controls"])
+    # Preserve the exact decisions made against this page for the receipt writer.
+    from services.applications.form_match_provenance_receipt import build_selection_provenance
+
+    decisions = tuple((row.get("field_id"), row.get("status"), row.get("tier"),
+                       row.get("control_id"), row.get("reason"))
+                      for row in matches["fields"])
+    provenance = build_selection_provenance(
+        provider=native["provider"], analysis=analysis,
+        control_required=control_required, application_id="observation-check",
+        attempt_id="observation-check", observation_sha256="0" * 64,
+        analysis_sha256=_hash(analysis),
+        template_sha256=hashlib.sha256(template.encode()).hexdigest(),
+        decisions=decisions,
+    )
+    if provenance is None:
+        raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
+    if decision_sink is not None:
+        decision_sink(decisions)
     return template, analysis, {"provider": native["provider"],
                                "template_sha256": hashlib.sha256(template.encode()).hexdigest(),
                                "analysis_sha256": _hash(analysis), "analysis": analysis}, control_required
@@ -540,9 +558,10 @@ def execute_native(*, store, application, route, client, root, profile, document
                         native["provider"], adapter)
                 except Exception:
                     implementation_revision_before = None
+                selection_snapshots = []
                 try:
                     template, analysis, observed, control_required = _observe(
-                        page, native, facade, adapter)
+                        page, native, facade, adapter, decision_sink=selection_snapshots.append)
                 except OwnedATSFixtureError as error:
                     if str(error) == "OWNED_ATS_AUTH_REQUIRED":
                         return stop_for_barrier("AUTH")
@@ -598,6 +617,8 @@ def execute_native(*, store, application, route, client, root, profile, document
                             implementation_revision_after=implementation_revision_after,
                             observed_at_utc=observed_at_utc, attempt_id=attempt_id,
                             request_id=request_id,
+                            selection_decisions=(selection_snapshots[0]
+                                                 if len(selection_snapshots) == 1 else ()),
                         )
                     except Exception:
                         # This descriptive receipt must never change the established
