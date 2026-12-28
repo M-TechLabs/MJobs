@@ -16,6 +16,7 @@ from services.discovery.sources.strategy_decision import (
     default_strategy_precedence_order,
     feed_strategy_candidate,
     normalize_strategy_candidate,
+    reconcile_source_collection,
 )
 
 LOOPBACK = "http://127.0.0.1:8765"
@@ -547,6 +548,251 @@ def test_credential_free_documented_official_api_outranks_stale_fallbacks(
         "selected": False,
         "reason": "STRUCTURED_ENDPOINT_PRESENT",
     }
+
+
+def test_reconcile_cleans_obsolete_browser_fallback_for_documented_official_api():
+    fallback = available_fallback()
+    previous = decide_source_collection([], browser_fallback=fallback)
+    assert previous["selected_from"] == "BROWSER_FALLBACK"
+    before = json.loads(json.dumps(previous))
+    result = reconcile_source_collection(
+        previous,
+        [{"strategy": "API", "documented": True}],
+        browser_fallback=fallback,
+    )
+    decision = result["decision"]
+    assert decision["selected"] == {
+        "strategy": "API",
+        "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+        "precedence_order": 1,
+        "documented": True,
+    }
+    assert decision["selected_index"] == 0
+    assert decision["selected_from"] == "CANDIDATE"
+    assert decision["strategy"] == "API"
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": False,
+        "selected": False,
+        "reason": "STRUCTURED_ENDPOINT_PRESENT",
+    }
+    reconciliation = result["reconciliation"]
+    assert reconciliation["previous_selected_from"] == "BROWSER_FALLBACK"
+    assert reconciliation["previous_selected"]["strategy"] == "BROWSER"
+    assert reconciliation["previous_verified"] is False
+    assert reconciliation["routing_preserved"] is False
+    assert reconciliation["obsolete_fallback_metadata_cleared"] is True
+    assert reconciliation["cleanup_reason"] == "DOCUMENTED_OFFICIAL_API_SELECTED"
+    assert "selected" in reconciliation["cleared_metadata_fields"]
+    assert "browser_fallback.selected" in reconciliation["cleared_metadata_fields"]
+    assert reconciliation["malformed_candidates_unselected"] is False
+    assert json.loads(json.dumps(previous)) == before
+    tier_only = reconcile_source_collection(
+        previous,
+        [{"strategy": "API"}],
+        browser_fallback=fallback,
+    )
+    assert tier_only["decision"]["selected"] == {
+        "strategy": "API",
+        "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+        "precedence_order": 1,
+        "documented": False,
+    }
+    assert tier_only["reconciliation"]["obsolete_fallback_metadata_cleared"] is True
+
+
+def test_reconcile_preserves_verified_route_and_unselects_malformed_alternative():
+    verified_feed = feed_strategy_candidate({
+        "strategy": "FEED",
+        "declaration": {
+            "endpoint_documentation_verified": True,
+            "verification": {
+                "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                "precedence_order": 2,
+            },
+        },
+    }, 2)
+    stale_json = feed_strategy_candidate({
+        "strategy": "PUBLIC_JSON",
+        "declaration": {
+            "endpoint_documentation_verified": False,
+            "verification": {
+                "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                "precedence_order": 4,
+            },
+        },
+    }, 4)
+    previous = decide_source_collection(
+        [stale_json, verified_feed], browser_fallback=available_fallback(),
+    )
+    assert previous["selected_index"] == 1
+    assert previous["selected"] == verified_feed
+    before = json.loads(json.dumps(previous))
+    malformed = {
+        "strategy": "API",
+        "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+        "precedence_order": False,
+        "documented": True,
+    }
+    result = reconcile_source_collection(
+        previous,
+        [malformed, verified_feed],
+        browser_fallback=available_fallback(),
+    )
+    decision = result["decision"]
+    assert decision["selected"] == previous["selected"]
+    assert decision["selected_index"] == 1
+    assert decision["selected_from"] == "CANDIDATE"
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": False,
+        "selected": False,
+        "reason": "STRUCTURED_ENDPOINT_PRESENT",
+    }
+    reconciliation = result["reconciliation"]
+    assert reconciliation["previous_verified"] is True
+    assert reconciliation["routing_preserved"] is True
+    assert reconciliation["malformed_candidate_indices"] == [0]
+    assert reconciliation["malformed_candidate_count"] == 1
+    assert reconciliation["malformed_candidates_unselected"] is True
+    assert reconciliation["obsolete_fallback_metadata_cleared"] is False
+    assert json.loads(json.dumps(previous)) == before
+
+
+def test_reconcile_keeps_previously_verified_route_over_same_tier_newcomer():
+    verified_feed = feed_strategy_candidate({
+        "strategy": "FEED",
+        "declaration": {
+            "endpoint_documentation_verified": True,
+            "verification": {
+                "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                "precedence_order": 2,
+            },
+        },
+    }, 2)
+    stale_json = feed_strategy_candidate({
+        "strategy": "PUBLIC_JSON",
+        "declaration": {
+            "endpoint_documentation_verified": False,
+            "verification": {
+                "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                "precedence_order": 4,
+            },
+        },
+    }, 4)
+    previous = decide_source_collection(
+        [stale_json, verified_feed], browser_fallback=available_fallback(),
+    )
+    newcomer = feed_strategy_candidate({
+        "strategy": "PUBLIC_JSON",
+        "declaration": {
+            "endpoint_documentation_verified": True,
+            "verification": {
+                "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                "precedence_order": 2,
+            },
+        },
+    }, 2)
+    result = reconcile_source_collection(
+        previous,
+        [stale_json, newcomer, verified_feed],
+        browser_fallback=available_fallback(),
+    )
+    decision = result["decision"]
+    assert decision["selected"] == verified_feed
+    assert decision["selected_index"] == 2
+    reconciliation = result["reconciliation"]
+    assert reconciliation["routing_preserved"] is True
+    assert reconciliation["obsolete_fallback_metadata_cleared"] is False
+
+
+def test_reconcile_unselects_malformed_alternatives_without_browser_fallback():
+    previous = decide_source_collection(
+        [], browser_fallback=available_fallback(),
+    )
+    malformed = {
+        "strategy": "PUBLIC_JSON",
+        "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+        "precedence_order": 2,
+        "documented": False,
+    }
+    result = reconcile_source_collection(
+        previous,
+        [malformed, {"strategy": "MANUAL"}],
+        browser_fallback=available_fallback(),
+    )
+    decision = result["decision"]
+    assert decision["selected"] is None
+    assert decision["selected_index"] is None
+    assert decision["selected_from"] is None
+    assert decision["strategy"] is None
+    assert decision["precedence_tier"] is None
+    assert decision["precedence_order"] is None
+    assert decision["documented"] is False
+    assert decision["structured_endpoint_present"] is False
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": False,
+        "selected": False,
+        "reason": "MALFORMED_CANDIDATE_PRESENT",
+    }
+    assert decision["candidate_count"] == 0
+    assert decision["ignored_candidate_count"] == 1
+    reconciliation = result["reconciliation"]
+    assert reconciliation["malformed_candidate_indices"] == [0]
+    assert reconciliation["malformed_candidates_unselected"] is True
+    assert reconciliation["obsolete_fallback_metadata_cleared"] is False
+
+
+def test_reconcile_documented_api_wins_with_malformed_alternative_unselected():
+    fallback = available_fallback()
+    previous = decide_source_collection([], browser_fallback=fallback)
+    malformed = {
+        "strategy": "BROWSER",
+        "precedence_tier": "BROWSER_RENDERING",
+        "precedence_order": 5,
+    }
+    official = {"strategy": "API", "documented": True}
+    result = reconcile_source_collection(
+        previous,
+        [malformed, official],
+        browser_fallback=fallback,
+    )
+    decision = result["decision"]
+    assert decision["selected"] == {
+        "strategy": "API",
+        "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+        "precedence_order": 1,
+        "documented": True,
+    }
+    assert decision["selected_index"] == 1
+    assert decision["browser_fallback"]["selected"] is False
+    reconciliation = result["reconciliation"]
+    assert reconciliation["malformed_candidate_indices"] == [0]
+    assert reconciliation["malformed_candidates_unselected"] is True
+    assert reconciliation["obsolete_fallback_metadata_cleared"] is True
+    assert reconciliation["routing_preserved"] is False
+
+
+def test_reconcile_invalid_saved_decision_fails_closed():
+    previous = decide_source_collection([
+        {"strategy": "API", "documented": True},
+    ])
+    broken = [
+        None,
+        {},
+        {"version": 1},
+        {**previous, "version": True},
+        {**previous, "strategy": "BROWSER"},
+        {**previous, "selected_index": True},
+        {**previous, "selected_from": "BROWSER_FALLBACK"},
+        {**previous, "browser_fallback": {"selected": "yes"}},
+    ]
+    for value in broken:
+        with pytest.raises(
+            ValueError, match="^SOURCE_STRATEGY_DECISION_INVALID$",
+        ):
+            reconcile_source_collection(value, [])
 
 
 def test_configured_browser_fallback_matches_exact_canonical_origin_and_loopback():

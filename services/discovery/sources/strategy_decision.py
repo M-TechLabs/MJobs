@@ -355,31 +355,104 @@ def _normalize_fallback(value) -> dict:
     }
 
 
-def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None) -> dict:
-    """Choose the preferred strategy using the MJ-REQ-018 precedence ladder.
+def _candidate_payload(candidate) -> dict:
+    return {
+        key: candidate[key]
+        for key in ("strategy", "precedence_tier", "precedence_order", "documented")
+    }
 
-    ``candidates`` are observed endpoint candidates accepted by
-    ``normalize_strategy_candidate``. ``browser_fallback`` is the result of
-    ``configured_browser_fallback`` (or an equivalently shaped trusted value).
-    The decision never selects a browser or accessibility strategy above a
-    clean structured endpoint, and never selects any strategy when no clean
-    structured endpoint or explicitly configured fallback exists.
-    """
-    if isinstance(candidates, (str, bytes)) or candidates is None:
-        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
-    try:
-        supplied = list(candidates)
-    except TypeError:
-        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID") from None
-    normalized = []
-    ignored = 0
-    for index, raw in enumerate(supplied):
-        candidate = normalize_strategy_candidate(raw)
-        if candidate is None:
-            ignored += 1
-            continue
-        normalized.append({**candidate, "_index": index})
-    fallback = _normalize_fallback(browser_fallback)
+
+def _is_documented_official_api(selected) -> bool:
+    return bool(
+        selected is not None
+        and selected["strategy"] == CollectionStrategy.API.value
+        and selected["precedence_tier"] == "DOCUMENTED_OFFICIAL_API"
+        and selected["precedence_order"] == 1
+    )
+
+
+def _is_verified_previous_selected(selected_from, selected) -> bool:
+    if selected_from != "CANDIDATE" or selected is None:
+        return False
+    return bool(
+        selected["documented"] is True
+        or (
+            selected["strategy"] == CollectionStrategy.API.value
+            and selected["precedence_tier"] == "DOCUMENTED_OFFICIAL_API"
+        )
+    )
+
+
+def _previous_decision_route(previous_decision):
+    if (not isinstance(previous_decision, Mapping)
+            or type(previous_decision.get("version")) is not int
+            or previous_decision.get("version") != 1):
+        raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    if any(
+        key not in previous_decision
+        for key in ("selected", "selected_from", "selected_index")
+    ):
+        raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    selected_raw = previous_decision.get("selected")
+    if selected_raw is None:
+        selected = None
+    else:
+        selected = normalize_strategy_candidate(selected_raw)
+        if selected is None:
+            raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    selected_from = previous_decision.get("selected_from")
+    selected_index = previous_decision.get("selected_index")
+    if selected is None:
+        if selected_from is not None or selected_index is not None:
+            raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    elif selected_from == "CANDIDATE":
+        if type(selected_index) is not int or selected_index < 0:
+            raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    elif selected_from == "BROWSER_FALLBACK":
+        if (selected_index is not None
+                or selected["strategy"] != CollectionStrategy.BROWSER.value):
+            raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    else:
+        raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    expected_fields = {
+        "strategy": selected["strategy"] if selected else None,
+        "precedence_tier": selected["precedence_tier"] if selected else None,
+        "precedence_order": selected["precedence_order"] if selected else None,
+        "documented": bool(selected and selected["documented"]),
+    }
+    for key, expected in expected_fields.items():
+        if key in previous_decision and previous_decision[key] != expected:
+            raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    browser_fallback = previous_decision.get("browser_fallback")
+    if browser_fallback is not None and not isinstance(browser_fallback, Mapping):
+        raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    if browser_fallback is not None:
+        for key in ("selected", "eligible"):
+            if key in browser_fallback and type(browser_fallback[key]) is not bool:
+                raise ValueError("SOURCE_STRATEGY_DECISION_INVALID")
+    previous_fallback_metadata = bool(
+        (
+            isinstance(browser_fallback, Mapping)
+            and (
+                browser_fallback.get("selected") is True
+                or browser_fallback.get("eligible") is True
+            )
+        )
+        or (
+            selected is not None
+            and (
+                selected_from == "BROWSER_FALLBACK"
+                or selected["strategy"] in {
+                    CollectionStrategy.BROWSER.value,
+                    CollectionStrategy.ACCESSIBILITY.value,
+                }
+            )
+        )
+    )
+    return selected, selected_from, selected_index, previous_fallback_metadata
+
+
+def _decide_normalized(normalized, fallback, *, ignored_count) -> dict:
     structured = [
         candidate for candidate in normalized
         if candidate["precedence_order"] <= _STRUCTURED_MAX_ORDER
@@ -439,12 +512,9 @@ def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None
                 "selected": False,
                 "reason": fallback["reason"],
             }
-    selected_payload = None
-    if selected is not None:
-        selected_payload = {
-            key: selected[key]
-            for key in ("strategy", "precedence_tier", "precedence_order", "documented")
-        }
+    selected_payload = (
+        _candidate_payload(selected) if selected is not None else None
+    )
     return {
         "version": 1,
         "selected": selected_payload,
@@ -460,7 +530,186 @@ def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None
         "structured_endpoint_present": bool(structured),
         "browser_fallback": fallback_result,
         "candidate_count": len(normalized),
-        "ignored_candidate_count": ignored,
+        "ignored_candidate_count": ignored_count,
+    }
+
+
+def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None) -> dict:
+    """Choose the preferred strategy using the MJ-REQ-018 precedence ladder.
+
+    ``candidates`` are observed endpoint candidates accepted by
+    ``normalize_strategy_candidate``. ``browser_fallback`` is the result of
+    ``configured_browser_fallback`` (or an equivalently shaped trusted value).
+    The decision never selects a browser or accessibility strategy above a
+    clean structured endpoint, and never selects any strategy when no clean
+    structured endpoint or explicitly configured fallback exists.
+    """
+    if isinstance(candidates, (str, bytes)) or candidates is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    try:
+        supplied = list(candidates)
+    except TypeError:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID") from None
+    normalized = []
+    ignored = 0
+    for index, raw in enumerate(supplied):
+        candidate = normalize_strategy_candidate(raw)
+        if candidate is None:
+            ignored += 1
+            continue
+        normalized.append({**candidate, "_index": index})
+    fallback = _normalize_fallback(browser_fallback)
+    return _decide_normalized(normalized, fallback, ignored_count=ignored)
+
+
+def reconcile_source_collection(
+    previous_decision, candidates: Iterable = (), *, browser_fallback=None,
+) -> dict:
+    """Advance a saved decision with safe fallback-metadata cleanup.
+
+    Malformed candidate alternatives are excluded and reported as unselected
+    rather than being selected or allowing a browser fallback. A previously
+    verified structured source keeps its selected candidate when it remains at
+    the winning precedence tier. When a documented official API becomes
+    available and supersedes an earlier fallback selection, obsolete fallback
+    selection metadata is cleared from the new decision and reported.
+    """
+    (
+        previous_selected,
+        previous_from,
+        previous_index,
+        previous_fallback_metadata,
+    ) = _previous_decision_route(previous_decision)
+    if isinstance(candidates, (str, bytes)) or candidates is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    try:
+        supplied = list(candidates)
+    except TypeError:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID") from None
+    normalized = []
+    malformed_indices = []
+    ignored = 0
+    for index, raw in enumerate(supplied):
+        try:
+            candidate = normalize_strategy_candidate(raw)
+        except ValueError as failure:
+            if str(failure) != "SOURCE_STRATEGY_CANDIDATE_INVALID":
+                raise
+            malformed_indices.append(index)
+            continue
+        if candidate is None:
+            ignored += 1
+            continue
+        normalized.append({**candidate, "_index": index})
+    fallback = _normalize_fallback(browser_fallback)
+    decision = _decide_normalized(
+        normalized, fallback, ignored_count=ignored,
+    )
+    if malformed_indices and not decision["structured_endpoint_present"]:
+        configured = decision["browser_fallback"]["configured"]
+        decision = {
+            **decision,
+            "selected": None,
+            "selected_index": None,
+            "selected_from": None,
+            "strategy": None,
+            "precedence_tier": None,
+            "precedence_order": None,
+            "documented": False,
+            "browser_fallback": {
+                "configured": configured,
+                "eligible": False,
+                "selected": False,
+                "reason": "MALFORMED_CANDIDATE_PRESENT",
+            },
+        }
+    previous_payload = (
+        _candidate_payload(previous_selected)
+        if previous_selected is not None else None
+    )
+    previous_verified = _is_verified_previous_selected(
+        previous_from, previous_selected,
+    )
+    routing_preserved = False
+    if (previous_verified and previous_payload is not None
+            and decision["selected_from"] == "CANDIDATE"
+            and decision["selected"] is not None
+            and decision["precedence_order"]
+                == previous_payload["precedence_order"]):
+        matching = [
+            candidate for candidate in normalized
+            if _candidate_payload(candidate) == previous_payload
+        ]
+        if matching:
+            chosen = next(
+                (
+                    candidate for candidate in matching
+                    if candidate["_index"] == previous_index
+                ),
+                matching[0],
+            )
+            decision = {
+                **decision,
+                "selected": _candidate_payload(chosen),
+                "selected_index": chosen["_index"],
+                "selected_from": "CANDIDATE",
+                "strategy": chosen["strategy"],
+                "precedence_tier": chosen["precedence_tier"],
+                "precedence_order": chosen["precedence_order"],
+                "documented": bool(chosen["documented"]),
+                "browser_fallback": {
+                    "configured": decision["browser_fallback"]["configured"],
+                    "eligible": False,
+                    "selected": False,
+                    "reason": "STRUCTURED_ENDPOINT_PRESENT",
+                },
+            }
+            routing_preserved = True
+    obsolete_cleared = bool(
+        previous_fallback_metadata
+        and _is_documented_official_api(decision["selected"])
+    )
+    cleared_fields = []
+    if obsolete_cleared:
+        if previous_from == "BROWSER_FALLBACK" or (
+                previous_selected is not None
+                and previous_selected["strategy"] in {
+                    CollectionStrategy.BROWSER.value,
+                    CollectionStrategy.ACCESSIBILITY.value,
+                }):
+            cleared_fields.extend([
+                "selected", "selected_index", "selected_from", "strategy",
+                "precedence_tier", "precedence_order", "documented",
+            ])
+        previous_fallback = previous_decision.get("browser_fallback")
+        if (isinstance(previous_fallback, Mapping)
+                and (
+                    previous_fallback.get("selected") is True
+                    or previous_fallback.get("eligible") is True
+                )):
+            cleared_fields.extend([
+                "browser_fallback.selected",
+                "browser_fallback.eligible",
+                "browser_fallback.reason",
+            ])
+    return {
+        "version": 1,
+        "decision": decision,
+        "reconciliation": {
+            "previous_selected": previous_payload,
+            "previous_selected_index": previous_index,
+            "previous_selected_from": previous_from,
+            "previous_verified": previous_verified,
+            "routing_preserved": routing_preserved,
+            "malformed_candidate_indices": malformed_indices,
+            "malformed_candidate_count": len(malformed_indices),
+            "malformed_candidates_unselected": bool(malformed_indices),
+            "obsolete_fallback_metadata_cleared": obsolete_cleared,
+            "cleanup_reason": (
+                "DOCUMENTED_OFFICIAL_API_SELECTED" if obsolete_cleared else None
+            ),
+            "cleared_metadata_fields": cleared_fields,
+        },
     }
 
 
