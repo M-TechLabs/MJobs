@@ -15,6 +15,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.campaign_configuration import validate_campaign_configuration
 from services.discovery.scheduler import schedule_due_search_profiles
+from services.discovery.search_history import list_search_history
 from services.discovery.search_profiles import get_search_profile, list_search_profiles
 from services.discovery.sources.collect import configure_source
 from services.settings_transfer import export_settings
@@ -347,6 +348,155 @@ class CampaignSettingsTransferTests(unittest.TestCase):
         progress.assert_not_called()
         collect.assert_not_called()
         self.assertEqual(schedule_due_search_profiles(self.target, self.at)["scheduled"], [])
+
+    def test_import_replacing_owned_campaign_fences_stale_queue_and_keeps_lineage(self):
+        self.target.save_profile({
+            **deepcopy(PROFILE), "id": "other", "email": "other@example.test",
+        })
+        target_source_id = configure_source(
+            self.target, "campaign-transfer-source", poll_interval=300, jitter_seconds=0,
+        )
+        self.assertEqual(target_source_id, self.source_id)
+        target_client = self.client(self.target)
+        saved = target_client.put("/search-profiles", json={
+            "id": "owned-campaign-459",
+            "profile_id": "fixture",
+            "name": CAMPAIGN_NAME,
+            "enabled": True,
+            "include_titles": ["Systems Engineer"],
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [self.source_id],
+            "scheduler": {"enabled": True, "interval_seconds": 1800},
+            "campaign_configuration": {
+                **CAMPAIGN_SETTINGS,
+                "limits": {"hourly": 4, "daily": 7, "company": 2},
+            },
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        other_saved = target_client.put("/search-profiles", json={
+            "id": "other-campaign-459",
+            "profile_id": "other",
+            "name": "Other campaign",
+            "enabled": True,
+            "include_titles": ["Other Engineer"],
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [self.source_id],
+            "scheduler": {"enabled": False, "interval_seconds": 1800},
+            "campaign_configuration": {
+                **CAMPAIGN_SETTINGS,
+                "limits": {"hourly": 2, "daily": 3, "company": 1},
+            },
+        })
+        self.assertEqual(other_saved.status_code, 200, other_saved.text)
+        scheduled = schedule_due_search_profiles(self.target, self.at)
+        queued, = scheduled["scheduled"]
+        queued_operation_id = queued["operation_id"]
+        with self.target.engine.connect() as connection:
+            queued_params = connection.execute(select(m.operations.c.params).where(
+                m.operations.c.id == queued_operation_id,
+            )).scalar_one()
+        old_configuration = queued_params["campaign_snapshot"]["criteria"][
+            "campaign_configuration"
+        ]
+        other_search_before = list_search_profiles(self.target, "other")[0]
+        other_before = export_settings(self.target, "other")
+
+        source_client = self.client(self.source)
+        restrictive = {
+            "document_policy": {"mode": "APPROVED_PROFILE_ONLY"},
+            "automation_policy": {"allow_scheduled_discovery": False},
+            "limits": {"hourly": 1, "daily": 1, "company": 1},
+        }
+        saved = source_client.put("/search-profiles", json={
+            "id": "source-campaign-459",
+            "profile_id": "fixture",
+            "name": CAMPAIGN_NAME,
+            "enabled": True,
+            "include_titles": ["Systems Engineer"],
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [],
+            "scheduler": {"enabled": True, "interval_seconds": 1800},
+            "campaign_configuration": restrictive,
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        exported_response = source_client.get("/profiles/fixture/settings/export")
+        self.assertEqual(exported_response.status_code, 200, exported_response.text)
+        exported = exported_response.json()
+        self.assertEqual(
+            exported["settings"]["source_configuration"][0]["source_ids"], [],
+        )
+
+        imported = target_client.post(
+            "/profiles/fixture/settings/import", json=exported,
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        replacement, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(replacement["name"], CAMPAIGN_NAME)
+        self.assertEqual(replacement["id"], "owned-campaign-459")
+        new_configuration = replacement["criteria"]["campaign_configuration"]
+        self.assertNotEqual(
+            new_configuration["configuration_version"],
+            old_configuration["configuration_version"],
+        )
+        self.assertEqual(new_configuration["automation_policy"], {
+            "allow_scheduled_discovery": False,
+            "require_user_review": True,
+            "external_submission_enabled": False,
+        })
+        self.assertEqual(replacement["source_ids"], [])
+
+        self.target.engine.dispose()
+        self.target = self.open_store("target")
+        self.assertEqual(export_settings(self.target, "other"), other_before)
+        self.assertEqual(
+            list_search_profiles(self.target, "other"), [other_search_before],
+        )
+        reopened, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(
+            reopened["criteria"]["campaign_configuration"], new_configuration,
+        )
+        with self.target.engine.connect() as connection:
+            persisted_params = connection.execute(select(m.operations.c.params).where(
+                m.operations.c.id == queued_operation_id,
+            )).scalar_one()
+        self.assertEqual(
+            persisted_params["campaign_snapshot"]["criteria"]["campaign_configuration"],
+            old_configuration,
+        )
+
+        environment = {
+            "MJOBS_DATABASE_URL": self.target.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+        }
+        with patch.dict(os.environ, environment), \
+                patch("workers.tasks.revalidate_browser_discovery_admission") as browser, \
+                patch("workers.tasks.record_running_operation_progress") as progress, \
+                patch("workers.tasks.collect_source") as collect:
+            replayed = execute_operation(queued_operation_id)
+        self.assertEqual(replayed["status"], "BLOCKED", replayed)
+        self.assertEqual(
+            replayed["error_category"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+        )
+        browser.assert_not_called()
+        progress.assert_not_called()
+        collect.assert_not_called()
+        history = list_search_history(
+            self.target, "fixture",
+            search_profile_id="owned-campaign-459",
+        )["runs"]
+        self.assertEqual(len(history), 1, history)
+        self.assertEqual(history[0]["status"], "FAILED")
+        self.assertEqual(history[0]["campaign_id"], "owned-campaign-459")
+        self.assertEqual(
+            history[0]["campaign_snapshot"]["criteria"]["campaign_configuration"],
+            old_configuration,
+        )
+        self.assertEqual(export_settings(self.target, "other"), other_before)
 
 
 if __name__ == "__main__":

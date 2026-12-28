@@ -359,6 +359,27 @@ def import_settings(store, profile_id, payload):
             m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
         if profile_exists is None:
             raise ValueError("Career profile does not exist")
+        # Keep durable campaign/history references attached to the same owned
+        # saved search when its name is replaced by import. Rows from another
+        # profile are never considered, and unmatched names still use new IDs.
+        existing_searches = [dict(row) for row in connection.execute(
+            select(m.search_profiles).where(
+                m.search_profiles.c.profile_id == profile_id,
+            ).order_by(m.search_profiles.c.id).with_for_update()).mappings()
+        ]
+        by_name = {row["name"]: row for row in existing_searches}
+        by_folded = {}
+        for row in existing_searches:
+            by_folded.setdefault(row["name"].casefold(), []).append(row)
+        for row in clean_searches:
+            previous = by_name.get(row["name"])
+            if previous is None:
+                matches = by_folded.get(row["name"].casefold()) or []
+                if len(matches) == 1:
+                    previous = matches[0]
+            if previous is not None:
+                row["id"] = previous["id"]
+                row["created_at"] = previous["created_at"]
         for identifier, policy in sorted(source_policies.items()):
             configure_source(store, **{key: policy[key] for key in _SOURCE_POLICY_KEYS - {"id"}},
                              connection=connection, preserve_existing=True)
@@ -376,7 +397,8 @@ def import_settings(store, profile_id, payload):
         for row in clean_searches:
             connection.execute(insert(m.search_profiles).values(
                 id=row["id"], profile_id=profile_id, name=row["name"], enabled=row["enabled"],
-                criteria=row["criteria"], source_ids=row["source_ids"], created_at=timestamp,
+                criteria=row["criteria"], source_ids=row["source_ids"],
+                created_at=row.get("created_at", timestamp),
                 updated_at=timestamp,
             ))
         store._audit(connection, profile_id, "SETTINGS_IMPORTED", {"saved_search_count": len(clean_searches)})

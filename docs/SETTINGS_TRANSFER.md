@@ -32,6 +32,13 @@ unknown fields, missing sources, policy conflicts, and malformed search criteria
 reject the entire import. No partial source creation or profile replacement is
 committed. Re-export after import or reload to verify the saved configuration.
 
+When an imported saved search has the same name as a search already owned by
+the target profile, replacement keeps that owned search identity. Queued
+campaign snapshots and run-history lineage stay attached to the same saved
+search, and any stale queued operation is fenced when the imported effective
+campaign configuration differs from its snapshot. Searches owned by other
+profiles are never matched or changed.
+
 
 Deployment environment controls such as notification enablement and the default
 browser-profile label are outside portable search-settings transfer. They are
