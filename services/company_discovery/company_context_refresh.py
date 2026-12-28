@@ -733,6 +733,11 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         latest = _latest_revision(connection, profile_id, source_id)
         if latest != expected_revision:
             raise ValueError("COMPANY_CONTEXT_REVISION_STALE")
+        if not _company_name_bound(connection, {
+            "company_id": current_source["company_id"],
+            "content": content,
+        }):
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
         revision = latest + 1
         row = {
             "id": revision_id,
@@ -875,6 +880,7 @@ def restore_generated_company_context(store, revision_id, *, profile_id,
                     == target["source_snapshot_sha256"]
                     and prior["approved_facts_sha256"]
                     == target["approved_facts_sha256"]
+                    and prior["profile_version"] == expected_profile_version
                     and prior["profile_version"] == target["profile_version"]
                     and prior["source_url"] == target["source_url"]
                     and prior["company_id"] == target["company_id"]):
