@@ -11,7 +11,7 @@ from uuid import uuid4
 from docx import Document
 from docx.shared import Pt, RGBColor
 from pypdf import PdfReader
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from packages.domain.safety import Fact, select_verified_facts
 from packages.persistence import models as m
@@ -1000,6 +1000,20 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 and planned_channel_mode == "NEW_SEPARATE_CHANNEL"):
             application_id = planned["application_id"]
         revision = prior["document_version"] + 1 if prior else 1
+        if prior and reviewed_cover_letter is None:
+            existing_revision = connection.execute(select(
+                func.max(m.documents.c.version),
+            ).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.kind.in_(("resume", "cover-letter")),
+            )).scalar_one_or_none()
+            if (isinstance(existing_revision, int)
+                    and existing_revision >= revision):
+                # A future reviewed row may already occupy the next revision
+                # (for example a reviewed letter approved under an older
+                # profile pin). Never overwrite that immutable snapshot or
+                # collide with it; advance past existing generated revisions.
+                revision = existing_revision + 1
         relative = profile["version"] + "/" + str(revision)
         # A hashed name does not prevent an existing parent junction/symlink
         # from redirecting generation outside the configured artifact root.

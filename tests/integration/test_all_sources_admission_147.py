@@ -1,5 +1,7 @@
 """Synthetic #148 (MJ-REQ-147) all-sources resolution before admission."""
+import hashlib
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -8,9 +10,11 @@ from sqlalchemy import delete, select
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
+from services.company_discovery.domains import record_company_name_confirmation
 from services.dedupe.routes import canonical_destination_key, route_underlying_key
 from tests.integration.all_sources_fixture_147 import (
     COMPANY_ID,
+    COMPANY_NAME,
     DESTINATION_KEY,
     LEVER_REQUISITION,
     ROUTE_GH,
@@ -1113,6 +1117,182 @@ class AllSourcesAdmission147Tests(AllSourcesFixture147):
                 by_key[blocked_key]["persisted_route_choice_count"], 0,
             )
             self.assertEqual(self.snapshot(), before)
+            self.assertFalse(apply_mock.called)
+            settings = client.get("/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            self.assertIs(settings.json()["external_submission_enabled"], False)
+            self.assertEqual(blocked, [])
+
+    def test_plain_reprepare_after_profile_change_avoids_stale_reviewed_collision(self):
+        self.remove_routes(ROUTE_LEVER, ROUTE_UNPROVEN)
+        with self.store.engine.begin() as connection:
+            record_company_name_confirmation(
+                connection, "fixture", COMPANY_ID, COMPANY_NAME, self.job_id,
+            )
+        profile = self.store.profile("fixture")
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("Preparation must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            admitted = client.post("/applications", json={
+                "profile_id": "fixture",
+                "job_id": self.job_id,
+                "request_id": "reviewed-collision-prepare-1",
+                "expected_profile_version": profile["version"],
+                "route_mode": "ALL_DISTINCT",
+            })
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            application_id = admitted.json()["application_id"]
+            completed = execute_operation(admitted.json()["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            base = self.store.application(application_id)
+            self.assertEqual(base["document_version"], 1)
+            with self.store.engine.connect() as connection:
+                before_documents = [
+                    dict(row)
+                    for row in connection.execute(
+                        select(m.documents).where(
+                            m.documents.c.application_id == application_id,
+                        ).order_by(m.documents.c.id),
+                    ).mappings()
+                ]
+            self.assertEqual(
+                {row["kind"] for row in before_documents},
+                {"resume", "cover-letter"},
+            )
+            detail = client.get(
+                f"/jobs/{self.job_id}", params={"profile_id": "fixture"},
+            )
+            self.assertEqual(detail.status_code, 200, detail.text)
+            preview_body = {
+                "expected_profile_version": profile["version"],
+                "expected_job_fingerprint": detail.json()[
+                    "cover_letter_preview_fingerprint"
+                ],
+                "style": "warm",
+                "length": "concise",
+            }
+            preview_response = client.post(
+                f"/profiles/fixture/jobs/{self.job_id}/cover-letter-preview",
+                json=preview_body,
+            )
+            self.assertEqual(
+                preview_response.status_code, 200, preview_response.text,
+            )
+            edited_text = preview_response.json()["preview_text"] + "\n\nPython"
+            approval = client.post(
+                f"/profiles/fixture/applications/{application_id}/cover-letter-reviews",
+                json={
+                    **preview_body,
+                    "expected_base_document_version": base["document_version"],
+                    "preview_sha256": hashlib.sha256(
+                        edited_text.encode("utf-8"),
+                    ).hexdigest(),
+                    "reviewed_text": edited_text,
+                    "request_id": "reviewed-collision-approval-1",
+                },
+            )
+            self.assertEqual(approval.status_code, 201, approval.text)
+            reviewed = approval.json()
+            self.assertEqual(
+                reviewed["version"], base["document_version"] + 1,
+            )
+            changed_profile = deepcopy(profile)
+            changed_profile["facts"].append({
+                "id": "newly-approved-collision-fact",
+                "kind": "skill",
+                "text": "Rust",
+                "source": "updated synthetic fixture",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 95,
+            })
+            new_version = self.store.save_profile(changed_profile)
+            self.assertNotEqual(new_version, profile["version"])
+            changed_profile = self.store.profile("fixture")
+            self.assertEqual(blocked, [])
+
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        self.addCleanup(reopened.engine.dispose)
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("Preparation must not submit"),
+            ) as apply_mock,
+            TestClient(create_app(
+                reopened, self.origin, self.root, operation_mode="FIXTURE",
+            )) as client,
+        ):
+            current = reopened.application(application_id)
+            reprepared = client.post(
+                f"/profiles/fixture/applications/{application_id}/reprepare",
+                json={
+                    "expected_document_version": current["document_version"],
+                    "expected_application_profile_version": current[
+                        "profile_version"
+                    ],
+                    "expected_profile_version": changed_profile["version"],
+                    "expected_state": current["state"],
+                },
+            )
+            self.assertEqual(reprepared.status_code, 200, reprepared.text)
+            updated = reopened.application(application_id)
+            self.assertEqual(
+                updated["document_version"], reviewed["version"] + 1,
+            )
+            self.assertEqual(
+                updated["profile_version"], changed_profile["version"],
+            )
+            with reopened.engine.connect() as connection:
+                rows = [
+                    dict(row)
+                    for row in connection.execute(
+                        select(m.documents).where(
+                            m.documents.c.application_id == application_id,
+                        ).order_by(m.documents.c.id),
+                    ).mappings()
+                ]
+            old_revision = [
+                row for row in rows if row["version"] == base["document_version"]
+            ]
+            self.assertEqual(old_revision, before_documents)
+            reviewed_rows = [
+                row for row in rows if row["id"] == reviewed["document_id"]
+            ]
+            self.assertEqual(len(reviewed_rows), 1)
+            self.assertEqual(reviewed_rows[0]["version"], reviewed["version"])
+            self.assertEqual(
+                reviewed_rows[0]["profile_version"], profile["version"],
+            )
+            current_revision = [
+                row for row in rows
+                if row["version"] == updated["document_version"]
+            ]
+            self.assertEqual(len(current_revision), 2)
+            self.assertEqual(
+                {(row["kind"], row["profile_version"])
+                 for row in current_revision},
+                {
+                    ("resume", changed_profile["version"]),
+                    ("cover-letter", changed_profile["version"]),
+                },
+            )
+            self.assertEqual(
+                {row["id"] for row in current_revision},
+                {
+                    identity(application_id, "resume", updated["document_version"]),
+                    identity(
+                        application_id, "cover-letter",
+                        updated["document_version"],
+                    ),
+                },
+            )
             self.assertFalse(apply_mock.called)
             settings = client.get("/settings")
             self.assertEqual(settings.status_code, 200, settings.text)
