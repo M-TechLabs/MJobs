@@ -71,7 +71,7 @@ def _marker_names(execute, destination):
     try:
         observed=execute('ls','-1','--',destination,
                          action='Inspect unpublished migration authorization')
-    except Exception:
+    except (Exception,KeyboardInterrupt,SystemExit):
         return None
     return set(observed.split())
 
@@ -92,7 +92,7 @@ def _marker_metadata(execute, destination, names):
                 return None
             metadata[marker]={'mode':int(fields[0],16),'uid':int(fields[1]),
                               'perm':int(fields[2],8),'links':int(fields[3])}
-        except Exception:
+        except (Exception,KeyboardInterrupt,SystemExit):
             return None
     return metadata
 
@@ -296,7 +296,7 @@ def run(project, archive):
                 names=_marker_names(execute,destination)
                 markers={name for name in (names or set())
                          if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
-                attempts=0
+                attempts=0; interrupted=False
                 while attempts<2:
                     if names is None or markers!={b'receipt.ready'}:
                         break
@@ -315,12 +315,23 @@ def run(project, archive):
                     try:
                         execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
                               action='Withdraw unpublished migration authorization')
-                    except (Exception,KeyboardInterrupt,SystemExit):
+                    except (KeyboardInterrupt,SystemExit):
+                        interrupted=True
+                        break
+                    except Exception:
                         pass
                     attempts+=1
                     names=_marker_names(execute,destination)
                     markers={name for name in (names or set())
                              if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                if interrupted:
+                    names=_marker_names(execute,destination)
+                    markers={name for name in (names or set())
+                             if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                    if names is not None and markers:
+                        safety=_marker_safety(_marker_metadata(execute,destination,names))
+                        if safety is not None:
+                            raise _marker_safety_refusal(error,safety) from None
                 raise _withdrawal_refusal(error,names or set()) from None
             raise
     return archive
