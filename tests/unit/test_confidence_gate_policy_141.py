@@ -572,6 +572,37 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                         m.documents.c.id == "confidence-policy-document-resume",
                     ).values(generation_context=None))
 
+    def test_stale_document_quality_audit_binding_refuses_admission(self):
+        document_id = "confidence-policy-document-resume"
+        validation_row = self._latest_audit("DOCUMENTS_VALIDATED")
+        original_validation = copy.deepcopy(validation_row["payload"])
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == document_id,
+            ).values(generation_context={
+                "claim_validation": None,
+                "jd_quality_audit": {"job_id": "changed-after-validation"},
+            }))
+        decision = self._admit()
+        self._assert_no_submission_claim(decision)
+        self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+        self.assertIn("UNVERIFIED_FACTS", decision.reasons)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == document_id,
+            ).values(generation_context=None))
+        payload = copy.deepcopy(original_validation)
+        for evidence in payload["documents"]:
+            if evidence["id"] == document_id:
+                evidence["jd_quality_audit"] = {"job_id": "unbound-after-validation"}
+        self._rewrite_audit(validation_row, payload)
+        decision = self._admit()
+        self._assert_no_submission_claim(decision)
+        self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+        self.assertIn("UNVERIFIED_FACTS", decision.reasons)
+
     def test_auto_submit_facts_do_not_certify_inconsistent_preflight(self):
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
         payload = copy.deepcopy(row["payload"])
@@ -777,6 +808,25 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         self.assertTrue(document_validation_acceptable(
             valid, profile_version="v1", documents=documents,
         ))
+        quality_audit = {"job_id": "job-a", "version": 1}
+        with_quality_audit = {
+            **valid,
+            "documents": [{
+                **valid["documents"][0],
+                "jd_quality_audit": quality_audit,
+            }],
+        }
+        quality_documents = [{
+            **documents[0],
+            "generation_context": {
+                "claim_validation": {"claims": []},
+                "jd_quality_audit": quality_audit,
+            },
+        }]
+        self.assertTrue(document_validation_acceptable(
+            with_quality_audit, profile_version="v1",
+            documents=quality_documents,
+        ))
         for malformed, bound_documents in (
             (None, documents),
             ({**valid, "validator": "fixture"}, documents),
@@ -791,6 +841,18 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             (valid, [{**documents[0], "generation_context": "not-a-dict"}]),
             (valid, [{**documents[0], "generation_context": ["x"]}]),
             (valid, [{**documents[0], "generation_context": []}]),
+            (with_quality_audit, documents),
+            (valid, quality_documents),
+            (
+                with_quality_audit,
+                [{
+                    **documents[0],
+                    "generation_context": {
+                        "claim_validation": {"claims": []},
+                        "jd_quality_audit": {"job_id": "other"},
+                    },
+                }],
+            ),
         ):
             with self.subTest(malformed=malformed, documents=bound_documents):
                 self.assertFalse(document_validation_acceptable(

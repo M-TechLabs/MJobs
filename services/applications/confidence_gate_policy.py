@@ -388,6 +388,10 @@ def document_validation_acceptable(
         if (row.get("fact_ids") != document.get("fact_ids")
                 or row.get("sha256") != document.get("sha256")
                 or row.get("claim_validation")
-                != context.get("claim_validation")):
+                != context.get("claim_validation")
+                or ("jd_quality_audit" in row)
+                != ("jd_quality_audit" in context)
+                or row.get("jd_quality_audit")
+                != context.get("jd_quality_audit")):
             return False
     return True
