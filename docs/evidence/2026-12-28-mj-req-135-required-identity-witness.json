@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-135-REQUIRED-IDENTITY-WITNESS-20261228",
+  "recorded_at_utc": "2026-12-28T10:53:10Z",
+  "requirement_id": "MJ-REQ-135",
+  "github_issue": 136,
+  "issue_title": "[MJ-REQ-135] Application Validation",
+  "repository": "MulattoTech/MJobs",
+  "status": "PARTIAL",
+  "scope": "Bounded synthetic required-field and identity/readback witnesses in the existing preflight and mock-adapter validator paths on exact tested commit 6473db84fc856edde69e1af615e60d2537904df9 (tree 622ad3a8ab3db2af228faffd54385b96f050b1d3), built on protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265 and the preserved evidence-only candidate 8ea8f6894b4497a2c87258177dd579bd8b34a8c9. Only synthetic fictional data, isolated temporary SQLite, local loopback mock-ATS and headless Chromium were used; real external application submission stays OFF. No product source changed.",
+  "source": {
+    "branch": "MulattoTech/dsh-0155-136",
+    "verified_protected_main": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "preserved_candidate_under_review": "8ea8f6894b4497a2c87258177dd579bd8b34a8c9",
+    "tested_commit": "6473db84fc856edde69e1af615e60d2537904df9",
+    "tested_tree": "622ad3a8ab3db2af228faffd54385b96f050b1d3",
+    "evidence_only_on_top": true,
+    "source_change_paths": [
+      "tests/unit/test_application_validation_required_identity_136.py",
+      "tests/browser/test_mock_application_validation_135.py"
+    ],
+    "evidence_change_paths": [
+      "docs/evidence/2026-12-28-mj-req-135-required-identity-witness.json"
+    ],
+    "authorship": {
+      "candidate_authorship_independence": "This dispatched worker (orca_session_id:289363c1-196f-4a30-94c7-a53d485d9973, task_23c677d66002) took no part in authorship of candidate 8ea8f6894b4497a2c87258177dd579bd8b34a8c9. The candidate commit and its evidence file remain unmodified and are preserved as the parent of the tested commit.",
+      "candidate_bytes_altered": true,
+      "alteration_note": "Candidate branch bytes were altered only by adding the new unit witness and tightening the existing browser validation test on top of the candidate; the candidate evidence-only commit is still reachable unchanged at 8ea8f6894b4497a2c87258177dd579bd8b34a8c9.",
+      "independent_review_required_for_new_head": true
+    },
+    "source_sha256": {
+      "tests/unit/test_application_validation_required_identity_136.py": "afe38da3fc4e5d5a3a0bb8efdac431a795e2f2fa14abdf1a38abea364bb47064",
+      "tests/browser/test_mock_application_validation_135.py": "1eca3530bf97a3cc20f2eb972adc8c377cac2c97cd4c022a300e53475c85d318",
+      "services/applications/preflight.py": "a99116389dc9f329ce21667f2a15765855da9a148334fa4096dfde3d2df76bf4",
+      "services/applications/mock_adapter.py": "a967eb00c314d987fdc051431abeef6e5e897de211266fc652d1e2e260f36a66",
+      "services/applications/form_analysis.py": "fcad5f7a271248247c9ced1c81603760cedbba8756f4102fcbeda5b8a76ed19d",
+      "services/applications/form_classification_receipts.py": "3de2204de39bd05d16f41182d9c8e4e87028e1f4e81fafe2e5a608c0b9ab149d",
+      "services/applications/submission_admission.py": "9283a8064a09ad88c4b5efae5a376a97a2b47292c1db533a418c47318261c8b0",
+      "services/applications/auto_submit_facts.py": "89e9c7230a5572079495649dab6f7308663ede36327e884e82884abdf535ede3"
+    }
+  },
+  "gap_addressed": {
+    "summary": "The prior evidence-only candidate mapped all ten MJ-REQ-135 criteria to committed browser and preflight nodes, but required-field and identity/readback gates were only reached indirectly: the pre-click identity readback and confirmation-stage required-field errors were accepted by type, not distinguished by exact validator failure, and no pure synthetic unit witness existed for the existing preflight required-field mappings or mock-adapter payload/identity readback validators.",
+    "resolution": "Added a bounded pure-synthetic unit witness file and one focused browser test method asserting exact existing validator errors; tightened two existing browser assertions to distinguish the payload guard from the readback gate. No product code change was required and no behavior gap was found.",
+    "preserved_boundaries": [
+      "#141 confidence gates untouched",
+      "#143 authentication behavior untouched",
+      "#135 supporting-document/upload paths untouched",
+      "held application paths untouched",
+      "external application submission OFF",
+      "no real accounts, CAPTCHAs, CAPTCHA workarounds, live ATS or external network"
+    ]
+  },
+  "witness_nodes": {
+    "unit": [
+      "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_required_field_preflight_passes_and_each_missing_gate_fails",
+      "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_review_and_submit_payloads_require_every_expected_field",
+      "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_identity_readback_requires_exact_prepared_snapshot"
+    ],
+    "browser": [
+      "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_readback_identity_gate_and_confirmation_required_field_gate",
+      "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_independent_required_identity_contact_error_and_profile_gates",
+      "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_blocks_payload_tampering_and_policy_denial"
+    ],
+    "witnessed_behaviors": {
+      "required_fields_complete": "A complete synthetic preflight passes with missing=[] and all required mappings; missing required profile name, blank profile email, missing resume or cover-letter document kind, missing approved answer, missing application_id and an unmapped required question each fail closed with FAIL or UNKNOWN UNMAPPED_REQUIRED_QUESTION, and no answer value leaks into the result. Review and confirmation payload validators reject every missing required field, duplicates, wrong content type, identity/contact changes, tampered PDF bytes and wrong or missing submit fields.",
+      "correct_identity_and_contact_readback": "The pure synthetic identity readback accepts only the exact prepared name and email through matched controls, rejects changed name, changed email, case change, missing rendered value, missing or non-string profile value, readback exception and missing matched control. The browser flow observes ApplicationValidationError('Mock identity or contact validation failed') with review=0 submit=0 for post-autofill identity/contact mutation, isolating the pre-click readback gate from the payload guard.",
+      "no_mandatory_field_errors_confirmation_stage": "Injecting an empty required application_id on the review/confirmation stage observes ApplicationValidationError('Mock review validation failed'), REVIEW_REQUIRED, review=1 submit=0, no decisions, no receipt, and no SUBMITTING or APPLICATION_SUBMITTED audit."
+    }
+  },
+  "criterion_mapping_updates": [
+    {
+      "id": "required_fields_complete",
+      "result": "PASS",
+      "added_witness_nodes": [
+        "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_required_field_preflight_passes_and_each_missing_gate_fails",
+        "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_review_and_submit_payloads_require_every_expected_field",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_readback_identity_gate_and_confirmation_required_field_gate"
+      ],
+      "observed": "Existing preflight and mock-adapter required-field validators pass on complete synthetic required mappings and fail closed on every missing required profile/contact, document, approved-answer, application-context and confirmation field, including the confirmation-stage required-field error."
+    },
+    {
+      "id": "correct_identity",
+      "result": "PASS",
+      "added_witness_nodes": [
+        "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_identity_readback_requires_exact_prepared_snapshot",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_readback_identity_gate_and_confirmation_required_field_gate"
+      ],
+      "observed": "Pre-click identity/contact readback accepts the exact prepared snapshot and fails closed with the exact readback validator error on mismatch or readback failure, separately from the review payload guard."
+    },
+    {
+      "id": "correct_contact_information",
+      "result": "PASS",
+      "added_witness_nodes": [
+        "tests/unit/test_application_validation_required_identity_136.py::ApplicationValidationRequiredIdentity136Tests::test_synthetic_identity_readback_requires_exact_prepared_snapshot",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_readback_identity_gate_and_confirmation_required_field_gate"
+      ],
+      "observed": "Pre-click contact readback accepts the exact prepared email and fails closed with the exact readback validator error on mismatch or readback failure, separately from the review payload guard."
+    }
+  ],
+  "test_environment": {
+    "os": "Windows local",
+    "python": "workspace .venv Python 3.12.10 verified by handoffs/prepare-worker-python.ps1 from requirements.lock and .github/test-requirements.txt",
+    "database": "isolated temporary SQLite per test",
+    "ats": "local synthetic loopback mock-ats fixture; synthetic fictional profile only",
+    "browser": "headless Playwright Chromium owned profile; no visible window",
+    "containers": "none",
+    "shared_services": "no shared PostgreSQL or Redis; distinct ephemeral loopback fixture ports only"
+  },
+  "executed_checks": [
+    {
+      "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File H:\\DEV\\MJobs-campaign\\handoffs\\prepare-worker-python.ps1 -Worktree H:\\DEV\\Orca\\workspaces\\MJobs\\dsh-0155-136 -ExpectedHead 6473db84fc856edde69e1af615e60d2537904df9",
+      "result": "PASS",
+      "details": "ExpectedHead matched the exact tested commit; isolated Python 3.12.10 verified; lock-matched dry-run reported no installs required; pip check reported 'No broken requirements found.'"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/unit/test_application_validation_required_identity_136.py tests/unit/test_application_preflight_dynamic_metadata.py tests/unit/test_application_live_readonly_probe_136.py tests/integration/test_legal_question_preflight.py -p no:cacheprovider",
+      "result": "PASS",
+      "tests": 37,
+      "subtests": 81,
+      "duration_seconds": 8.74,
+      "details": "Validation-specific unit and integration files on exact tested commit 6473db84fc856edde69e1af615e60d2537904df9. Includes the three new synthetic witness tests (3 passed, 36 subtests)."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_form_matching_131.py tests/browser/test_mock_application.py tests/browser/test_mock_answer_bindings.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_application_supporting_documents.py tests/integration/test_mock_dynamic_review.py tests/integration/test_named_browser_profile.py -p no:cacheprovider",
+      "result": "PASS",
+      "tests": 101,
+      "subtests": 40,
+      "duration_seconds": 423.86,
+      "details": "Affected twelve-file mounted browser and integration sequence re-executed on exact tested commit 6473db84fc856edde69e1af615e60d2537904df9 with lock-matched workspace .venv. Enhanced test_mock_application_validation_135.py now has 4 test methods including the new readback/confirmation required-field witness; headless Chromium used only against local synthetic loopback fixtures; external submission OFF."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue ; .venv\\Scripts\\python.exe -m tools.verification.progress validate ; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check ; .venv\\Scripts\\python.exe -m tools.ci.check_repository ; git diff --check ; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "result": "PASS",
+      "details": "Catalogue validation PASS; progress journal PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); git diff --check clean; commit provenance PASS for 2 source files."
+    }
+  ],
+  "not_run_or_limited": {
+    "hosted_ci_required": "NOT_RUN",
+    "independent_non_author_review": "NOT_RUN; a separate independent reviewer is required for the new head because candidate branch bytes were altered by adding the witness slice",
+    "one_use_secret_scan_gitleaks": "NOT_RUN; no scan grant was present for this dispatch",
+    "postgresql": "NOT_RUN",
+    "redis": "NOT_RUN",
+    "live_native_ats_or_external_network": "NOT_RUN",
+    "external_application_submission": "OFF",
+    "full_repository_suites": "NOT_RUN",
+    "mounted_web_ui_build": "NOT_RUN; no apps/web or UI file changed and the mapped browser validation nodes use local mock-ATS pages only",
+    "canonical_acceptance_matrix_update": "NOT_RUN; canonical planning files are single-writer and left for the integration owner",
+    "ready_or_merge_queue": "NOT_RUN; no push, remote metadata, ready, merge or queue authority was granted"
+  },
+  "acceptance_gates_handed_to_lead": [
+    "Separate independent non-author review of the new head 6473db84fc856edde69e1af615e60d2537904df9 and its evidence on top of preserved candidate 8ea8f6894b4497a2c87258177dd579bd8b34a8c9.",
+    "Owner/integration decision on whether the verified local synthetic mock-ATS and application-preflight coverage satisfies MJ-REQ-135 for acceptance, or whether universal live-ATS scope is required.",
+    "Canonical CAPABILITY_MATRIX/REQUIREMENT_INDEX/IMPLEMENTATION_STATE/PR_QUEUE updates and issue closure remain with the authorized integration owner; this worker made no planning-file change.",
+    "One-use Gitleaks scan only under a separate exact grant using pinned Docker image ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (v8.30.1) on a fresh temporary clone, or the separately authorized CI secret-scan job.",
+    "Branch push, draft/ready PR publication, hosted CI / required and merge-queue admission require separate grants; no remote write was performed."
+  ],
+  "prior_evidence_note": "docs/evidence/2026-12-28-mj-req-135-pre-submit-validation-criteria.json from candidate 8ea8f6894b4497a2c87258177dd579bd8b34a8c9 is preserved unmodified. This record adds the bounded synthetic required-field and identity/readback witnesses and exact-head reruns on top of that candidate without altering prior evidence or canonical acceptance matrices.",
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_external_network": "NONE; loopback synthetic fixture only",
+    "personal_data": "NOT_USED; explicit fictional synthetic profile only",
+    "real_accounts_or_captcha_workarounds": "NONE",
+    "gui_or_desktop_window": "NONE; headless Chromium only",
+    "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
+    "secret_or_settings_changes": "NONE",
+    "resource_guard": "Before the twelve-file sequence on exact tested head: free physical memory 23.81 GiB and committed memory 49 percent, above the 8 GiB free and at most 90 percent committed limits; no containers or shared PostgreSQL/Redis used; bounded local loopback fixtures and per-test temporary SQLite only"
+  }
+}

@@ -114,7 +114,8 @@ def test_required_integration_routes_default_to_hosted_and_names_are_unchanged()
     route = doc['jobs']['shard']['runs-on']
     assert route.endswith("|| 'ubuntu-24.04' }}") and 'mtl-local-large' in route
     assert 'needs.changes.outputs.local' in route
-    assert "github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)" in route
+    assert "github.event_name == 'merge_group'" in route
+    assert 'matrix.shard == 0' not in route and 'matrix.shard == 1' not in route
     assert 'MJOBS_LINUX_RUNS_ON' not in route
     assert doc['jobs']['shard']['name'] == 'Integration / shard ${{ matrix.shard }}'
     assert doc['jobs']['required']['name'] == 'Integration / PostgreSQL and Redis'
