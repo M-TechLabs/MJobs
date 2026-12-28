@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -73,6 +74,47 @@ def _marker_names(execute, destination):
     except Exception:
         return None
     return set(observed.split())
+
+
+_MARKER_FILES={b'receipt.pending':'receipt.pending',b'receipt.ready':'receipt.ready',
+               b'receipt.consumed':'receipt.consumed'}
+
+
+def _marker_metadata(execute, destination, names):
+    metadata={}
+    for marker in sorted(name for name in names if name in _MARKER_FILES):
+        try:
+            raw=execute('stat','-c','%f|%u|%a|%h','--',
+                        destination+'/'+_MARKER_FILES[marker],
+                        action='Inspect unpublished migration authorization metadata')
+            fields=raw.decode('ascii').strip().split('|')
+            if len(fields)!=4:
+                return None
+            metadata[marker]={'mode':int(fields[0],16),'uid':int(fields[1]),
+                              'perm':int(fields[2],8),'links':int(fields[3])}
+        except Exception:
+            return None
+    return metadata
+
+
+def _marker_safety(metadata):
+    if metadata is None:
+        return 'metadata'
+    for info in metadata.values():
+        if (not stat.S_ISREG(info['mode']) or info['uid']!=10001
+                or info['perm']!=0o600 or info['links']!=1):
+            return 'unsafe'
+    return None
+
+
+def _marker_safety_refusal(error, reason):
+    prefix=(f'{error}; ' if isinstance(error,guard.MigrationRefused)
+            else 'Migration authorization handoff was interrupted before launch; ')
+    if reason=='unsafe':
+        return guard.MigrationRefused(
+            prefix+'migration marker ownership or type is unsafe; preserve the archive and inspect the migration run')
+    return guard.MigrationRefused(
+        prefix+'marker metadata could not be verified; preserve the archive and inspect the migration run')
 
 
 def inspect_service(project, service, environment):
@@ -267,6 +309,9 @@ def run(project, archive):
                     if confirmed_markers!={b'receipt.ready'}:
                         names=confirmed
                         break
+                    safety=_marker_safety(_marker_metadata(execute,destination,confirmed))
+                    if safety is not None:
+                        raise _marker_safety_refusal(error,safety) from None
                     try:
                         execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
                               action='Withdraw unpublished migration authorization')

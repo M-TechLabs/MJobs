@@ -731,6 +731,13 @@ class OfflineSequenceTests(unittest.TestCase):
         markers={'pending':False,'ready':False,'consumed':False}
         withdraw_calls=[0]
         inspect_calls=[0]
+        nodes={}
+        def set_node(name,*,mode=None,uid=10001,links=1):
+            nodes[name]={'mode':stat.S_IFREG|0o600 if mode is None else mode,
+                         'uid':uid,'links':links}
+        def move_node(source,destination):
+            if source in nodes:
+                nodes[destination]=nodes.pop(source)
         volume=root/'volume'
         def local_path(path):
             if isinstance(path,str) and path.startswith(host.VOLUME_PATH+'/'):
@@ -752,46 +759,60 @@ class OfflineSequenceTests(unittest.TestCase):
                 run=local_path(args[-1].rsplit('/',1)[0])
                 (run/'database.dump').write_bytes((archive/'database.dump').read_bytes())
                 (run/'receipt.pending').write_bytes(b'{}')
+                nodes.clear(); set_node('receipt.pending')
                 return (host.backup.checksum(archive/'database.dump')+'  database.dump\n').encode()
             if action=='Publish one-use migration authorization':
                 if failure=='publish_failed_before_rename':
                     raise host.backup.BackupError('synthetic publish failure')
                 local_src=local_path(args[-2]); local_dst=local_path(args[-1])
                 if local_src.exists(): local_src.replace(local_dst)
+                move_node('receipt.pending','receipt.ready')
                 markers['pending']=False; markers['ready']=True; markers['consumed']=False
                 if failure=='publish_conflict_consumed_ready':
                     local_dst.replace(local_dst.parent/'receipt.consumed')
                     (local_dst.parent/'receipt.consumed').write_bytes(
                         b'{"receipt":"first-consumed"}')
+                    move_node('receipt.ready','receipt.consumed')
                     markers['ready']=False; markers['consumed']=True
                     local_dst.write_bytes(b'{"receipt":"late-ready"}')
+                    set_node('receipt.ready')
                     markers['ready']=True
                 if failure in ('publish_transport_failure','publish_withdraw_ack_lost',
                                'publish_withdraw_late_publish','publish_withdraw_late_consumed',
                                'publish_conflict_consumed_ready','inspection_unavailable_ready',
-                               'publish_conflict_race_ready_consumed'):
+                               'publish_conflict_race_ready_consumed',
+                               'ready_changes_type_before_withdraw',
+                               'ready_changes_ownership_before_withdraw','metadata_delayed',
+                               'withdraw_fails_then_marker_unsafe'):
                     raise host.backup.BackupError('synthetic lost publish response')
                 if failure=='publish_interrupted':
                     raise KeyboardInterrupt('synthetic interruption during publication')
                 return b''
             if action=='Withdraw unpublished migration authorization':
+                if failure=='withdraw_fails_then_marker_unsafe':
+                    set_node('receipt.ready',mode=stat.S_IFDIR|0o700,links=2)
+                    raise host.backup.BackupError('synthetic withdrawal failure')
                 if failure in ('withdraw_failed','withdraw_failed_indeterminate'):
                     raise host.backup.BackupError('synthetic withdrawal failure')
                 if not markers['ready']:
                     raise host.backup.BackupError('synthetic withdrawal has no ready marker')
                 local_src=local_path(args[-2]); local_dst=local_path(args[-1])
                 if local_src.exists(): local_src.replace(local_dst)
+                move_node('receipt.ready','receipt.pending')
                 markers['ready']=False; markers['pending']=True
                 withdraw_calls[0]+=1
                 if failure=='publish_withdraw_late_publish' and withdraw_calls[0]==1:
                     # The original publication command completes after withdrawal.
                     local_dst.replace(local_src)
+                    move_node('receipt.pending','receipt.ready')
                     markers['pending']=False; markers['ready']=True
                 if failure=='publish_withdraw_late_consumed' and withdraw_calls[0]==1:
                     # A late publication completes and the protected handoff consumes it.
                     local_dst.replace(local_src)
+                    move_node('receipt.pending','receipt.ready')
                     markers['pending']=False; markers['ready']=True
                     local_src.replace(local_src.parent/'receipt.consumed')
+                    move_node('receipt.ready','receipt.consumed')
                     markers['ready']=False; markers['consumed']=True
                 if failure in ('withdraw_ack_lost','publish_withdraw_ack_lost'):
                     raise host.backup.BackupError('synthetic lost withdrawal acknowledgement')
@@ -803,11 +824,24 @@ class OfflineSequenceTests(unittest.TestCase):
                 if local is None or not local.is_dir():
                     raise host.backup.BackupError('synthetic marker inspection unavailable')
                 inspect_calls[0]+=1
+                if inspect_calls[0]==2 and failure=='ready_changes_type_before_withdraw':
+                    set_node('receipt.ready',mode=stat.S_IFDIR|0o700,links=2)
+                if inspect_calls[0]==2 and failure=='ready_changes_ownership_before_withdraw':
+                    set_node('receipt.ready',uid=0)
                 if failure=='publish_conflict_race_ready_consumed' and inspect_calls[0]>=2:
                     if not (local/'receipt.consumed').exists():
                         (local/'receipt.consumed').write_bytes(b'{"receipt":"first-consumed"}')
+                    set_node('receipt.consumed')
                     markers['consumed']=True
                 return ('\n'.join(sorted(path.name for path in local.iterdir()))+'\n').encode()
+            if action=='Inspect unpublished migration authorization metadata':
+                if failure=='metadata_delayed':
+                    raise host.backup.BackupError('synthetic marker metadata delayed')
+                name=args[-1].rsplit('/',1)[-1]
+                if name not in nodes:
+                    raise host.backup.BackupError('synthetic marker metadata unavailable')
+                info=nodes[name]
+                return (f"{info['mode']:x}|{info['uid']}|{info['mode']&0o777:o}|{info['links']}\n").encode()
             return b''
         def launch(*args,**kwargs):
             events.append('launch')
@@ -1333,6 +1367,124 @@ class OfflineSequenceTests(unittest.TestCase):
             self.assertEqual((child/'receipt.ready').read_bytes(),late)
             self.assertFalse((child/'receipt.pending').exists())
             self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+
+    def test_unexpected_marker_type_or_ownership_change_blocks_withdrawal_mutation(self):
+        from cli import guarded_migration as host
+        message=('Migration authorization handoff was interrupted before launch; migration marker '
+                 'ownership or type is unsafe; preserve the archive and inspect the migration run')
+        for failure in ('ready_changes_type_before_withdraw',
+                        'ready_changes_ownership_before_withdraw'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                events,archive,error,markers=self.exercise(
+                    root,failure=failure,capture_error=True,capture_state=True)
+                self.assertIsInstance(error,host.guard.MigrationRefused)
+                self.assertEqual(str(error),message)
+                self.assertNotIn(str(root),str(error))
+                self.assertNotIn('synthetic',str(error))
+                self.assertNotIn('launch',events)
+                self.assertIn('Publish one-use migration authorization',events)
+                self.assertEqual(events.count('Withdraw unpublished migration authorization'),0)
+                self.assertEqual(events.count('Inspect unpublished migration authorization'),2)
+                self.assertEqual(events.count(
+                    'Inspect unpublished migration authorization metadata'),1)
+                self.assertEqual(markers,{'pending':False,'ready':True,'consumed':False})
+                run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
+                self.assertEqual(len(run_dirs),1)
+                run=run_dirs[0]
+                self.assertTrue((run/'receipt.ready').is_file())
+                self.assertFalse((run/'receipt.pending').exists())
+                self.assertFalse((run/'receipt.consumed').exists())
+                ready_bytes=(run/'receipt.ready').read_bytes()
+                before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                        for path in archive.rglob('*') if path.is_file()}
+                retry_events,retry_archive,_,retry_markers=self.exercise(
+                    root,archive_name='retry-archive',capture_error=True,capture_state=True)
+                after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                       for path in archive.rglob('*') if path.is_file()}
+                self.assertEqual(before,after)
+                self.assertEqual(retry_events.count('launch'),1)
+                self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
+                self.assertTrue(retry_archive.is_dir())
+                self.assertEqual((run/'receipt.ready').read_bytes(),ready_bytes)
+                self.assertFalse((run/'receipt.pending').exists())
+                self.assertFalse((run/'receipt.consumed').exists())
+                self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
+
+    def test_delayed_marker_metadata_fails_closed_without_withdrawal(self):
+        from cli import guarded_migration as host
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            events,archive,error,markers=self.exercise(
+                root,failure='metadata_delayed',capture_error=True,capture_state=True)
+            self.assertIsInstance(error,host.guard.MigrationRefused)
+            self.assertEqual(str(error),
+                'Migration authorization handoff was interrupted before launch; marker metadata '
+                'could not be verified; preserve the archive and inspect the migration run')
+            self.assertNotIn(str(root),str(error))
+            self.assertNotIn('synthetic',str(error))
+            self.assertNotIn('launch',events)
+            self.assertIn('Publish one-use migration authorization',events)
+            self.assertEqual(events.count('Withdraw unpublished migration authorization'),0)
+            self.assertEqual(events.count('Inspect unpublished migration authorization'),2)
+            self.assertEqual(events.count(
+                'Inspect unpublished migration authorization metadata'),1)
+            self.assertEqual(markers,{'pending':False,'ready':True,'consumed':False})
+            run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
+            self.assertEqual(len(run_dirs),1)
+            run=run_dirs[0]
+            ready_bytes=(run/'receipt.ready').read_bytes()
+            before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in archive.rglob('*') if path.is_file()}
+            retry_events,retry_archive,_,retry_markers=self.exercise(
+                root,archive_name='retry-archive',capture_error=True,capture_state=True)
+            after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in archive.rglob('*') if path.is_file()}
+            self.assertEqual(before,after)
+            self.assertEqual(retry_events.count('launch'),1)
+            self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
+            self.assertTrue(retry_archive.is_dir())
+            self.assertEqual((run/'receipt.ready').read_bytes(),ready_bytes)
+            self.assertFalse((run/'receipt.pending').exists())
+            self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
+
+    def test_unsafe_marker_change_after_failed_withdrawal_is_not_retried(self):
+        from cli import guarded_migration as host
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            events,archive,error,markers=self.exercise(
+                root,failure='withdraw_fails_then_marker_unsafe',
+                capture_error=True,capture_state=True)
+            self.assertIsInstance(error,host.guard.MigrationRefused)
+            self.assertEqual(str(error),
+                'Migration authorization handoff was interrupted before launch; migration marker '
+                'ownership or type is unsafe; preserve the archive and inspect the migration run')
+            self.assertNotIn(str(root),str(error))
+            self.assertNotIn('synthetic',str(error))
+            self.assertNotIn('launch',events)
+            self.assertIn('Publish one-use migration authorization',events)
+            self.assertEqual(events.count('Withdraw unpublished migration authorization'),1)
+            self.assertEqual(events.count('Inspect unpublished migration authorization'),4)
+            self.assertEqual(events.count(
+                'Inspect unpublished migration authorization metadata'),2)
+            self.assertEqual(markers,{'pending':False,'ready':True,'consumed':False})
+            run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
+            self.assertEqual(len(run_dirs),1)
+            run=run_dirs[0]
+            ready_bytes=(run/'receipt.ready').read_bytes()
+            before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in archive.rglob('*') if path.is_file()}
+            retry_events,retry_archive,_,retry_markers=self.exercise(
+                root,archive_name='retry-archive',capture_error=True,capture_state=True)
+            after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in archive.rglob('*') if path.is_file()}
+            self.assertEqual(before,after)
+            self.assertEqual(retry_events.count('launch'),1)
+            self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
+            self.assertTrue(retry_archive.is_dir())
+            self.assertEqual((run/'receipt.ready').read_bytes(),ready_bytes)
+            self.assertFalse((run/'receipt.pending').exists())
+            self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
 
     def test_backup_native_verification_publish_then_launch_and_archive_retained(self):
         with tempfile.TemporaryDirectory() as directory:
