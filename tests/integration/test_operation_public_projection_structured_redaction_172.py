@@ -726,6 +726,521 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                     self.assertEqual(projected["basis"], "APPROVED_SKILL_EVIDENCE_AND_UNKNOWN_RECENCY")
                 self.assertEqual(self._rows(identifier)["params"], params)
 
+    def test_nested_private_param_error_and_recovery_values_are_omitted_across_readbacks(self):
+        sentinel = self.sentinel
+        contact = "SYNTHETIC CONTACT NESTED 172 jane.roe@example.test +1 555 0100"
+        resume_content = "SYNTHETIC RESUME NESTED 172: twelve years of delivery"
+        employment_history = "SYNTHETIC EMPLOYMENT NESTED 172: Example Corp"
+        application_answers = "SYNTHETIC ANSWER NESTED 172: synthetic authorization"
+        session_data = "SYNTHETIC SESSION NESTED 172: cookie=opaque; token=private"
+        sensitive = (contact, resume_content, employment_history,
+                     application_answers, session_data)
+        safe_priority = {
+            "policy": "fresh-preparation-v1",
+            "tier": 1,
+            "queue_priority": "HIGH",
+            "match_score": 88.5,
+            "freshness_band": "FRESH",
+            "enqueued_at": "2026-12-27T00:00:00Z",
+            "timestamp_source": "attributes.reported_posted_at",
+            "timestamp_kind": "POSTED",
+            "timestamp_state": "KNOWN",
+        }
+        safe_binding = {
+            "version": 1,
+            "digest": "a" * 64,
+            "db_scope_digest": "b" * 64,
+        }
+        expected_snapshot = {
+            "id": "campaign-172",
+            "name": "Synthetic nested campaign",
+            "criteria": {
+                "include_titles": ["Synthetic Engineer"],
+                "scheduler": {
+                    "window": {"time_zone": "UTC", "end_local": "17:00"},
+                },
+                "job_filters": {"remote_type": "REMOTE"},
+                "technology_aliases": {"python": ["py"]},
+                "campaign_configuration": {
+                    "document_policy": {},
+                    "automation_policy": {"require_user_review": True},
+                    "limits": {},
+                },
+            },
+            "source_ids": ["source-172"],
+        }
+        params = {
+            "request_id": "request-nested-private-172",
+            "source_id": contact,
+            "profile_id": {"private": contact},
+            "profile_ids": ["fixture", {"private": resume_content}, contact,
+                            [employment_history], sentinel],
+            "job_id": [resume_content],
+            "route_id": [contact],
+            "route_mode": employment_history,
+            "provider": sentinel,
+            "tenant": contact,
+            "source_language": contact,
+            "document_language": {"private": contact},
+            "cover_letter_style": [sentinel, {"private": session_data}],
+            "cover_letter_length": application_answers,
+            "context": application_answers,
+            "trigger_reason": application_answers,
+            "fetch_mode": application_answers,
+            "dispatch_priority": application_answers,
+            "execution_mode": application_answers,
+            "scheduler": session_data,
+            "method": application_answers,
+            "manual": {"private": True},
+            "tailor_resume": [True],
+            "submit": {"private": False},
+            "application_channel_fanout": [True],
+            "include_resume_contact": {"private": True},
+            "rescore_only": "true",
+            "max_pages": [2],
+            "parent_max_pages": {"private": 2},
+            "aggregator_bootstrap_version": "2",
+            "monitoring_revision": True,
+            "expected_role_lens_version": {"private": 1},
+            "target_version": [1],
+            "profile_version": sentinel,
+            "expected_profile_version": {"private": contact},
+            "target_profile_version": contact,
+            "campaign_configuration_version": contact,
+            "active_intent_key": sentinel,
+            "admission_digest": contact,
+            "db_scope_digest": [contact],
+            "expected_job_fingerprint": contact,
+            "cover_letter_story_job_fingerprint": [resume_content],
+            "resume_story_job_fingerprint": {"private": resume_content},
+            "input_fingerprint": contact,
+            "fingerprint": sentinel,
+            "snapshot_digest": session_data,
+            "resume_sha256": contact,
+            "target_sha256": sentinel,
+            "upload_sha256": [contact],
+            "admitted_at": contact,
+            "queued_at": "2026-12-27T00:00:00",
+            "scheduled_for": {"private": session_data},
+            "tailor_fact_ids": ["python", {"private": employment_history},
+                                contact, sentinel],
+            "resume_story_ids": [{"private": session_data}, sentinel],
+            "cover_letter_story_ids": [session_data, {"private": contact}],
+            "application_channel_route_ids": ["route-1", {"private": session_data}, sentinel],
+            "search_profile_id": contact,
+            "application_id": [contact],
+            "campaign_id": {"private": contact},
+            "ai_evaluation_run_id": sentinel,
+            "monitoring_source_id": contact,
+            "parent_operation_id": [contact],
+            "resume_id": sentinel,
+            "retry_of": contact,
+            "tailored_document_id": {"private": contact},
+            "trigger_job_id": [contact],
+            "upload_id": sentinel,
+            "base_revision_id": contact,
+            "preparation_priority": {
+                **safe_priority,
+                "profile_version": contact,
+                "job_fingerprint": resume_content,
+                "reported_posted_at_raw": employment_history,
+                "private_note": session_data,
+            },
+            "collection_contract": {
+                "expected_count": 2,
+                "tail_key": contact,
+                "expected_tail": application_answers,
+                "required_item_fields": [resume_content, employment_history],
+                "private_note": {"private": session_data},
+            },
+            "browser_admission_binding": {
+                **safe_binding,
+                "private_note": session_data,
+                "private_binding": {"private": contact},
+            },
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic nested campaign",
+                "criteria": {
+                    "include_titles": ["Synthetic Engineer", {"private": contact}, [resume_content]],
+                    "remote": [application_answers],
+                    "salary_min": {"private": 100},
+                    "salary_max": [200],
+                    "salary_period": [employment_history],
+                    "salary_known_only": [True],
+                    "date_window": contact,
+                    "date_start": contact,
+                    "remote_residence_state": contact,
+                    "scheduler": {
+                        "enabled": "yes",
+                        "interval_seconds": True,
+                        "window": {
+                            "time_zone": "UTC",
+                            "start_local": contact,
+                            "end_local": "17:00",
+                            "private_window_note": contact,
+                        },
+                        "private_scheduler_note": resume_content,
+                    },
+                    "job_filters": {
+                        "q": [application_answers],
+                        "remote_type": "REMOTE",
+                        "provider": {"private": contact},
+                        "sort": employment_history,
+                        "private_filter_note": resume_content,
+                    },
+                    "technology_aliases": {
+                        "python": ["py", {"private": session_data}, [contact]],
+                    },
+                    "campaign_configuration": {
+                        "schema_version": True,
+                        "configuration_version": contact,
+                        "document_policy": {
+                            "mode": contact,
+                            "require_user_review": [True],
+                            "private_policy_note": session_data,
+                        },
+                        "automation_policy": {
+                            "allow_scheduled_discovery": "yes",
+                            "require_user_review": True,
+                            "external_submission_enabled": [False],
+                        },
+                        "limits": {
+                            "hourly": [1],
+                            "daily": True,
+                            "company": {"private": 1},
+                        },
+                        "private_configuration_note": contact,
+                    },
+                    "private_criteria_note": contact,
+                },
+                "source_ids": ["source-172", {"private": contact},
+                               [resume_content], contact, sentinel],
+                "updated_at": contact,
+                "private_snapshot_note": session_data,
+            },
+        }
+        expected_params = {
+            "request_id": "request-nested-private-172",
+            "profile_ids": ["fixture"],
+            "cover_letter_style": [],
+            "resume_story_ids": [],
+            "cover_letter_story_ids": [],
+            "tailor_fact_ids": ["python"],
+            "application_channel_route_ids": ["route-1"],
+            "preparation_priority": safe_priority,
+            "collection_contract": {"expected_count": 2},
+            "browser_admission_binding": safe_binding,
+            "campaign_snapshot": expected_snapshot,
+        }
+        identifier = "nested-private-operation-172"
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id=identifier, kind="DISCOVER", entity_id="fixture",
+                params=params, state="DEAD_LETTERED",
+                error=json.dumps({"private": contact, "nested": [resume_content]}),
+                current_step=sentinel,
+                updated_at="2026-12-27T00:00:00Z", attempt_count=1,
+                progress=100, started_at="2026-12-27T00:00:00Z",
+                completed_at="2026-12-27T00:00:00Z",
+                dead_lettered_at="2026-12-27T00:00:00Z",
+                retry_count=0,
+                recovery_metadata={
+                    "action": {"private": contact},
+                    "reason_code": [resume_content],
+                    "error_category": {"nested": {"private": employment_history}},
+                    "retry_after_seconds": {"private": 30},
+                    "retryable": [True],
+                    "next_step": {"private": application_answers},
+                    "manual_auth_owner": {"contact": contact, "session": session_data},
+                    "private_note": session_data,
+                },
+                cancel_requested=False,
+            ))
+        before = self._rows(identifier)
+        responses = {
+            "detail": self.client.get(f"/operations/{identifier}"),
+            "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+            "request": self.client.get(
+                "/operations", params={"profile_id": "fixture",
+                                       "request_id": "request-nested-private-172"}),
+            "dead_letter": self.client.get(
+                "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+            "progress": self.client.get("/profiles/fixture/operations/progress"),
+            "progress_detail": self.client.get(
+                f"/profiles/fixture/operations/{identifier}/progress"),
+        }
+        for label, response in responses.items():
+            with self.subTest(readback=label):
+                self.assertEqual(response.status_code, 200, response.text)
+                for value in (*sensitive, sentinel):
+                    self.assertNotIn(value, response.text)
+        for label in ("detail", "list", "request", "dead_letter"):
+            response = responses[label]
+            if label == "detail":
+                body = response.json()
+            elif label == "request":
+                self.assertEqual(len(response.json()["operations"]), 1)
+                body = response.json()["operations"][0]
+            else:
+                body = next(row for row in response.json()["operations"]
+                            if row["id"] == identifier)
+            with self.subTest(projection=label):
+                self.assertEqual(body["params"], expected_params)
+                self.assertEqual(body["public_params_sha256"],
+                                 canonical_digest(expected_params))
+                self.assertIsNone(body["error"])
+                self.assertIsNone(body["error_category"])
+                self.assertIsNone(body["current_step"])
+                self.assertEqual(body["recovery_metadata"], {})
+        for label in ("progress", "progress_detail"):
+            response = responses[label]
+            body = response.json()
+            if label == "progress":
+                body = next(row for row in body["operations"]
+                            if row["operation_id"] == identifier)
+            with self.subTest(progress=label):
+                self.assertIsNone(body["current_step"])
+                self.assertIsNone(body["error_category"])
+                self.assertEqual(body["recovery_summary"], "")
+                self.assertNotIn("params", body)
+                self.assertNotIn("error", body)
+                self.assertNotIn("recovery_metadata", body)
+        self.assertEqual(self._rows(identifier), before)
+        self.assertIn(sentinel, json.dumps(before["params"], sort_keys=True))
+        self.assertIn(contact, before["error"])
+        self.assertIn(contact, json.dumps(before["recovery_metadata"], sort_keys=True))
+        self.assertEqual(before["current_step"], sentinel)
+
+        for nested in (
+            {"private": sentinel},
+            [sentinel],
+            [[sentinel]],
+            {"nested": [{"private": sentinel}]},
+        ):
+            with self.subTest(direct_nested=type(nested).__name__):
+                projection = operation_public_record({
+                    "error": nested,
+                    "current_step": sentinel,
+                    "recovery_metadata": {
+                        key: nested for key in (
+                            "action", "reason_code", "error_category",
+                            "retry_after_seconds", "retryable", "next_step",
+                            "manual_auth_owner")
+                    },
+                })
+                self.assertIsNone(projection["error"])
+                self.assertIsNone(projection["error_category"])
+                self.assertIsNone(projection["current_step"])
+                self.assertEqual(projection["recovery_metadata"], {})
+                self.assertNotIn(sentinel, json.dumps(projection, sort_keys=True))
+        known = operation_public_record({
+            "error": "SOURCE_HTTP_503",
+            "current_step": "FINALIZING",
+            "recovery_metadata": {
+                "action": "RETRY",
+                "reason_code": "SOURCE_HTTP_503",
+                "error_category": "NETWORK_ERROR",
+                "retry_after_seconds": 30,
+                "retryable": True,
+            },
+        })
+        self.assertEqual(known["error"], "SOURCE_HTTP_503")
+        self.assertEqual(known["current_step"], "FINALIZING")
+        self.assertEqual(known["recovery_metadata"], {
+            "action": "RETRY",
+            "reason_code": "SOURCE_HTTP_503",
+            "error_category": "NETWORK_ERROR",
+            "retry_after_seconds": 30,
+            "retryable": True,
+        })
+        self.assertEqual(known["error_category"], "NETWORK_ERROR")
+        snapshot_projection = operation_public_record({"params": {"campaign_snapshot": {
+            "id": contact,
+            "name": {"private": contact},
+            "source_ids": [contact, sentinel],
+            "updated_at": contact,
+        }}})
+        self.assertEqual(snapshot_projection["params"], {
+            "campaign_snapshot": {"source_ids": []},
+        })
+        self.assertNotIn(sentinel, json.dumps(snapshot_projection, sort_keys=True))
+
+    def test_known_safe_public_operation_values_and_codes_are_preserved(self):
+        params = {
+            "request_id": "request-safe-172",
+            "source_id": "source-172",
+            "profile_id": "fixture",
+            "profile_ids": ["fixture", "Fixture", "123"],
+            "job_id": "b" * 64,
+            "application_id": "app-172",
+            "route_id": "route-172",
+            "route_mode": "THIS_ROUTE",
+            "search_profile_id": "selected-search",
+            "campaign_id": "campaign-172",
+            "campaign_configuration_version": "sha256:" + "c" * 64,
+            "ai_evaluation_run_id": "run-172",
+            "base_revision_id": "base-revision",
+            "monitoring_source_id": "source-172",
+            "parent_operation_id": "parent-op",
+            "resume_id": "resume-1",
+            "retry_of": "parent-op",
+            "tailored_document_id": "tailored-document",
+            "trigger_job_id": "job-57",
+            "upload_id": "upload-a",
+            "profile_version": "v1",
+            "expected_profile_version": "d" * 64,
+            "target_profile_version": "d" * 64,
+            "role_lens_id": "systems",
+            "provider": "ashby",
+            "tenant": "GLOBAL:AcMe",
+            "source_language": "es-MX",
+            "document_language": "es",
+            "cover_letter_style": "warm",
+            "cover_letter_length": "DETAILED",
+            "context": "CONTROLLED_FIXTURE",
+            "trigger_reason": "HIGH_MATCH_JOB",
+            "dispatch_priority": "HIGH",
+            "fetch_mode": "PUBLIC_HTTPS",
+            "execution_mode": "VERIFY",
+            "scheduler": "saved-search-v1",
+            "method": "FUZZY",
+            "application_channel_fanout": True,
+            "include_resume_contact": True,
+            "manual": True,
+            "rescore_only": True,
+            "submit": True,
+            "tailor_resume": True,
+            "aggregator_bootstrap_version": 2,
+            "base_version": 1,
+            "comparator_version": 1,
+            "expected_role_lens_version": 1,
+            "extractor_version": 1,
+            "max_pages": 10,
+            "monitoring_revision": 4,
+            "parent_attempt_count": 1,
+            "parent_max_pages": 2,
+            "run_contract_version": 1,
+            "target_version": 1,
+            "active_intent_key": "3" * 64,
+            "admission_digest": "4" * 64,
+            "aggregator_bootstrap_pending_sha256": "6" * 64,
+            "db_scope_digest": "5" * 64,
+            "expected_job_fingerprint": "e" * 64,
+            "cover_letter_story_job_fingerprint": "f" * 64,
+            "resume_story_job_fingerprint": "0" * 64,
+            "input_fingerprint": "1" * 64,
+            "fingerprint": "2" * 64,
+            "snapshot_digest": "a" * 64,
+            "resume_sha256": "7" * 64,
+            "target_sha256": "8" * 64,
+            "upload_sha256": "9" * 64,
+            "admitted_at": "2026-12-27T00:00:00Z",
+            "queued_at": "2026-12-27T00:00:00+00:00",
+            "scheduled_for": "2026-12-27T00:00:00Z",
+            "application_channel_route_ids": ["route-1", "route-2"],
+            "cover_letter_story_ids": ["11111111-1111-4111-8111-111111111111"],
+            "resume_story_ids": ["22222222-2222-4222-8222-222222222222"],
+            "tailor_fact_ids": ["duty", "python", "sql-experience"],
+            "preparation_priority": {
+                "policy": "fresh-preparation-v1", "tier": 1,
+                "queue_priority": "HIGH", "match_score": 88.5,
+                "freshness_band": "FRESH", "enqueued_at": "2026-12-27T00:00:00Z",
+                "timestamp_source": "attributes.reported_posted_at",
+                "timestamp_kind": "POSTED", "timestamp_state": "KNOWN",
+            },
+            "collection_contract": {"expected_count": 2},
+            "browser_admission_binding": {
+                "version": 1, "digest": "a" * 64, "db_scope_digest": "b" * 64,
+            },
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic campaign",
+                "criteria": {
+                    "include_titles": ["Synthetic Engineer"],
+                    "technology_aliases": {"python": ["py", "python3"]},
+                    "remote": "ANY",
+                    "countries": ["US"],
+                    "remote_residence_state": "OH",
+                    "salary_min": 100000.0,
+                    "salary_max": 200000.0,
+                    "salary_period": "YEAR",
+                    "salary_known_only": True,
+                    "salary_unknown_allowed": True,
+                    "date_window": "LAST_7_DAYS",
+                    "date_start": "2026-01-01",
+                    "date_end": "2026-12-01",
+                    "exclude_clearance_required": False,
+                    "max_travel_percent": 25.0,
+                    "radius_miles": 50.0,
+                    "radius_latitude": 40.0,
+                    "radius_longitude": -80.0,
+                    "scheduler": {
+                        "enabled": True, "interval_seconds": 300,
+                        "window": {
+                            "time_zone": "UTC", "start_local": "09:00",
+                            "end_local": "17:00",
+                        },
+                    },
+                    "job_filters": {
+                        "q": "Synthetic query",
+                        "remote_type": "REMOTE",
+                        "provider": "mock-ats",
+                        "sort": "score",
+                        "title": "Engineer",
+                        "company": "Example",
+                        "location": "Remote",
+                        "salary_min": "100000",
+                        "salary_max": "200000",
+                        "salary_period": "YEAR",
+                        "salary_policy": "DEFAULT",
+                        "min_match_score": "70",
+                        "experience_level": "SENIOR",
+                        "posted_within_days": "7",
+                        "employment_type": "FULL_TIME",
+                        "skill": "python",
+                        "education_requirement": "DEGREE_PREFERRED",
+                        "clearance_level": "NONE_STATED",
+                        "ats_provider": "greenhouse",
+                        "job_source_id": "source-172",
+                        "application_link_status": "AVAILABLE",
+                        "application_pipeline_status": "SAVED",
+                        "application_capability": "FIXTURE_ONLY",
+                        "include_dismissed": False,
+                        "include_blacklisted": False,
+                        "arrangement_basis": "STORED",
+                    },
+                    "campaign_configuration": {
+                        "schema_version": 1,
+                        "configuration_version": "sha256:" + "a" * 64,
+                        "document_policy": {
+                            "mode": "APPROVED_PROFILE_ONLY", "require_user_review": True,
+                        },
+                        "automation_policy": {
+                            "allow_scheduled_discovery": True,
+                            "require_user_review": True,
+                            "external_submission_enabled": False,
+                        },
+                        "limits": {"hourly": 1, "daily": 2, "company": None},
+                    },
+                },
+                "source_ids": ["source-172"],
+                "updated_at": "2026-12-27T00:00:00Z",
+            },
+        }
+        projection = operation_public_record({"params": params})
+        self.assertEqual(projection["params"], params)
+        self.assertEqual(projection["public_params_sha256"],
+                         canonical_digest(params))
+        for alternate in (
+            {"profile_version": "v1", "cover_letter_length": "detailed"},
+            {"tenant": "7/acme-company", "profile_version": 1},
+            {"provider": "mock-ats", "source_language": "en"},
+        ):
+            with self.subTest(alternate=alternate):
+                alternate_projection = operation_public_record({"params": alternate})
+                self.assertEqual(alternate_projection["params"], alternate)
+
 
 if __name__ == "__main__":
     unittest.main()
