@@ -18,10 +18,12 @@ writes, submits, or enables external or automatic final submission.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 
 PASS = "PASS"
+DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE = 80.0
 _REVIEW_IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 _MAX_PREFLIGHT_ROWS = 200
@@ -54,6 +56,60 @@ UNRESOLVED_QUESTION_REASONS = frozenset({
 })
 _SENSITIVE_QUESTION_REASON = "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
 _ANSWER_REVIEW_SENSITIVE_REASON = "SENSITIVE_QUESTION"
+
+
+def _valid_confidence_score(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        numeric = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+    return math.isfinite(numeric) and 0.0 <= numeric <= 100.0
+
+
+def field_classification_confidence_acceptable(
+        preflight: object,
+        *,
+        minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+) -> bool:
+    """Validate persisted field-classification confidence evidence fail closed.
+
+    Absent optional evidence keeps legacy preflight compatibility. Present
+    evidence must be bounded, finite, meet the configured threshold, and agree
+    between the persisted minimum and the complete field map.
+    """
+    if not isinstance(preflight, Mapping) or not _valid_confidence_score(minimum_confidence):
+        return False
+    threshold = float(minimum_confidence)
+    has_minimum = "min_field_classification_confidence" in preflight
+    has_map = "field_confidences" in preflight
+    if not has_minimum and not has_map:
+        return True
+    map_minimum = None
+    if has_map:
+        scores = preflight["field_confidences"]
+        if not isinstance(scores, Mapping) or not scores:
+            return False
+        numeric_scores = []
+        for key, score in scores.items():
+            if not isinstance(key, str) or not key or not _valid_confidence_score(score):
+                return False
+            numeric = float(score)
+            if numeric < threshold:
+                return False
+            numeric_scores.append(numeric)
+        map_minimum = min(numeric_scores)
+    if has_minimum:
+        raw_minimum = preflight["min_field_classification_confidence"]
+        if not _valid_confidence_score(raw_minimum):
+            return False
+        minimum_value = float(raw_minimum)
+        if minimum_value < threshold:
+            return False
+        if map_minimum is not None and minimum_value != map_minimum:
+            return False
+    return True
 
 
 def _preflight_mappings_valid(mappings: object) -> bool:
@@ -95,6 +151,8 @@ def preflight_questions_resolved(preflight: object) -> bool:
         return False
     missing = preflight.get("missing")
     if not isinstance(missing, list) or missing:
+        return False
+    if not field_classification_confidence_acceptable(preflight):
         return False
     if "mappings" in preflight and not _preflight_mappings_valid(preflight["mappings"]):
         return False

@@ -24,7 +24,9 @@ from packages.persistence.application_automation_modes import (
 from packages.persistence.store import Store
 from services.applications import auto_submit_facts
 from services.applications.confidence_gate_policy import (
+    DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
     document_validation_acceptable,
+    field_classification_confidence_acceptable,
     preflight_questions_resolved,
     preflight_sensitive_review_required,
 )
@@ -285,6 +287,47 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 decision = self._admit()
                 self._assert_no_submission_claim(decision)
 
+    def test_stale_attempt_changed_confidence_threshold_refuses_admission(self):
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+        )
+
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        initial = copy.deepcopy(row["payload"])
+        initial["min_field_classification_confidence"] = 95.0
+        initial["field_confidences"] = {
+            identity: 95.0 for identity in _MOCK_STAGE_IDENTITIES
+        }
+        first_policy = Policy(
+            minimum_match=0, minimum_confidence=96, hourly_limit=100,
+            daily_limit=100, company_limit=100,
+            max_application_routes_per_canonical_job=100,
+        )
+        for changed_minimum in (85.0, 100.0):
+            with self.subTest(changed_minimum=changed_minimum):
+                self._rewrite_audit(row, copy.deepcopy(initial))
+                first = authorize_submission(
+                    self.store, self.application_id, 100,
+                    policy=first_policy, active_attempt_id=self.attempt_id,
+                )
+                self._assert_no_submission_claim(first)
+                self.assertIn(
+                    "FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",
+                    first.reasons,
+                )
+
+                changed = copy.deepcopy(initial)
+                changed["min_field_classification_confidence"] = changed_minimum
+                self._rewrite_audit(row, changed)
+                retry = authorize_submission(
+                    self.store, self.application_id, 100,
+                    policy=self.policy, active_attempt_id=self.attempt_id,
+                )
+                self._assert_no_submission_claim(retry)
+                self.assertIn(
+                    "APPLICATION_FORM_CLASSIFICATION_REQUIRED", retry.reasons,
+                )
+
     def test_malformed_persisted_preflight_mappings_refuse_admission(self):
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
         original = copy.deepcopy(row["payload"])
@@ -421,6 +464,27 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     {"question_id": "name", "question": "Name"},
                 ],
             },
+            {**valid, "min_field_classification_confidence": 65.0},
+            {**valid, "min_field_classification_confidence": None},
+            {**valid, "min_field_classification_confidence": True},
+            {**valid, "min_field_classification_confidence": "88"},
+            {**valid, "min_field_classification_confidence": float("nan")},
+            {**valid, "min_field_classification_confidence": float("inf")},
+            {**valid, "min_field_classification_confidence": 10**400},
+            {**valid, "field_confidences": {}},
+            {**valid, "field_confidences": "not-a-map"},
+            {**valid, "field_confidences": {"email": 65.0}},
+            {**valid, "field_confidences": {"email": True}},
+            {
+                **valid,
+                "field_confidences": {"email": 95.0},
+                "min_field_classification_confidence": 90.0,
+            },
+            {
+                **valid,
+                "field_confidences": {"email": 90.0},
+                "min_field_classification_confidence": 95.0,
+            },
         ):
             with self.subTest(malformed=malformed):
                 self.assertFalse(preflight_questions_resolved(malformed))
@@ -437,6 +501,57 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         self.assertIsNone(preflight_sensitive_review_required({
             **valid, "answer_review": "not-a-list",
         }))
+        self.assertIsNone(preflight_sensitive_review_required({
+            **valid, "min_field_classification_confidence": 65.0,
+        }))
+
+    def test_field_classification_confidence_policy_is_fail_closed_and_consistent(self):
+        self.assertEqual(
+            DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE, 80.0,
+        )
+        self.assertTrue(field_classification_confidence_acceptable({}))
+        self.assertTrue(field_classification_confidence_acceptable({
+            "min_field_classification_confidence": 80.0,
+        }))
+        self.assertTrue(field_classification_confidence_acceptable({
+            "min_field_classification_confidence": 95.0,
+            "field_confidences": {"name": 95.0, "email": 100.0},
+        }))
+        self.assertTrue(field_classification_confidence_acceptable({
+            "min_field_classification_confidence": 90.0,
+        }, minimum_confidence=90.0))
+        for malformed in (
+            None,
+            {"min_field_classification_confidence": 79.99},
+            {"min_field_classification_confidence": None},
+            {"min_field_classification_confidence": True},
+            {"min_field_classification_confidence": float("nan")},
+            {"min_field_classification_confidence": 10**400},
+            {"field_confidences": {}},
+            {"field_confidences": {"email": 79.99}},
+            {"field_confidences": {"": 95.0}},
+            {"field_confidences": {"email": "95"}},
+            {
+                "min_field_classification_confidence": 90.0,
+                "field_confidences": {"name": 95.0, "email": 100.0},
+            },
+            {
+                "min_field_classification_confidence": 100.0,
+                "field_confidences": {"name": 95.0, "email": 95.0},
+            },
+        ):
+            with self.subTest(malformed=malformed):
+                self.assertFalse(
+                    field_classification_confidence_acceptable(malformed),
+                )
+        self.assertFalse(field_classification_confidence_acceptable(
+            {"min_field_classification_confidence": 90.0},
+            minimum_confidence=90.01,
+        ))
+        self.assertFalse(field_classification_confidence_acceptable(
+            {"min_field_classification_confidence": 90.0},
+            minimum_confidence=float("nan"),
+        ))
 
     def test_document_policy_rejects_unbound_or_malformed_evidence(self):
         documents = [{
@@ -562,6 +677,43 @@ class SavedSourcePolicyAndUserRuleAdmissionTests(unittest.TestCase):
             self._submitting_count(fixture.store, fixture.application_id), 0,
         )
         fixture.route_probe.assert_not_called()
+
+    def test_stale_preflight_confidence_threshold_refuses_real_admission(self):
+        fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
+        with fixture.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == fixture.application_id,
+                m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+            ).order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+            ).limit(1)).mappings().one())
+            payload = copy.deepcopy(row["payload"])
+            payload["min_field_classification_confidence"] = 65.0
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == row["id"],
+            ).values(payload=payload))
+
+        decision = fixture.authorize()
+
+        self.assertFalse(decision.allowed)
+        self.assertIn("SENSITIVE_REVIEW_REQUIRED", decision.reasons)
+        self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+        self.assertEqual(fixture.consumption_count(), 0)
+        self.assertEqual(
+            self._submitting_count(fixture.store, fixture.application_id), 0,
+        )
+        fixture.route_probe.assert_not_called()
+
+        with fixture.store.engine.connect() as connection:
+            facts, basis = auto_submit_facts.build_auto_submit_facts(
+                connection, fixture.application,
+                external_submissions_enabled=True,
+            )
+        self.assertIs(facts["required_questions_resolved"], False)
+        self.assertEqual(
+            basis["required_questions_resolved"], "CURRENT_PREFLIGHT",
+        )
+        self.assertIsNone(facts["sensitive_review_required"])
 
     def test_saved_user_rule_denial_after_preflight_refuses_admission(self):
         fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
