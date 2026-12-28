@@ -24,12 +24,13 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `e8fe6ebc9e49eb4ebbdcb997b3a11882e471fda9` (tree
-  `f86ede70c7c796728f89d01cb5bf2118dac1c3b9`), followed only by this
+  `d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc` (tree
+  `34ae60ff713199b76ef57492362c8ad4ee969bbd`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
-  `c9618b774...`, `cc2da4895...`, and `c0d08f688...` remain preserved in
-  history. The final published head is recorded in the PR description.
+  `c9618b774...`, `cc2da4895...`, `c0d08f688...`, and `e8fe6ebc9...` remain
+  preserved in history. The final published head is recorded in the PR
+  description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -374,6 +375,39 @@ free and 90% committed boundaries preserved).
   host admission requested), live probe, exploit, browser GUI, real data, or
   nested worker was used.
 
+## Continuation escaped and nested white-space declarations (exact code head `d10498c74`)
+
+- `d10498c74` — `fix(discovery): honor escaped and nested white-space
+  declarations (Refs #173)`: `structured_text` previously missed CSS-escaped
+  style declarations (`display: n\6f ne`, `visibility: h\69 dden`,
+  `dis\70 lay`, `!\69mportant`, escaped `clip-path`, `white-space: p\72 e`),
+  and forced preformatted preservation on every `pre` element while ignoring
+  valid `white-space` overrides (`normal`/`nowrap`/`pre-line`/`initial`/
+  `inherit`) and nested pre/normal boundaries. CSS escapes in declaration
+  names and values are decoded, inherited `white-space` modes are resolved
+  with `pre`/`textarea` UA defaults and inline overrides, `normal`/`pre-line`
+  boundaries collapse appropriately while `pre`/`pre-wrap`/`break-spaces`
+  content stays preserved, and inert synthetic structured-text regressions
+  cover nested overrides and escaped declarations.
+- Two new nested white-space/CSS-escape regressions failed before the fix
+  (pre-normal/pre-line overrides and nested normal spans preserved too much,
+  and escaped hidden/clipped/white-space declarations leaked or lost visible
+  whitespace) and passed after it. Exact-head focused and affected group on
+  `d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc`: `761 passed, 337 subtests passed
+  in 21.51s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean. Free physical memory was 17.81 GiB with 70% committed; no full suite,
+  PostgreSQL/Redis/Docker/WSL, browser readback (no named isolated lease/fresh
+  host admission requested), live probe, exploit, browser GUI, real data, or
+  nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -388,10 +422,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `e8fe6ebc9e49eb4ebbdcb997b3a11882e471fda9`) must be confirmed on that exact
+  `d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `6556d5168589426a77de2ad97756ab2758ce13e3`; because code changed after that
+  `ae1545fb41896b6ef0bb03493f7ddfaf43d11974`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. The
   headless mounted browser readback is NOT_RUN on this continuation (no named
   isolated lease/fresh host admission requested; combined with the locked web
