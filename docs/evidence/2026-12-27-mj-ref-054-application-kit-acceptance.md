@@ -1,5 +1,66 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
+## Current canonical candidate update (2026-12-28)
+
+This section supersedes the 2026-12-27 remote-state notes below as the current
+candidate record. Canonical ready PR #2350 carries exact tested source
+revision `85204f3c16d180de19d7310add36a40a5035d569` (tree
+`089bca9a1f2647ed281f351ab9b7470770c32937`) on `MulattoTech/sweep-1255-465`.
+It preserves the verified #2323 fold and `expected_profile_version` binding
+(all seven unique #2323 commits remain ancestors) and was tested with live
+main `8cdb6f40857610f7ea06def7b647aec585210f02`; before publication the
+then-live main `fd49c00a234553d2323cedbd53c5517cadf2f7a0` also merged cleanly
+(merge projection trees `21f50e38b8111a3f9344214ec2a16bc32d83cab9` and
+`35dfe75f2b4eddcc2cf21d3450f9375059e3133e` from starting head
+`168fb1efb004f73a54492408dd1be63fcbc4b1d3`).
+
+The kit-local UI/request-handling continuation adds:
+
+- Ownership guards for on-demand application binding readback and prepare
+  fresh-revision readback: late responses from a previous application or
+  revision are ignored, a selection change during revision readback cannot
+  issue a late prepare POST for the previous application, duplicate binding
+  loads are serialized, and a server `409 APPLICATION_KIT_INPUTS_CHANGED`
+  revokes stale reviewed-answer state while preserving draft text for a
+  deliberate re-review. Three Vitest regressions failed before the fix and
+  pass after it.
+- A mounted headless Chromium restart/readback case using only synthetic local
+  SQLite data: kit-local reviewed answers are prepared through the built UI,
+  the API and SQLite store are stopped/disposed and reopened from disk, the
+  saved manifest and exact answer TXT bytes are read back with GET-only
+  traffic and no submission controls, and a second reviewed answer prepares
+  version 2 under the restarted binding while version 1 stays immutable. The
+  test also asserts no submit/send/apply request, zero external requests,
+  `PREPARED` state with null `submitted_at`/`confirmation`, and no queued
+  operations or attempts.
+
+Exact-head commands and results on
+`85204f3c16d180de19d7310add36a40a5035d569`:
+
+| Command | Result |
+| --- | --- |
+| Focused kit pytest (11 files: manifest, manifest route, binding integrity, durable paths, generation, generation rejection, historical recovery, body lineage, reopen, reviewed-answer binding, manifest migration) | 57 passed in 65.73s |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 64 tests passed in 34.99s |
+| `npm --prefix apps/web run build` | typecheck and Vite production build passed in 451 ms (`dist/assets/index-DNz5nS11.js` 1,841.98 kB; existing chunk advisory only) |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 17.46s |
+| Catalogue validation, progress journal validation, progress dashboard check, `git diff --check`, `commit_provenance --commit 85204f3c1` | PASS / PASS / CURRENT / PASS / PASS (3 source files) |
+| Mounted headless Chromium under named slot lease (8 tests: manifest, downloads, download failures, prepare recovery, readback recovery, durable reopen, reviewed answers, reviewed-answer restart/readback) | 8 passed in 64.72s; slot-1 claimed at 2026-12-28T12:52:43Z and released with exit 0; loopback-only synthetic SQLite; screenshot directory unset; fixture server/Chromium cleanup |
+| Guarded disposable PostgreSQL 17 (`python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py`) | 4 passed, 6 subtests passed in 9.39s; fixture `mjobs-fixture-8021c87d623c`, container `3ca116341c07e1181335d15a46756da58cc0ee74c923e008660179d815e2ef77`, image `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f` on loopback `127.0.0.1:43755`; disposed; guard audit exit 0 and empty |
+
+All three acceptance criteria remain proven by the existing focused
+unit/route/migration/browser/PostgreSQL evidence plus this ownership and
+restart/readback continuation. Real external application submission remains
+OFF. Hosted CI / PR secret scan on the published exact head, fresh independent
+non-author exact-head review, audit-go/queue/auto-merge, and issue #465
+closure remain Lead/owner gates. Held #391, #2299 and held-answer paths are
+untouched; this slice changed only kit-local UI/test files plus kit-specific
+evidence.
+
+The 2026-12-27 chronology, recovered receipts, and NO-GO record below remain
+the historical record for `05214ca1e64550f6ff93bedad568a86b017211f7` and
+`e4e444d8e848516872b62c1148205fc52251db78`; their statements about draft PR
+state are superseded by this section.
+
 Recorded 2026-12-27 UTC; chronology and receipt correction recorded after
 NO-GO on `e4e444d8e848516872b62c1148205fc52251db78`. Tested source revision
 `05214ca1e64550f6ff93bedad568a86b017211f7` (tree
