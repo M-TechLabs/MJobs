@@ -1486,6 +1486,136 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
         foreign = self._read_progress(second_id, "binding-other-profile")
         self.assertEqual(foreign.status_code, 404, foreign.text)
 
+    def _rebind_reviewed_source(self, source_id, career_url):
+        from services.company_discovery.requests import source_binding_digest
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source_id,
+            )).mappings().one())
+            reference = dict(row["identity_authorization"])
+            reference["binding_sha256"] = source_binding_digest(
+                {**row, "career_url": career_url})
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == source_id,
+            ).values(
+                career_url=career_url,
+                identity_authorization=reference,
+            ))
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source_id,
+            )).mappings().one())
+
+    def test_both_legacy_and_binding_aware_identities_do_not_inherit_stale_selection(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.source_failure import (
+            _authority_id, _task_key,
+            authorize_source_broken_rediscovery,
+            queue_broken_source_rediscovery,
+        )
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.tasks import execute_operation
+        _request, source = self._enroll()
+        self._fail_normal_queued_run()
+        first = self._broken_operations()[0]
+        first_id = first["id"]
+        profile_version = self.store.profile("fixture")["version"]
+        legacy_id = identity("operation-task", "COMPANY_DISCOVER", _task_key(
+            source["id"], "fixture", profile_version, source["last_success"],
+        ))
+        with self.store.engine.begin() as connection:
+            queued_audit = dict(connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED",
+                m.audit.c.payload["operation_id"].as_string() == first_id,
+            )).mappings().one())
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == first_id,
+            ).values(id=legacy_id, state="CANCELLED", cancel_requested=True))
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == queued_audit["id"],
+            ).values(
+                id=_authority_id(legacy_id),
+                payload={**queued_audit["payload"], "operation_id": legacy_id},
+            ))
+        # A lone legacy operation still provides same-binding idempotency.
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+
+        # The binding changes and is reauthorized; a current binding-aware
+        # operation is queued for the new binding.
+        changed_career_url = "https://employer.example/careers-next"
+        self._rebind_reviewed_source(source["id"], changed_career_url)
+        changed_id = queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        )
+        self.assertIsNotNone(changed_id)
+        self.assertNotEqual(changed_id, legacy_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == changed_id,
+            ).values(state="CANCELLED", cancel_requested=True))
+        self.assertEqual(len(self._broken_operations()), 2)
+
+        # Reauthorizing the changed binding back to the first binding must not
+        # inherit the stale legacy selection now that a binding-aware identity
+        # exists for this failure episode.
+        rebound = self._rebind_reviewed_source(source["id"], source["career_url"])
+        current_id = queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        )
+        self.assertIsNotNone(current_id)
+        self.assertNotEqual(current_id, legacy_id)
+        self.assertNotEqual(current_id, changed_id)
+        current = next(row for row in self._broken_operations()
+                       if row["id"] == current_id)
+        self.assertEqual(current["state"], "QUEUED")
+        self.assertEqual(
+            current["params"]["candidate"]["company_website"], source["career_url"],
+        )
+        self.assertEqual(len(self._broken_operations()), 3)
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 3)
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        authorization = authorize_source_broken_rediscovery(self.store, current)
+        self.assertEqual(authorization["authorization"], "USER_CONFIRMED_DOMAIN")
+        self.assertEqual(
+            authorization["source_authorization"],
+            {key: value for key, value in rebound["identity_authorization"].items()
+             if key != "binding_sha256"},
+        )
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(
+                    PublicCompanyClient, "_request_once",
+                    lambda client, url, deadline: self._page(client, url, deadline),
+                ), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            completed = execute_operation(current_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        with self.store.engine.connect() as connection:
+            restored = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"],
+            )).mappings().one())
+        self.assertEqual(restored["id"], source["id"])
+        self.assertEqual(restored["career_url"], source["career_url"])
+        self.assertEqual(restored["identity_authorization"],
+                         rebound["identity_authorization"])
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
+        other = PROFILE.copy()
+        other["id"] = "legacy-other-profile"
+        self.store.save_profile(other)
+        owned = self._read_progress(current_id, "fixture")
+        self.assertEqual(owned.status_code, 200, owned.text)
+        self.assertEqual(owned.json()["state"], "COMPLETED")
+        foreign = self._read_progress(current_id, "legacy-other-profile")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+
 
 if __name__ == "__main__":
     unittest.main()

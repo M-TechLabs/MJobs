@@ -246,6 +246,32 @@ def _queued_authority(connection, operation_id):
     return rows[0] if rows else None
 
 
+def _binding_aware_episode_exists(connection, bound, profile_id,
+                                  profile_version, last_success):
+    """Return whether this failed episode already has a binding-aware identity."""
+    payloads = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.action == _QUEUED_ACTION,
+        m.audit.c.entity_id == bound["id"],
+        m.audit.c.payload["profile_id"].as_string() == profile_id,
+        m.audit.c.payload["profile_version"].as_string() == profile_version,
+    )).scalars().all()
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        fingerprint = payload.get("binding_fingerprint")
+        operation_id = payload.get("operation_id")
+        if (payload.get("company_source_id") != bound["id"]
+                or payload.get("last_success") != last_success
+                or not isinstance(fingerprint, str) or not fingerprint
+                or not isinstance(operation_id, str) or not operation_id):
+            continue
+        expected = identity("operation-task", "COMPANY_DISCOVER", _task_key(
+            bound["id"], profile_id, profile_version, last_success, fingerprint))
+        if operation_id == expected:
+            return True
+    return False
+
+
 def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kind):
     """Queue at most one KNOWN_SOURCE_BROKEN rediscovery for a failure episode."""
     if (not isinstance(collector_id, str) or not collector_id
@@ -322,8 +348,10 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
                 m.operations.c.id == operation_id)).first() is not None:
             return None
         # Legacy operations used an identity without the binding fingerprint.
-        # Replay remains idempotent while their exact binding is unchanged; a
-        # changed binding may still queue its own distinct safe operation.
+        # A lone legacy operation keeps same-binding idempotency, but once a
+        # binding-aware identity exists for this episode a reauthorized changed
+        # binding queues its own current identity instead of inheriting a stale
+        # legacy selection.
         legacy_task_key = _task_key(
             bound["id"], profile_id, profile["version"], bound["last_success"],
         )
@@ -335,7 +363,11 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
                 == params["source_broken_fingerprint"]
                 and legacy.get("source_broken_id") == bound["id"]
                 and legacy.get("profile_id") == profile_id
-                and legacy.get("profile_version") == profile["version"]):
+                and legacy.get("profile_version") == profile["version"]
+                and not _binding_aware_episode_exists(
+                    connection, bound, profile_id, profile["version"],
+                    bound["last_success"],
+                )):
             return None
         operation_id = enqueue_operation(
             store, "COMPANY_DISCOVER", bound["company_id"], params,
