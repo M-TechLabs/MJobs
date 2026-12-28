@@ -818,11 +818,7 @@ def _queue(connection, request, website, authorization, evidence, *, audit_detai
             and resolved['company_id'] != request['company_id']):
         raise ValueError('DISCOVERY_COMPANY_IDENTITY_CONFLICT')
     revision = request['revision'] + 1
-    trigger_reason = ('USER_SAVED_COMPANY' if 'USER_SAVED_COMPANY' in request['reasons'] else
-                      'USER_PREFERRED_COMPANY' if 'USER_PREFERRED_COMPANY' in request['reasons'] else
-                      'HIGH_MATCH_JOB' if 'HIGH_MATCH_JOB' in request['reasons'] else
-                      'MATCH_ELIGIBLE_JOB' if 'MATCH_ELIGIBLE_JOB' in request['reasons'] else
-                      'PREVIOUSLY_UNSEEN_COMPANY')
+    trigger_reason = _request_trigger_reason(request['reasons'])
     params = dict(candidate=candidate, fetch_mode='PUBLIC_HTTPS',
         profile_id=request['profile_id'], profile_version=request['profile_version'],
         trigger_reason=trigger_reason,
@@ -859,6 +855,20 @@ def _queue(connection, request, website, authorization, evidence, *, audit_detai
            operation_id=operation_id, authorization=authorization, website=website,
            **(audit_details or {}))
     return {'status': 'QUEUED', 'operation_id': operation_id, 'revision': revision}
+
+
+def _request_trigger_reason(reasons):
+    """Preserve the reviewed request's primary trigger in queued operation readback."""
+    for reason in (
+            'USER_SAVED_COMPANY',
+            'USER_PREFERRED_COMPANY',
+            'HIGH_MATCH_JOB',
+            'MATCH_ELIGIBLE_JOB',
+            'NEW_ATS_TENANT',
+            'REPEATED_AGGREGATOR_APPEARANCE'):
+        if reason in reasons:
+            return reason
+    return 'PREVIOUSLY_UNSEEN_COMPANY'
 
 
 def _promote_queued_priority(connection, request):

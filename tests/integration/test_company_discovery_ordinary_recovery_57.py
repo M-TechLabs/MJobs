@@ -237,6 +237,21 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def _read_public(self, path, **params):
+        reopened = Store(self.case.store.url)
+        try:
+            app = create_app(
+                reopened, "http://127.0.0.1:1", self.case.root / "outputs",
+                redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+            )
+            client = TestClient(app)
+            try:
+                return client.get(path, params=params or None)
+            finally:
+                client.close()
+        finally:
+            reopened.engine.dispose()
+
     def _approve_blocked_redirect(self):
         with self.case.store.engine.begin() as connection:
             connection.execute(update(m.matches).where(
@@ -349,9 +364,21 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         self.assertEqual(pending_operation["kind"], "COMPANY_DISCOVER")
         self.assertEqual(pending_operation["state"], "QUEUED")
         self.assertEqual(pending_operation["entity_id"], "comp-57")
-        # Ordinary admission currently uses the fallback trigger for this reason;
-        # the durable request above retains the original NEW_ATS_TENANT reason.
-        self.assertEqual(pending_operation["params"]["trigger_reason"], "PREVIOUSLY_UNSEEN_COMPANY")
+        # The queued operation preserves the reviewed request's NEW_ATS_TENANT trigger.
+        self.assertEqual(pending_operation["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        public_operation = self._read_public(f"/operations/{operation_id}")
+        self.assertEqual(public_operation.status_code, 200, public_operation.text)
+        self.assertEqual(public_operation.json()["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        request_readback = self._read_public(
+            "/company-discovery/requests", profile_id="fixture",
+        )
+        self.assertEqual(request_readback.status_code, 200, request_readback.text)
+        matching = [
+            row for row in request_readback.json()["requests"]
+            if row["id"] == request_id
+        ]
+        self.assertEqual(len(matching), 1, request_readback.json())
+        self.assertEqual(matching[0]["reasons"], ["NEW_ATS_TENANT"])
         self.assertEqual(pending_operation["params"]["discovery_request_id"], request_id)
         self.assertEqual(
             pending_operation["params"]["discovery_request_revision"],

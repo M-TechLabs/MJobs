@@ -177,6 +177,37 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         self.assertEqual(len(after), 1)
         self.assertEqual(self._operations(), [])
 
+    def test_reviewed_repeated_aggregator_request_preserves_trigger_readback(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        self._reintake()
+        fired = self._with_reason()
+        self.assertEqual(len(fired), 1)
+        self.assertIn(REASON, fired[0]["reasons"])
+        from services.company_discovery.requests import (
+            approve_discovery_request, list_discovery_requests,
+        )
+        from services.operations.progress import operation_public_record
+        queued = approve_discovery_request(
+            self.store, fired[0]["id"], "https://acme-repeated.example/",
+            fired[0]["revision"],
+        )
+        operation = next(
+            row for row in self._operations() if row["id"] == queued["operation_id"]
+        )
+        self.assertEqual(operation["params"]["trigger_reason"], REASON)
+        self.assertEqual(
+            operation_public_record(operation)["params"]["trigger_reason"], REASON,
+        )
+        readback = next(
+            row for row in list_discovery_requests(
+                self.store, profile_id="fixture",
+            ) if row["id"] == fired[0]["id"]
+        )
+        self.assertEqual(readback["reasons"], fired[0]["reasons"])
+        self.assertEqual(readback["status"], "QUEUED")
+
     def _operations(self):
         with self.store.engine.connect() as connection:
             return list(connection.execute(select(m.operations).where(
