@@ -18,14 +18,20 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 import uvicorn
 
 from apps.api.main import create_app
-from fixtures.mock_server import create_mock_app
+from fixtures.mock_server import create_mock_app, fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_adapter
+from services.applications.form_analysis import analyze_questionnaire
+from services.applications.mock_adapter import _include_question_shape
+from services.applications.preflight import (
+    build_dynamic_form_snapshot,
+    persist_preflight,
+)
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -208,6 +214,78 @@ class DynamicApplicationFieldsPreflight136Tests(unittest.TestCase):
             })
             self.assertNotIn("Country", fields.text)
             self.assertNotIn(SENTINEL, fields.text)
+
+    def test_legacy_preflight_without_top_level_scope_reads_back_mapped_fields(self):
+        store = self.store
+        root = self.root
+        with fixture_server() as origin:
+            discover(store, origin, "fixture")
+        job = store.jobs("fixture")[0]
+        application_id = prepare(store, job["id"], "fixture", root)
+        application = store.application(application_id)
+        questionnaire = {
+            "provider": "mock-ats", "tenant": "example",
+            "requisition": "A", "revision": 1,
+            "questions": [{
+                "id": "country", "label": "Country", "tag": "select",
+                "required": True, "options": ["United States", "Canada"],
+            }],
+        }
+        report = {
+            "result": "UNKNOWN",
+            "reason": "DYNAMIC_REQUIRED_FIELDS_REVIEW_REQUIRED",
+            "observed_at": "2026-10-09T00:00:00Z",
+            "profile_version": application["profile_version"],
+            "document_version": application["document_version"],
+            "route_id": application["route_id"],
+            "metadata_fingerprint": "e" * 64,
+            "mappings": [],
+        }
+        _include_question_shape(
+            report, questionnaire, analyze_questionnaire(questionnaire),
+        )
+        self.assertIsNotNone(build_dynamic_form_snapshot(report), repr(report))
+        self.assertNotIn("provider", report)
+        persist_preflight(store, application_id, report)
+        app = create_app(
+            store, "http://127.0.0.1:1", root, operation_mode="FIXTURE",
+        )
+        with TestClient(app) as client:
+            response = client.get(
+                f"/profiles/fixture/applications/{application_id}/dynamic-fields",
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(body["status"], "REVIEW_REQUIRED")
+            self.assertRegex(body["fingerprint"], r"^[0-9a-f]{64}$")
+            self.assertEqual(
+                [field["id"] for field in body["fields"]], ["country"],
+            )
+            self.assertTrue(body["fields"][0]["supported"])
+
+            with store.engine.begin() as connection:
+                row = connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+                ).order_by(
+                    m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+                ).limit(1)).mappings().one()
+                payload = dict(row["payload"])
+                payload["provider"] = "other-ats"
+                connection.execute(update(m.audit).where(
+                    m.audit.c.id == row["id"],
+                ).values(payload=payload))
+            refused = client.get(
+                f"/profiles/fixture/applications/{application_id}/dynamic-fields",
+            )
+            self.assertEqual(refused.status_code, 200, refused.text)
+            self.assertEqual(refused.json(), {
+                "profile_id": "fixture",
+                "application_id": application_id,
+                "fingerprint": None,
+                "status": "REVIEW_REQUIRED",
+                "fields": [],
+            })
 
 
 if __name__ == "__main__":

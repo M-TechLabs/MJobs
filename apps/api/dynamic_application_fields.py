@@ -500,14 +500,26 @@ def _validated_dynamic_snapshot(report: Mapping) -> tuple[dict | None, bool]:
     scope = snapshot.get("scope")
     if (not isinstance(scope, Mapping)
             or set(scope) != {"provider", "tenant", "requisition", "revision"}
-            or any(scope.get(key) != report.get(key)
-                   for key in ("provider", "tenant", "requisition"))
             or type(scope.get("revision")) is not int
             or scope["revision"] < 1
             or any(not isinstance(scope.get(key), str)
                    or not _IDENTIFIER.fullmatch(scope[key])
                    for key in ("provider", "tenant", "requisition"))):
         return None, False
+    # Legacy persisted preflights may omit the top-level provider/tenant/
+    # requisition fields, while their safe snapshot and mapping rows still
+    # carry the same metadata scope. Accept that compatibility shape only when
+    # the reported value (if any) agrees and mapping metadata proves the scope
+    # for every missing field; a mismatch or missing evidence fails closed.
+    scope_evidence = {
+        key: False for key in ("provider", "tenant", "requisition")
+    }
+    for key in scope_evidence:
+        reported = report.get(key)
+        if reported is not None:
+            if reported != scope[key]:
+                return None, False
+            scope_evidence[key] = True
     fields = snapshot.get("fields")
     if (not isinstance(fields, list) or not fields or len(fields) > _MAX_FIELDS
             or any(not isinstance(field, Mapping) for field in fields)):
@@ -526,8 +538,14 @@ def _validated_dynamic_snapshot(report: Mapping) -> tuple[dict | None, bool]:
             if not isinstance(row, Mapping):
                 continue
             for key, value in expected.items():
-                if key in row and row[key] != value:
-                    return None, False
+                if key in row:
+                    if row[key] != value:
+                        return None, False
+                    scope_key = key[len("metadata_"):]
+                    if scope_key in scope_evidence:
+                        scope_evidence[scope_key] = True
+    if not all(scope_evidence.values()):
+        return None, False
     snapshot_sections = snapshot.get("optional_sections")
     if (not isinstance(snapshot_sections, list)
             or len(snapshot_sections) > _MAX_SECTIONS):
