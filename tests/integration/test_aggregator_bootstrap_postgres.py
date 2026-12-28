@@ -8,6 +8,9 @@ No RQ server, public provider request or full journey is exercised here.
 """
 import json
 import os
+import select as socket_select
+import socket
+import threading
 import time
 import unittest
 from copy import deepcopy
@@ -212,3 +215,104 @@ class PostgresSessionTimeoutCapTests(unittest.TestCase):
         for label, configured, expected in cases:
             with self.subTest(case=label):
                 self.assertEqual(self._read_timeouts(*configured), expected)
+
+
+@unittest.skipUnless(os.environ.get('MJOBS_TEST_POSTGRES_URL'), 'disposable PostgreSQL not configured')
+class PostgresColdTimeoutRecoveryTests(unittest.TestCase):
+    def test_cold_connection_timeout_discards_late_connection_and_recovers(self):
+        from packages.persistence import bounds
+
+        target = disposable_url(os.environ['MJOBS_TEST_POSTGRES_URL'])
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(4)
+        listener.settimeout(.1)
+        stop, release, entered, late_closed = (threading.Event() for _ in range(4))
+        threads = []
+
+        def tunnel(client, first):
+            upstream = None
+            try:
+                if first:
+                    entered.set()
+                    if not release.wait(8):
+                        return
+                upstream = socket.create_connection((target.host, target.port), timeout=3)
+                upstream.setblocking(False)
+                client.setblocking(False)
+                while not stop.is_set():
+                    ready, _, _ = socket_select.select([client, upstream], [], [], .1)
+                    for source in ready:
+                        data = source.recv(65536)
+                        if not data:
+                            if first:
+                                late_closed.set()
+                            return
+                        (upstream if source is client else client).sendall(data)
+            except (OSError, ValueError):
+                pass
+            finally:
+                client.close()
+                if upstream is not None:
+                    upstream.close()
+
+        def accept():
+            first = True
+            while not stop.is_set():
+                try:
+                    client, _ = listener.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                thread = threading.Thread(target=tunnel, args=(client, first), daemon=True)
+                threads.append(thread)
+                thread.start()
+                first = False
+
+        server = threading.Thread(target=accept, daemon=True)
+        server.start()
+        url = target.set(host='127.0.0.1', port=listener.getsockname()[1]).render_as_string(hide_password=False)
+        store = Store(url)
+        driver_connect = store.engine.dialect.dbapi.connect
+        calls_lock = threading.Lock()
+        calls = []
+        late_connection = []
+
+        def observed_connect(*args, **kwargs):
+            with calls_lock:
+                first = not calls
+                calls.append(True)
+            connection = driver_connect(*args, **kwargs)
+            if first:
+                late_connection.append(connection)
+            return connection
+
+        try:
+            with patch.object(bounds, 'DATABASE_CONNECT_TIMEOUT_SECONDS', .5), \
+                    patch.object(store.engine.dialect.dbapi, 'connect', side_effect=observed_connect):
+                started = time.monotonic()
+                with self.assertRaisesRegex(bounds.DatabaseOperationTimeout, 'DATABASE_CONNECT_TIMEOUT'):
+                    with store.engine.connect():
+                        self.fail('stalled cold checkout yielded a connection')
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertTrue(entered.is_set())
+                self.assertFalse(late_closed.is_set())
+                with store.engine.connect() as connection:
+                    self.assertEqual(connection.exec_driver_sql('select 1').scalar_one(), 1)
+                release.set()
+                self.assertTrue(late_closed.wait(5), 'late PostgreSQL connection was not closed')
+                self.assertEqual(len(late_connection), 1, 'stalled driver connection did not complete')
+                self.assertTrue(late_connection[0].closed, 'late driver connection remained open')
+                with store.engine.connect() as connection:
+                    self.assertEqual(connection.exec_driver_sql('select 1').scalar_one(), 1)
+        finally:
+            release.set()
+            stop.set()
+            listener.close()
+            store.engine.dispose()
+            server.join(2)
+            for thread in threads:
+                thread.join(2)
+            self.assertFalse(server.is_alive(), 'fixture listener did not stop')
+            self.assertFalse(any(thread.is_alive() for thread in threads), 'fixture tunnel did not stop')
