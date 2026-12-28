@@ -53,13 +53,29 @@ Options:
    per-service CPU caps. The runner uses the dedicated local image tag
    `mjobs-local:dev-compose-smoke` rather than any live `mjobs-micro` image tag.
 5. Runs `python -m cli.mock_e2e --api http://127.0.0.1:<port> --evidence
-   <path>` against the stack, then verifies ownership labels and runs
-   `docker compose ... --project-name <project> ... down --remove-orphans
-   --volumes` for that one project in a `finally` block. Cleanup is skipped if
-   ownership is ambiguous and reports `MANUAL_REVIEW_REQUIRED`; it never runs
-   global `docker prune`, never removes unrelated volumes, and never targets
-   the live project.
-6. Starts the existing guard watchdog for the TTL so an abandoned or
+   <path>` against the stack, then requires a freshly written bounded JSON
+   evidence file reporting `PASS`, one matching fictional mock confirmation,
+   two generated document manifests, safe identifiers, and external submission
+   disabled. Missing, stale, oversized, malformed or contradictory evidence
+   fails the smoke even when the entrypoint exited zero.
+6. Restarts the disposable fixture's stateful services (`postgres`, `redis`,
+   `mock`, `api`, `scheduler`, `worker`, `source-worker`,
+   `company-discovery-worker`, `ai-worker`, `document-worker`), waits for the
+   restarted API's `/readiness` status `ready`, then reads the persisted flow
+   back through the public loopback API only: profile and canonical job count,
+   `CONFIRMED` application with the same confirmation receipt, completed
+   operation, persisted document identities/versions/digests, the duplicate
+   `mock-run` request reusing the completed operation with submission count
+   still one, and a read-only `confirmation-check` proving the restarted mock
+   service still serves the persisted receipt. The verified result is recorded
+   as `restart_readback` in the evidence JSON.
+7. Verifies ownership labels and runs `docker compose ... --project-name
+   <project> ... down --remove-orphans --volumes` for that one project in a
+   `finally` block. Cleanup is skipped if ownership is ambiguous and reports
+   `MANUAL_REVIEW_REQUIRED`; it never runs global `docker prune`, never removes
+   unrelated volumes, and never targets the live project. Restart, evidence or
+   readback failures still attempt the same cleanup and watchdog release.
+8. Starts the existing guard watchdog for the TTL so an abandoned or
    hard-killed shell can be reaped later. Per-run `POSTGRES_PASSWORD` and
    `MJOBS_CREDENTIAL_ENCRYPTION_KEY` are generated into the subprocess
    environment only and are never written to `.env`, passed in command
@@ -80,10 +96,12 @@ cleanup failure reports `3`).
 
 ## Limitations
 
-- This covers the hosted job's **mock end-to-end** step only. It does not run
-  the hosted browser/UI suites, restart recovery (`cli.compose_recovery`), or
-  fresh-project backup/restore (`cli.backup_acceptance`). Use the full hosted
-  workflow or the existing guarded runbook for those checks.
+- This covers the hosted job's **mock end-to-end** step plus a bounded
+  persisted mock-flow restart readback through the public API. It does not run
+  the hosted browser/UI suites, the outage/interruption recovery proof
+  (`cli.compose_recovery`), or fresh-project backup/restore
+  (`cli.backup_acceptance`). Use the full hosted workflow or the existing
+  guarded runbook for those checks.
 - Docker Desktop/Linux engine and local build capacity are required. Building
   the image can take several minutes; `--no-build` reuses the dedicated local
   image if it already exists. If the daemon is unavailable or permission is
@@ -110,6 +128,9 @@ python -m pytest -q tests/unit/test_dev_compose_smoke.py
 The tests cover explicit `--yes`, live/non-allowlisted project refusal,
 reserved port refusal, Docker-unavailable refusal, existing-project refusal,
 cleanup on success and failure, ownership-mismatch fail-closed behavior,
-allowlisted project/volume scoping, and secret redaction. When local Docker is
-unavailable, the actual containerized smoke is reported as **NOT_RUN**; only
-the mocked safety-rail tests pass.
+allowlisted project/volume scoping, secret redaction, missing/stale/invalid
+evidence refusal, the explicit restart command, restart/readback failure
+cleanup, and restart readback acceptance/rejection against a synthetic
+persisted mock flow. When local Docker is unavailable, the actual
+containerized smoke is reported as **NOT_RUN**; only the mocked safety-rail and
+readback-contract tests pass.

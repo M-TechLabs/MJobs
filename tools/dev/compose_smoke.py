@@ -8,16 +8,19 @@ containers, its image tag, or its published port.
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
+import json
 import re
 import secrets
 import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import quote
 
 from tools import dev_fixture_guard as guard
-
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT_PATTERN = guard.PATTERN  # mjobs-fixture-[0-9a-f]{12}
@@ -32,6 +35,18 @@ DEFAULT_EVIDENCE_DIR = Path("outputs") / "dev-compose-smoke"
 DOCKER_PREFLIGHT_TIMEOUT_SECONDS = 30
 STARTUP_TIMEOUT_SECONDS = 900
 E2E_TIMEOUT_SECONDS = 600
+RESTART_TIMEOUT_SECONDS = 300
+READBACK_TIMEOUT_SECONDS = 180
+MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
+RESTART_SERVICES = (
+    "postgres", "redis", "mock", "api", "scheduler", "worker",
+    "source-worker", "company-discovery-worker", "ai-worker", "document-worker",
+)
+
+_EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}\Z")
+_EVIDENCE_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_DOCUMENT_KINDS = frozenset({"resume", "cover-letter"})
+_DOCUMENT_FORMATS = frozenset({"docx", "pdf", "txt"})
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -136,6 +151,282 @@ def build_e2e_command(port: int, evidence: Path) -> list[str]:
     ]
 
 
+def evidence_baseline(evidence: Path) -> bytes | None:
+    """Reject unsafe evidence paths and retain bounded prior bytes for freshness."""
+    if evidence.is_symlink() or (evidence.exists() and not evidence.is_file()):
+        raise SmokeFailure("Evidence path must be a regular file path")
+    if not evidence.exists():
+        return None
+    try:
+        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
+            return b""
+        return evidence.read_bytes()
+    except OSError:
+        raise SmokeFailure("Existing evidence file could not be read") from None
+
+
+def validate_mock_evidence(document: object) -> dict:
+    """Require the bounded PASS evidence emitted by the mock end-to-end step."""
+    if not isinstance(document, dict):
+        raise SmokeFailure("Mock end-to-end evidence must be a JSON object")
+    if document.get("result") != "PASS":
+        raise SmokeFailure("Mock end-to-end evidence does not report PASS")
+    if document.get("external_submission_enabled") is not False:
+        raise SmokeFailure(
+            "Mock end-to-end evidence does not prove external submission disabled"
+        )
+    for field in ("profile_id", "application_id", "operation_id"):
+        value = document.get(field)
+        if not isinstance(value, str) or _EVIDENCE_ID.fullmatch(value) is None:
+            raise SmokeFailure(f"Mock end-to-end evidence has an invalid {field}")
+    if type(document.get("canonical_jobs")) is not int or document["canonical_jobs"] < 1:
+        raise SmokeFailure("Mock end-to-end evidence has an invalid canonical job count")
+    confirmation = document.get("confirmation")
+    if (not isinstance(confirmation, dict)
+            or confirmation.get("application_id") != document["application_id"]
+            or type(confirmation.get("submission_count")) is not int
+            or confirmation["submission_count"] != 1):
+        raise SmokeFailure(
+            "Mock end-to-end evidence does not contain one matching mock confirmation"
+        )
+    for field in ("receipt", "reference_number", "confirmation_url"):
+        value = confirmation.get(field)
+        if not isinstance(value, str) or not value or len(value) > 2000:
+            raise SmokeFailure(
+                f"Mock end-to-end evidence confirmation is missing {field}"
+            )
+    documents = document.get("documents")
+    if not isinstance(documents, list) or len(documents) != 2:
+        raise SmokeFailure(
+            "Mock end-to-end evidence does not contain two generated documents"
+        )
+    kinds = set()
+    for row in documents:
+        if not isinstance(row, dict):
+            raise SmokeFailure("Mock end-to-end evidence has an invalid document row")
+        kind = row.get("kind")
+        if kind not in _DOCUMENT_KINDS or kind in kinds:
+            raise SmokeFailure("Mock end-to-end evidence has an invalid document kind")
+        kinds.add(kind)
+        if (not isinstance(row.get("id"), str)
+                or _EVIDENCE_ID.fullmatch(row["id"]) is None):
+            raise SmokeFailure("Mock end-to-end evidence has an invalid document id")
+        digests = row.get("sha256")
+        if (not isinstance(digests, dict) or set(digests) != _DOCUMENT_FORMATS
+                or any(not isinstance(value, str)
+                       or _EVIDENCE_SHA256.fullmatch(value) is None
+                       for value in digests.values())):
+            raise SmokeFailure(
+                "Mock end-to-end evidence document digests are incomplete"
+            )
+    if kinds != _DOCUMENT_KINDS:
+        raise SmokeFailure("Mock end-to-end evidence document kinds are incomplete")
+    return document
+
+
+def load_mock_evidence(evidence: Path, *, previous_bytes: bytes | None = None) -> dict:
+    """Read fresh bounded evidence and refuse missing, stale or invalid output."""
+    if evidence.is_symlink() or (evidence.exists() and not evidence.is_file()):
+        raise SmokeFailure("Evidence path must be a regular file path")
+    if not evidence.exists():
+        raise SmokeFailure("Mock end-to-end step did not write evidence JSON")
+    try:
+        data = evidence.read_bytes()
+    except OSError:
+        raise SmokeFailure("Mock end-to-end evidence could not be read") from None
+    if not data or len(data) > MAX_EVIDENCE_BYTES:
+        raise SmokeFailure("Mock end-to-end evidence is empty or too large")
+    if previous_bytes is not None and data == previous_bytes:
+        raise SmokeFailure("Mock end-to-end step did not write fresh evidence")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        raise SmokeFailure("Mock end-to-end evidence is not valid JSON") from None
+    return validate_mock_evidence(document)
+
+
+def _quote(value: str) -> str:
+    return quote(value, safe="")
+
+
+@contextmanager
+def fixture_http(port: int):
+    """Bound loopback JSON requests to the restarted disposable fixture API."""
+    import httpx
+
+    with httpx.Client(
+            base_url=f"http://127.0.0.1:{port}", timeout=15.0,
+            trust_env=False, follow_redirects=False) as client:
+        def request(method: str, path: str, payload=None) -> dict:
+            try:
+                response = client.request(
+                    method, path,
+                    json=payload if payload is not None else None,
+                )
+            except httpx.HTTPError:
+                raise SmokeFailure("Fixture restart readback request failed") from None
+            if response.status_code not in (200, 202):
+                raise SmokeFailure(
+                    "Fixture restart readback request failed with status "
+                    + str(response.status_code)
+                )
+            try:
+                value = response.json()
+            except ValueError:
+                raise SmokeFailure(
+                    "Fixture restart readback response was not JSON"
+                ) from None
+            if not isinstance(value, dict):
+                raise SmokeFailure(
+                    "Fixture restart readback response was not a JSON object"
+                )
+            return value
+
+        yield request
+
+
+def wait_for_restart_ready(port: int, *, timeout: int = READBACK_TIMEOUT_SECONDS) -> dict:
+    """Wait for the restarted disposable fixture API readiness contract."""
+    import httpx
+
+    deadline = time.monotonic() + timeout
+    with httpx.Client(
+            base_url=f"http://127.0.0.1:{port}", timeout=5.0,
+            trust_env=False, follow_redirects=False) as client:
+        while True:
+            try:
+                response = client.get("/readiness")
+                if response.status_code == 200:
+                    payload = response.json()
+                    if isinstance(payload, dict) and payload.get("status") == "ready":
+                        return payload
+            except (httpx.HTTPError, ValueError):
+                pass
+            if time.monotonic() >= deadline:
+                raise SmokeFailure(
+                    f"Restarted fixture API was not ready within {timeout} seconds"
+                )
+            time.sleep(0.5)
+
+
+def verify_restart_readback(request, evidence: dict, *, request_id: str) -> dict:
+    """Read the persisted mock flow back through the restarted public API."""
+    evidence = validate_mock_evidence(evidence)
+    if not isinstance(request_id, str) or _EVIDENCE_ID.fullmatch(request_id) is None:
+        raise SmokeFailure("Restart readback request identity is invalid")
+    health = request("GET", "/health")
+    if (health.get("status") != "ok"
+            or health.get("operation_mode") != "FIXTURE"
+            or health.get("external_submission_enabled") is not False):
+        raise SmokeFailure(
+            "Restarted fixture health does not prove FIXTURE mode with external submission disabled"
+        )
+    settings = request("GET", "/settings")
+    if (settings.get("operation_mode") != "FIXTURE"
+            or settings.get("external_submission_enabled") is not False):
+        raise SmokeFailure(
+            "Restarted fixture settings do not prove FIXTURE mode with external submission disabled"
+        )
+    profile_id = evidence["profile_id"]
+    application_id = evidence["application_id"]
+    operation_id = evidence["operation_id"]
+    profile = request("GET", "/profiles/" + _quote(profile_id))
+    if profile.get("id") != profile_id:
+        raise SmokeFailure("Restarted fixture profile readback mismatch")
+    jobs = request("GET", "/jobs?profile_id=" + _quote(profile_id))
+    rows = jobs.get("jobs")
+    if not isinstance(rows, list) or len(rows) != evidence["canonical_jobs"]:
+        raise SmokeFailure("Restarted fixture job inventory changed across restart")
+    application_path = (
+        "/profiles/" + _quote(profile_id) + "/applications/" + _quote(application_id)
+    )
+    application = request("GET", application_path)
+    if (application.get("id") != application_id
+            or application.get("profile_id") != profile_id
+            or application.get("state") != "CONFIRMED"
+            or application.get("confirmation") != evidence["confirmation"]):
+        raise SmokeFailure(
+            "Restarted fixture application does not retain the confirmed mock receipt"
+        )
+    operation = request("GET", "/operations/" + _quote(operation_id))
+    if operation.get("state") != "COMPLETED":
+        raise SmokeFailure(
+            "Restarted fixture completed application operation was not durable"
+        )
+    documents = request("GET", application_path + "/documents").get("documents")
+    if not isinstance(documents, list) or len(documents) != 2:
+        raise SmokeFailure(
+            "Restarted fixture document readback is incomplete"
+        )
+    expected = {row["kind"]: row for row in evidence["documents"]}
+    actual = {}
+    for row in documents:
+        if not isinstance(row, dict):
+            raise SmokeFailure("Restarted fixture document row is invalid")
+        kind = row.get("kind")
+        if kind not in expected or kind in actual:
+            raise SmokeFailure("Restarted fixture document kinds are invalid")
+        actual[kind] = row
+    if set(actual) != set(expected):
+        raise SmokeFailure("Restarted fixture document kinds are incomplete")
+    summaries = []
+    for kind, wanted in expected.items():
+        row = actual[kind]
+        if (row.get("id") != wanted.get("id")
+                or row.get("version") != wanted.get("version")
+                or row.get("profile_id") != profile_id
+                or row.get("application_id") != application_id
+                or row.get("sha256") != wanted.get("sha256")):
+            raise SmokeFailure(
+                "Restarted fixture document identity, ownership or digests changed"
+            )
+        summaries.append({
+            "id": row["id"], "kind": kind, "sha256": row["sha256"],
+        })
+    duplicate = request("POST", application_path + "/mock-run", {"submit": True})
+    if (duplicate.get("operation_id") != operation_id
+            or duplicate.get("state") != "COMPLETED"):
+        raise SmokeFailure(
+            "Restarted fixture duplicate mock run did not reuse the completed operation"
+        )
+    after = request("GET", application_path)
+    confirmation = after.get("confirmation")
+    if (after.get("state") != "CONFIRMED"
+            or not isinstance(confirmation, dict)
+            or confirmation.get("submission_count") != 1
+            or confirmation != evidence["confirmation"]):
+        raise SmokeFailure(
+            "Restarted fixture duplicate request changed the confirmed mock state"
+        )
+    check = request(
+        "POST", application_path + "/confirmation-check",
+        {"request_id": request_id},
+    )
+    receipt_confirmation = check.get("confirmation")
+    if (check.get("status") != "CONFIRMED"
+            or check.get("application_state") != "CONFIRMED"
+            or check.get("provider_receipt_verified") is not True
+            or not isinstance(receipt_confirmation, dict)
+            or receipt_confirmation.get("reference_number")
+            != evidence["confirmation"]["reference_number"]):
+        raise SmokeFailure(
+            "Restarted fixture read-only receipt check did not verify the persisted mock receipt"
+        )
+    return {
+        "result": "PASS",
+        "profile_id": profile_id,
+        "application_id": application_id,
+        "operation_id": operation_id,
+        "state": "CONFIRMED",
+        "submission_count": 1,
+        "documents": sorted(summaries, key=lambda row: row["kind"]),
+        "duplicate_operation_id": duplicate["operation_id"],
+        "confirmation_reference": receipt_confirmation["reference_number"],
+        "provider_receipt_verified": True,
+        "confirmation_check_status": check["status"],
+    }
+
+
 def _secret_values(env: dict[str, str]) -> list[str]:
     values = {
         env.get("POSTGRES_PASSWORD", ""),
@@ -206,6 +497,7 @@ def run(args: argparse.Namespace) -> int:
     port = validate_port(args.port) if args.port is not None else choose_free_port()
     ttl_minutes = validate_ttl_minutes(args.ttl_minutes)
     evidence = resolve_evidence_path(args.evidence, project)
+    previous_evidence = evidence_baseline(evidence)
     started_at = time.monotonic()
 
     docker_preflight()
@@ -284,6 +576,43 @@ def run(args: argparse.Namespace) -> int:
             raise SmokeFailure(
                 f"Mock end-to-end step failed with exit status {result.returncode}"
             )
+        evidence_document = load_mock_evidence(
+            evidence, previous_bytes=previous_evidence,
+        )
+        try:
+            guard.docker(
+                *guard.compose_args(project),
+                "restart",
+                *RESTART_SERVICES,
+                env=env,
+                timeout=RESTART_TIMEOUT_SECONDS,
+            )
+        except RuntimeError:
+            raise SmokeFailure("Fixture service restart failed") from None
+        wait_for_restart_ready(port)
+        readback_request_id = "compose-smoke-readback-" + secrets.token_hex(4)
+        with fixture_http(port) as request:
+            readback = verify_restart_readback(
+                request, evidence_document, request_id=readback_request_id,
+            )
+        evidence_document["restart_readback"] = {
+            **readback,
+            "restarted_services": list(RESTART_SERVICES),
+            "recorded_at": datetime.now(UTC).isoformat(),
+        }
+        try:
+            evidence.write_text(
+                json.dumps(evidence_document, indent=2) + "\n", encoding="utf-8",
+            )
+        except OSError:
+            raise SmokeFailure(
+                "Restart readback could not be recorded in evidence JSON"
+            ) from None
+        print(
+            "Restart readback PASS: persisted mock confirmation, documents and "
+            "duplicate protection verified after service restart",
+            flush=True,
+        )
     except SmokeFailure as exc:
         status = EXIT_FAILED
         error_message = redact(str(exc), secret_values)
