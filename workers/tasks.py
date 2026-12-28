@@ -421,12 +421,23 @@ _PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id,
                                     campaign_snapshot=None, profile_version=None):
+    from sqlalchemy.exc import NoResultFound
+
     from services.discovery.search_profiles import get_search_profile
     from services.discovery.campaign_configuration import validate_campaign_configuration
 
     if not isinstance(search_profile_id, str) or not search_profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_ID_INVALID")
-    search_profile = get_search_profile(store, search_profile_id)
+    try:
+        search_profile = get_search_profile(store, search_profile_id)
+    except NoResultFound:
+        # A settings replacement or other owner edit can remove the saved
+        # search after admission. Fail closed with the stable missing-search
+        # lineage code instead of leaking a generic database exception.
+        raise FixtureSearchUnavailable(
+            "FIXTURE_SEARCH_NOT_FOUND",
+            "Search profile not found",
+        ) from None
     if search_profile["profile_id"] != profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_PROFILE_MISMATCH")
     if not search_profile["enabled"]:

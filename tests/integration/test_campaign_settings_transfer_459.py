@@ -454,6 +454,17 @@ class CampaignSettingsTransferTests(unittest.TestCase):
         self.assertEqual(
             list_search_profiles(self.target, "other"), [other_search_before],
         )
+        reopened_export = export_settings(self.target, "fixture")
+        self.assertEqual(
+            reopened_export["settings"]["search_profiles"][0]["criteria"][
+                "campaign_configuration"
+            ],
+            new_configuration,
+        )
+        self.assertEqual(
+            reopened_export["settings"]["source_configuration"][0]["source_ids"],
+            [],
+        )
         reopened, = list_search_profiles(self.target, "fixture")
         self.assertEqual(
             reopened["criteria"]["campaign_configuration"], new_configuration,
@@ -497,6 +508,183 @@ class CampaignSettingsTransferTests(unittest.TestCase):
             old_configuration,
         )
         self.assertEqual(export_settings(self.target, "other"), other_before)
+
+    def test_settings_import_removing_or_transferring_campaign_blocks_stale_manual_run(self):
+        for case in ("removed", "transferred"):
+            with self.subTest(case=case):
+                store = self.open_store(f"target-{case}")
+                store.bind_workspace_mode("FIXTURE")
+                store.save_profile(deepcopy(PROFILE))
+                store.save_profile({
+                    **deepcopy(PROFILE), "id": "other", "email": "other@example.test",
+                })
+                source_id = configure_source(
+                    store, "campaign-transfer-source",
+                    poll_interval=300, jitter_seconds=0,
+                )
+                self.assertEqual(source_id, self.source_id)
+                client = self.client(store)
+                saved = client.put("/search-profiles", json={
+                    "id": "owned-campaign-459",
+                    "profile_id": "fixture",
+                    "name": CAMPAIGN_NAME,
+                    "enabled": True,
+                    "include_titles": ["Systems Engineer"],
+                    "remote": "ANY",
+                    "employment_types": [],
+                    "source_ids": [source_id],
+                    "scheduler": {"enabled": True, "interval_seconds": 1800},
+                    "campaign_configuration": CAMPAIGN_SETTINGS,
+                })
+                self.assertEqual(saved.status_code, 200, saved.text)
+                other_saved = client.put("/search-profiles", json={
+                    "id": "other-campaign-459",
+                    "profile_id": "other",
+                    "name": "Other campaign",
+                    "enabled": True,
+                    "include_titles": ["Other Engineer"],
+                    "remote": "ANY",
+                    "employment_types": [],
+                    "source_ids": [source_id],
+                    "scheduler": {"enabled": False, "interval_seconds": 1800},
+                    "campaign_configuration": {
+                        **CAMPAIGN_SETTINGS,
+                        "limits": {"hourly": 2, "daily": 3, "company": 1},
+                    },
+                })
+                self.assertEqual(other_saved.status_code, 200, other_saved.text)
+                other_search_before = list_search_profiles(store, "other")[0]
+                other_before = export_settings(store, "other")
+                queued = client.post(f"/sources/{source_id}/collect", json={
+                    "profile_id": "fixture",
+                    "search_profile_id": "owned-campaign-459",
+                    "request_id": f"manual-campaign-{case}-459",
+                })
+                self.assertEqual(queued.status_code, 202, queued.text)
+                operation_id = queued.json()["operation_id"]
+                with store.engine.connect() as connection:
+                    queued_params = connection.execute(select(m.operations.c.params).where(
+                        m.operations.c.id == operation_id,
+                    )).scalar_one()
+                old_configuration = queued_params["campaign_snapshot"]["criteria"][
+                    "campaign_configuration"
+                ]
+                profile_version = queued_params["profile_version"]
+
+                if case == "removed":
+                    payload = {"schema_version": 2, "settings": {
+                        "search_profiles": [],
+                        "automation_rules": [],
+                        "source_configuration": [],
+                    }}
+                else:
+                    source_client = self.client(self.source)
+                    replacement = source_client.put("/search-profiles", json={
+                        "id": "source-replacement-459",
+                        "profile_id": "fixture",
+                        "name": "Transferred replacement campaign",
+                        "enabled": True,
+                        "include_titles": ["Systems Engineer"],
+                        "remote": "ANY",
+                        "employment_types": [],
+                        "source_ids": [self.source_id],
+                        "scheduler": {"enabled": True, "interval_seconds": 1800},
+                        "campaign_configuration": {
+                            "document_policy": {"mode": "APPROVED_PROFILE_ONLY"},
+                            "automation_policy": {"allow_scheduled_discovery": False},
+                            "limits": {"hourly": 1, "daily": 1, "company": 1},
+                        },
+                    })
+                    self.assertEqual(replacement.status_code, 200, replacement.text)
+                    exported = source_client.get("/profiles/fixture/settings/export")
+                    self.assertEqual(exported.status_code, 200, exported.text)
+                    payload = exported.json()
+
+                imported = client.post(
+                    "/profiles/fixture/settings/import", json=payload,
+                )
+                self.assertEqual(imported.status_code, 200, imported.text)
+                remaining = list_search_profiles(store, "fixture")
+                if case == "removed":
+                    self.assertEqual(remaining, [])
+                else:
+                    replacement_search, = remaining
+                    self.assertEqual(
+                        replacement_search["name"], "Transferred replacement campaign",
+                    )
+                    self.assertNotEqual(
+                        replacement_search["criteria"]["campaign_configuration"][
+                            "configuration_version"
+                        ],
+                        old_configuration["configuration_version"],
+                    )
+
+                store.engine.dispose()
+                reopened = self.open_store(f"target-{case}")
+                self.assertEqual(
+                    list_search_profiles(reopened, "other"), [other_search_before],
+                )
+                self.assertEqual(export_settings(reopened, "other"), other_before)
+                if case == "transferred":
+                    readback, = list_search_profiles(reopened, "fixture")
+                    self.assertEqual(
+                        readback["criteria"]["campaign_configuration"][
+                            "configuration_version"
+                        ],
+                        replacement_search["criteria"]["campaign_configuration"][
+                            "configuration_version"
+                        ],
+                    )
+                    self.assertEqual(readback["source_ids"], [self.source_id])
+
+                environment = {
+                    "MJOBS_DATABASE_URL": reopened.url,
+                    "MJOBS_OPERATION_MODE": "FIXTURE",
+                    "MJOBS_OUTPUT_DIR": str(self.root),
+                    "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+                }
+                with patch.dict(os.environ, environment), \
+                        patch("workers.tasks.revalidate_browser_discovery_admission") as browser, \
+                        patch("workers.tasks.record_running_operation_progress") as progress, \
+                        patch("workers.tasks.collect_source") as collect:
+                    result = execute_operation(operation_id)
+                self.assertEqual(result["status"], "BLOCKED", result)
+                self.assertEqual(
+                    result["error_category"], "FIXTURE_SEARCH_NOT_FOUND",
+                )
+                browser.assert_not_called()
+                progress.assert_not_called()
+                collect.assert_not_called()
+                with reopened.engine.connect() as connection:
+                    operation = connection.execute(select(m.operations).where(
+                        m.operations.c.id == operation_id,
+                    )).mappings().one()
+                    audit_rows = [row["action"] for row in connection.execute(select(
+                        m.audit.c.action,
+                    ).where(m.audit.c.entity_id == operation_id)).mappings()]
+                self.assertEqual(operation["state"], "BLOCKED")
+                self.assertEqual(operation["error"], "FIXTURE_SEARCH_NOT_FOUND")
+                self.assertEqual(operation["attempt_count"], 1)
+                self.assertNotIn("OPERATION_DEAD_LETTERED", audit_rows)
+                self.assertEqual(reopened.count("job_postings"), 0)
+                self.assertEqual(reopened.count("applications"), 0)
+
+                reopened_client = self.client(reopened)
+                history_response = reopened_client.get(
+                    "/profiles/fixture/search-history",
+                    params={"search_profile_id": "owned-campaign-459"},
+                )
+                self.assertEqual(
+                    history_response.status_code, 200, history_response.text,
+                )
+                item, = history_response.json()["items"]
+                self.assertEqual(item["status"], "FAILED")
+                self.assertEqual(item["errors"], ["FIXTURE_SEARCH_NOT_FOUND"])
+                self.assertEqual(
+                    item["campaign_configuration_version"],
+                    old_configuration["configuration_version"],
+                )
+                self.assertEqual(item["profile_version"], profile_version)
 
 
 if __name__ == "__main__":

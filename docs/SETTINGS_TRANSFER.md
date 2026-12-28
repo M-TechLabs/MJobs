@@ -39,6 +39,11 @@ search, and any stale queued operation is fenced when the imported effective
 campaign configuration differs from its snapshot. Searches owned by other
 profiles are never matched or changed.
 
+If replacement removes or renames a campaign saved search that still has a
+queued source-bound manual run, the stale run fails closed as
+FIXTURE_SEARCH_NOT_FOUND with its pinned campaign/profile snapshot history
+preserved for readback.
+
 
 Deployment environment controls such as notification enablement and the default
 browser-profile label are outside portable search-settings transfer. They are
