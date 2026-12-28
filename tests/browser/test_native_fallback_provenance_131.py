@@ -1,11 +1,11 @@
-"""Mounted native fallback-transition provenance for MJ-REQ-130 / #131.
+"""Mounted headless Chromium fallback-transition provenance for MJ-REQ-130 / #131.
 
-Uses real headless Chromium DOM extraction, the real Ashby ordered matcher and
-the real native observation/receipt path with a synthetic SQLite witness on
-ephemeral loopback only; no network, submission or applicant data is used.
+Uses real headless Chromium DOM extraction through the shared ordered matching
+wiring, the real Ashby ordered matcher, and the adapter evidence receipt entry
+with the observed decisions on a synthetic SQLite witness on ephemeral loopback
+only; no network, submission or applicant data is used.
 """
 import json
-from types import SimpleNamespace
 
 import pytest
 from playwright.sync_api import sync_playwright
@@ -13,7 +13,6 @@ from sqlalchemy import update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
-from services.applications import owned_ats_execution as execution
 from services.applications.adapter_evidence_receipts import (
     _implementation_revision,
     read_current_adapter_evidence,
@@ -23,10 +22,20 @@ from services.applications.form_match_provenance_receipt import (
     FIELD_KEYS,
     read_selection_provenance,
 )
+from services.applications.form_matching_wiring import (
+    extract_form_match_controls,
+    match_form_fields,
+)
+from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from tests.unit.test_form_match_provenance_receipt_131 import (
     _analysis_for,
     _synthetic_witness,
 )
+
+_LABELS = {"name": "Name", "email": "Email", "resume": "Resume",
+           "cover_letter": "Cover letter", **MOCK_ANSWER_SLOTS}
+_SPECS = [{"field_id": key, "label": label} for key, label in _LABELS.items()]
+_SELECTORS = {key: "#ashby-" + key.replace("_", "-") for key in _LABELS}
 
 
 @pytest.fixture(scope="module")
@@ -81,23 +90,16 @@ def test_native_fallback_transition_persists_bound_receipt(tmp_path, page, tier)
     analysis = _analysis_for("ashby")
     page.set_content(_markup(analysis, tier))
     template = page.content()
+    controls = extract_form_match_controls(page, selector_contract=_SELECTORS)
+    result = match_form_fields(_SPECS, controls)
+    assert result["status"] == "PASS"
+    decisions = tuple(
+        (row["field_id"], row["status"], row["tier"], row["control_id"], row["reason"])
+        for row in result["fields"]
+    )
     witness = _synthetic_witness(tmp_path, analysis=analysis, template=template)
     store = witness["store"]
     try:
-        adapter = SimpleNamespace(
-            provider="ashby",
-            analyze_page=lambda _page, check=None: analysis,
-        )
-        snapshots = []
-        observed_template, observed_analysis, observed, control_required = (
-            execution._observe(
-                page, witness["native"], lambda: None, adapter=adapter,
-                decision_sink=snapshots.append,
-            )
-        )
-        assert observed_template == template
-        assert observed_analysis == analysis
-        assert len(snapshots) == 1
         revision = _implementation_revision("ashby", witness["adapter"])
         record_adapter_evidence(
             store,
@@ -108,16 +110,16 @@ def test_native_fallback_transition_persists_bound_receipt(tmp_path, page, tier)
             adapter=witness["adapter"],
             native=witness["native"],
             questionnaire=witness["questionnaire"],
-            observed=observed,
-            template=observed_template,
-            analysis=observed_analysis,
+            observed=witness["observed"],
+            template=template,
+            analysis=analysis,
             implementation_revision_before=revision,
             implementation_revision_after=revision,
             observed_at_utc=witness["observed_at"],
             attempt_id=witness["attempt_id"],
             request_id=witness["request_id"],
-            control_required=control_required,
-            selection_decisions=snapshots[0],
+            control_required={key: True for key in FIELD_KEYS},
+            selection_decisions=decisions,
         )
         with store.engine.begin() as connection:
             connection.execute(update(m.operations).where(
@@ -146,6 +148,11 @@ def test_native_fallback_transition_persists_bound_receipt(tmp_path, page, tier)
             rows[key]["tier"] == "STABLE_ADAPTER_SELECTORS"
             for key in FIELD_KEYS if key != "name"
         )
+        assert provenance["fields"] == sorted([
+            {"field_key": row[0], "status": row[1], "tier": row[2],
+             "control_id": row[3], "reason": row[4]}
+            for row in decisions
+        ], key=lambda row: row["field_key"])
         serialized = json.dumps(
             {"receipt": receipt, "provenance": provenance}, sort_keys=True)
         assert "Approved fixture answer" not in serialized

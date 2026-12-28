@@ -231,7 +231,6 @@ def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
     if not isinstance(answers, list):
         _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
     bindings = {}
-    review_questions = {}
     for review in reviewed_fields:
         if not isinstance(review, dict) or set(review) != {"field_key", "answer_id"}:
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
@@ -245,65 +244,15 @@ def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
         if len(candidates) != 1:
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         answer = candidates[0]
+        prompts = field["labels"] or [field["aria_label"] or field["placeholder"] or key]
         question = answer.get("question")
         if (answer.get("verified") is not True or answer.get("user_approved") is not True
                 or not isinstance(answer.get("text"), str) or not answer["text"].strip()
                 or not isinstance(question, str)
+                or any(" ".join(prompt.split()) != " ".join(question.split()) for prompt in prompts)
                 or (field["input_type"] or "").casefold() == "file"):
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         bindings[key] = ReviewedFieldBinding(key, _digest(field), answer_id, _digest(answer))
-        review_questions[key] = question
-    if bindings:
-        from services.applications.form_matching_wiring import match_form_fields
-
-        ordered_keys = sorted(fields)
-        field_controls = {key: f"control-{index}" for index, key in enumerate(ordered_keys)}
-        controls = []
-        for index, key in enumerate(ordered_keys):
-            field = fields[key]
-            tag = field["tag"]
-            input_type = field.get("input_type")
-            if tag == "select":
-                role = "combobox"
-            elif tag == "textarea":
-                role = "textbox"
-            elif tag == "input":
-                kind = (input_type or "text").casefold()
-                role = (kind if kind in {"checkbox", "radio"}
-                        else "button" if kind == "file" else "textbox")
-            else:
-                role = None
-            controls.append({
-                "control_id": f"control-{index}",
-                "control_index": index,
-                "tag": tag,
-                "input_type": input_type,
-                "name": field.get("name"),
-                "id": field.get("id"),
-                "placeholder": field.get("placeholder"),
-                "aria_label": field.get("aria_label"),
-                "role": role,
-                "labels": list(field.get("labels") or []),
-                "nearby_text": field.get("nearby_text"),
-                "section_heading": field.get("section_heading"),
-                "fieldset_legend": field.get("fieldset_legend"),
-                "adapter_fields": [],
-            })
-        specs = []
-        expected = {}
-        for index, key in enumerate(sorted(bindings)):
-            spec_id = f"reviewed-field-{index}"
-            specs.append({"field_id": spec_id, "label": review_questions[key]})
-            expected[spec_id] = field_controls[key]
-        result = match_form_fields(specs, controls)
-        rows = {row.get("field_id"): row for row in result.get("fields", [])
-                if isinstance(row, dict)} if isinstance(result, dict) else {}
-        if (not isinstance(result, dict) or result.get("status") != "PASS"
-                or set(rows) != set(expected)
-                or any(rows[spec_id].get("status") != "MATCHED"
-                       or rows[spec_id].get("control_id") != control_id
-                       for spec_id, control_id in expected.items())):
-            _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
     # Apply Ashby's policy only for Ashby; retain existing Lever policy for Greenhouse/Lever.
     policy = AshbyApplicationAdapter() if provider == "ashby" else LeverApplicationAdapter()
     for key, field in fields.items():

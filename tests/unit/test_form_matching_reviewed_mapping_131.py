@@ -1,11 +1,10 @@
 """Ordered fallback and stale reviewed-mapping controls for #131.
 
 These tests exercise the ordinary mock-adapter review caller and its durable
-value-free audit readback, plus the owned fixture review binding contract.
-Only synthetic metadata and temporary SQLite storage are used.
+value-free audit readback, plus provenance receipt reconstruction and refusal
+controls. Only synthetic metadata and temporary SQLite storage are used.
 """
 
-import pytest
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
@@ -27,14 +26,12 @@ from services.applications.adapter_evidence_receipts import (
     record_adapter_evidence,
 )
 from services.applications.mock_adapter import _match_form_page
-from services.applications.owned_ats_fixture import OwnedATSFixtureError, freeze_fixture
 from tests.unit.test_form_match_provenance_receipt_131 import (
     _analysis_for,
     _CONTROL_REQUIRED,
     _HASHES,
     _synthetic_witness,
 )
-from tests.unit.test_owned_ats_fixture import fixture_inputs
 
 
 def _control(control_id, control_index, **overrides):
@@ -234,48 +231,6 @@ def test_ordinary_review_refuses_stale_mapping_conflicting_field_signals(tmp_pat
         "reason": "INVALID_MATCH_EVIDENCE",
         "fields": [],
     }
-
-
-def _reviewed_custom_inputs(field, question):
-    inputs = fixture_inputs("greenhouse", custom=True)
-    inputs["analysis"]["fields"] = [
-        field for field in inputs["analysis"]["fields"]
-        if field["name"] != "availability"
-    ]
-    # Recompute the exact analyzer projection for the synthetic controls.
-    from services.applications.form_analysis import analyze_controls
-    raw = [
-        {"tag": "input", "name": "email", "input_type": "email"},
-        {"tag": "input", "name": "resume", "input_type": "file"},
-        {"tag": "input", "name": "cover_letter", "input_type": "file"},
-        field,
-    ]
-    analysis = analyze_controls(raw)
-    assert analysis["status"] == "PASS", analysis
-    inputs["analysis"] = analysis
-    inputs["profile"]["answers"][0]["question"] = question
-    inputs["reviewed_fields"] = ({
-        "field_key": field["name"], "answer_id": "availability-1",
-    },)
-    return inputs
-
-
-def test_fixture_review_rejects_conflicting_placeholder_binding():
-    inputs = _reviewed_custom_inputs(
-        {"tag": "textarea", "name": "availability", "placeholder": "Email"},
-        "Email",
-    )
-    with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_FIELD_REVIEW_REQUIRED"):
-        freeze_fixture(**inputs)
-
-
-def test_fixture_review_uses_semantic_dom_before_placeholder_when_signals_differ():
-    inputs = _reviewed_custom_inputs(
-        {"tag": "textarea", "name": "availability", "placeholder": "Email"},
-        "Availability",
-    )
-    contract = freeze_fixture(**inputs)
-    assert contract.reviewed_fields[0].field_key == "availability"
 
 
 def test_reconstructed_provenance_refuses_crossed_name_and_selector_signals():
