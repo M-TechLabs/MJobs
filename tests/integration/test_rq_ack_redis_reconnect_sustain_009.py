@@ -252,9 +252,12 @@ def _await_worker_ready(worker, *, seconds=WORKER_ADMISSION_SECONDS,
                         clock=time.monotonic, sleep=time.sleep):
     """Bound registration and startup maintenance within one admission window.
 
-    RQ publishes the worker record before its first maintenance loop runs.
-    Waiting for the idle state proves that startup registry maintenance has
-    completed so its delay is not charged to the later reclaim observation.
+    RQ publishes the worker record before its first maintenance loop runs, then
+    enters ``idle`` or ``busy`` only after that loop. The idle state is
+    transient when a queued job is already waiting: RQ sets ``idle`` and
+    immediately dequeues the job, marking the worker ``busy``. Observing either
+    state proves startup registry maintenance has completed so its delay is not
+    charged to the later reclaim observation.
     """
     started = clock()
     deadline = started + seconds
@@ -263,7 +266,7 @@ def _await_worker_ready(worker, *, seconds=WORKER_ADMISSION_SECONDS,
         candidate = worker.registered()
         if candidate is not None:
             registered = True
-            if candidate.get_state() == "idle":
+            if candidate.get_state() in {"idle", "busy"}:
                 return candidate
         now = clock()
         if now >= deadline:
@@ -762,6 +765,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
             )}
             state["workers"] = [{
                 "name": worker.worker.name if worker.worker is not None else None,
+                "state": worker.worker.get_state() if worker.worker is not None else None,
                 "process_exit": worker.process.poll(),
                 "owned_root_running": running(worker.identity),
                 "retained_root_exit": (worker.root_exit_receipt.read_text(encoding="utf-8")

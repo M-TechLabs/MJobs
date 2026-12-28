@@ -428,6 +428,22 @@ class WorkerStartupAdmissionTests(unittest.TestCase):
         self.assertEqual(worker.calls, 3)
         self.assertEqual(sleeps, [0.05, 0.05])
 
+    def test_busy_worker_past_startup_maintenance_is_admitted(self):
+        # RQ sets idle and immediately dequeues an already queued job before
+        # marking the worker busy, so a poll may never sample the transient
+        # idle state even though startup maintenance has already completed.
+        worker = self.fake_worker([None, "started"] + ["busy"] * 200)
+        now, sleeps = [0.0], []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        result = _await_worker_ready(worker, seconds=5, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(result.get_state(), "busy")
+        self.assertEqual(worker.calls, 3)
+        self.assertEqual(sleeps, [0.05, 0.05])
+
     def test_startup_maintenance_delay_has_its_own_named_timeout(self):
         worker = self.fake_worker(["started"] * 100)
         now = [0.0]
