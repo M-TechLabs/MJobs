@@ -247,6 +247,24 @@ def _observe(page, native, check, adapter=None):
         raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
     template = page.content()
     control_required = control_required_binding(fields, shape["controls"])
+    # The durable receipt is reconstructed from analysis by the receipt writer.
+    # Refuse the observation unless that reconstruction describes the decisions
+    # actually made against this page, including the selected tier and control.
+    from services.applications.form_match_provenance_receipt import build_selection_provenance
+
+    provenance = build_selection_provenance(
+        provider=native["provider"], analysis=analysis,
+        control_required=control_required, application_id="observation-check",
+        attempt_id="observation-check", observation_sha256="0" * 64,
+        analysis_sha256=_hash(analysis),
+        template_sha256=hashlib.sha256(template.encode()).hexdigest(),
+    )
+    actual = [{"field_key": row.get("field_id"), "status": row.get("status"),
+               "tier": row.get("tier"), "control_id": row.get("control_id"),
+               "reason": row.get("reason")} for row in matches["fields"]]
+    if (provenance is None or len(actual) != len(provenance["fields"])
+            or sorted(actual, key=lambda row: str(row["field_key"])) != provenance["fields"]):
+        raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
     return template, analysis, {"provider": native["provider"],
                                "template_sha256": hashlib.sha256(template.encode()).hexdigest(),
                                "analysis_sha256": _hash(analysis), "analysis": analysis}, control_required
