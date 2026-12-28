@@ -167,6 +167,60 @@ class ActivityFailureReasonReadbackTests(unittest.TestCase):
         self.assertIsNone(retried["error_category"])
         self.assertNotIn("PRIVATE_SENTINEL", str(retried))
 
+    def test_durable_status_and_category_keep_profile_attribution_after_reopen(self):
+        self.store.save_profile({
+            **PROFILE, "id": "other", "name": "Other Synthetic Applicant",
+            "email": "other@example.invalid",
+        })
+        fixture_operation = self.enqueue("profile-fixture-300")
+        other_operation = enqueue_operation(self.store, "DISCOVER", "other", {
+            "request_id": "profile-other-300",
+            "query": "PRIVATE_OTHER_SENTINEL",
+        })
+        self.persist_dead_letter(
+            fixture_operation, error="DOCUMENT_NO_APPROVED_FACTS",
+            category="DOCUMENT_ERROR")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == other_operation).values(
+                state="FAILED", error="NETWORK_ERROR", attempt_count=1,
+                recovery_metadata={"action": "MANUAL_REVIEW"},
+                completed_at="2026-12-28T00:00:00+00:00",
+                lease_expires_at=None))
+
+        self.reopen()
+        self.assertEqual(
+            [(row["operation_id"], row["state"], row["error_category"])
+             for row in self.progress_rows("fixture")],
+            [(fixture_operation, "DEAD_LETTERED", "DOCUMENT_ERROR")],
+        )
+        self.assertEqual(
+            [(row["operation_id"], row["state"], row["error_category"])
+             for row in self.progress_rows("other")],
+            [(other_operation, "FAILED", "NETWORK_ERROR")],
+        )
+        self.assertEqual(self.client.post(
+            f"/operations/{fixture_operation}/discard").status_code, 200)
+        self.reopen()
+        self.assertEqual(
+            [(row["operation_id"], row["state"], row["error_category"])
+             for row in self.progress_rows("fixture")],
+            [(fixture_operation, "DISCARDED", "DOCUMENT_ERROR")],
+        )
+        self.assertEqual(
+            [(row["operation_id"], row["state"], row["error_category"])
+             for row in self.progress_rows("other")],
+            [(other_operation, "FAILED", "NETWORK_ERROR")],
+        )
+        other_text = str(self.progress_rows("other"))
+        self.assertNotIn("PRIVATE_OTHER_SENTINEL", other_text)
+        self.assertNotIn(fixture_operation, other_text)
+
+    def progress_rows(self, profile_id):
+        response = self.client.get(f"/profiles/{profile_id}/operations/progress")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["operations"]
+
 
 if __name__ == "__main__":
     unittest.main()

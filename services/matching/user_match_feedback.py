@@ -130,28 +130,34 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
             m.jobs.c.id == job_id)).scalar_one_or_none()
         if job_exists is None:
             raise LookupError("Feedback job not found")
-        match_exists = connection.execute(select(m.matches.c.id).where(
-            m.matches.c.profile_id == profile_id,
-            m.matches.c.job_id == job_id,
-            m.matches.c.profile_version == profile["version"],
-        )).scalar_one_or_none()
-        if match_exists is None:
-            raise LookupError("Job is not currently matched to this profile")
-
-        payload = {**payload, "subject_snapshot": job_subject_snapshot(connection, job_id)}
-        created_at = now()
-        inserted = _append_once(connection, {
-            "id": event_id,
-            "entity_id": profile_id,
-            "action": "MATCH_FEEDBACK",
-            "payload": payload,
-            "timestamp": created_at,
-        })
         stored = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(m.audit.c.id == event_id,
                 m.audit.c.entity_id == profile_id,
-                m.audit.c.action == "MATCH_FEEDBACK")).mappings().one()
+                m.audit.c.action == "MATCH_FEEDBACK")).mappings().one_or_none()
+        if stored is None:
+            match_exists = connection.execute(select(m.matches.c.id).where(
+                m.matches.c.profile_id == profile_id,
+                m.matches.c.job_id == job_id,
+                m.matches.c.profile_version == profile["version"],
+            )).scalar_one_or_none()
+            if match_exists is None:
+                raise LookupError("Job is not currently matched to this profile")
+            payload = {**payload, "subject_snapshot": job_subject_snapshot(connection, job_id)}
+            inserted = _append_once(connection, {
+                "id": event_id,
+                "entity_id": profile_id,
+                "action": "MATCH_FEEDBACK",
+                "payload": payload,
+                "timestamp": now(),
+            })
+            stored = connection.execute(select(
+                m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+            ).where(m.audit.c.id == event_id,
+                    m.audit.c.entity_id == profile_id,
+                    m.audit.c.action == "MATCH_FEEDBACK")).mappings().one()
+        else:
+            inserted = False
 
     stored_payload = stored["payload"]
     if not isinstance(stored_payload, Mapping):
@@ -249,55 +255,79 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
         if job is None or not isinstance(job["company_id"], str) or not job["company_id"]:
             raise ValueError("Stored feedback job has no company identity")
         company_id = job["company_id"]
-        attributes = job["attributes"]
-        level = attributes.get("experience_level") if isinstance(attributes, Mapping) else None
-        seniority_level = (
-            level if dimension == "seniority" and category == "TOO_SENIOR"
-            and isinstance(level, str) and level in EXPLICIT_EXPERIENCE_LEVELS else None
-        )
-
         event_id = identity("user-match-preference", 1, profile_id, request_id)
-        payload = {
-            "job_id": job_id,
-            "company_id": company_id,
-            "feedback_id": feedback_id,
-            "category": category,
-            "seniority_level": seniority_level,
-            "dimension": dimension,
-            "direction": direction,
-            "request_id": request_id,
-            "subject_snapshot": job_subject_snapshot(connection, job_id),
-        }
-        inserted = _append_once(connection, {
-            "id": event_id,
-            "entity_id": profile_id,
-            "action": "MATCH_PREFERENCE_APPLIED",
-            "payload": payload,
-            "timestamp": now(),
-        })
         stored = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(
             m.audit.c.id == event_id,
             m.audit.c.entity_id == profile_id,
             m.audit.c.action == "MATCH_PREFERENCE_APPLIED",
-        )).mappings().one()
-
-    stored_payload = stored["payload"]
-    expected_payload = dict(payload)
-    expected_payload.pop("subject_snapshot", None)
-    comparable_payload = (
-        {key: value for key, value in stored_payload.items() if key != "subject_snapshot"}
-        if isinstance(stored_payload, Mapping) else stored_payload
-    )
-    if isinstance(comparable_payload, Mapping) and "seniority_level" not in comparable_payload:
-        expected_payload.pop("seniority_level", None)
-    if comparable_payload != expected_payload:
-        raise FeedbackConflict("Preference request ID was reused with different review content")
-    stored_seniority_level = (
-        comparable_payload.get("seniority_level")
-        if isinstance(comparable_payload, Mapping) else None
-    )
+        )).mappings().one_or_none()
+        if stored is not None:
+            inserted = False
+            stored_payload = stored["payload"]
+            if (not isinstance(stored_payload, Mapping)
+                    or stored_payload.get("job_id") != job_id
+                    or stored_payload.get("category") != category
+                    or stored_payload.get("feedback_id") != feedback_id
+                    or stored_payload.get("dimension") != dimension
+                    or stored_payload.get("direction") != direction
+                    or stored_payload.get("request_id") != request_id):
+                raise FeedbackConflict(
+                    "Preference request ID was reused with different review content")
+            stored_seniority_level = stored_payload.get("seniority_level")
+        else:
+            attributes = job["attributes"]
+            level = (attributes.get("experience_level")
+                     if isinstance(attributes, Mapping) else None)
+            seniority_level = (
+                level if dimension == "seniority" and category == "TOO_SENIOR"
+                and isinstance(level, str) and level in EXPLICIT_EXPERIENCE_LEVELS
+                else None
+            )
+            payload = {
+                "job_id": job_id,
+                "company_id": company_id,
+                "feedback_id": feedback_id,
+                "category": category,
+                "seniority_level": seniority_level,
+                "dimension": dimension,
+                "direction": direction,
+                "request_id": request_id,
+                "subject_snapshot": job_subject_snapshot(connection, job_id),
+            }
+            inserted = _append_once(connection, {
+                "id": event_id,
+                "entity_id": profile_id,
+                "action": "MATCH_PREFERENCE_APPLIED",
+                "payload": payload,
+                "timestamp": now(),
+            })
+            stored = connection.execute(select(
+                m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+            ).where(
+                m.audit.c.id == event_id,
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action == "MATCH_PREFERENCE_APPLIED",
+            )).mappings().one()
+            stored_payload = stored["payload"]
+            expected_payload = dict(payload)
+            expected_payload.pop("subject_snapshot", None)
+            comparable_payload = (
+                {key: value for key, value in stored_payload.items()
+                 if key != "subject_snapshot"}
+                if isinstance(stored_payload, Mapping) else stored_payload
+            )
+            if (isinstance(comparable_payload, Mapping)
+                    and "seniority_level" not in comparable_payload):
+                expected_payload.pop("seniority_level", None)
+            if comparable_payload != expected_payload:
+                raise FeedbackConflict(
+                    "Preference request ID was reused with different review content")
+            stored_seniority_level = (
+                comparable_payload.get("seniority_level")
+                if isinstance(comparable_payload, Mapping) else None
+            )
     return {
         "profile_id": profile_id,
         "replayed": not inserted,

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -208,6 +209,116 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
             "private-label-preference-write",
         ):
             self.assertNotIn(secret, history.text)
+
+    def test_stale_feedback_replay_keeps_events_and_other_profile_history(self):
+        recalculate(self.store, "other")
+        fixture_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "GOOD_MATCH",
+            "shared-feedback-request")
+        other_feedback = record_feedback(
+            self.store, "other", self.job["id"], "BAD_SALARY",
+            "shared-feedback-request")
+        self.assertNotEqual(
+            fixture_feedback["feedback"]["id"], other_feedback["feedback"]["id"])
+
+        # Adding an approved fact changes the fixture profile version and leaves
+        # its persisted match rows stale until matching runs again.
+        changed = deepcopy(self.store.profile("fixture"))
+        changed["facts"] = [*changed["facts"], {
+            "id": "go", "text": "Go", "kind": "skill",
+            "source": "fictional-test-profile", "verified": True,
+            "user_approved": True, "confidence": 100,
+        }]
+        self.store.save_profile(changed)
+        other_history_before = self.client.get("/profiles/other/audit-history").json()
+        fixture_history_before = self.client.get(
+            "/profiles/fixture/audit-history").json()
+
+        replay = record_feedback(
+            self.store, "fixture", self.job["id"], "GOOD_MATCH",
+            "shared-feedback-request")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["feedback"], fixture_feedback["feedback"])
+        self.assertEqual(
+            self.client.get("/profiles/fixture/audit-history").json(),
+            fixture_history_before)
+        self.assertEqual(
+            self.client.get("/profiles/other/audit-history").json(),
+            other_history_before)
+        other_events = [event["summary"] for event in other_history_before["events"]
+                        if event["type"] == "MATCH_FEEDBACK"]
+        fixture_events = [event["summary"] for event in fixture_history_before["events"]
+                          if event["type"] == "MATCH_FEEDBACK"]
+        self.assertEqual(fixture_events, ["Match feedback recorded: good match"])
+        self.assertEqual(other_events, ["Match feedback recorded: bad salary"])
+
+        self.client.close()
+        self.client = None
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        self.assertEqual(
+            self.client.get("/profiles/fixture/audit-history").json(),
+            fixture_history_before)
+        self.assertEqual(
+            self.client.get("/profiles/other/audit-history").json(),
+            other_history_before)
+
+    def test_stale_preference_replay_keeps_saved_seniority_and_other_history(self):
+        recalculate(self.store, "other")
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.jobs.c.attributes).where(
+                m.jobs.c.id == self.job["id"])).mappings().one()
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == self.job["id"]).values(
+                attributes={**row["attributes"], "experience_level": "SENIOR"}))
+        fixture_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "TOO_SENIOR",
+            "shared-feedback-request")
+        applied = apply_feedback_preference(
+            self.store, "fixture", fixture_feedback["feedback"]["id"],
+            "seniority", "increase", "shared-preference-request")
+        other_feedback = record_feedback(
+            self.store, "other", self.job["id"], "BAD_SALARY",
+            "shared-feedback-request")
+        apply_feedback_preference(
+            self.store, "other", other_feedback["feedback"]["id"],
+            "salary", "decrease", "shared-preference-request")
+        self.assertEqual(applied["preference"]["seniority_level"], "SENIOR")
+        other_history_before = self.client.get("/profiles/other/audit-history").json()
+        fixture_history_before = self.client.get(
+            "/profiles/fixture/audit-history").json()
+
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.jobs.c.attributes).where(
+                m.jobs.c.id == self.job["id"])).mappings().one()
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == self.job["id"]).values(
+                attributes={**row["attributes"], "experience_level": "UNVERIFIED"}))
+
+        replay = apply_feedback_preference(
+            self.store, "fixture", fixture_feedback["feedback"]["id"],
+            "seniority", "increase", "shared-preference-request")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["preference"], applied["preference"])
+        self.assertEqual(replay["preference"]["seniority_level"], "SENIOR")
+        self.assertEqual(
+            self.client.get("/profiles/fixture/audit-history").json(),
+            fixture_history_before)
+        self.assertEqual(
+            self.client.get("/profiles/other/audit-history").json(),
+            other_history_before)
+        other_events = [event["summary"] for event in other_history_before["events"]
+                        if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+        fixture_events = [event["summary"] for event in fixture_history_before["events"]
+                          if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+        self.assertCountEqual(fixture_events, [
+            "Match feedback recorded: too senior",
+            "Reviewed preference applied: more weight on seniority"])
+        self.assertCountEqual(other_events, [
+            "Match feedback recorded: bad salary",
+            "Reviewed preference applied: less weight on salary"])
 
 
 if __name__ == "__main__":
