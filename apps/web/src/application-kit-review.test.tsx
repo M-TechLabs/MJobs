@@ -925,4 +925,99 @@ describe('ApplicationKitReview connected', () => {
     expect((getByRole(container, 'textbox', { name: 'Kit answer' }) as HTMLTextAreaElement).value)
       .toBe('Operator text retained');
   });
+
+  it('retains valid selected artifacts, reviewed text and lineage when one selected artifact is invalid', async () => {
+    const saved = {
+      ...completeDownloadManifest(),
+      manifest_id: '2'.repeat(64),
+      identity_sha256: '2'.repeat(64),
+      manifest_version: 2,
+      invalid_artifacts: ['tailored_resume'],
+    };
+    mockedApi.mockImplementation((path, init) => {
+      const value = String(path);
+      if (value.endsWith('/application-kit-manifests/latest')) {
+        return Promise.resolve(saved) as never;
+      }
+      if (value === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
+        return Promise.resolve({
+          id: APPLICATION_ID, job_id: JOB_ID, profile_version: PROFILE_VERSION,
+        }) as never;
+      }
+      if (init?.method === 'POST') {
+        return Promise.reject(Object.assign(new Error('invalid artifact'), {
+          status: 409, code: 'APPLICATION_KIT_MANIFEST_CHANGED',
+        })) as never;
+      }
+      return Promise.resolve(saved) as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 2');
+    });
+    expect(container.textContent).toContain(
+      'Tailored resume: Selected artifact failed integrity check');
+    expect(container.textContent).toContain('Some items need your review before use.');
+    expect(() => getByRole(container, 'button', { name: 'Download Tailored resume PDF' })).toThrow();
+    expect(getByRole(container, 'button', { name: 'Download Cover letter TXT' })).toBeTruthy();
+    expect(getByRole(container, 'button', { name: 'Download Draft answers TXT' })).toBeTruthy();
+    expect(getByRole(container, 'button', { name: 'Download Follow-up draft TXT' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'textbox', { name: 'Kit question' })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), {
+        target: { value: 'Owner question?' },
+      });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), {
+        target: { value: 'Owner edit text retained' },
+      });
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    expect(container.textContent).toContain('1 reviewed answer');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'alert').textContent).toContain(
+        'review your answers again',
+      );
+    });
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      '/profiles/p%201/applications/a%2F2/application-kit-manifest',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          generate: true,
+          expected_profile_version: PROFILE_VERSION,
+          expected_manifest_version: 2,
+          answers: [{
+            question: 'Owner question?', text: 'Owner edit text retained', reviewed: true,
+          }],
+        }),
+      },
+    );
+    expect(container.textContent).toContain('Saved kit version 2');
+    expect(container.textContent).toContain(
+      'Tailored resume: Selected artifact failed integrity check');
+    expect(getByRole(container, 'button', { name: 'Download Cover letter TXT' })).toBeTruthy();
+    expect(getByRole(container, 'button', { name: 'Download Draft answers TXT' })).toBeTruthy();
+    expect(getByRole(container, 'button', { name: 'Download Follow-up draft TXT' })).toBeTruthy();
+    expect(() => getByRole(container, 'button', { name: 'Download Tailored resume PDF' })).toThrow();
+    expect(container.textContent).not.toContain('1 reviewed answer');
+    expect((getByRole(container, 'checkbox', {
+      name: 'I reviewed this exact answer for this kit',
+    }) as HTMLInputElement).checked).toBe(false);
+    expect((getByRole(container, 'textbox', { name: 'Kit question' }) as HTMLTextAreaElement).value)
+      .toBe('Owner question?');
+    expect((getByRole(container, 'textbox', { name: 'Kit answer' }) as HTMLTextAreaElement).value)
+      .toBe('Owner edit text retained');
+  });
 });

@@ -30,6 +30,7 @@ export type ApplicationKitManifest = {
   submission_authorized:false;
   send_authorized:false;
   artifacts:Record<string,KitArtifact>;
+  invalid_artifacts?:string[];
 };
 
 type ArtifactDownloadFormat = 'pdf'|'docx'|'txt';
@@ -69,9 +70,16 @@ const FORMAT_MIME:Record<ArtifactDownloadFormat,string> = {
 };
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const INVALID_ARTIFACT_DETAIL = 'Selected artifact failed integrity check';
 
 function nonblank(value:unknown):value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+function invalidArtifactNames(manifest:ApplicationKitManifest|null) {
+  if (!manifest || !Array.isArray(manifest.invalid_artifacts)) return new Set<string>();
+  return new Set(manifest.invalid_artifacts.filter(
+    (name):name is string => typeof name === 'string' && name in ARTIFACT_LABELS));
 }
 
 function validArtifactVersion(value:unknown):value is string|number {
@@ -121,11 +129,13 @@ export function applicationKitArtifactDownloads(
   if (!manifest || !manifest.artifacts || typeof manifest.artifacts !== 'object') return [];
   const binding = manifestBinding(manifest, profileId, applicationId);
   if (!binding) return [];
+  const invalidArtifacts = invalidArtifactNames(manifest);
   const downloads:ApplicationKitArtifactDownload[] = [];
   for (const [name, artifact] of Object.entries(manifest.artifacts)) {
     const spec = ARTIFACT_DOWNLOAD_SPECS[name];
     const label = ARTIFACT_LABELS[name];
     if (!spec || !label || !artifact || typeof artifact !== 'object' || Array.isArray(artifact)) continue;
+    if (invalidArtifacts.has(name)) continue;
     if (artifact.artifact_type !== name
         || (artifact.state !== 'ready' && artifact.state !== 'review_required')
         || (artifact.states ?? []).some(state => (
@@ -348,6 +358,8 @@ export function ApplicationKitReviewView({
   onRetryReadback?:()=>void;
 }) {
   const downloadsByArtifact = new Map<string,ApplicationKitArtifactDownload[]>();
+  const invalidArtifacts = invalidArtifactNames(manifest);
+  const hasInvalidArtifacts = invalidArtifacts.size > 0;
   for (const download of applicationKitArtifactDownloads(manifest, profileId, applicationId)) {
     const existing = downloadsByArtifact.get(download.artifact_name) ?? [];
     existing.push(download);
@@ -369,19 +381,21 @@ export function ApplicationKitReviewView({
       {manifest.manifest_version ? <p role="status">
         Saved kit version {manifest.manifest_version}{manifest.created_at ? ` · ${manifest.created_at}` : ''} · manifest {manifest.manifest_id.slice(0, 12)}…
       </p> : null}
-      <p>{manifest.review_required ? 'Some items need your review before use.' : 'All items are ready for your review.'}</p>
+      <p>{manifest.review_required || hasInvalidArtifacts ? 'Some items need your review before use.' : 'All items are ready for your review.'}</p>
       <ul aria-label="Kit items">
         {Object.entries(manifest.artifacts).map(([key, artifact]) => {
           const label = ARTIFACT_LABELS[key] ?? key;
           const details = reviewDetails(artifact);
+          const invalid = invalidArtifacts.has(key);
           const artifactDownloads = downloadsByArtifact.get(key) ?? [];
           return <li key={key}>
-            <strong>{label}</strong>: {describe(artifact)}
-            {artifact.review_required && artifact.state !== 'missing' ? <span> (review required)</span> : null}
+            <strong>{label}</strong>: {invalid ? INVALID_ARTIFACT_DETAIL : describe(artifact)}
+            {(artifact.review_required || invalid) && artifact.state !== 'missing' ? <span> (review required)</span> : null}
             {artifact.answers && artifact.answers.some(answer => answer.review_required)
               ? <span> · sensitive answers flagged for review</span> : null}
-            {details.length > 0 ? <ul aria-label={`${label} review details`}>
+            {details.length > 0 || invalid ? <ul aria-label={`${label} review details`}>
               {details.map(detail => <li key={detail}>{detail}</li>)}
+              {invalid ? <li>{INVALID_ARTIFACT_DETAIL}</li> : null}
             </ul> : null}
             {artifact.answers && artifact.answers.length > 0 ? <ul aria-label={`${label} answer flags`}>
               {artifact.answers.map(answer => <li key={answer.answer_id}>
@@ -558,6 +572,7 @@ export function ApplicationKitReview({
     const expectedManifestVersion = typeof baseManifestVersion === 'number'
       && Number.isSafeInteger(baseManifestVersion) && baseManifestVersion >= 1
       ? baseManifestVersion : undefined;
+    const previousManifest = manifest;
     setLoading(true);
     setError(null);
     setReadbackError(false);
@@ -625,9 +640,13 @@ export function ApplicationKitReview({
       setManifest(result);
     } catch (problem) {
       if (!isCurrent()) return;
-      const changed = problem && typeof problem === 'object' && 'code' in problem
-        && (problem.code === 'APPLICATION_KIT_INPUTS_CHANGED'
-          || problem.code === 'APPLICATION_KIT_MANIFEST_CHANGED');
+      const code = problem && typeof problem === 'object' && 'code' in problem
+        ? problem.code : null;
+      const changed = code === 'APPLICATION_KIT_INPUTS_CHANGED'
+        || code === 'APPLICATION_KIT_MANIFEST_CHANGED';
+      if (code === 'APPLICATION_KIT_MANIFEST_CHANGED' && previousManifest) {
+        setManifest(previousManifest);
+      }
       if (changed && !useExternalAnswers) {
         setLocalDrafts(rows => rows.map(row => ({...row, reviewed:false, reviewedFor:undefined})));
       }
