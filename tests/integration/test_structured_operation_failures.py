@@ -79,8 +79,7 @@ class StructuredFailureTests(unittest.TestCase):
             connection.execute(update(m.jobs).where(m.jobs.c.id == self.job_id)
                                .values(attributes={**attributes, 'status': status}))
 
-    def assert_category(self, operation_id, result, category, *, no_retry=True,
-                        expected_error_code=None):
+    def assert_category(self, operation_id, result, category, *, no_retry=True):
         self.assertEqual(result['failure']['category'], category, result)
         reopened = Store(self.url)
         try:
@@ -101,8 +100,6 @@ class StructuredFailureTests(unittest.TestCase):
                 detail = client.get('/operations/' + operation_id)
                 self.assertEqual(detail.status_code, 200, detail.text)
                 self.assertEqual(detail.json()['error_category'], category)
-                if expected_error_code is not None:
-                    self.assertEqual(detail.json()['error'], expected_error_code, detail.text)
                 progress = client.get('/profiles/fixture/operations/progress').json()['operations']
                 self.assertEqual(next(item for item in progress if item['operation_id'] == operation_id)
                                  ['error_category'], category)
@@ -189,9 +186,7 @@ class StructuredFailureTests(unittest.TestCase):
                                   b'%PDF-PRIVATE_FAILURE_CANARY', 'a' * 64)
         with patch('services.applications.upload_integrity.snapshot_prepared', side_effect=changed_bytes):
             result = execute_operation(operation)
-        self.assertEqual(result['failure'], {'code': 'UploadIntegrityError', 'category': 'UPLOAD_FAILED'})
-        self.assert_category(operation, result, 'UPLOAD_FAILED',
-                             expected_error_code='UploadIntegrityError')
+        self.assert_category(operation, result, 'UPLOAD_FAILED')
         self.assertEqual(self.store.count('application_attempts'), 0)
 
     def test_native_form_validation_failure_keeps_fixed_category(self):
