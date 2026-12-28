@@ -124,7 +124,7 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
 
     @router.post("/profiles/{profile_id}/applications/{application_id}/manual-auth")
     def open_manual_auth(profile_id: str, application_id: str,
-                         value: ManualAuthWindowRequest | None = Body(default=None)):
+                         value: ManualAuthWindowRequest = Body()):
         if operation_mode != "FIXTURE":
             raise HTTPException(409, "Manual sign-in is available only in verification mode")
 
@@ -146,10 +146,7 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
             ).mappings().first()
         if attempt is None or attempt["state"] != expected_state:
             raise HTTPException(409, "No current user-intervention attempt is available")
-        if challenge_intervention and (value is None
-                                       or value.expected_attempt_id != attempt["id"]):
-            raise HTTPException(409, "The stopped attempt changed; reload before opening it")
-        if value is not None and value.expected_attempt_id != attempt["id"]:
+        if value.expected_attempt_id != attempt["id"]:
             raise HTTPException(409, "The stopped attempt changed; reload before opening it")
 
         owner_token = token_hex(32)
