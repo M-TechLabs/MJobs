@@ -1217,4 +1217,147 @@ describe('ApplicationKitReview connected', () => {
     expect(downloads.some(download => download.artifact_name === 'tailored_resume'))
       .toBe(true);
   });
+
+  it('reuses the latest prepared manifest on an identical retry and retains typed text for review', async () => {
+    const base = completeDownloadManifest();
+    const partial = {
+      ...base,
+      manifest_id: '2'.repeat(64),
+      identity_sha256: '2'.repeat(64),
+      manifest_version: 2,
+      artifacts: {
+        ...base.artifacts,
+        draft_answers: {
+          ...base.artifacts.draft_answers,
+          version: 2,
+          state: 'review_required',
+          review_required: true,
+          states: ['unsupported'],
+        },
+        follow_up: {
+          artifact_type: 'follow_up',
+          state: 'missing',
+          review_required: false,
+        },
+      },
+    };
+    const latest = {
+      ...base,
+      manifest_id: '3'.repeat(64),
+      identity_sha256: '3'.repeat(64),
+      manifest_version: 3,
+      job: { ...base.job, fingerprint: 'e'.repeat(64) },
+      artifacts: {
+        ...base.artifacts,
+        tailored_resume: {
+          ...base.artifacts.tailored_resume,
+          state: 'review_required',
+          review_required: true,
+          states: ['stale'],
+        },
+        cover_letter: {
+          ...base.artifacts.cover_letter,
+          state: 'review_required',
+          review_required: true,
+          states: ['stale'],
+        },
+        draft_answers: {
+          ...base.artifacts.draft_answers,
+          version: 2,
+          state: 'review_required',
+          review_required: true,
+          states: ['stale', 'unsupported'],
+        },
+        follow_up: {
+          artifact_type: 'follow_up',
+          state: 'missing',
+          review_required: false,
+        },
+      },
+    };
+    let latestReads = 0;
+    mockedApi.mockImplementation((path, init) => {
+      const value = String(path);
+      if (value.endsWith('/application-kit-manifests/latest')) {
+        latestReads += 1;
+        return Promise.resolve(partial) as never;
+      }
+      if (value === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
+        return Promise.resolve({
+          id: APPLICATION_ID, job_id: JOB_ID, profile_version: PROFILE_VERSION,
+        }) as never;
+      }
+      if (init?.method === 'POST') {
+        return Promise.resolve(latest) as never;
+      }
+      return Promise.resolve(partial) as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 2');
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'textbox', { name: 'Kit question' })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), {
+        target: { value: 'Retried question?' },
+      });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), {
+        target: { value: 'Typed text kept separate from manifest' },
+      });
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    expect(container.textContent).toContain('1 reviewed answer');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 3');
+    });
+    expect(mockedApi).toHaveBeenCalledWith(
+      '/profiles/p%201/applications/a%2F2/application-kit-manifest',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          generate: true,
+          expected_profile_version: PROFILE_VERSION,
+          expected_manifest_version: 2,
+          answers: [{
+            question: 'Retried question?',
+            text: 'Typed text kept separate from manifest',
+            reviewed: true,
+          }],
+        }),
+      },
+    );
+    expect(latestReads).toBe(1);
+    expect(queryByRole(container, 'alert')).toBeNull();
+    expect(container.textContent).toContain('Stale profile or job input');
+    expect(container.textContent).toContain(
+      'Follow-up draft: Not prepared yet (missing)');
+    expect(() => getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    })).toThrow();
+    expect(() => getByRole(container, 'button', {
+      name: 'Download Follow-up draft TXT',
+    })).toThrow();
+    expect((getByRole(container, 'textbox', {
+      name: 'Kit question',
+    }) as HTMLTextAreaElement).value).toBe('Retried question?');
+    expect((getByRole(container, 'textbox', {
+      name: 'Kit answer',
+    }) as HTMLTextAreaElement).value).toBe('Typed text kept separate from manifest');
+    expect((getByRole(container, 'checkbox', {
+      name: 'I reviewed this exact answer for this kit',
+    }) as HTMLInputElement).checked).toBe(true);
+    expect(container.textContent).toContain('1 reviewed answer');
+  });
 });

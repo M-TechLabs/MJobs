@@ -229,9 +229,14 @@ def _answer_field(item, name):
 
 def _idempotent_answers_bound(connection, store, profile_id: str,
                               application_id: str, answers, latest_manifest: dict,
-                              *, profile_version: str,
-                              job_fingerprint: str) -> bool:
-    """A stale reviewed-answer retry is idempotent only if it reproduces the winner."""
+                              *, profile_version: str) -> bool:
+    """A stale reviewed-answer retry is idempotent only if it reproduces the winner.
+
+    The latest manifest may already carry stale job/profile artifact states from
+    a later unrelated valid preparation; the retry only needs to reproduce the
+    bound answer export content/provenance so the immutable latest version can
+    be presented for review without creating a new export or manifest.
+    """
     items = list(answers or [])
     if not items:
         return True
@@ -239,8 +244,7 @@ def _idempotent_answers_bound(connection, store, profile_id: str,
     if not isinstance(artifact, dict) or artifact.get("state") == "missing":
         return False
     if (artifact.get("profile_id") != profile_id
-            or artifact.get("profile_version") != profile_version
-            or artifact.get("job_fingerprint") != job_fingerprint):
+            or artifact.get("profile_version") != profile_version):
         return False
     document = connection.execute(select(m.documents).where(
         m.documents.c.id == artifact.get("artifact_id"),
@@ -261,8 +265,7 @@ def _idempotent_answers_bound(connection, store, profile_id: str,
     if not isinstance(context, dict):
         return False
     context_items = context.get("items")
-    if (context.get("job_fingerprint") != job_fingerprint
-            or not isinstance(context_items, list)
+    if (not isinstance(context_items, list)
             or len(context_items) != len(items)):
         return False
     from services.documents.answers import get_answer_confidence_policy
@@ -765,6 +768,7 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
             m.documents.c.version == application["document_version"],
             m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
         )).scalars())
+        idempotent_latest = None
         if _expected_manifest_version_mismatch(
                 connection, profile_id, application_id, expected_manifest_version):
             expected_value_valid = (
@@ -789,15 +793,17 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
                                 and _idempotent_answers_bound(
                                     connection, store, profile_id, application_id,
                                     answers, latest_manifest,
-                                    profile_version=profile["version"],
-                                    job_fingerprint=fingerprint)):
+                                    profile_version=profile["version"])):
                             idempotent = True
+                            idempotent_latest = _present_persisted(latest)
             if not idempotent:
                 raise ApplicationKitManifestMismatch(application_id)
     require_global_switch(profile, "application_prep_enabled")
     require_global_switch(profile, "document_generation_enabled")
     if not re.fullmatch(r"[0-9a-f]{64}", application_id):
         raise PreparationError("APPLICATION_KIT_INVALID_ID", "Invalid application identifier")
+    if idempotent_latest is not None:
+        return idempotent_latest
 
     def validate_inputs(connection, current_profile, current_application):
         current_job = _load_job(connection, application_id, current_application["job_id"])
