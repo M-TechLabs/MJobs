@@ -24,13 +24,13 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `555efb841dc8278fe50db539ed0aba9e18f2c1fe` (tree
-  `832ec9cf759afe92d937c28eac09f8ef140296b0`), followed only by this
+  `6ee9a565e8cf34310f4040dc0ca32eed94c5dd79` (tree
+  `047ef930a7c2c31fb708b4e6a6bd9fb33e606487`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
   `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`,
-  `d10498c74...`, and `79739dda5...` remain preserved in history. The final
-  published head is recorded in the PR description.
+  `d10498c74...`, `79739dda5...`, and `555efb841...` remain preserved in
+  history. The final published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -470,6 +470,34 @@ free and 90% committed boundaries preserved).
   host admission requested), live probe, exploit, browser GUI, real data, or
   nested worker was used.
 
+## Continuation inherited overflow and clip-path alias resolution (exact code head `6ee9a565e`)
+
+- `6ee9a565e` — `fix(discovery): resolve inherited overflow and clip-path
+  aliases (Refs #173)`: resolved inline styles against parent computed values
+  for `all:inherit`, `overflow:inherit`/`overflow-x:inherit`, and
+  `width`/`height`/`max-*` inherited keywords while keeping axis-aware
+  zero-dimension overflow clipping, and treated `-webkit-clip-path` as an
+  ordered alias of `clip-path` so last-winning importance/order matches browser
+  cascade precedence. Added inert synthetic structured-text and TestedRecruits
+  regressions.
+- Two new inherited-overflow regressions failed before the fix (inherited
+  overflow/width did not clip visible text, and prefixed clip-path order was
+  wrong) and passed after it. Exact-head focused and affected group on
+  `6ee9a565e8cf34310f4040dc0ca32eed94c5dd79`: `768 passed, 337 subtests passed
+  in 18.31s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  6ee9a565e8cf34310f4040dc0ca32eed94c5dd79` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  6ee9a565e8cf34310f4040dc0ca32eed94c5dd79` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean. Free physical memory was 19.09 GiB with 67% committed; no full suite,
+  PostgreSQL/Redis/Docker/WSL, browser readback (no named isolated lease/fresh
+  host admission requested), live probe, exploit, browser GUI, real data, or
+  nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -484,10 +512,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `555efb841dc8278fe50db539ed0aba9e18f2c1fe`) must be confirmed on that exact
+  `6ee9a565e8cf34310f4040dc0ca32eed94c5dd79`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `d79665e2cdca86692612df98aa1c4d8a32299cf9`; because code changed after that
+  `46bbce2a2705ea774aa8f29c456155f882107e56`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. The
   headless mounted browser readback is NOT_RUN on this continuation (no named
   isolated lease/fresh host admission requested; combined with the locked web
