@@ -231,3 +231,84 @@ Executed on exact repair source
   (runs on the PR head), and external submission (OFF).
 
 Refs #5.
+
+## Second exact-head review repair (source `93b1040f212a28deaad63a34fa834187ff992f4e`)
+
+Independent review comment 8163966097 returned NO-GO on
+`b8cc99d5053475ce30a065de16d2bac0c49b7ccc`. The prior web
+`OCR_STORAGE_TIMEOUT` blocker and the held #2019 overlap check were accepted;
+the new blocker was a fail-closed integrity defect in
+`services/documents/uploads.py`: if `save_resume` timed out during `os.chmod`
+after `os.link`, a retry could verify and commit the deterministic destination,
+and then the first attempt's late `cleanup_late_link` unconditionally unlinked
+the committed file, making `read_resume` fail with `UploadIntegrityError`.
+
+- `services/documents/uploads.py`:
+  - Added `_remove_uncommitted_destination`, which takes the same serializing
+    lock used by `save_resume` (`BEGIN IMMEDIATE` on SQLite, profile row
+    `FOR UPDATE` on PostgreSQL), checks for a committed `uploaded_resumes` row
+    for the same profile/identifier, verifies the destination still has the
+    attempt's recorded link identity, and only then unlinks. If committed
+    authority or identity cannot be proven, cleanup fails closed and keeps the
+    file.
+  - Tracked the destination link identity per attempt before `os.chmod`, so a
+    late cleanup only acts when this attempt actually created the link (a timed
+    out `os.link` that later hits `FileExistsError` owns nothing to remove).
+  - Moved the post-link synchronous failure cleanup to the save call site,
+    where the serializing transaction lock is still held; timeout failures
+    leave cleanup to the authority-aware late callback.
+  - Considered the noted non-blocking `UploadStorageTimeout` HTTP 409
+    classification; left the upload API's existing fail-closed 409
+    plain-string contract unchanged to avoid widening this repair into an
+    API/web response-contract change. Data export continues to map its caller
+    `EXPORT_TIMEOUT` to 504 `DATA_EXPORT_TIMEOUT`.
+- `tests/unit/test_resume_upload_filesystem_bounds_004.py`: added five
+  regressions (file now has seven tests):
+  - timeout during `os.chmod` after link, retry commits while chmod is still
+    blocked, then release chmod: late cleanup runs but preserves the committed
+    destination and `read_resume` succeeds;
+  - timeout during `os.link` after the link was created, retry commits, then
+    release link: late cleanup preserves the committed destination and
+    `read_resume` succeeds;
+  - timeout during `os.chmod`, retry commits, then late chmod raises: cleanup
+    preserves the committed destination and `read_resume` succeeds;
+  - timeout during `os.chmod` with no retry: late cleanup removes the
+    uncommitted destination and leaves no metadata row or temp file;
+  - synchronous chmod failure without timeout: fails closed with
+    `UploadIntegrityError`, removes the uncommitted destination, and leaves no
+    metadata row.
+
+Executed on exact source `93b1040f212a28deaad63a34fa834187ff992f4e`:
+
+- `prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-2010-closure-5
+  -ExpectedHead 93b1040f212a28deaad63a34fa834187ff992f4e` PASS (isolated Python
+  3.12.10, lock-exact requirements, `pip check` clean).
+- Targeted Python unit group (`test_resume_upload_filesystem_bounds_004.py`,
+  `test_data_export_filesystem_bounds_004.py`,
+  `test_restored_upload_privacy.py`, `test_application_upload_integrity.py`,
+  `test_uploaded_resume_comparison.py`, `test_data_export.py`,
+  `test_data_export_bounds.py`): **40 passed, 8 skipped, 31 subtests passed**.
+- Targeted Python integration group (`test_resume_upload.py`,
+  `test_resume_upload_privacy.py`, `test_data_export_flow.py`,
+  `test_uploaded_resume_comparison.py`,
+  `test_mj_req_134_ordinary_upload_readback.py`): **42 passed, 10 skipped,
+  43 subtests passed**.
+- Validators on source `93b1040f212a28deaad63a34fa834187ff992f4e`:
+  `tools.verification.commit_provenance --commit HEAD` PASS (2 source files);
+  `tools.ci.check_repository` PASS (0 errors);
+  `tools.verification.catalogue` PASS; `tools.verification.progress validate`
+  PASS; `tools.verification.progress_dashboard --check` CURRENT;
+  `git diff --check` PASS.
+- **NOT_RUN**: full repository suite, PostgreSQL/Docker fixtures,
+  browser/Chromium, live provider/ATS/network observations, hosted CI (runs on
+  the new PR head), local gitleaks (per safety rule), and external submission
+  (OFF). No web source file changed in this repair, so the prior targeted web
+  Vitest evidence on unchanged web files was not rerun for this repair.
+  Named holds #2299/#2269/#2019/#2205 and parked #2249 were untouched; no
+  labels, settings, rulesets, queue, merge, force push or CI rerun was used.
+
+The live protected base remained `467b6131b74d1247d3c0bea6b0b9deae3541d88e`.
+The new publication head requires a fresh independent non-author exact-head
+review; the prior GO covered only `add3b4292` and `b8cc99d5`.
+
+Refs #5.
