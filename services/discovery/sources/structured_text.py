@@ -15,7 +15,27 @@ _HIDDEN_STYLE = re.compile(
 _CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
 _SOURCE_WHITESPACE = re.compile(r"\s+")
 _PREFORMATTED_TAGS = {"pre", "textarea"}
-_PREFORMATTED_WHITE_SPACE = {"pre", "pre-wrap", "break-spaces"}
+_WHITE_SPACE_TOKENS = {
+    "normal": "normal",
+    "nowrap": "normal",
+    "collapse": "normal",
+    "wrap": "normal",
+    "pre": "pre",
+    "pre-wrap": "pre",
+    "preserve": "pre",
+    "break-spaces": "pre",
+    "pre-line": "pre-line",
+    "preserve-breaks": "pre-line",
+    "preserve-spaces": "pre-spaces",
+}
+_WHITE_SPACE_COLLAPSE_TOKENS = {
+    "collapse": "normal",
+    "preserve": "pre",
+    "preserve-breaks": "pre-line",
+    "preserve-spaces": "pre-spaces",
+    "break-spaces": "pre",
+}
+_WHITE_SPACE_WRAP_TOKENS = {"wrap", "nowrap"}
 _CLIP_RECT = re.compile(r"^rect\(\s*(.*?)\s*\)$", re.I | re.S)
 _CLIP_INSET = re.compile(r"^inset\(\s*(.*?)\s*\)$", re.I | re.S)
 _CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
@@ -152,7 +172,10 @@ def _style_effects(style):
         return True, None
     if _clip_rect_is_hidden(declarations.get("clip", "")):
         return True, None
-    if _clip_path_is_hidden(declarations.get("clip-path", "")):
+    clip_path = declarations.get("clip-path")
+    if clip_path is None:
+        clip_path = declarations.get("-webkit-clip-path", "")
+    if _clip_path_is_hidden(clip_path):
         return True, None
     if _overflow_clip_is_hidden(declarations):
         return True, None
@@ -184,11 +207,19 @@ def _clip_rect_is_hidden(value):
     parts = [part for part in re.split(r"[,\s]+", match.group(1).strip()) if part]
     if len(parts) != 4:
         return False
-    lengths = [_css_length(part) for part in parts]
-    if any(length is None for length in lengths):
-        return False
+    lengths = []
+    for part in parts:
+        if part.casefold() == "auto":
+            lengths.append(None)
+            continue
+        length = _css_length(part)
+        if length is None:
+            return False
+        lengths.append(length)
     top, right, bottom, left = lengths
-    return _length_span_empty(left, right) or _length_span_empty(top, bottom)
+    if right is not None and left is not None and _length_span_empty(left, right):
+        return True
+    return top is not None and bottom is not None and _length_span_empty(top, bottom)
 
 
 def _clip_inset_is_hidden(value):
@@ -272,19 +303,35 @@ def _collapse_pre_line(value):
     return re.sub(r" *\n *", "\n", collapsed)
 
 
+def _declared_white_space(style):
+    if not isinstance(style, str):
+        return None
+    value = _style_declarations(style).get("white-space")
+    if value is None:
+        return None
+    tokens = value.split()
+    if len(tokens) == 1:
+        token = tokens[0]
+        if token in {"inherit", "unset", "initial"}:
+            return token
+        return _WHITE_SPACE_TOKENS.get(token)
+    if len(tokens) == 2:
+        first, second = tokens
+        if first in _WHITE_SPACE_WRAP_TOKENS and second in _WHITE_SPACE_COLLAPSE_TOKENS:
+            return _WHITE_SPACE_COLLAPSE_TOKENS[second]
+        if second in _WHITE_SPACE_WRAP_TOKENS and first in _WHITE_SPACE_COLLAPSE_TOKENS:
+            return _WHITE_SPACE_COLLAPSE_TOKENS[first]
+    return None
+
+
 def _white_space_mode(element, inherited):
-    style = element.get("style")
-    declared = _style_declarations(style).get("white-space") if isinstance(style, str) else None
+    declared = _declared_white_space(element.get("style"))
     if declared in {"inherit", "unset"}:
         return inherited
     if declared == "initial":
         return "normal"
-    if declared in _PREFORMATTED_WHITE_SPACE:
-        return "pre"
-    if declared == "pre-line":
-        return "pre-line"
-    if declared in {"normal", "nowrap"}:
-        return "normal"
+    if declared in {"normal", "pre", "pre-line", "pre-spaces"}:
+        return declared
     return "pre" if element.name in _PREFORMATTED_TAGS else inherited
 
 
@@ -311,7 +358,10 @@ def structured_text(value):
         if unescape(value) != value:
             return ""
 
-    parsed = BeautifulSoup(value, "html.parser")
+    parsed = BeautifulSoup(
+        value, "html.parser",
+        parser_kwargs={"on_duplicate_attribute": "ignore"},
+    )
     for element in parsed.find_all(sorted(_PREFORMATTED_TAGS)):
         if element.contents and isinstance(element.contents[0], NavigableString):
             first = element.contents[0]
@@ -407,6 +457,10 @@ def structured_text(value):
                     collapsed = text
                 elif mode == "pre-line":
                     collapsed = _collapse_pre_line(text)
+                elif mode == "pre-spaces":
+                    collapsed = (
+                        text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+                    )
                 else:
                     collapsed = _SOURCE_WHITESPACE.sub(" ", text)
                 if collapsed != text:
@@ -435,7 +489,8 @@ def structured_text(value):
             placeholder_prefix += "x"
     placeholders = {}
     for element in list(parsed.find_all(True)):
-        if element.parent is None or white_space_modes.get(id(element)) != "pre":
+        mode = white_space_modes.get(id(element))
+        if element.parent is None or mode not in {"pre", "pre-spaces"}:
             continue
         captured = element.get_text("", strip=False)
         if not captured:

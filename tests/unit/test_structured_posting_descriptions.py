@@ -325,6 +325,42 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_matches_first_duplicate_attribute_semantics(self):
+        result = structured_text(
+            "<pre style='white-space: normal' style='white-space: pre'>"
+            "  collapsed  dup  </pre>"
+            "<div style='visibility:hidden' style='visibility:visible'>"
+            "hidden visibility dup sentinel</div>"
+            "<div style='clip-path: inset(50%)' style='clip-path: none'>"
+            "clipped dup sentinel</div>"
+            "<div style='display:block' style='display:none'>Visible first display dup</div>"
+            "<span aria-hidden='true' aria-hidden='false'>aria hidden dup sentinel</span>"
+        )
+
+        self.assertEqual(result, "collapsed dup\nVisible first display dup")
+        for sentinel in (
+            "hidden visibility dup sentinel",
+            "clipped dup sentinel",
+            "aria hidden dup sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_understands_white_space_shorthand_and_prefixed_clip(self):
+        result = structured_text(
+            "<pre style='white-space: preserve nowrap'>  kept  two  </pre>"
+            "<p style='white-space: preserve-breaks wrap'>  line  one\n    line two  </p>"
+            "<p style='white-space: preserve-spaces wrap'>  spaced   kept\nnext  </p>"
+            "<p>Before <span style='-webkit-clip-path: inset(50%)'>webkit clip sentinel</span>"
+            " <span style='clip: rect(auto, 0, auto, 0)'>auto rect sentinel</span>after</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "  kept  two  \nline one\nline two\n  spaced   kept next  \nBefore after",
+        )
+        for sentinel in ("webkit clip sentinel", "auto rect sentinel"):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

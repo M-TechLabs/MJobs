@@ -213,7 +213,10 @@ class TestedRecruits:
         with self._status_lock:
             self.status = "NOT_CHECKED"
         content = self._get_listing()
-        soup = BeautifulSoup(content, "html.parser")
+        soup = BeautifulSoup(
+            content, "html.parser",
+            parser_kwargs={"on_duplicate_attribute": "ignore"},
+        )
         count_matches = _COUNT.findall(soup.get_text(" ", strip=True))
         declared_count = int(count_matches[0].replace(",", "")) if len(count_matches) == 1 else None
         if declared_count is not None and declared_count > MAX_LISTINGS:
