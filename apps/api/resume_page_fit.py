@@ -333,7 +333,15 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         path = _contained_preview_pdf(output_dir, raw_path)
         if path is None or not path.is_file():
             raise HTTPException(404, {"code": "RESUME_PAGE_FIT_PREVIEW_FILE_NOT_FOUND"})
-        return FileResponse(path, media_type="application/pdf", filename="resume-preview.pdf")
+        from services.documents.language import stored_generation_document_language
+        language = stored_generation_document_language(
+            record.get("runner_result"),
+        )
+        headers = {"Content-Language": language} if language is not None else {}
+        return FileResponse(
+            path, media_type="application/pdf", filename="resume-preview.pdf",
+            headers=headers,
+        )
 
     @router.post("/profiles/{profile_id}/jobs/{job_id}/resume-page-fit-previews/{preview_id}/generate")
     def generate_page_fit_preview(profile_id: str, job_id: str, preview_id: str,

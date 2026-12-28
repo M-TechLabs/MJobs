@@ -165,6 +165,7 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         )
         preview_pdf = self.client.get(preview["preview_pdf_url"])
         self.assertEqual(preview_pdf.status_code, 200, preview_pdf.text)
+        self.assertEqual(preview_pdf.headers.get("content-language"), "es")
         self.assertEqual(
             str(PdfReader(BytesIO(preview_pdf.content)).trailer["/Root"]["/Lang"]),
             "es",
@@ -189,6 +190,54 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         ]
         self.assertEqual({row["kind"] for row in current_rows}, {"resume", "cover-letter"})
         self.assert_spanish_artifacts(current_rows)
+
+    def test_page_fit_preview_preserves_mixed_normalization_source_text(self):
+        mixed_name = "Ana " + unicodedata.normalize("NFD", "Íñiguez")
+        mixed_fact = (
+            "Python; Administraci" + unicodedata.normalize("NFD", "ón")
+            + " de sistemas Linux; " + unicodedata.normalize("NFD", "Ñandú")
+            + " y " + unicodedata.normalize("NFC", "Compañía")
+        )
+        self.assertFalse(unicodedata.is_normalized("NFC", mixed_fact))
+        self.assertFalse(unicodedata.is_normalized("NFD", mixed_fact))
+        profile = deepcopy(PROFILE)
+        profile["name"] = mixed_name
+        profile["facts"][0] = {**profile["facts"][0], "text": mixed_fact}
+        self.store.save_profile(profile)
+
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job_id}/resume-page-fit-previews",
+            json={
+                "target_pdf_pages": 1,
+                "source_language": "es-MX",
+                "document_language": "es",
+            },
+        )
+        self.assertEqual(
+            preview_response.status_code, 200, preview_response.text,
+        )
+        preview = preview_response.json()
+        self.assertEqual(
+            preview["generation_context"]["source_language"], "es-mx",
+        )
+        self.assertEqual(
+            preview["generation_context"]["document_language"], "es",
+        )
+        preview_pdf = self.client.get(preview["preview_pdf_url"])
+        self.assertEqual(preview_pdf.status_code, 200, preview_pdf.text)
+        self.assertEqual(preview_pdf.headers.get("content-language"), "es")
+        reader = PdfReader(BytesIO(preview_pdf.content))
+        self.assertEqual(str(reader.trailer["/Root"]["/Lang"]), "es")
+        pdf_text = " ".join(
+            page.extract_text() or "" for page in reader.pages
+        )
+        pdf_tokens = pdf_text.split()
+        for token in mixed_name.split() + mixed_fact.split():
+            self.assertIn(token, pdf_tokens)
+        self.assertNotIn(
+            unicodedata.normalize("NFC", mixed_fact).replace(" ", ""),
+            pdf_text.replace(" ", "").replace("\n", ""),
+        )
 
     def test_omitted_document_language_falls_back_and_invalid_tags_are_rejected(self):
         response = self.prepare_request(

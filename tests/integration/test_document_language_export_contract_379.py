@@ -19,6 +19,7 @@ from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from apps.api.profile_restore import create_profile_restore_router
+from apps.api.resume_page_fit import create_resume_page_fit_router
 from apps.api.resume_workspace_editor import create_resume_workspace_editor_router
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
@@ -1040,12 +1041,75 @@ class DocumentLanguageExportContractTests(unittest.TestCase):
                         )
                     else:
                         self.assert_export_language(download, language)
-                self.assertIn(
-                    MIXED_FACT,
-                    client.get(
-                        f"/profiles/{restored_profile_id}/documents/"
-                        f"{restored_resume['id']}/txt",
-                    ).text,
+            self.assertIn(
+                MIXED_FACT,
+                client.get(
+                    f"/profiles/{restored_profile_id}/documents/"
+                    f"{restored_resume['id']}/txt",
+                ).text,
+            )
+
+    def test_page_fit_preview_pdf_declares_only_valid_stored_preview_language(self):
+        preview_root = self.root / ".page-fit-previews"
+        preview_root.mkdir()
+        preview_language = {
+            "source_language": "es-mx",
+            "document_language": "ES",
+        }
+        calls = []
+
+        def preview_runner(store, profile_id, job_id, output_dir, target_pdf_pages):
+            calls.append((profile_id, job_id, target_pdf_pages))
+            path = preview_root / f"preview-{len(calls)}.pdf"
+            path.write_bytes(b"%PDF-1.7\nsynthetic preview")
+            return {
+                "profile_version": store.profile(profile_id)["version"],
+                "job_fingerprint": "f" * 64,
+                "preview_pdf_path": str(path),
+                "page_fit": {
+                    "page_target": target_pdf_pages,
+                    "page_count": target_pdf_pages,
+                    "attempts": 1,
+                    "measurement_available": True,
+                    "target_met": True,
+                    "reason": None,
+                    "omitted_facts": [],
+                },
+                **preview_language,
+            }
+
+        def generate_runner(store, profile_id, job_id, output_dir, preview):
+            return {"application_id": "prepared-app", "submit": False}
+
+        app = FastAPI()
+        app.include_router(create_resume_page_fit_router(
+            self.store, self.root,
+            preview_runner=preview_runner,
+            generate_runner=generate_runner,
+        ))
+        url = (
+            f"/profiles/fixture/jobs/{self.job['id']}/resume-page-fit-previews"
+        )
+        with TestClient(app) as client:
+            for language, expected_header in (
+                ({"source_language": "es-mx", "document_language": "ES"}, "es"),
+                ({"source_language": "es-mx", "document_language": "es_ES"}, None),
+                ({"source_language": "es-mx"}, None),
+                ({"source_language": "es-mx", "document_language": "a" * 65}, None),
+            ):
+                preview_language.clear()
+                preview_language.update(language)
+                preview = client.post(url, json={"target_pdf_pages": 1})
+                self.assertEqual(preview.status_code, 200, preview.text)
+                payload = preview.json()
+                download = client.get(payload["preview_pdf_url"])
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertEqual(
+                    download.headers.get("content-language"), expected_header,
+                )
+                self.assertEqual(
+                    payload["generation_context"].get("document_language"),
+                    language.get("document_language"),
                 )
 
 
