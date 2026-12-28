@@ -24,11 +24,12 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `e74772dbf265cbf2c624bafbc4ac7c27fa95ea43` (tree
-  `6e3c1e5937c70440dec41a063d8d3007264b4bfa`), followed only by this
+  `c9618b7742685d3f9d6dc3059f89856927acb9ee` (tree
+  `4cab4a05cf2179b9f5b6e234c6f04c83864983a3`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
-  `77614746c...`, `9aa6e5f6b...`, and `135d305e7...` remain preserved in
-  history. The final published head is recorded in the PR description.
+  `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, and `e74772dbf...` remain
+  preserved in history. The final published head is recorded in the PR
+  description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -247,6 +248,39 @@ free and 90% committed boundaries preserved).
   nested worker was used. `_HIDDEN_STYLE` remains exported unchanged for its
   existing company-context importer.
 
+## Continuation inline whitespace and hidden sibling spacing (exact code head `c9618b774`)
+
+- `c9618b774` — `fix(discovery): normalize inline whitespace and hidden
+  sibling spacing (Refs #173)`: `structured_text` previously treated literal
+  source newlines inside paragraphs and nested inline formatting as line
+  breaks instead of HTML whitespace, splitting legitimate pretty-printed
+  descriptions; it also dropped whitespace-only text inherited under
+  `visibility:hidden` ancestors, joining visible sibling spans together.
+  Source whitespace is now collapsed outside `pre`/`textarea` before block and
+  `br` boundaries are inserted, and hidden-ancestor whitespace is retained
+  only when a visible descendant survives. Added inert synthetic
+  structured-text regressions for nested inline formatting/source whitespace,
+  visible siblings under hidden ancestors, and a nested list with inline
+  formatting plus a hidden sibling, plus a TestedRecruits listing regression
+  for hidden-ancestor visible sibling spacing in raw and normalized text.
+- Four new inline/hidden-sibling regressions failed before the fix (source
+  newlines split sentences; hidden-ancestor visible siblings concatenated;
+  nested list/inline formatting lost boundaries; TestedRecruits collapsed
+  visible sibling words) and passed after it. Exact-head focused and affected
+  group on `c9618b7742685d3f9d6dc3059f89856927acb9ee`: `751 passed, 337
+  subtests passed in 24.87s`. Lock-matched focused web Vitest with the
+  unchanged lock `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  c9618b7742685d3f9d6dc3059f89856927acb9ee` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  c9618b7742685d3f9d6dc3059f89856927acb9ee` PASS; `git diff --check` clean.
+  Free physical memory was 18.97 GiB with 71% committed before runs; no full
+  suite, PostgreSQL/Redis/Docker/WSL, headless browser (no named isolated
+  lease/fresh host admission was requested for this continuation), live probe,
+  exploit, browser GUI, real data, or nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -261,13 +295,16 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `e74772dbf265cbf2c624bafbc4ac7c27fa95ea43`) must be confirmed on that exact
+  `c9618b7742685d3f9d6dc3059f89856927acb9ee`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `16a32da4af96196f8080a2e6ace4b1069563ad72`; because code changed after that
-  head, a separate non-author exact GO is required on the new final head. Full
-  suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
-  requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
+  `01b0378257e615bee1b11d67d2ec3ab93a9af011`; because code changed after that
+  head, a separate non-author exact GO is required on the new final head. The
+  headless mounted browser readback is NOT_RUN on this continuation (no named
+  isolated lease/fresh host admission requested; combined with the locked web
+  Vitest above). Full suites, PostgreSQL/Redis/Docker/Compose fixtures, and
+  any separately requested pinned-Docker gitleaks diagnostic scan are
+  NOT_RUN.
 - Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
   Project status, ready/queue/merge actions, and external submission remain
   unchanged. `MJ-REQ-172` stays `PARTIAL` until the owner supplies live-edge
