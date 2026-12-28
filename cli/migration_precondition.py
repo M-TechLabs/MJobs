@@ -488,6 +488,36 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
                 raise _ReceiptFailClosedRefusal(
                     'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
             raise
+        except (KeyboardInterrupt,SystemExit):
+            try:
+                ready_present=ready.exists() or ready.is_symlink()
+                consumed_present=consumed.exists() or consumed.is_symlink()
+                marker=consumed.lstat() if consumed_present else None
+                regular=marker is not None and stat.S_ISREG(marker.st_mode) and not _link(consumed)
+                ready_regular=ready_present and ready.is_file() and not _link(ready)
+            except (OSError,KeyboardInterrupt,SystemExit):
+                raise _ReceiptFailClosedRefusal(
+                    'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
+            if regular and marker.st_size>0:
+                if ready_present:
+                    raise MigrationRefused(
+                        'Migration authorization receipt markers are ambiguous; operator inspection required') from None
+                raise MigrationRefused(
+                    'Migration authorization receipt is already consumed; operator inspection required') from None
+            if regular and marker.st_size==0:
+                if ready_regular:
+                    raise MigrationRefused(
+                        'Migration authorization interrupted marker remains with ready receipt preserved; operator inspection required') from None
+                if not ready_present:
+                    raise MigrationRefused(
+                        'Migration authorization interrupted marker remains without ready receipt; operator inspection required') from None
+                raise _ReceiptFailClosedRefusal(
+                    'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
+            if not consumed_present and ready_regular:
+                raise _ReceiptInterruptedRefusal(
+                    'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
+            raise _ReceiptFailClosedRefusal(
+                'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
         if os.name=='posix':
             descriptor=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
             try: os.fsync(descriptor)

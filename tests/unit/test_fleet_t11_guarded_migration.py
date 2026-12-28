@@ -427,6 +427,137 @@ class MigrationPolicyTests(unittest.TestCase):
                 self.assertTrue((child/'receipt.consumed').exists())
                 self.assertFalse((child/'receipt.ready').exists())
 
+    def test_interrupted_consumption_after_local_move_reports_consumed_state_without_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); run_id='a'*32; nonce='b'*64
+            child=root/run_id; child.mkdir(); dump=b'fixed synthetic dump'
+            (child/'database.dump').write_bytes(dump)
+            archive=root/'prior-valid-archive'; archive.write_bytes(b'preserved prior archive bytes')
+            identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+            anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+            required=guard.required_signature(); now=int(time.time())
+            receipt={'version':1,'run_id':run_id,'nonce_hash':hashlib.sha256(nonce.encode()).hexdigest(),
+                     'issued_at':now,'expires_at':now+900,'source_identity':identity,'source_heads':['old'],
+                     'target_head':'new','code_hash':guard.code_hash(),'schema_hash':guard.digest(required),
+                     'anchor':anchor,'dump_sha256':hashlib.sha256(dump).hexdigest(),'dump_size':len(dump),
+                     'archive_sha256':'e'*64,'project':'synthetic','postgres_container':'f'*64,
+                     'database_volume':'synthetic_database'}
+            (child/'receipt.ready').write_text(json.dumps(receipt))
+            real_replace=os.replace
+            def replace(source,destination):
+                real_replace(source,destination)
+                raise KeyboardInterrupt('synthetic interruption after local move before acknowledgement')
+            from sqlalchemy.dialects.postgresql import dialect
+            def engine_and_script():
+                config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+                script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+                engine=MagicMock()
+                engine.connect.return_value.__enter__.return_value.dialect=dialect()
+                return config,script,engine
+            config,script,engine=engine_and_script()
+            with patch.object(guard,'RUN_ROOT',root), \
+                    patch.object(guard,'require_private_run'), \
+                    patch.object(guard,'create_engine',return_value=engine), \
+                    patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                    patch.object(guard,'current_heads',return_value=['old']), \
+                    patch.object(guard,'workspace_anchor',return_value=anchor), \
+                    patch.object(guard,'database_identity',return_value=identity), \
+                    patch.object(guard.os,'replace',side_effect=replace), \
+                    patch.object(guard.time,'time',return_value=now+1), \
+                    patch.object(guard.command,'upgrade') as upgrade:
+                with self.assertRaises(guard.MigrationRefused) as caught:
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                self.assertEqual(str(caught.exception),
+                    'Migration authorization receipt is already consumed; operator inspection required')
+            self.assertEqual(upgrade.call_count,0)
+            self.assertTrue((child/'receipt.consumed').is_file())
+            self.assertFalse((child/'receipt.ready').exists())
+            consumed_bytes=(child/'receipt.consumed').read_bytes()
+            self.assertEqual(json.loads(consumed_bytes)['run_id'],run_id)
+            self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+            config,script,engine=engine_and_script()
+            with patch.object(guard,'RUN_ROOT',root), \
+                    patch.object(guard,'require_private_run'), \
+                    patch.object(guard,'create_engine',return_value=engine), \
+                    patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                    patch.object(guard,'current_heads',return_value=['old']), \
+                    patch.object(guard,'workspace_anchor',return_value=anchor), \
+                    patch.object(guard,'database_identity',return_value=identity), \
+                    patch.object(guard.command,'upgrade') as retry_upgrade:
+                with self.assertRaisesRegex(guard.MigrationRefused,'receipt is already consumed'):
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                self.assertEqual(retry_upgrade.call_count,0)
+            self.assertEqual((child/'receipt.consumed').read_bytes(),consumed_bytes)
+            self.assertFalse((child/'receipt.ready').exists())
+            self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+
+    def test_interrupted_consumption_before_local_move_reports_preserved_marker_without_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); run_id='a'*32; nonce='b'*64
+            child=root/run_id; child.mkdir(); dump=b'fixed synthetic dump'
+            (child/'database.dump').write_bytes(dump)
+            archive=root/'prior-valid-archive'; archive.write_bytes(b'preserved prior archive bytes')
+            identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+            anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+            required=guard.required_signature(); now=int(time.time())
+            receipt={'version':1,'run_id':run_id,'nonce_hash':hashlib.sha256(nonce.encode()).hexdigest(),
+                     'issued_at':now,'expires_at':now+900,'source_identity':identity,'source_heads':['old'],
+                     'target_head':'new','code_hash':guard.code_hash(),'schema_hash':guard.digest(required),
+                     'anchor':anchor,'dump_sha256':hashlib.sha256(dump).hexdigest(),'dump_size':len(dump),
+                     'archive_sha256':'e'*64,'project':'synthetic','postgres_container':'f'*64,
+                     'database_volume':'synthetic_database'}
+            (child/'receipt.ready').write_text(json.dumps(receipt))
+            config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+            script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+            engine=MagicMock()
+            from sqlalchemy.dialects.postgresql import dialect
+            engine.connect.return_value.__enter__.return_value.dialect=dialect()
+            with patch.object(guard,'RUN_ROOT',root), \
+                    patch.object(guard,'require_private_run'), \
+                    patch.object(guard,'create_engine',return_value=engine), \
+                    patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                    patch.object(guard,'current_heads',return_value=['old']), \
+                    patch.object(guard,'workspace_anchor',return_value=anchor), \
+                    patch.object(guard,'database_identity',return_value=identity), \
+                    patch.object(guard.os,'replace',
+                        side_effect=KeyboardInterrupt('synthetic interruption before local move')), \
+                    patch.object(guard.time,'time',return_value=now+1), \
+                    patch.object(guard.command,'upgrade') as upgrade:
+                with self.assertRaises(guard.MigrationRefused) as caught:
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                self.assertEqual(str(caught.exception),
+                    'Migration authorization interrupted marker remains with ready receipt preserved; '
+                    'operator inspection required')
+            self.assertEqual(upgrade.call_count,0)
+            self.assertTrue((child/'receipt.consumed').is_file())
+            self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+            self.assertTrue((child/'receipt.ready').is_file())
+            self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+            config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+            script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+            engine=MagicMock()
+            engine.connect.return_value.__enter__.return_value.dialect=dialect()
+            with patch.object(guard,'RUN_ROOT',root), \
+                    patch.object(guard,'require_private_run'), \
+                    patch.object(guard,'create_engine',return_value=engine), \
+                    patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                    patch.object(guard,'current_heads',return_value=['old']), \
+                    patch.object(guard,'workspace_anchor',return_value=anchor), \
+                    patch.object(guard,'database_identity',return_value=identity), \
+                    patch.object(guard.command,'upgrade') as retry_upgrade:
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'interrupted marker remains with ready receipt preserved'):
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                self.assertEqual(retry_upgrade.call_count,0)
+            self.assertTrue((child/'receipt.consumed').is_file())
+            self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+            self.assertTrue((child/'receipt.ready').is_file())
+            self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+
     def test_retry_after_fail_closed_marker_reports_interrupted_state_without_upgrade(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); run_id='a'*32; nonce='b'*64
@@ -848,7 +979,8 @@ class OfflineSequenceTests(unittest.TestCase):
                                'withdraw_fails_then_marker_unsafe',
                                'metadata_unavailable_once_after_failed_withdrawal',
                                'metadata_interrupted','withdraw_interrupted_ready',
-                               'withdraw_interrupted_consumed','withdraw_interrupted_unsafe'):
+                               'withdraw_interrupted_consumed','withdraw_interrupted_unsafe',
+                               'withdraw_interrupted_pending'):
                     raise host.backup.BackupError('synthetic lost publish response')
                 if failure=='publish_interrupted':
                     raise KeyboardInterrupt('synthetic interruption during publication')
@@ -868,6 +1000,12 @@ class OfflineSequenceTests(unittest.TestCase):
                 if failure=='withdraw_interrupted_unsafe':
                     set_node('receipt.ready',mode=stat.S_IFDIR|0o700,links=2)
                     raise KeyboardInterrupt('synthetic withdrawal interruption with unsafe state')
+                if failure=='withdraw_interrupted_pending':
+                    local_src=local_path(args[-2]); local_dst=local_path(args[-1])
+                    local_src.replace(local_dst)
+                    move_node('receipt.ready','receipt.pending')
+                    markers['ready']=False; markers['pending']=True
+                    raise KeyboardInterrupt('synthetic withdrawal interruption after local withdrawal')
                 if failure in ('withdraw_failed','withdraw_failed_indeterminate',
                                'metadata_unavailable_once_after_failed_withdrawal'):
                     raise host.backup.BackupError('synthetic withdrawal failure')
@@ -1613,6 +1751,10 @@ class OfflineSequenceTests(unittest.TestCase):
              'Migration authorization handoff was interrupted before launch; authorization remains '
              'in ready (published) state; preserve the archive and inspect the migration run',
              {'pending':False,'ready':True,'consumed':False},'receipt.ready'),
+            ('withdraw_interrupted_pending',
+             'Migration authorization handoff was interrupted before launch; authorization is in '
+             'pending (withdrawn) state; preserve the archive and inspect the migration run',
+             {'pending':True,'ready':False,'consumed':False},'receipt.pending'),
             ('withdraw_interrupted_consumed',
              'Migration authorization handoff was interrupted before launch; authorization receipt '
              'marker is in consumed state; preserve the archive and inspect the migration run',
