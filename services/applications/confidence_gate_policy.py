@@ -24,6 +24,8 @@ from collections.abc import Mapping
 PASS = "PASS"
 _REVIEW_IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
+_MAX_PREFLIGHT_ROWS = 200
+_MAX_QUESTION_LABEL = 300
 _ANSWER_REVIEW_KEYS = frozenset({
     "question_id", "fingerprint", "reason", "review_required",
 })
@@ -54,6 +56,32 @@ _SENSITIVE_QUESTION_REASON = "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
 _ANSWER_REVIEW_SENSITIVE_REASON = "SENSITIVE_QUESTION"
 
 
+def _preflight_mappings_valid(mappings: object) -> bool:
+    """Accept only bounded, identifiable, unique mapping rows."""
+    if not isinstance(mappings, list) or len(mappings) > _MAX_PREFLIGHT_ROWS:
+        return False
+    seen = set()
+    for row in mappings:
+        if not isinstance(row, Mapping):
+            return False
+        identifier = row.get("question_id")
+        if identifier is None:
+            identifier = row.get("field_id")
+        if (not isinstance(identifier, str)
+                or not _REVIEW_IDENTIFIER.fullmatch(identifier)
+                or identifier in seen):
+            return False
+        labels = [row[key] for key in ("question", "label") if key in row]
+        if not labels or any(
+            not isinstance(label, str) or not label.strip()
+            or len(label) > _MAX_QUESTION_LABEL
+            for label in labels
+        ):
+            return False
+        seen.add(identifier)
+    return True
+
+
 def preflight_questions_resolved(preflight: object) -> bool:
     """Return True only for a complete PASS preflight with no unresolved gate.
 
@@ -67,6 +95,8 @@ def preflight_questions_resolved(preflight: object) -> bool:
         return False
     missing = preflight.get("missing")
     if not isinstance(missing, list) or missing:
+        return False
+    if "mappings" in preflight and not _preflight_mappings_valid(preflight["mappings"]):
         return False
     if "answer_review" not in preflight:
         return True
@@ -155,6 +185,11 @@ def document_validation_acceptable(
     for document in documents:
         if not isinstance(document, Mapping):
             return False
+        context = document.get("generation_context")
+        if context is None:
+            context = {}
+        elif not isinstance(context, Mapping):
+            return False
         document_id = document.get("id")
         if not isinstance(document_id, str) or document_id not in by_id:
             return False
@@ -162,6 +197,6 @@ def document_validation_acceptable(
         if (row.get("fact_ids") != document.get("fact_ids")
                 or row.get("sha256") != document.get("sha256")
                 or row.get("claim_validation")
-                != (document.get("generation_context") or {}).get("claim_validation")):
+                != context.get("claim_validation")):
             return False
     return True

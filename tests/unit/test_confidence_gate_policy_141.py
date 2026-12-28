@@ -278,6 +278,60 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 decision = self._admit()
                 self._assert_no_submission_claim(decision)
 
+    def test_malformed_persisted_preflight_mappings_refuse_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        original = copy.deepcopy(row["payload"])
+        self.assertEqual(original["result"], "PASS")
+        valid_mapping = original["mappings"][0]
+        for mappings in (
+            "not-a-list",
+            [{"question": "Missing identity"}],
+            [{**valid_mapping, "question_id": "bad identity"}],
+            [{"question_id": "name", "question": ""}],
+            [valid_mapping, valid_mapping],
+        ):
+            payload = copy.deepcopy(original)
+            payload["mappings"] = mappings
+            with self.subTest(mappings=mappings):
+                self._rewrite_audit(row, payload)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertEqual(
+                    decision.reasons,
+                    ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+                )
+
+    def test_malformed_persisted_preflight_mappings_refuse_real_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        payload["mappings"] = "not-a-list"
+        self._rewrite_audit(row, payload)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+        decision = authorize_submission(
+            self.store, self.application_id, 100, policy=self.policy,
+        )
+        self._assert_no_submission_claim(decision)
+        self.assertIn("SENSITIVE_REVIEW_REQUIRED", decision.reasons)
+
+    def test_malformed_document_generation_context_refuses_admission(self):
+        for context in ("not-a-dict", ["x"], []):
+            with self.subTest(context=context):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == "confidence-policy-document-resume",
+                    ).values(generation_context=context))
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+                self.assertIn("UNVERIFIED_FACTS", decision.reasons)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == "confidence-policy-document-resume",
+                    ).values(generation_context=None))
+
     def test_auto_submit_facts_do_not_certify_inconsistent_preflight(self):
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
         payload = copy.deepcopy(row["payload"])
@@ -307,6 +361,8 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             {"missing": [{"question_id": "unresolved"}]},
             {"missing": "not-a-list"},
             {"reason": "UNMAPPED_REQUIRED_QUESTION"},
+            {"mappings": "not-a-list"},
+            {"mappings": [*base["mappings"], base["mappings"][0]]},
             {
                 "answer_review": [{
                     "question_id": "name",
@@ -349,6 +405,15 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             {**valid, "answer_review": [{**valid["answer_review"][0], "review_required": True}]},
             {**valid, "answer_review": [{**valid["answer_review"][0], "unbound": True}]},
             {**valid, "answer_review": [valid["answer_review"][0], valid["answer_review"][0]]},
+            {**valid, "mappings": "not-a-list"},
+            {**valid, "mappings": [{"question_id": "name"}]},
+            {
+                **valid,
+                "mappings": [
+                    {"question_id": "name", "question": "Name"},
+                    {"question_id": "name", "question": "Name"},
+                ],
+            },
         ):
             with self.subTest(malformed=malformed):
                 self.assertFalse(preflight_questions_resolved(malformed))
@@ -397,6 +462,9 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             ({**valid, "documents": [valid["documents"][0], valid["documents"][0]]}, documents),
             (valid, []),
             (valid, ["not-a-document"]),
+            (valid, [{**documents[0], "generation_context": "not-a-dict"}]),
+            (valid, [{**documents[0], "generation_context": ["x"]}]),
+            (valid, [{**documents[0], "generation_context": []}]),
         ):
             with self.subTest(malformed=malformed, documents=bound_documents):
                 self.assertFalse(document_validation_acceptable(
