@@ -345,11 +345,45 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         self.assertEqual(
             sorted(matching[0]["reasons"]), ["MATCH_ELIGIBLE_JOB", "NEW_ATS_TENANT"],
         )
+        self.assertEqual(matching[0]["highest_match_score"], 70.0)
         foreign_readback = self._read_public(
             "/company-discovery/requests", profile_id="foreign-profile-57",
         )
         self.assertEqual(foreign_readback.status_code, 200, foreign_readback.text)
         self.assertEqual(foreign_readback.json()["requests"], [])
+        owned_progress = self._read_progress(queued["operation_id"], "fixture")
+        self.assertEqual(owned_progress.status_code, 200, owned_progress.text)
+        progress_body = owned_progress.json()
+        self.assertEqual(progress_body["operation_id"], queued["operation_id"])
+        self.assertEqual(progress_body["operation_type"], "COMPANY_DISCOVER")
+        self.assertEqual(progress_body["state"], "QUEUED")
+        for private_field in ("params", "error", "recovery_metadata"):
+            self.assertNotIn(private_field, progress_body)
+        foreign_progress = self._read_progress(
+            queued["operation_id"], "foreign-profile-57",
+        )
+        self.assertEqual(foreign_progress.status_code, 404, foreign_progress.text)
+        self.assertEqual(
+            foreign_progress.json(), {"detail": {"code": "OPERATION_NOT_FOUND"}},
+        )
+        owned_operations = self._read_public("/operations", profile_id="fixture")
+        self.assertEqual(owned_operations.status_code, 200, owned_operations.text)
+        listed = [
+            row for row in owned_operations.json()["operations"]
+            if row["id"] == queued["operation_id"]
+        ]
+        self.assertEqual(len(listed), 1, owned_operations.json())
+        self.assertEqual(listed[0]["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        self.assertEqual(listed[0]["params"]["profile_id"], "fixture")
+        foreign_operations = self._read_public(
+            "/operations", profile_id="foreign-profile-57",
+        )
+        self.assertEqual(foreign_operations.status_code, 200, foreign_operations.text)
+        self.assertEqual(foreign_operations.json()["operations"], [])
+        self.assertEqual(
+            foreign_operations.json()["queue_depth"],
+            {"queued": 0, "running": 0, "total": 0},
+        )
 
     def test_recovered_foreign_profile_operation_is_blocked_before_discovery(self):
         discovery, queued = self._approve_blocked_redirect()

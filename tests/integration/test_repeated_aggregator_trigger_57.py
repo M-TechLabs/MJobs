@@ -225,6 +225,9 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         self.assertEqual(len(fired), 1)
         self.assertIn(REASON, fired[0]["reasons"])
         self.assertIn("MATCH_ELIGIBLE_JOB", fired[0]["reasons"])
+        other = copy.deepcopy(PROFILE)
+        other["id"] = "repeated-other-profile"
+        self.store.save_profile(other)
         from services.company_discovery.requests import (
             approve_discovery_request, list_discovery_requests,
         )
@@ -237,6 +240,12 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
             row for row in self._operations() if row["id"] == queued["operation_id"]
         )
         self.assertEqual(operation["params"]["trigger_reason"], REASON)
+        self.assertEqual(operation["params"]["profile_id"], "fixture")
+        self.assertEqual(
+            operation["params"]["profile_version"],
+            self.store.profile("fixture")["version"],
+        )
+        self.assertEqual(operation["params"]["dispatch_priority"], "NORMAL")
         self.assertEqual(
             operation_public_record(operation)["params"]["trigger_reason"], REASON,
         )
@@ -247,6 +256,10 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         )
         self.assertEqual(readback["reasons"], fired[0]["reasons"])
         self.assertEqual(readback["status"], "QUEUED")
+        self.assertEqual(
+            list_discovery_requests(self.store, profile_id="repeated-other-profile"),
+            [],
+        )
 
     def _operations(self):
         with self.store.engine.connect() as connection:
