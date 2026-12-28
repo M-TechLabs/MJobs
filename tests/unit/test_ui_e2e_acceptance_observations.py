@@ -74,7 +74,7 @@ def test_saved_it_search_reload_requires_exact_scoped_criteria_and_visible_selec
     response = SimpleNamespace(url=f"{origin}/search-profiles?profile_id={profile_id}",
         request=SimpleNamespace(method="GET", timing={"startTime": start_time}),
         status=500 if change == "read-status" else 200,
-        json=lambda: {"search_profiles": rows})
+        json=lambda **_: {"search_profiles": rows})
     active.input_value.side_effect = [profile_id, "other-profile" if change == "active-profile" else profile_id]
     option.get_attribute.return_value = "other-search" if change == "selector-id" else search_id
     selector.last = selector
@@ -525,7 +525,7 @@ def test_step16_creates_and_reads_a_fresh_schedule_off_search(readback_overrides
         parsed = SearchProfileInput.model_validate(payload)
         assert SavedSearchRule.from_mapping(parsed.scheduler).enabled is False
         writes.append(payload)
-        return SimpleNamespace(ok=True, json=lambda: {"id": payload["id"]})
+        return SimpleNamespace(ok=True, json=lambda **_: {"id": payload["id"]})
 
     def read(path):
         payload = writes[-1]

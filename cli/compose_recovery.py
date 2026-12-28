@@ -65,7 +65,11 @@ def _unique_json_object(pairs):
 
 
 def _response_json(response):
-    """Decode one HTTP JSON readback without accepting duplicate object keys."""
+    """Decode one HTTP or browser JSON readback without accepting duplicate keys."""
+    body = getattr(response, "body", None)
+    raw = body() if callable(body) else getattr(response, "content", None)
+    if isinstance(raw, (bytes, bytearray, str)):
+        return json.loads(raw, object_pairs_hook=_unique_json_object)
     return response.json(object_pairs_hook=_unique_json_object)
 
 
