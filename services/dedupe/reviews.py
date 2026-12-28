@@ -127,6 +127,8 @@ def _merge_approved_review(store, review_id, timestamp):
         if row is None:
             return _merge_audit_reply(connection, review_id)
         row = dict(row)
+        if row["decision"] == "NEVER_MERGE" or row["state"] == "NEVER_MERGE":
+            raise ValueError("DUPLICATE_MERGE_NEVER_MERGE_FORBIDDEN")
         connection.execute(update(m.dedupe_reviews).where(
             m.dedupe_reviews.c.id == review_id).values(
                 state="MERGE_APPROVED", decision="MERGE", updated_at=timestamp))

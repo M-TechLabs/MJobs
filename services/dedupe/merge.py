@@ -83,6 +83,14 @@ def _pinned_jobs(connection, job_ids):
                     table.c.job_id == job_id)).scalar_one():
                 pinned.add(job_id)
                 break
+    # Professional contact links attach to jobs polymorphically, so their job
+    # owner must survive too instead of being left pointing at a deleted job.
+    pinned.update(connection.execute(select(
+        m.professional_contact_links.c.entity_id,
+    ).where(
+        m.professional_contact_links.c.entity_type == "job",
+        m.professional_contact_links.c.entity_id.in_(tuple(job_ids)),
+    )).scalars())
     return pinned
 
 
@@ -280,8 +288,9 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     routes, lifecycle evidence and candidate provenance are preserved; current
     canonical values are re-resolved with normal source authority priority.
     Applications and route choices retain their exact route targets. User
-    tracking, review state and immutable job-scoped artifacts stay attached to
-    the survivor; if both jobs own such artifacts the merge fails closed.
+    tracking, review state, job-linked contacts and immutable job-scoped
+    artifacts stay attached to the survivor; if both jobs own such artifacts
+    the merge fails closed.
     """
     if (not isinstance(left_job_id, str) or not left_job_id
             or not isinstance(right_job_id, str) or not right_job_id
@@ -327,13 +336,24 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
 
     moved_postings = list(connection.execute(select(m.postings.c.id).where(
         m.postings.c.job_id == drop)).scalars())
-    moved_routes = connection.execute(select(func.count()).select_from(
-        m.routes).where(m.routes.c.job_id == drop)).scalar_one()
+    keep_route_ids = list(connection.execute(select(m.routes.c.id).where(
+        m.routes.c.job_id == keep)).scalars())
+    drop_route_ids = list(connection.execute(select(m.routes.c.id).where(
+        m.routes.c.job_id == drop)).scalars())
+    moved_routes = len(drop_route_ids)
+    # Canonical value resolution expects one collector-owned route whose id is
+    # the job id, a single route, or one exact verified-ATS route. Surviving
+    # jobs can legitimately carry opaque route ids (manual captures, discovered
+    # routes). Keep the survivor's own routes visible during resolution and
+    # attach the loser's preserved routes immediately after, before deletion.
+    defer_drop_routes = bool(keep_route_ids) and keep not in keep_route_ids and (
+        len(keep_route_ids) + len(drop_route_ids) > 1)
     moved_applications = connection.execute(select(func.count()).select_from(
         m.applications).where(m.applications.c.job_id == drop)).scalar_one()
 
-    connection.execute(update(m.routes).where(
-        m.routes.c.job_id == drop).values(job_id=keep))
+    if not defer_drop_routes:
+        connection.execute(update(m.routes).where(
+            m.routes.c.job_id == drop).values(job_id=keep))
     connection.execute(update(m.postings).where(
         m.postings.c.job_id == drop).values(job_id=keep))
     connection.execute(update(m.job_lifecycle_observations).where(
@@ -356,7 +376,6 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     _reconcile_reviews(connection, keep, drop)
     # selected_search_match_results are immutable historical captures; their
     # stored job_id is retained as captured rather than rewritten.
-    connection.execute(delete(m.jobs).where(m.jobs.c.id == drop))
 
     from services.audit_history import record_job_discovered, record_job_merged
     from services.dedupe.source_values import _refresh_match, resolve_job_values
@@ -370,6 +389,10 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
         resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
     else:
         resolve_lifecycle(connection, keep)
+    if defer_drop_routes:
+        connection.execute(update(m.routes).where(
+            m.routes.c.job_id == drop).values(job_id=keep))
+    connection.execute(delete(m.jobs).where(m.jobs.c.id == drop))
     job = dict(connection.execute(select(m.jobs).where(
         m.jobs.c.id == keep)).mappings().one())
     for profile_id in sorted(affected_profiles):

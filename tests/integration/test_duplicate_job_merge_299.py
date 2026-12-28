@@ -21,6 +21,10 @@ from services.dedupe.reviews import (
 from services.discovery.company_feed import import_company_feed_jobs
 from services.documents.generate import prepare
 from services.tracking.jobs import add_job_note, read_job_tracking, set_job_disposition
+from services.tracking.professional_contacts import (
+    add_professional_contact_link,
+    create_professional_contact,
+)
 from services.tracking.recently_viewed import list_recent_job_views, record_job_view
 from tests.integration.test_spine import PROFILE
 
@@ -258,10 +262,97 @@ class _DuplicateMergeFixture(unittest.TestCase):
         self.assertEqual(self.store.count("canonical_jobs"), 1)
         self.assertEqual(self.store.count("job_postings"), 2)
 
+    def _opaque_route_merge_proof(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.routes.update().where(
+                m.routes.c.job_id == employer_job).values(id="route-employer"))
+            connection.execute(m.routes.update().where(
+                m.routes.c.job_id == aggregator_job).values(id="route-aggregator"))
+        review = save_review_candidate(
+            self.store, aggregator_job, employer_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        approved = record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(approved["merged_into_job_id"], employer_job)
+        self.assertEqual(approved["merge"]["routes_moved"], 1)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        job = self.store.job(employer_job, "fixture")
+        self.assertEqual({route["id"] for route in job["routes"]},
+                         {"route-employer", "route-aggregator"})
+        self.assertEqual(job["application_url"], "https://employer.example/jobs/123")
+        resolution = job["attributes"]["source_resolution"]
+        self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
+        self.assertFalse(resolution["route_review_required"])
+
 
 class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
     def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
         self._merge_preservation_proof()
+
+    def test_merge_refuses_never_merge_override_without_mutation(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        decided = record_review_decision(self.store, review["id"], "NEVER_MERGE")
+        self.assertEqual(decided["state"], "NEVER_MERGE")
+        with self.assertRaisesRegex(
+                ValueError, "^DUPLICATE_MERGE_NEVER_MERGE_FORBIDDEN$"):
+            record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(self.store.count("job_postings"), 2)
+        self.assertEqual(
+            list_duplicate_reviews(self.store, "NEVER_MERGE")[0]["id"], review["id"],
+        )
+        with TestClient(self._api()) as client:
+            rejected = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+        self.assertEqual(rejected.status_code, 409)
+        self.assertIn("DUPLICATE_MERGE_NEVER_MERGE_FORBIDDEN", rejected.text)
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(
+            list_duplicate_reviews(self.store, "NEVER_MERGE")[0]["decision"],
+            "NEVER_MERGE",
+        )
+
+    def test_merge_preserves_routes_with_opaque_ids_and_source_resolution(self):
+        self._opaque_route_merge_proof()
+
+    def test_merge_remaps_and_combines_related_review_pairs(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        self._contact_proposal(employer_job, "keep")
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.jobs, {
+                "id": "third-job", "company_id": "company", "requisition": "THIRD",
+                "title": "Third Role", "description": "Third duplicate fixture.",
+                "skills": [], "location": "Dallas, TX", "remote_type": "ONSITE",
+                "attributes": {},
+            })
+        moved = save_review_candidate(
+            self.store, aggregator_job, "third-job", 0.7, {"reason": "MOVED"},
+        )
+        kept = save_review_candidate(
+            self.store, employer_job, "third-job", 0.8, {"reason": "KEPT"},
+        )
+        record_review_decision(self.store, moved["id"], "NEVER_MERGE")
+        record_review_decision(self.store, kept["id"], "KEEP_SEPARATE")
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        approved = record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(approved["merged_into_job_id"], employer_job)
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        rows = list_duplicate_reviews(self.store)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            (rows[0]["left_job_id"], rows[0]["right_job_id"]),
+            tuple(sorted((employer_job, "third-job"))),
+        )
+        self.assertEqual(rows[0]["decision"], "NEVER_MERGE")
+        self.assertEqual(rows[0]["state"], "NEVER_MERGE")
+        self.assertEqual(rows[0]["id"],
+                         identity("duplicate-review", *sorted((employer_job, "third-job"))))
 
     def test_merge_refuses_cross_company_and_conflicting_user_state_without_mutation(self):
         employer_job, aggregator_job = self._collect_duplicates()
@@ -327,6 +418,41 @@ class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
             proposal = connection.execute(select(m.contact_proposals).where(
                 m.contact_proposals.c.id == "proposal-one")).mappings().one()
         self.assertEqual(proposal["job_id"], aggregator_job)
+
+    def test_merge_keeps_job_with_professional_contact_link_as_survivor(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        contact = create_professional_contact(
+            self.store, "fixture", {
+                "name": "Jordan Recruiter",
+                "role": "Recruiter",
+                "organization": "Synthetic Employer",
+                "email": "jordan@example.test",
+            }, "contact-create-1",
+        )
+        add_professional_contact_link(
+            self.store, "fixture", contact["id"], {
+                "type": "job",
+                "entity_id": aggregator_job,
+                "label": "Python Developer",
+            }, "contact-link-1",
+        )
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        approved = record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(approved["merged_into_job_id"], aggregator_job)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("job_postings"), 2)
+        with self.store.engine.connect() as connection:
+            link = connection.execute(select(m.professional_contact_links).where(
+                m.professional_contact_links.c.id == identity(
+                    "professional-contact-link", "fixture", contact["id"],
+                    "job", aggregator_job,
+                ),
+            )).mappings().one()
+        self.assertEqual(link["entity_type"], "job")
+        self.assertEqual(link["entity_id"], aggregator_job)
+        self.assertEqual(link["label"], "Python Developer")
 
     def test_merge_refuses_when_both_jobs_own_immutable_artifacts(self):
         employer_job, aggregator_job = self._collect_duplicates()
@@ -400,6 +526,9 @@ class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
 
     def test_postgres_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
         self._merge_preservation_proof()
+
+    def test_postgres_merge_preserves_routes_with_opaque_ids_and_source_resolution(self):
+        self._opaque_route_merge_proof()
 
     def test_postgres_concurrent_merges_serialize_without_deadlock_or_duplicate_audit(self):
         import threading
