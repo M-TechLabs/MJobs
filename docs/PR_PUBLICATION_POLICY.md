@@ -43,7 +43,10 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
 6. **GitHub Actions and the merge gate.** Actions is enabled. The `ci.yml` gating
    workflow keeps `pull_request` and `merge_group` triggers and calls Integration,
    Disposable Compose, Dependencies and Secret scan as `workflow_call` workers;
-   **CI / required** evaluates their needed results fail-closed. The ruleset was switched on
+   **CI / required** evaluates their needed results fail-closed. Pull requests run
+   only the light fast gates, dependency review and secret scan; the full heavy
+   integration and connected-acceptance workers run once in the merge queue on every
+   `merge_group`, never on pull-request events or `audit-go` label changes. The ruleset was switched on
    2026-12-18: **CI / required** is the single required status and the owner-operated
    **MJobs / local change validation** status is retired as the required gate. GitHub
    merge queue is enabled (see the live merge gate below).
@@ -159,25 +162,21 @@ skipped checks as PASS. A report without a candidate is inventory only;
 
 The repository ruleset was switched on 2026-12-18. This section describes the live state.
 
-- **Required check:** exactly **CI / required**. On a PR before independent exact-head
-  audit GO, this is **light readiness only**, not proof of integration or acceptance.
-  Only CI-fast (including Python/unit, Web/build, Repository and its aggregate),
-  secret scan and dependency review allocate runners. Existing draft/docs-only
-  scoping within those light workflows remains. Heavy workflow calls are skipped
-  before GO and appear as SKIPPED; they are not PASS and are not left pending
-  indefinitely. After GO, integration and Compose calls enforce their original
-  draft/docs-only exceptions. On **every merge_group**, including docs-only groups,
+- **Required check:** exactly **CI / required**. On a PR, **CI / required** is
+  **light readiness only**, not proof of integration
+  or acceptance. Pull-request CI allocates runners only for CI-fast (including
+  Python/unit, Web/build, Repository and its aggregate), secret scan and dependency
+  review. Existing draft/docs-only scoping within those light workflows remains.
+  The heavy integration and Compose call jobs are merge-queue-only and appear as
+  SKIPPED on pull requests; they are not PASS and are not left pending indefinitely.
+  On **every merge_group**, including docs-only groups,
   Python, Web, integration shards, Compose, dependencies and secret scan must
   actually succeed; a missing, failed, cancelled, timed out or skipped gate fails
   the queue aggregate. The workers run inside the `ci.yml` dependency graph, so
   their check names appear as `<caller> / <called>`; **CI / required** reads the
   needed job results explicitly and never polls check runs from a runner while
-  waiting. Labeled/unlabeled PR events do not rerun dependency review or secret
-  scan; their light calls are deliberately skipped on those events, while the
-  head's non-label run owns those scans. `CI / required` accepts such a skipped
-  light call only after one read-only exact-head check-run lookup proves the new
-  `<caller> / <called>` light check runs already succeeded for that exact head;
-  failed, cancelled, pending, missing or unreadable prior scans fail closed.
+  waiting. Pull requests no longer trigger CI from labeled/unlabeled events; a new
+  head runs the light checks once and the heavy suite runs once in the merge queue.
 - **Merge queue:** the active `MJobs verified pull-request integration` ruleset enables
   the `ALLGREEN` merge queue. It requires **CI / required**, allows up to five entries
   to build and merge, and starts a group after one entry or a one-minute wait. Queue
@@ -199,49 +198,49 @@ The repository ruleset was switched on 2026-12-18. This section describes the li
 ## Exact-head audit GO and hosted scheduling
 
 The integration coordinator alone issues `audit-go:<full lowercase PR head SHA>`
-after a fresh independent non-author GO on that exact head. Heavy PR job conditions
-use GitHub's direct expression
+after a fresh independent non-author GO on that exact head. The label is consumed
+only by the comment-only automatic first-pass review workflow, which keeps its
+fork guard and exact-head expression
 `contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))`.
-No PR-controlled script supplies or overrides this authorization. Generic `audit-go`,
-short hashes, old-head labels, comments and label substrings do not match. A new
-push invalidates the previous head's label; labeled/unlabeled events reevaluate.
-GitHub expressions compare strings **case-insensitively**, so an uppercase variant
-also matches. Canonical lowercase issuance is a coordinator convention, not an
-engine-enforced case-sensitive check. Collaborators able to apply labels are trusted;
-external fork authors cannot apply repository labels. Fork jobs remain hosted.
+No CI or heavy job condition references the label: pull-request CI stays light and
+the merge queue runs the heavy integration and connected-acceptance suite once per
+group. No PR-controlled script supplies or overrides this authorization. Generic
+`audit-go`, short hashes, old-head labels, comments and label substrings do not
+match. A new push invalidates the previous head's label; labeled/unlabeled events
+reevaluate the comment-only review. GitHub expressions compare strings
+**case-insensitively**, so an uppercase variant also matches. Canonical lowercase
+issuance is a coordinator convention, not an engine-enforced case-sensitive check.
+Collaborators able to apply labels are trusted; external fork authors cannot apply
+repository labels. Fork jobs remain hosted.
 
 Workflow YAML itself is editable in a PR. Protected review of all workflow changes
 and coordinator control of label issuance are prerequisites; this is not a sandbox
 against a collaborator who can modify workflows or label an unaudited head. This PR
 changes no rulesets, settings, secrets, runner activation or local routing. The live
 ruleset currently requires CI / required and ALLGREEN merge queue; it does not itself
-prove the independent audit. Do not bypass the queue or mistake pre-GO green for
+prove the independent audit. Do not bypass the queue or mistake light PR green for
 full validation. See [GitHub expression semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions).
 
-Before GO, **all jobs** in integration, connected acceptance, scoring acceptance,
-AI task settings acceptance, Codespaces, Fleet and automatic DeepSeek first-pass
-review are skipped without allocating a runner. After GO, existing PR path filters
-still apply to specialized workflows. All validation families run on merge_group
-without PR path/draft/docs filtering; DeepSeek remains PR-only and comment-only.
-The documentation verification comment is manual-only, preventing CI-fast completion
-from triggering a fourth pre-GO family. The first-pass DeepSeek run cannot establish
-the initial GO; independent review must happen separately before the coordinator labels.
+Heavy integration, connected acceptance, scoring acceptance, AI task settings
+acceptance, Codespaces and Fleet control run from `merge_group` (plus their existing
+non-PR schedules, manual dispatches or main push paths) and never trigger on
+pull_request events, including audit-label changes. Pull-request CI therefore stays
+light and does not duplicate the merge-queue heavy work. DeepSeek remains PR-only,
+label-gated and comment-only. The documentation verification comment is manual-only,
+preventing CI-fast completion from triggering another PR family. The first-pass
+DeepSeek run cannot establish the initial GO; independent review must happen
+separately before the coordinator labels.
 
 The `ci.yml` PR run cancels superseded work for the same PR. Called workers retain
 their per-family concurrency groups, and non-PR validation groups include the unique
 run ID, with cancellation disabled, so even pending merge-group runs cannot supersede
 each other through a shared concurrency group.
 
-This item68 change overlaps PR #1906's item6 trusted-gate workflow edits. The
-integration owner must reconcile or supersede duplicate gating before either merges;
-#1906 and its B3 runner routing are not source inputs to this change. Local routing
-and activation remain unchanged. Apply fast-checks before the separate PR #1909
-web-only fastlane route; this change retains the existing fast-job conditions so
-the route can compose without a workflow conflict. Merge-group scope always emits
-heavy=true, including documentation-only groups. PR #1909 owns its runner policy
-exception and routing qualification; neither is included here. Publication requires fresh independent exact-head
-review, no active branch run and running + queued + expected hosted work below 25;
-auto-merge remains off and initial PR labels remain empty.
+Local runner routing and activation remain unchanged. Merge-group scope always
+emits heavy=true, including documentation-only groups, and fork pull requests
+remain GitHub-hosted. Required-check and ruleset changes are not part of the
+workflow-only PR; any proposed transition must be prepared separately with exact
+current-to-proposed context and event-availability details for owner approval.
 
 ## Local evidence before publishing
 

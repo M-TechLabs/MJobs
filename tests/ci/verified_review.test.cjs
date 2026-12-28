@@ -109,7 +109,7 @@ test('mock: realistic workflow_run PR payload without user or repository fields 
   await run({github, context: ctx, core: core()});
   assert.equal(calls.createComment.length, 1);
 });
-test('mock: a later sibling workflow completion can post after all five exact-head gates pass', async () => {
+test('mock: a later sibling workflow completion can post after all listed exact-head light gates pass', async () => {
   const {github, calls} = eligibleFixtureMock();
   await run({github, context: context({workflowName: 'Secret scan - reviewed history'}), core: core()});
   assert.equal(calls.createComment.length, 1);
@@ -131,7 +131,7 @@ test('mock: refusal on a failing exact-head check logs the failing gate and writ
   const c = core();
   await run({github, context: context(), core: c});
   assert.equal(calls.createComment.length, 0);
-  assert.match(c.infos[0], /Integration \/ PostgreSQL and Redis/);
+  assert.match(c.infos[0], /Dependency review worker \/ Dependencies \/ introduced vulnerabilities/);
 });
 test('mock: an existing bot comment for the same head suppresses a duplicate', async () => {
   const f = fixture();
