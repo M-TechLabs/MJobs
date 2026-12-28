@@ -251,18 +251,20 @@ def run(project, archive):
                                 environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
         except (Exception,KeyboardInterrupt,SystemExit) as error:
             if publish_started and not launched:
-                names=None
-                for attempt in range(2):
+                names=_marker_names(execute,destination)
+                markers={name for name in (names or set())
+                         if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                attempts=0
+                while attempts<2 and ((names is None and attempts==0) or markers=={b'receipt.ready'}):
                     try:
                         execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
                               action='Withdraw unpublished migration authorization')
                     except (Exception,KeyboardInterrupt,SystemExit):
                         pass
+                    attempts+=1
                     names=_marker_names(execute,destination)
                     markers={name for name in (names or set())
                              if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
-                    if markers!={b'receipt.ready'}:
-                        break
                 raise _withdrawal_refusal(error,names or set()) from None
             raise
     return archive
