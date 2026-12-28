@@ -15,27 +15,42 @@ _HIDDEN_STYLE = re.compile(
 _CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
 _SOURCE_WHITESPACE = re.compile(r"\s+")
 _PREFORMATTED_TAGS = {"pre", "textarea"}
-_WHITE_SPACE_TOKENS = {
-    "normal": "normal",
-    "nowrap": "normal",
-    "collapse": "normal",
-    "wrap": "normal",
-    "pre": "pre",
-    "pre-wrap": "pre",
-    "preserve": "pre",
-    "break-spaces": "pre",
-    "pre-line": "pre-line",
-    "preserve-breaks": "pre-line",
-    "preserve-spaces": "pre-spaces",
+_CSS_WIDE_KEYWORDS = {"inherit", "initial", "unset", "revert", "revert-layer"}
+_WHITE_SPACE_LEGACY = {
+    "normal": ("collapse", "wrap"),
+    "nowrap": ("collapse", "nowrap"),
+    "pre": ("preserve", "nowrap"),
+    "pre-wrap": ("preserve", "wrap"),
+    "pre-line": ("preserve-breaks", "wrap"),
+    "break-spaces": ("break-spaces", "wrap"),
+    "collapse": ("collapse", "wrap"),
+    "wrap": ("collapse", "wrap"),
+    "preserve": ("preserve", "wrap"),
+    "preserve-breaks": ("preserve-breaks", "wrap"),
+    "preserve-spaces": ("preserve-spaces", "wrap"),
 }
-_WHITE_SPACE_COLLAPSE_TOKENS = {
-    "collapse": "normal",
-    "preserve": "pre",
-    "preserve-breaks": "pre-line",
-    "preserve-spaces": "pre-spaces",
-    "break-spaces": "pre",
+_WHITE_SPACE_COLLAPSE_VALUES = {
+    "collapse", "discard", "preserve", "preserve-breaks", "preserve-spaces",
+    "break-spaces",
 }
-_WHITE_SPACE_WRAP_TOKENS = {"wrap", "nowrap"}
+_WHITE_SPACE_WRAP_VALUES = {"wrap", "nowrap"}
+_OVERFLOW_VALUES = {"visible", "hidden", "clip", "scroll", "auto"}
+_STYLE_INITIAL = {
+    "display": "inline",
+    "content-visibility": "visible",
+    "clip": "auto",
+    "clip-path": "none",
+    "-webkit-clip-path": "none",
+    "overflow-x": "visible",
+    "overflow-y": "visible",
+    "visibility": "visible",
+    "white-space-collapse": "collapse",
+    "width": "auto",
+    "height": "auto",
+    "max-width": "none",
+    "max-height": "none",
+}
+_INHERITED_STYLE_PROPERTIES = {"visibility", "white-space-collapse"}
 _CLIP_RECT = re.compile(r"^rect\(\s*(.*?)\s*\)$", re.I | re.S)
 _CLIP_INSET = re.compile(r"^inset\(\s*(.*?)\s*\)$", re.I | re.S)
 _CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
@@ -94,8 +109,8 @@ def _decode_css_escapes(value):
     return "".join(result)
 
 
-def _style_declarations(style):
-    """Return the winning declarations from an inline CSS style value."""
+def _style_entries(style):
+    """Return inline CSS declarations in source order."""
     parts = []
     current = []
     quote = ""
@@ -142,7 +157,7 @@ def _style_declarations(style):
         index += 1
     if current:
         parts.append("".join(current))
-    winners = {}
+    entries = []
     for part in parts:
         property_name, separator, value = part.partition(":")
         if not separator:
@@ -154,18 +169,82 @@ def _style_declarations(style):
         important = bool(_CSS_IMPORTANT.search(value))
         if important:
             value = _CSS_IMPORTANT.sub("", value).strip()
-        previous = winners.get(property_name)
-        if previous is not None and previous[0] and not important:
-            continue
-        winners[property_name] = (important, value.casefold())
-    return {name: value for name, (_, value) in winners.items()}
+        entries.append((property_name, value.casefold(), important))
+    return entries
+
+
+def _expand_white_space(value):
+    tokens = value.split()
+    if len(tokens) == 1:
+        token = tokens[0]
+        if token in _CSS_WIDE_KEYWORDS:
+            return token, token
+        return _WHITE_SPACE_LEGACY.get(token)
+    if len(tokens) == 2:
+        first, second = tokens
+        if first in _WHITE_SPACE_WRAP_VALUES and second in _WHITE_SPACE_COLLAPSE_VALUES:
+            return second, first
+        if second in _WHITE_SPACE_WRAP_VALUES and first in _WHITE_SPACE_COLLAPSE_VALUES:
+            return first, second
+    return None
+
+
+def _cascade_states(style):
+    states = {name: None for name in _STYLE_INITIAL}
+
+    def assign(property_name, value, important, order):
+        current = states.get(property_name)
+        if current is not None and current[0] and not important:
+            return
+        states[property_name] = (important, order, value)
+
+    for order, (property_name, value, important) in enumerate(_style_entries(style)):
+        if property_name == "all":
+            if value not in _CSS_WIDE_KEYWORDS:
+                continue
+            for name, initial in _STYLE_INITIAL.items():
+                if value == "initial":
+                    assigned = initial
+                elif value == "inherit":
+                    assigned = "inherit"
+                elif name in _INHERITED_STYLE_PROPERTIES:
+                    assigned = "inherit" if value == "unset" else "revert"
+                else:
+                    assigned = initial
+                assign(name, assigned, important, order)
+        elif property_name == "white-space":
+            expanded = _expand_white_space(value)
+            if expanded is not None:
+                assign("white-space-collapse", expanded[0], important, order)
+        elif property_name == "white-space-collapse":
+            if value in _WHITE_SPACE_COLLAPSE_VALUES or value in _CSS_WIDE_KEYWORDS:
+                assign(property_name, value, important, order)
+        elif property_name == "overflow":
+            tokens = value.split()
+            if len(tokens) == 1 and (
+                tokens[0] in _OVERFLOW_VALUES or tokens[0] in _CSS_WIDE_KEYWORDS
+            ):
+                assign("overflow-x", tokens[0], important, order)
+                assign("overflow-y", tokens[0], important, order)
+            elif len(tokens) == 2 and all(token in _OVERFLOW_VALUES for token in tokens):
+                assign("overflow-x", tokens[0], important, order)
+                assign("overflow-y", tokens[1], important, order)
+        elif property_name in {
+            "overflow-x", "overflow-y", "display", "content-visibility",
+            "clip", "clip-path", "-webkit-clip-path", "visibility",
+            "width", "height", "max-width", "max-height",
+        }:
+            assign(property_name, value, important, order)
+    return {
+        name: state[2] for name, state in states.items() if state is not None
+    }
 
 
 def _style_effects(style):
     """Return whether an inline style hard-hides content and any visibility override."""
     if not isinstance(style, str):
         return False, None
-    declarations = _style_declarations(style)
+    declarations = _cascade_states(style)
     if declarations.get("display", "") == "none":
         return True, None
     if declarations.get("content-visibility", "") == "hidden":
@@ -286,15 +365,19 @@ def _clip_path_is_hidden(value):
 
 
 def _overflow_clip_is_hidden(declarations):
-    overflow_tokens = []
-    for name in ("overflow", "overflow-x", "overflow-y"):
-        overflow_tokens.extend(declarations.get(name, "").split())
-    if not any(token in {"hidden", "clip"} for token in overflow_tokens):
+    hidden_x = declarations.get("overflow-x", "visible") in {"hidden", "clip"}
+    hidden_y = declarations.get("overflow-y", "visible") in {"hidden", "clip"}
+    if not hidden_x and not hidden_y:
         return False
-    return any(
+    width_zero = any(
         _ZERO_LENGTH.fullmatch(declarations.get(name, ""))
-        for name in ("width", "height", "max-width", "max-height")
+        for name in ("width", "max-width")
     )
+    height_zero = any(
+        _ZERO_LENGTH.fullmatch(declarations.get(name, ""))
+        for name in ("height", "max-height")
+    )
+    return (hidden_x and width_zero) or (hidden_y and height_zero)
 
 
 def _collapse_pre_line(value):
@@ -303,35 +386,28 @@ def _collapse_pre_line(value):
     return re.sub(r" *\n *", "\n", collapsed)
 
 
-def _declared_white_space(style):
-    if not isinstance(style, str):
-        return None
-    value = _style_declarations(style).get("white-space")
-    if value is None:
-        return None
-    tokens = value.split()
-    if len(tokens) == 1:
-        token = tokens[0]
-        if token in {"inherit", "unset", "initial"}:
-            return token
-        return _WHITE_SPACE_TOKENS.get(token)
-    if len(tokens) == 2:
-        first, second = tokens
-        if first in _WHITE_SPACE_WRAP_TOKENS and second in _WHITE_SPACE_COLLAPSE_TOKENS:
-            return _WHITE_SPACE_COLLAPSE_TOKENS[second]
-        if second in _WHITE_SPACE_WRAP_TOKENS and first in _WHITE_SPACE_COLLAPSE_TOKENS:
-            return _WHITE_SPACE_COLLAPSE_TOKENS[first]
-    return None
-
-
 def _white_space_mode(element, inherited):
-    declared = _declared_white_space(element.get("style"))
+    style = element.get("style")
+    declared = (
+        _cascade_states(style).get("white-space-collapse")
+        if isinstance(style, str) else None
+    )
     if declared in {"inherit", "unset"}:
         return inherited
     if declared == "initial":
         return "normal"
-    if declared in {"normal", "pre", "pre-line", "pre-spaces"}:
-        return declared
+    if declared in {"revert", "revert-layer"}:
+        return "pre" if element.name in _PREFORMATTED_TAGS else inherited
+    modes = {
+        "collapse": "normal",
+        "discard": "normal",
+        "preserve": "pre",
+        "preserve-breaks": "pre-line",
+        "preserve-spaces": "pre-spaces",
+        "break-spaces": "pre",
+    }
+    if declared in modes:
+        return modes[declared]
     return "pre" if element.name in _PREFORMATTED_TAGS else inherited
 
 

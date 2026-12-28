@@ -300,6 +300,29 @@ def test_listing_description_matches_first_duplicate_attribute_semantics():
         assert 'hidden duplicate sentinel' not in value
 
 
+def test_listing_description_honors_css_cascade_precedence():
+    description = (
+        '<span style="display:none; all:initial">Visible reset duty.</span> '
+        '<span style="white-space: pre; white-space-collapse: collapse">'
+        '  collapsed  duty.  </span> '
+        '<span style="width:0; overflow:hidden; overflow-x:visible">'
+        ' visible overflow duty.</span>'
+        '<span style="display:none"> hidden reset sentinel</span>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible reset duty. collapsed duty. visible overflow duty.'
+        assert 'hidden reset sentinel' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'

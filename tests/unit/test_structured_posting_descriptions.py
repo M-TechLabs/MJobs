@@ -361,6 +361,29 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         for sentinel in ("webkit clip sentinel", "auto rect sentinel"):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_matches_cascade_precedence_for_shorthand_declarations(self):
+        result = structured_text(
+            "<p style='white-space: pre; white-space-collapse: collapse'>  a   b\n c  </p>"
+            "<p style='white-space-collapse: preserve'>  kept   spaces\n next  </p>"
+            "<p style='white-space-collapse: preserve-breaks'>  line  one\n  line two  </p>"
+            "<p style='white-space-collapse: preserve-spaces'>  space   kept\nnext  </p>"
+            "<p>Before <span style='width:0; overflow:hidden; overflow-x:visible'>"
+            "Visible x overflow</span> "
+            "<span style='width:0; overflow-x:hidden'>Hidden x overflow</span>after</p>"
+            "<p>Before <span style='display:none; all:initial'>Visible all reset</span> after</p>"
+            "<p>Before <span style='all:initial; display:none'>Hidden all then none</span>"
+            " after</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "a b c\n  kept   spaces\n next  \nline one\nline two\n"
+            "  space   kept next  \nBefore Visible x overflow after\n"
+            "Before Visible all reset after\nBefore after",
+        )
+        self.assertNotIn("Hidden x overflow", result)
+        self.assertNotIn("Hidden all then none", result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
