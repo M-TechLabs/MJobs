@@ -502,13 +502,8 @@ def _validate_started_lineage(connection, handoff, entry, observed_operation):
     )
 
 
-def _committed_match_result(connection, handoff, entry, observed_operation):
-    """Detect a matching result persisted for this handoff's attempt lineage."""
-    payload = entry["payload"]
-    if not _validate_started_lineage(
-            connection, handoff, entry, observed_operation):
-        return False
-    other_started = connection.execute(select(
+def _profile_started_entries(connection, handoff):
+    rows = connection.execute(select(
         m.audit.c.payload, m.audit.c.timestamp,
     ).where(
         m.audit.c.action == MATCH_HANDOFF_STARTED_ACTION,
@@ -518,13 +513,94 @@ def _committed_match_result(connection, handoff, entry, observed_operation):
     ).order_by(
         m.audit.c.timestamp.asc(), m.audit.c.id.asc(),
     )).mappings()
-    next_other_started = None
-    for row in other_started:
-        other_payload = row["payload"]
+    entries = []
+    for row in rows:
+        payload = row["payload"]
         timestamp = row["timestamp"]
-        if (not isinstance(other_payload, dict)
+        if (not isinstance(payload, dict)
                 or not isinstance(timestamp, str) or not timestamp):
-            return False
+            return None
+        entries.append({"payload": payload, "timestamp": timestamp})
+    return entries
+
+
+def _overlap_successor_job_ids(connection, handoff, since_timestamp):
+    started = _profile_started_entries(connection, handoff)
+    if started is None:
+        return set(handoff["job_ids"])
+    candidates = set(handoff["job_ids"])
+    overlap = set()
+    for index, entry in enumerate(started):
+        payload = entry["payload"]
+        timestamp = entry["timestamp"]
+        if payload.get("handoff_id") == handoff["handoff_id"]:
+            continue
+        if timestamp <= since_timestamp:
+            continue
+        other_jobs = payload.get("job_ids")
+        if (not isinstance(other_jobs, list)
+                or any(not isinstance(job_id, str) or not job_id
+                       for job_id in other_jobs)):
+            return candidates
+        shared = candidates & set(other_jobs)
+        if not shared:
+            continue
+        other_handoff_id = payload.get("handoff_id")
+        if not isinstance(other_handoff_id, str) or not other_handoff_id:
+            return candidates
+        touched = connection.execute(select(m.audit.c.id).where(
+            m.audit.c.id.in_((
+                _matched_event_id(other_handoff_id),
+                identity(
+                    "pipeline-match-handoff-consumed-v1", other_handoff_id,
+                ),
+            )),
+        ).limit(1)).first() is not None
+        if not touched:
+            next_timestamp = None
+            for later in started[index + 1:]:
+                candidate_timestamp = later["timestamp"]
+                if candidate_timestamp > timestamp and (
+                        next_timestamp is None
+                        or candidate_timestamp < next_timestamp):
+                    next_timestamp = candidate_timestamp
+            audit_query = select(m.audit.c.id).where(
+                m.audit.c.entity_id == handoff["profile_id"],
+                m.audit.c.action == "MATCHES_RECALCULATED",
+                m.audit.c.payload["profile_version"].as_string()
+                == handoff["profile_version"],
+                m.audit.c.timestamp >= timestamp,
+            )
+            if next_timestamp is not None:
+                audit_query = audit_query.where(
+                    m.audit.c.timestamp < next_timestamp,
+                )
+            touched = connection.execute(
+                audit_query.limit(1),
+            ).first() is not None
+        if touched:
+            overlap.update(shared)
+    return overlap
+
+
+def _committed_match_result(connection, handoff, entry, observed_operation):
+    """Detect a matching result persisted for this handoff's attempt lineage.
+
+    Returns whether this handoff's own completed result is proven and, if so,
+    the staged candidates whose rows may have been touched by later overlapping
+    handoff work and therefore need scoped recalculation.
+    """
+    payload = entry["payload"]
+    if not _validate_started_lineage(
+            connection, handoff, entry, observed_operation):
+        return False, ()
+    started = _profile_started_entries(connection, handoff)
+    if started is None:
+        return False, ()
+    next_other_started = None
+    for other in started:
+        other_payload = other["payload"]
+        timestamp = other["timestamp"]
         if other_payload.get("handoff_id") == handoff["handoff_id"]:
             continue
         if timestamp > entry["timestamp"] and (
@@ -537,22 +613,34 @@ def _committed_match_result(connection, handoff, entry, observed_operation):
         m.audit.c.payload["profile_version"].as_string()
         == handoff["profile_version"],
         m.audit.c.timestamp >= entry["timestamp"],
-    )
+    ).order_by(m.audit.c.timestamp.asc(), m.audit.c.id.asc())
     if next_other_started is not None:
         audit_query = audit_query.where(
             m.audit.c.timestamp < next_other_started,
         )
-    audit = connection.execute(audit_query.limit(1)).first()
-    if audit is None:
-        return False
+    audits = list(connection.execute(audit_query).scalars())
+    if not audits:
+        return False, ()
     existing_job_ids, matched_job_ids, digest = _candidate_match_state(
         connection, handoff,
     )
     if not existing_job_ids <= matched_job_ids:
-        return False
+        return False, ()
     if not handoff["job_ids"]:
-        return True
-    return digest != payload["pre_match_digest"]
+        if len(audits) > 1:
+            return False, ()
+        overlap = _overlap_successor_job_ids(
+            connection, handoff, entry["timestamp"],
+        )
+        return True, tuple(sorted(overlap))
+    if digest == payload["pre_match_digest"]:
+        return False, ()
+    if len(audits) > 1:
+        return False, ()
+    overlap = _overlap_successor_job_ids(
+        connection, handoff, entry["timestamp"],
+    )
+    return True, tuple(sorted(overlap))
 
 
 def _write_started_event(store, handoff, observed_operation):
@@ -769,10 +857,18 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         )
         matched_marker = _matched_event(connection, handoff)
         started_entries = _started_entries(connection, handoff)
+        scoped_recalculate_ids = ()
         if matched_marker is not None:
             committed_result = True
+            if started_entries:
+                scoped_recalculate_ids = tuple(sorted(
+                    _overlap_successor_job_ids(
+                        connection, handoff,
+                        started_entries[-1]["timestamp"],
+                    ),
+                ))
         elif started_entries:
-            committed_result = _committed_match_result(
+            committed_result, scoped_recalculate_ids = _committed_match_result(
                 connection, handoff, started_entries[-1],
                 observed_operation,
             )
@@ -782,14 +878,19 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
         raise ValueError("MATCH_HANDOFF_INVALID")
+    recalculate_job_ids = None
     if not committed_result:
         _write_started_event(store, handoff, observed_operation)
+        recalculate_job_ids = list(handoff["job_ids"])
+    elif scoped_recalculate_ids:
+        recalculate_job_ids = list(scoped_recalculate_ids)
+    if recalculate_job_ids is not None:
         if recalculate_fn is None:
             from services.discovery.matching import recalculate as recalculate_fn
         recalculate_fn(
             store, handoff["profile_id"],
             profile_version=handoff["profile_version"],
-            check=check, candidate_job_ids=list(handoff["job_ids"]),
+            check=check, candidate_job_ids=recalculate_job_ids,
             scoring_criteria=handoff["scoring_criteria"],
             allow_source_less_discovery=allow_source_less_discovery,
         )

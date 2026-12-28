@@ -1558,6 +1558,255 @@ def test_scoped_replay_recalculates_when_own_completed_result_is_absent(
     reopened.engine.dispose()
 
 
+def test_scoped_replay_recalculates_only_overlapping_successor_subset(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="overlapping-successor",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    overlap_job_id, unaffected_job_id = expected_job_ids
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    assert claimed["attempt_count"] == 2
+    original_append = handoff_module._append_once
+
+    def stop_before_marker(
+            connection, event_id, entity_id, action, payload, timestamp=None):
+        if action == handoff_module.MATCH_HANDOFF_MATCHED_ACTION:
+            raise RuntimeError("synthetic stop before completed marker")
+        return original_append(
+            connection, event_id, entity_id, action, payload, timestamp,
+        )
+
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=stop_before_marker), pytest.raises(RuntimeError):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=claimed["attempt_count"],
+        )
+    a_rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    assert set(a_rows) == set(expected_job_ids)
+    for row in a_rows.values():
+        assert row["profile_version"] == staged_version
+        assert row["id"] == identity(
+            row["job_id"], "fixture", staged_version,
+        )
+    with reopened.engine.begin() as connection:
+        other = stage_match_handoff(
+            connection,
+            operation_id="overlapping-successor-operation",
+            profile_id="fixture",
+            profile_version=staged_version,
+            source_id="overlapping-source",
+            search_profile_id="overlapping-search",
+            scoring_criteria={
+                "include_titles": ["Engineer"],
+                "remote": "ANY",
+                "role_scoring_profile": {
+                    "id": "successor-overlap-profile",
+                    "version": "synthetic-v1",
+                    "schema_version": 1,
+                    "role_family": "Systems",
+                    "weights": {"skills": 100},
+                    "thresholds": {},
+                },
+            },
+            job_ids=[overlap_job_id],
+            collection_summary=deepcopy(handoff["collection_summary"]),
+        )
+    other_result = consume_match_handoff(reopened, other["handoff_id"])
+    assert other_result["state"] == "CONSUMED"
+    successor_row = next(
+        row for row in _match_rows(reopened)
+        if row["job_id"] == overlap_job_id
+    )
+    assert (
+        successor_row["score"] != a_rows[overlap_job_id]["score"]
+        or successor_row["components"] != a_rows[overlap_job_id]["components"]
+    )
+    unaffected_row = next(
+        row for row in _match_rows(reopened)
+        if row["job_id"] == unaffected_job_id
+    )
+    assert unaffected_row["components"] == a_rows[unaffected_job_id]["components"]
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    assert recover_expired(reopened) == 1
+    replacement = claim(reopened, case["operation_id"])
+    assert replacement is not None and replacement["state"] == "RUNNING"
+    assert replacement["attempt_count"] == 3
+    calls = []
+
+    def tracking_recalculate(store_arg, profile_id, *args, **kwargs):
+        calls.append(list(kwargs.get("candidate_job_ids") or []))
+        return tasks_module.recalculate(store_arg, profile_id, *args, **kwargs)
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=replacement["attempt_count"],
+        recalculate_fn=tracking_recalculate,
+    )
+    assert result["state"] == "CONSUMED"
+    assert calls == [[overlap_job_id]]
+    rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    assert rows[overlap_job_id]["score"] == a_rows[overlap_job_id]["score"]
+    assert (
+        rows[overlap_job_id]["components"]
+        == a_rows[overlap_job_id]["components"]
+    )
+    assert rows[unaffected_job_id]["score"] == a_rows[unaffected_job_id]["score"]
+    assert (
+        rows[unaffected_job_id]["components"]
+        == a_rows[unaffected_job_id]["components"]
+    )
+    with reopened.engine.connect() as connection:
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == "MATCHES_RECALCULATED",
+            m.audit.c.entity_id == "fixture",
+        )).scalars())) == 3
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == handoff_module.MATCH_HANDOFF_MATCHED_ACTION,
+            m.audit.c.entity_id == case["operation_id"],
+        )).scalars())) == 1
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == handoff_module.MATCH_HANDOFF_STARTED_ACTION,
+            m.audit.c.entity_id == case["operation_id"],
+        )).scalars())) == 1
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
+def test_marker_present_replay_recalculates_overlapping_successor_subset(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="overlapping-after-marker",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    overlap_job_id, unaffected_job_id = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    assert claimed["attempt_count"] == 2
+    original_append = handoff_module._append_once
+
+    def stop_before_ack(
+            connection, event_id, entity_id, action, payload, timestamp=None):
+        if action == handoff_module.MATCH_HANDOFF_CONSUMED_ACTION:
+            raise RuntimeError("synthetic stop before acknowledgement")
+        return original_append(
+            connection, event_id, entity_id, action, payload, timestamp,
+        )
+
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=stop_before_ack), pytest.raises(RuntimeError):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=claimed["attempt_count"],
+        )
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    a_rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in {overlap_job_id, unaffected_job_id}
+    }
+    assert set(a_rows) == {overlap_job_id, unaffected_job_id}
+    with reopened.engine.begin() as connection:
+        other = stage_match_handoff(
+            connection,
+            operation_id="overlapping-after-marker-operation",
+            profile_id="fixture",
+            profile_version=staged_version,
+            source_id="overlapping-marker-source",
+            search_profile_id="overlapping-marker-search",
+            scoring_criteria={
+                "include_titles": ["Engineer"],
+                "remote": "ANY",
+                "role_scoring_profile": {
+                    "id": "successor-marker-profile",
+                    "version": "synthetic-v1",
+                    "schema_version": 1,
+                    "role_family": "Systems",
+                    "weights": {"skills": 100},
+                    "thresholds": {},
+                },
+            },
+            job_ids=[overlap_job_id],
+            collection_summary=deepcopy(handoff["collection_summary"]),
+        )
+    other_result = consume_match_handoff(reopened, other["handoff_id"])
+    assert other_result["state"] == "CONSUMED"
+    successor_row = next(
+        row for row in _match_rows(reopened)
+        if row["job_id"] == overlap_job_id
+    )
+    assert (
+        successor_row["score"] != a_rows[overlap_job_id]["score"]
+        or successor_row["components"] != a_rows[overlap_job_id]["components"]
+    )
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    assert recover_expired(reopened) == 1
+    replacement = claim(reopened, case["operation_id"])
+    assert replacement is not None and replacement["state"] == "RUNNING"
+    assert replacement["attempt_count"] == 3
+    calls = []
+
+    def tracking_recalculate(store_arg, profile_id, *args, **kwargs):
+        calls.append(list(kwargs.get("candidate_job_ids") or []))
+        return tasks_module.recalculate(store_arg, profile_id, *args, **kwargs)
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=replacement["attempt_count"],
+        recalculate_fn=tracking_recalculate,
+    )
+    assert result["state"] == "CONSUMED"
+    assert calls == [[overlap_job_id]]
+    rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in {overlap_job_id, unaffected_job_id}
+    }
+    assert rows[overlap_job_id]["score"] == a_rows[overlap_job_id]["score"]
+    assert (
+        rows[overlap_job_id]["components"]
+        == a_rows[overlap_job_id]["components"]
+    )
+    assert rows[unaffected_job_id]["components"] == (
+        a_rows[unaffected_job_id]["components"]
+    )
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
