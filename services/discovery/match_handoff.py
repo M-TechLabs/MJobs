@@ -20,6 +20,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now
 
 MATCH_HANDOFF_STAGED_ACTION = "PIPELINE_MATCH_HANDOFF_STAGED"
+MATCH_HANDOFF_MATCHED_ACTION = "PIPELINE_MATCH_HANDOFF_MATCHED"
 MATCH_HANDOFF_CONSUMED_ACTION = "PIPELINE_MATCH_HANDOFF_CONSUMED"
 MATCH_HANDOFF_PENDING = "PENDING"
 MATCH_HANDOFF_CONSUMED = "CONSUMED"
@@ -39,6 +40,11 @@ _STAGED_FIELDS = frozenset({
     "schema_version", "handoff_id", "operation_id", "profile_id",
     "profile_version", "source_id", "search_profile_id", "job_ids",
     "scoring_criteria", "collection_summary", "external_submission_enabled",
+})
+_MATCHED_FIELDS = frozenset({
+    "schema_version", "handoff_id", "operation_id", "profile_id",
+    "profile_version", "job_ids", "matched_count",
+    "external_submission_enabled",
 })
 
 
@@ -300,6 +306,48 @@ def _consumed_event(connection, handoff_id, *, operation_id=None,
     }
 
 
+def _matched_event_id(handoff_id):
+    return identity("pipeline-match-handoff-matched-v1", handoff_id)
+
+
+def _matched_payload(handoff):
+    return {
+        "schema_version": _SCHEMA_VERSION,
+        "handoff_id": handoff["handoff_id"],
+        "operation_id": handoff["operation_id"],
+        "profile_id": handoff["profile_id"],
+        "profile_version": handoff["profile_version"],
+        "job_ids": list(handoff["job_ids"]),
+        "matched_count": len(handoff["job_ids"]),
+        "external_submission_enabled": False,
+    }
+
+
+def _matched_event(connection, handoff):
+    """Return the durable completed matching result for one handoff, or None."""
+    matched_id = _matched_event_id(handoff["handoff_id"])
+    row = connection.execute(select(m.audit).where(
+        m.audit.c.id == matched_id,
+    )).mappings().one_or_none()
+    if row is None:
+        return None
+    payload = row["payload"]
+    if (row["action"] != MATCH_HANDOFF_MATCHED_ACTION
+            or row["entity_id"] != handoff["operation_id"]
+            or not isinstance(payload, dict)
+            or set(payload) != _MATCHED_FIELDS
+            or payload.get("schema_version") != _SCHEMA_VERSION
+            or payload.get("handoff_id") != handoff["handoff_id"]
+            or payload.get("operation_id") != handoff["operation_id"]
+            or payload.get("profile_id") != handoff["profile_id"]
+            or payload.get("profile_version") != handoff["profile_version"]
+            or payload.get("job_ids") != list(handoff["job_ids"])
+            or payload.get("matched_count") != len(handoff["job_ids"])
+            or payload.get("external_submission_enabled") is not False):
+        raise ValueError("MATCH_HANDOFF_INVALID")
+    return payload
+
+
 def _project(payload, *, state, consumed_at=None):
     return {
         "handoff_id": payload["handoff_id"],
@@ -468,20 +516,35 @@ def consume_match_handoff(store, handoff_id, *, check=None,
             connection, handoff, require_running=require_running,
             expected_attempt=operation_attempt,
         )
+        completed_result = _matched_event(connection, handoff)
     if handoff["state"] == MATCH_HANDOFF_CONSUMED:
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
         raise ValueError("MATCH_HANDOFF_INVALID")
-    if recalculate_fn is None:
-        from services.discovery.matching import recalculate as recalculate_fn
-
-    recalculate_fn(
-        store, handoff["profile_id"],
-        profile_version=handoff["profile_version"],
-        check=check, candidate_job_ids=list(handoff["job_ids"]),
-        scoring_criteria=handoff["scoring_criteria"],
-        allow_source_less_discovery=allow_source_less_discovery,
-    )
+    if completed_result is None:
+        if recalculate_fn is None:
+            from services.discovery.matching import recalculate as recalculate_fn
+        recalculate_fn(
+            store, handoff["profile_id"],
+            profile_version=handoff["profile_version"],
+            check=check, candidate_job_ids=list(handoff["job_ids"]),
+            scoring_criteria=handoff["scoring_criteria"],
+            allow_source_less_discovery=allow_source_less_discovery,
+        )
+        # Record completed matching durably before acknowledgement so a later
+        # restarted attempt replays this result even if the acknowledgement
+        # transaction rolls back or cancellation pauses the retry boundary.
+        with store.engine.begin() as connection:
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            _append_once(
+                connection, _matched_event_id(handoff["handoff_id"]),
+                handoff["operation_id"], MATCH_HANDOFF_MATCHED_ACTION,
+                _matched_payload(handoff), timestamp=now(),
+            )
+            stored_result = _matched_event(connection, handoff)
+            if stored_result is None:
+                raise ValueError("MATCH_HANDOFF_INVALID")
     check()
     consumed_at = now()
     consumed_id = identity(
@@ -555,6 +618,7 @@ __all__ = [
     "MATCH_HANDOFF_CONSUMED",
     "MATCH_HANDOFF_CONSUMED_ACTION",
     "MATCH_HANDOFF_CUTOFF",
+    "MATCH_HANDOFF_MATCHED_ACTION",
     "MATCH_HANDOFF_PENDING",
     "MATCH_HANDOFF_STAGED_ACTION",
     "consume_match_handoff",
