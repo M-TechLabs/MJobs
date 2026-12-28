@@ -216,33 +216,53 @@ def render_reviewed_resume_workspace_export(store, profile_id: str, job_id: str,
         from docx import Document
         from docx.shared import Pt
         from services.documents.render import render_pdf
-        from services.documents.validation import validate_formats
+        from services.documents.validation import _read, pdf_tokens_match
+        from services.documents.errors import PreparationError
+        from pypdf import PdfReader
 
         with tempfile.TemporaryDirectory(
                 prefix="mjobs-resume-workspace-export-") as directory:
             root = Path(directory)
-            docx_path, pdf_path, txt_path = (
-                root / "resume.docx", root / "resume.pdf", root / "resume.txt")
-            document = Document()
-            document.styles["Normal"].font.name = "Arial"
-            document.styles["Normal"].font.size = Pt(11)
-            for line in paragraphs:
-                if document_language:
-                    run = document.add_paragraph().add_run(line)
-                    set_docx_run_language(run, document_language)
-                else:
-                    document.add_paragraph(line)
-            document.save(str(docx_path))
+            docx_path, pdf_path = root / "resume.docx", root / "resume.pdf"
+            if format == "txt":
+                return text.encode("utf-8")
+            if format == "docx":
+                document = Document()
+                document.styles["Normal"].font.name = "Arial"
+                document.styles["Normal"].font.size = Pt(11)
+                for line in paragraphs:
+                    if document_language:
+                        run = document.add_paragraph().add_run(line)
+                        set_docx_run_language(run, document_language)
+                    else:
+                        document.add_paragraph(line)
+                document.save(str(docx_path))
+                if _read(
+                    docx_path,
+                    lambda path: [
+                        paragraph.text for paragraph in Document(path).paragraphs
+                    ],
+                ) != paragraphs:
+                    raise PreparationError(
+                        'DOCUMENT_CONTENT_MISMATCH',
+                        'DOCX content differs from validated assertions',
+                    )
+                return docx_path.read_bytes()
             render_pdf(pdf_path, paragraphs)
             if document_language:
                 set_pdf_document_language(pdf_path, document_language)
-            txt_path.write_text(text + "\n", encoding="utf-8", newline="\n")
-            validate_formats(
-                {"docx": docx_path, "pdf": pdf_path, "txt": txt_path},
-                paragraphs,
+            pdf_text = _read(
+                pdf_path,
+                lambda path: ' '.join(
+                    page.extract_text() for page in PdfReader(path).pages
+                ),
             )
-            return (text.encode("utf-8") if format == "txt"
-                    else {"docx": docx_path, "pdf": pdf_path}[format].read_bytes())
+            if not pdf_tokens_match(pdf_text, ' '.join(paragraphs)):
+                raise PreparationError(
+                    'DOCUMENT_CONTENT_MISMATCH',
+                    'PDF content differs from validated assertions',
+                )
+            return pdf_path.read_bytes()
 
     try:
         return bounded_filesystem_call(

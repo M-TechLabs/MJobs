@@ -6,6 +6,7 @@ rewrites captured posting data.
 """
 from collections.abc import Mapping
 from itertools import islice
+import unicodedata
 
 
 DEFAULT_MAX_CANDIDATES = 500
@@ -25,6 +26,10 @@ _FILTER_FIELDS = (
 )
 
 
+def _fold(value):
+    return unicodedata.normalize("NFC", value).casefold()
+
+
 def _terms(criteria, field):
     values = criteria.get(field, [])
     if not isinstance(values, (list, tuple)) or len(values) > MAX_TERMS:
@@ -33,7 +38,7 @@ def _terms(criteria, field):
     for value in values:
         if not isinstance(value, str) or not value.strip() or len(value.strip()) > MAX_TERM_LENGTH:
             raise ValueError(f"{field} contains an invalid text term")
-        cleaned.append(value.strip().casefold())
+        cleaned.append(_fold(value.strip()))
     return tuple(cleaned)
 
 
@@ -47,12 +52,12 @@ def _aliases(criteria):
             raise ValueError("technology_aliases contains an invalid canonical term")
         if not isinstance(aliases, (list, tuple)) or len(aliases) > 30:
             raise ValueError("technology_aliases contains an invalid alias list")
-        values = {canonical.strip().casefold()}
+        values = {_fold(canonical.strip())}
         for alias in aliases:
             if not isinstance(alias, str) or not alias.strip() or len(alias.strip()) > 100:
                 raise ValueError("technology_aliases contains an invalid alias")
-            values.add(alias.strip().casefold())
-        result[canonical.strip().casefold()] = values
+            values.add(_fold(alias.strip()))
+        result[_fold(canonical.strip())] = values
     return result
 
 
@@ -65,7 +70,7 @@ def _corpus(row):
     ]
     skills = row.get("skills") or []
     if isinstance(skills, set):
-        values.extend(sorted(skills, key=lambda value: str(value).casefold()))
+        values.extend(sorted(skills, key=lambda value: _fold(str(value))))
     elif isinstance(skills, (list, tuple)):
         values.extend(skills)
     else:
@@ -77,7 +82,7 @@ def _corpus(row):
         if len(text) > MAX_TEXT_FIELD_LENGTH:
             truncated = True
             text = text[:MAX_TEXT_FIELD_LENGTH]
-        folded_values.append(text.casefold())
+        folded_values.append(_fold(text))
     return " ".join(folded_values), truncated
 
 
@@ -89,7 +94,7 @@ def _contains(term, corpus, aliases):
 def _rejection_reasons(row, filters, aliases):
     raw_title = str(row.get("title") or "")
     title_uncertain = len(raw_title) > MAX_TEXT_FIELD_LENGTH
-    title = raw_title[:MAX_TEXT_FIELD_LENGTH].casefold()
+    title = _fold(raw_title[:MAX_TEXT_FIELD_LENGTH])
     include_titles = filters["include_titles"]
     if include_titles and not title_uncertain and not any(term in title for term in include_titles):
         return ("TITLE_NOT_INCLUDED",)

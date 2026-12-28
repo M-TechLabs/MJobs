@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-25T16:43:23Z",
+  "generated_at": "2026-12-28T11:15:00Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -130,8 +130,11 @@
       ]
     },
     "MJ-REF-009": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-28-mj-ref-009-multilingual-acceptance.json"
+      ],
+      "note": "PASS on exact code head 8a21b21170895e027a8b1e1a7677dc01e7eba419 (protected base c90cb6d0 plus preserved candidate e2c16842, Unicode NFC search-fold fix 3056e77b3, and cheap prefilter Unicode normalization; live protected main fd49c00a clean projection tree ba30abbd). All five criteria were locally verified: shared en/es LocaleProvider/useLocale/catalog boundary with localized Documents/shell/resume export-revision copy and Spanish persistence/fallback; explicit source_language/document_language in generation_context, per-revision resume source_refs and DOCX run w:lang / PDF catalog /Lang with resume-workspace saved-revision readback of only explicit valid normalized tags; Unicode parsing/JSON/CSV export tests and NFC/NFD equivalent search/prefilter/title/alias/exclusion matching tests; es-MX headless Chromium Documents, Spanish generated-document and resume-workspace saved-revision readback/export/failed-PDF acceptance on unchanged web/workspace Python tree 3056e77b3 (5 passed, 6 subtests; NOT_RUN on 8a21b2117, no named heavy lease admitted); authoritative source text preserved with no silent translation. Focused #379 Python 26 passed with 12 PostgreSQL-guarded skips and 25 subtests; changed cheap prefilter unit/contract/integration 31 passed with 14 subtests; affected resume 54 passed with 151 subtests; Unicode/search 231 passed with 564 subtests; locked web Vitest 151 tests passed on unchanged web tree, with typecheck, production build and targeted eslint passed on identical web tree 3056e77b3; catalogue, progress validate, dashboard CURRENT, reference provenance, check_repository, commit provenance and git diff check passed. Hosted CI / required and PR CI secret scan passed on 8a21b2117; fresh independent non-author exact-head review, merge queue, merge and integration-owner closure remain pending; additional heavy UI screens and translated generated prose are not claimed. Original MJ-REQ requirements remain separate."
     },
     "MJ-REF-010": {
       "result": "PASS",
