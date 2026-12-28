@@ -60,7 +60,7 @@ class _DatabaseScope:
 
     __slots__ = (
         "lock", "deadline", "abandoned", "active_code", "active_raw", "active_owner", "raws",
-        "raw_epochs",
+        "raw_epochs", "raw_owners",
     )
 
     def __init__(self, deadline):
@@ -72,6 +72,7 @@ class _DatabaseScope:
         self.active_owner = None
         self.raws = []
         self.raw_epochs = {}
+        self.raw_owners = {}
 
     def track_locked(self, raw):
         if raw is not None and not any(item is raw for item in self.raws):
@@ -253,6 +254,7 @@ class DatabaseBounds:
             with owner.lock:
                 owner.raws = [item for item in owner.raws if item is not raw]
                 owner.raw_epochs.pop(id(raw), None)
+                owner.raw_owners.pop(id(raw), None)
                 if owner.active_raw is raw:
                     owner.active_raw = None
                     owner.active_owner = None
@@ -261,6 +263,7 @@ class DatabaseBounds:
             with scope.lock:
                 scope.raws = [item for item in scope.raws if item is not raw]
                 scope.raw_epochs.pop(id(raw), None)
+                scope.raw_owners.pop(id(raw), None)
                 if scope.active_raw is raw:
                     scope.active_raw = None
                     scope.active_owner = None
@@ -339,12 +342,13 @@ class DatabaseBounds:
                         # still holds.
                         scope.raws = []
                         scope.raw_epochs.clear()
+                        scope.raw_owners.clear()
             if scope.abandoned or time.monotonic() >= scope.deadline:
                 raise DatabaseOperationTimeout(scope.active_code or "DATABASE_NETWORK_TIMEOUT")
             return result
 
         def abort_scope():
-            detach = False
+            detach_owners = []
             with scope.lock:
                 scope.abandoned = True
                 raw = scope.active_raw
@@ -353,13 +357,23 @@ class DatabaseBounds:
                 if raw is not None:
                     epoch = scope.raw_epochs.get(id(raw))
                     if epoch is not None and self._abandon_owned(raw, scope, epoch):
-                        detach = owner is not None
+                        active_owner = scope.raw_owners.get(id(raw)) or owner
+                        if active_owner is not None:
+                            detach_owners.append(active_owner)
                 for item in tracked:
+                    if item is raw:
+                        continue
                     epoch = scope.raw_epochs.get(id(item))
-                    if epoch is not None:
-                        self._abandon_owned(item, scope, epoch)
-            if detach and raw is not None and owner is not None:
-                self._detach_without_blocking_close(owner)
+                    if epoch is not None and self._abandon_owned(item, scope, epoch):
+                        item_owner = scope.raw_owners.get(id(item))
+                        if item_owner is not None:
+                            detach_owners.append(item_owner)
+            seen_owners = set()
+            for detach_owner in detach_owners:
+                if detach_owner is None or id(detach_owner) in seen_owners:
+                    continue
+                seen_owners.add(id(detach_owner))
+                self._detach_without_blocking_close(detach_owner)
 
         def late_cleanup(_result, _failure):
             with scope.lock:
@@ -370,6 +384,7 @@ class DatabaseBounds:
                 ]
                 scope.raws = []
                 scope.raw_epochs.clear()
+                scope.raw_owners.clear()
             for item, epoch in tracked:
                 try:
                     abandoned_item = (
@@ -457,10 +472,12 @@ class DatabaseBounds:
             entry = self._raw_epochs.get(id(raw))
             return entry is not None and entry[0] is raw and entry[1] == epoch
 
-    def _claim_scope_raw_locked(self, scope, raw):
+    def _claim_scope_raw_locked(self, scope, raw, owner=None):
         if raw is None:
             return
         scope.track_locked(raw)
+        if owner is not None and callable(getattr(owner, "invalidate", None)):
+            scope.raw_owners[id(raw)] = owner
         if id(raw) not in scope.raw_epochs:
             scope.raw_epochs[id(raw)] = self._raw_epoch(raw)
         self._register_scope_owner(raw, scope)
@@ -847,7 +864,7 @@ class DatabaseBounds:
                 if not borrowed:
                     scope.active_raw = raw
                     scope.active_owner = owner
-                    self._claim_scope_raw_locked(scope, raw)
+                    self._claim_scope_raw_locked(scope, raw, owner)
             try:
                 result = invoke()
             finally:

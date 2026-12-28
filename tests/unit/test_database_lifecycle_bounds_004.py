@@ -1621,6 +1621,167 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
 
+    def test_abandoned_scope_late_cleanup_cannot_close_overlapping_peer_checkout(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table overlap_rows (x integer)")
+            connection.exec_driver_sql("insert into overlap_rows values (1), (2), (3)")
+        close_count_before = self.control.close_count
+        self.control.close_event.clear()
+        close_entered, close_release = self.control.stall("close")
+        outer_ready = threading.Event()
+        allow_return = threading.Event()
+        scope_done = threading.Event()
+        peer_ready = threading.Event()
+        peer_release = threading.Event()
+        scope_outcome = []
+        peer_outcome = []
+        outer_holder = {}
+        peer_holder = {}
+        self.addCleanup(close_release.set)
+        self.addCleanup(allow_return.set)
+        self.addCleanup(peer_release.set)
+        self.addCleanup(self.control.unstall, "close")
+        try:
+            def outer_work():
+                connection = self.store.engine.connect()
+                outer_holder["connection"] = connection
+                raw = connection.connection.dbapi_connection
+                outer_holder["raw"] = raw
+                before = connection.execute(
+                    text("select sum(x) from overlap_rows"),
+                ).scalar_one()
+                outer_holder["value"] = before
+                outer_ready.set()
+                if not allow_return.wait(5):
+                    raise RuntimeError("abandoned scope return latch timed out")
+                return before
+
+            def scope_caller():
+                try:
+                    scope_outcome.append((
+                        "OK", self.store.run_bounded(outer_work, timeout=.3),
+                    ))
+                except BaseException as error:
+                    scope_outcome.append((
+                        "ERROR", type(error).__name__, getattr(error, "code", None),
+                    ))
+                finally:
+                    scope_done.set()
+
+            scope_thread = threading.Thread(
+                target=scope_caller, name="abandoned-scope", daemon=True,
+            )
+            outer_holder["scope_thread"] = scope_thread
+            scope_thread.start()
+            if not outer_ready.wait(3):
+                raise RuntimeError("abandoned scope did not open its connection")
+            self.assertTrue(scope_done.wait(3), "abandoned scope did not time out")
+            self.assertEqual(
+                scope_outcome,
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+            )
+            self.assertEqual(outer_holder.get("value"), 6)
+            outer_holder["invalidated_after_timeout"] = (
+                outer_holder["connection"].invalidated
+            )
+
+            allow_return.set()
+            self.assertTrue(
+                close_entered.wait(3),
+                "abandoned scope did not begin its late raw close",
+            )
+
+            def peer_work():
+                old_connection = outer_holder["connection"]
+                old_connection.close()
+                outer_holder["old_connection_closed"] = True
+                with self.store.engine.connect() as peer_connection:
+                    peer_raw = peer_connection.connection.dbapi_connection
+                    outer_holder["peer_reused_old_raw"] = (
+                        peer_raw is outer_holder["raw"]
+                    )
+                    first = sum(peer_connection.execute(
+                        text("select x from overlap_rows order by x"),
+                    ).scalars().all())
+                    peer_holder["first"] = first
+                    peer_ready.set()
+                    if not peer_release.wait(5):
+                        raise RuntimeError("peer release latch timed out")
+                    second = sum(peer_connection.execute(
+                        text("select x from overlap_rows order by x"),
+                    ).scalars().all())
+                    return (first, second)
+
+            def peer_caller():
+                try:
+                    peer_outcome.append((
+                        "OK", self.store.run_bounded(peer_work, timeout=3),
+                    ))
+                except BaseException as error:
+                    peer_outcome.append((
+                        "ERROR", type(error).__name__, str(error)[:160],
+                    ))
+
+            peer_thread = threading.Thread(
+                target=peer_caller, name="overlapping-peer", daemon=True,
+            )
+            peer_holder["thread"] = peer_thread
+            peer_thread.start()
+            if not peer_ready.wait(3):
+                raise RuntimeError(
+                    f"overlapping peer did not reach its query: {peer_outcome!r}",
+                )
+            self.control.unstall("close")
+            close_release.set()
+            self.assertTrue(
+                self.control.close_event.wait(2),
+                "late abandoned raw close did not complete",
+            )
+            peer_release.set()
+            peer_thread.join(5)
+            self.assertFalse(peer_thread.is_alive())
+            self.assertEqual(
+                peer_outcome,
+                [("OK", (6, 6))],
+                "late abandoned cleanup invalidated the overlapping peer checkout",
+            )
+            self.assertFalse(outer_holder.get("peer_reused_old_raw"))
+            self.assertTrue(outer_holder.get("old_connection_closed"))
+            self.assertTrue(
+                outer_holder.get("invalidated_after_timeout"),
+                "timed-out scope did not detach its checked-out connection",
+            )
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+            self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
+            self.assertEqual(
+                self.control.close_count, close_count_before + 1,
+                "abandoned cleanup closed the peer raw or double-closed",
+            )
+        finally:
+            self.control.unstall("close")
+            close_release.set()
+            allow_return.set()
+            peer_release.set()
+            scope_thread = outer_holder.get("scope_thread")
+            if scope_thread is not None:
+                scope_thread.join(5)
+            peer_thread = peer_holder.get("thread")
+            if peer_thread is not None:
+                peer_thread.join(5)
+            connection = outer_holder.pop("connection", None)
+            if connection is not None:
+                try:
+                    connection.close()
+                except BaseException:
+                    pass
+            self.control.close_event.wait(2)
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+        self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+        self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
         with self.store.engine.begin() as connection:
