@@ -93,7 +93,10 @@ def capture_redacted_screenshot(page, path, *, timeout_ms=None, full_page=True,
         page.locator(PRIVATE_VALUE_SELECTOR),
         page.locator(SENSITIVE_REGION_SELECTOR),
     ]
-    page.screenshot(
-        path=str(path), full_page=full_page, mask=masks, mask_color="#000000",
+    # Debug capture owns its bounded disk writer. Keep the synchronous
+    # Playwright API on its owning thread and request only in-memory PNG bytes.
+    destination = {} if path is None else {"path": str(path)}
+    return page.screenshot(
+        **destination, full_page=full_page, mask=masks, mask_color="#000000",
         style=SCREENSHOT_PRIVACY_STYLE, timeout=remaining_timeout(),
     )
