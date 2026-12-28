@@ -201,8 +201,9 @@ class FormReviewCancelRecovery008Tests(unittest.TestCase):
             cancel_resp = client.post(f"/operations/{operation['id']}/cancel")
             self.assertEqual(cancel_resp.status_code, 202, cancel_resp.text)
             cancel_body = cancel_resp.json()
+            self.assertEqual(cancel_body["reason"], "FORM_REVIEW_ALREADY_SAVED")
             self.assertEqual(cancel_body["state"], "RUNNING")
-            self.assertTrue(cancel_body["cancel_requested"])
+            self.assertFalse(cancel_body["cancel_requested"])
 
         self._expire_lease(operation["id"])
         reopened = self._reopen_store()
@@ -288,8 +289,12 @@ class FormReviewCancelRecovery008Tests(unittest.TestCase):
         with TestClient(create_app(
             self.store, self.origin, self.root, operation_mode="FIXTURE",
         )) as client:
-            self.assertEqual(client.post(
-                f"/operations/{operation['id']}/cancel").status_code, 202)
+            cancel_resp = client.post(f"/operations/{operation['id']}/cancel")
+            self.assertEqual(cancel_resp.status_code, 202, cancel_resp.text)
+            self.assertEqual(
+                cancel_resp.json()["reason"], "FORM_REVIEW_ALREADY_SAVED",
+            )
+            self.assertFalse(cancel_resp.json()["cancel_requested"])
         self._expire_lease(operation["id"])
         self.store.engine.dispose()
         script = """
@@ -848,6 +853,7 @@ store.engine.dispose()
         )
         parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
         real_handle = handle_form_review
+        cancel_result = {}
 
         def handle_then_request_cancel(store, operation, **_kwargs):
             result = real_handle(
@@ -857,7 +863,7 @@ store.engine.dispose()
                 ),
                 check=lambda: None,
             )
-            request_cancel(store, operation["id"])
+            cancel_result.update(request_cancel(store, operation["id"]))
             return result
 
         environment = {
@@ -876,6 +882,10 @@ store.engine.dispose()
 
         self.assertEqual(outcome["status"], "COMPLETED", outcome)
         self.assertIsNone(outcome["error_category"])
+        self.assertEqual(
+            cancel_result["reason"], "FORM_REVIEW_ALREADY_SAVED",
+        )
+        self.assertFalse(cancel_result["cancel_requested"])
         self.assertEqual(parser.call_count, 1)
         with self.store.engine.connect() as connection:
             saved = dict(connection.execute(select(m.operations).where(
@@ -905,12 +915,90 @@ store.engine.dispose()
         })
         self.assertEqual(self._operation_audit_events(self.store, operation_id), [
             ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
-            ("CANCELLATION_REQUESTED", {}),
             ("OPERATION_ATTEMPT_FINISHED", {
                 "state": "COMPLETED", "error": None, "attempt_count": 1,
                 "error_category": None,
             }),
         ])
+
+    def test_late_cancel_after_committed_receipt_is_not_acknowledged_or_audited(self):
+        operation = self._insert_running_operation("cancel-008-late-cancel-guard")
+        parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
+        with patch("workers.application_form_review.analyze_application_form",
+                   parser):
+            committed = handle_form_review(
+                self.store, operation,
+                fetch_html=lambda _url: (
+                    "<form><input type='email' name='email'></form>"
+                ),
+                check=lambda: None,
+            )
+
+        with TestClient(create_app(
+            self.store, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            cancel_resp = client.post(f"/operations/{operation['id']}/cancel")
+            self.assertEqual(cancel_resp.status_code, 202, cancel_resp.text)
+            cancel_body = cancel_resp.json()
+            self.assertEqual(
+                cancel_body["reason"], "FORM_REVIEW_ALREADY_SAVED",
+            )
+            self.assertEqual(cancel_body["state"], "RUNNING")
+            self.assertFalse(cancel_body["cancel_requested"])
+
+        with self.store.engine.connect() as connection:
+            row = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation["id"],
+            )).mappings().one())
+        self.assertEqual(row["state"], "RUNNING")
+        self.assertFalse(row["cancel_requested"])
+        self.assertIsNone(row["error"])
+        self.assertEqual(
+            self._operation_audit_events(self.store, operation["id"]), [],
+        )
+
+        self._expire_lease(operation["id"])
+        self.store.engine.dispose()
+        script = """
+import json, sys
+from sqlalchemy import select
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from workers.operations import recover_expired
+store = Store(sys.argv[1])
+store.bind_workspace_mode('FIXTURE')
+count = recover_expired(store)
+with store.engine.connect() as connection:
+    operation = dict(connection.execute(select(m.operations).where(
+        m.operations.c.id == sys.argv[2])).mappings().one())
+print(json.dumps({'count': count, 'operation': operation}, default=str))
+store.engine.dispose()
+"""
+        child = subprocess.run(
+            [sys.executable, "-c", script, self.database_url, operation["id"]],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+        result = json.loads(child.stdout)
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["operation"]["state"], "COMPLETED")
+        self.assertIsNone(result["operation"]["error"])
+        self.assertFalse(result["operation"]["cancel_requested"])
+        reopened = self._reopen_store()
+        self.assertEqual(self._operation_audit_events(reopened, operation["id"]), [
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 1,
+            }),
+        ])
+        self.assertEqual(len(self._audit_events(reopened, operation["id"])), 1)
+        replay_fetch = Mock(
+            side_effect=AssertionError("receipt must prevent another fetch"),
+        )
+        self.assertEqual(handle_form_review(
+            reopened, operation, fetch_html=replay_fetch, check=lambda: None,
+        ), committed)
+        replay_fetch.assert_not_called()
+        self.assertEqual(parser.call_count, 1)
 
 
 if __name__ == "__main__":
