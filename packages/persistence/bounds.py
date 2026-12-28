@@ -242,14 +242,23 @@ class DatabaseBounds:
         raw = _raw_connection(dbapi_connection)
         if raw is None:
             return
-        scope = self._active_scope()
-        if scope is not None:
-            with scope.lock:
-                if not scope.abandoned and not self._is_abandoned(raw):
-                    scope.raws = [item for item in scope.raws if item is not raw]
         owner = self._scope_owner(raw)
         if owner is not None:
+            with owner.lock:
+                owner.raws = [item for item in owner.raws if item is not raw]
+                if owner.active_raw is raw:
+                    owner.active_raw = None
+                    owner.active_owner = None
+        scope = self._active_scope()
+        if scope is not None and scope is not owner:
+            with scope.lock:
+                scope.raws = [item for item in scope.raws if item is not raw]
+                if scope.active_raw is raw:
+                    scope.active_raw = None
+                    scope.active_owner = None
+        if owner is not None:
             self._release_scope_owner(raw, owner)
+        self._release_abandoned(raw)
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -322,20 +331,21 @@ class DatabaseBounds:
                     self._abandon(raw)
                 for item in tracked:
                     self._abandon(item)
-            if owner is not None:
+            if owner is not None and raw is not None and self._scope_owner(raw) is scope:
                 self._detach_without_blocking_close(owner)
 
         def late_cleanup(_result, _failure):
             with scope.lock:
                 abandoned = scope.abandoned
                 tracked = list(scope.raws)
-                if not abandoned:
-                    scope.raws = []
+                scope.raws = []
             for item in tracked:
                 try:
-                    if abandoned or self._is_abandoned(item):
+                    abandoned_item = self._is_abandoned(item)
+                    owned = self._scope_owner(item) is scope
+                    if abandoned_item:
                         self._late_close(item)
-                    else:
+                    elif owned and not abandoned:
                         try:
                             item.close()
                         except BaseException:

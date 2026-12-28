@@ -802,6 +802,211 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
 
+    def test_cross_thread_checkin_cannot_let_stale_scope_invalidate_peer_checkout(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table nested_rows (x integer)")
+            connection.exec_driver_sql("insert into nested_rows values (1), (2), (3)")
+        close_count_before = self.control.close_count
+        inner_timeout = threading.Event()
+        inner_finished = threading.Event()
+        checked_in = threading.Event()
+        peer_ready = threading.Event()
+        peer_release = threading.Event()
+        finish_outer = threading.Event()
+        inner_outcome = []
+        inner_errors = []
+        peer_outcome = []
+        outer_values = []
+        outer_holder = {}
+        peer_holder = {}
+        self.addCleanup(finish_outer.set)
+        self.addCleanup(peer_release.set)
+        self.addCleanup(self.control.unstall, "fetchone")
+        try:
+            def outer_work():
+                outer_conn = self.store.engine.connect()
+                outer_holder["connection"] = outer_conn
+                outer_raw = outer_conn.connection.dbapi_connection
+                outer_holder["raw"] = outer_raw
+                before = outer_conn.execute(
+                    text("select sum(x) from nested_rows"),
+                ).scalar_one()
+                outer_values.append(("before", before))
+                entered, release = self.control.stall("fetchone")
+                outer_holder["release"] = release
+
+                def inner_work():
+                    try:
+                        return outer_conn.execute(
+                            text("select sum(x) from nested_rows"),
+                        ).scalar_one()
+                    except BaseException as error:
+                        inner_errors.append(error)
+                        raise
+                    finally:
+                        inner_finished.set()
+
+                def inner_caller():
+                    try:
+                        inner_outcome.append((
+                            "OK", self.store.run_bounded(inner_work, timeout=.15),
+                        ))
+                    except BaseException as error:
+                        inner_outcome.append((
+                            "ERROR", type(error).__name__, getattr(error, "code", None),
+                        ))
+                    finally:
+                        inner_timeout.set()
+
+                inner_thread = threading.Thread(
+                    target=inner_caller, name="nested-borrower", daemon=True,
+                )
+                outer_holder["inner_thread"] = inner_thread
+                inner_thread.start()
+                if not entered.wait(3):
+                    raise RuntimeError("nested borrowed call did not reach its fetch")
+                if not inner_timeout.wait(3):
+                    raise RuntimeError("nested borrowed call did not time out")
+
+                def closer():
+                    try:
+                        outer_conn.close()
+                    except BaseException as error:
+                        outer_holder["close_error"] = error
+                    finally:
+                        outer_holder["closed"] = True
+                        checked_in.set()
+
+                closer_thread = threading.Thread(
+                    target=closer, name="cross-thread-checkin", daemon=True,
+                )
+                outer_holder["closer_thread"] = closer_thread
+                closer_thread.start()
+                if not checked_in.wait(3):
+                    raise RuntimeError("cross-thread checkin did not finish")
+                outer_values.append(("checked_in_while_inner_late", before))
+
+                def peer():
+                    try:
+                        with self.store.engine.connect() as peer_conn:
+                            outer_holder["peer_same_raw"] = (
+                                peer_conn.connection.dbapi_connection is outer_raw
+                            )
+                            first = sum(peer_conn.execute(
+                                text("select x from nested_rows order by x"),
+                            ).scalars().all())
+                            outer_holder["peer_first"] = first
+                            peer_ready.set()
+                            if not peer_release.wait(5):
+                                raise RuntimeError("peer release latch timed out")
+                            second = sum(peer_conn.execute(
+                                text("select x from nested_rows order by x"),
+                            ).scalars().all())
+                            peer_outcome.append(("OK", second))
+                    except BaseException as error:
+                        peer_outcome.append((
+                            "ERROR", type(error).__name__, str(error)[:160],
+                        ))
+
+                peer_thread = threading.Thread(
+                    target=peer, name="normal-peer", daemon=True,
+                )
+                peer_holder["thread"] = peer_thread
+                peer_thread.start()
+                if not peer_ready.wait(3):
+                    raise RuntimeError("normal peer did not check out the raw")
+                outer_values.append(("peer_holds_raw", before))
+
+                self.control.unstall("fetchone")
+                release.set()
+                if not inner_finished.wait(3):
+                    raise RuntimeError("late nested borrowed call did not finish")
+                inner_thread.join(3)
+                if inner_thread.is_alive():
+                    raise RuntimeError("late nested borrowed caller did not finish")
+                outer_values.append(("inner_late_resolved", before))
+                finish_outer.wait(5)
+                return before
+
+            outcome = []
+            try:
+                outcome.append(("OK", self.store.run_bounded(outer_work, timeout=1.0)))
+            except BaseException as error:
+                outcome.append((
+                    "ERROR", type(error).__name__, getattr(error, "code", None),
+                ))
+            self.assertEqual(
+                outcome,
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+            )
+            self.assertEqual(
+                outer_values,
+                [
+                    ("before", 6),
+                    ("checked_in_while_inner_late", 6),
+                    ("peer_holds_raw", 6),
+                    ("inner_late_resolved", 6),
+                ],
+            )
+            self.assertTrue(
+                outer_holder.get("peer_same_raw"),
+                "normal peer checkout must reuse the checked-in raw connection",
+            )
+            self.assertEqual(
+                inner_outcome,
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+            )
+            self.assertEqual(len(inner_errors), 1)
+            self.assertIsInstance(inner_errors[0], DatabaseOperationTimeout)
+            self.assertEqual(inner_errors[0].code, "DATABASE_NETWORK_TIMEOUT")
+
+            finish_outer.set()
+            pool = self.store.database_bounds._pool_worker
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with pool._condition:
+                    if not pool._jobs and pool._idle == pool._workers:
+                        break
+                time.sleep(.01)
+            else:
+                self.fail("bounded pool did not finish stale scope cleanup")
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            self.assertEqual(
+                self.control.close_count, close_count_before,
+                "stale owner cleanup closed a connection rechecked out by a peer",
+            )
+            self.assertEqual(self.store.engine.pool.checkedout(), 1)
+            peer_release.set()
+            peer_holder["thread"].join(5)
+            self.assertFalse(peer_holder["thread"].is_alive())
+            self.assertEqual(
+                peer_outcome,
+                [("OK", 6)],
+                "stale owner invalidated the normal peer's checked-out connection",
+            )
+        finally:
+            self.control.unstall("fetchone")
+            release = outer_holder.get("release")
+            if release is not None:
+                release.set()
+            peer_release.set()
+            finish_outer.set()
+            for holder, key in (
+                (outer_holder, "inner_thread"),
+                (outer_holder, "closer_thread"),
+                (peer_holder, "thread"),
+            ):
+                thread = holder.get(key)
+                if thread is not None:
+                    thread.join(5)
+            connection = outer_holder.get("connection")
+            if connection is not None and not outer_holder.get("closed"):
+                connection.close()
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+        self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
         with self.store.engine.begin() as connection:
