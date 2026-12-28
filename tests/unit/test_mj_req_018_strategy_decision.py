@@ -907,6 +907,92 @@ def test_restore_prior_source_decision_rejects_malformed_metadata(metadata):
         saved_decision_from_source_metadata(metadata)
 
 
+def test_restore_prior_source_decision_accepts_confirmed_matching_source():
+    metadata = {
+        "company_id": "company-1",
+        "provider": "browser",
+        "tenant": "fixture",
+        "endpoint": "https://employer.example/careers",
+        "career_url": "https://employer.example/careers",
+        "collection_strategy": "BROWSER",
+        "collector_source_id": None,
+    }
+    decision = saved_decision_from_source_metadata(
+        metadata, confirmed_source=dict(metadata),
+    )
+    assert decision["selected"]["strategy"] == "BROWSER"
+    assert decision["selected"]["precedence_order"] == 6
+
+
+def test_restore_prior_source_decision_uses_confirmed_strategy_when_snapshot_omits_it():
+    metadata = {
+        "company_id": "company-1",
+        "provider": "json_feed",
+        "tenant": "fixture",
+        "endpoint": "https://employer.example/jobs.json",
+        "collector_source_id": None,
+    }
+    confirmed = {
+        **metadata,
+        "collection_strategy": "PUBLIC_JSON",
+    }
+    decision = saved_decision_from_source_metadata(
+        metadata, confirmed_source=confirmed,
+    )
+    assert decision["selected"]["strategy"] == "PUBLIC_JSON"
+    assert decision["selected"]["precedence_order"] == 4
+
+
+@pytest.mark.parametrize(
+    ("field", "stale_value"),
+    [
+        ("company_id", "company-other"),
+        ("provider", "rss"),
+        ("tenant", "other-tenant"),
+        ("endpoint", "https://other.example/careers"),
+        ("career_url", "https://other.example/careers"),
+        ("collection_strategy", "BROWSER"),
+        ("collector_source_id", "collector-other"),
+    ],
+)
+def test_restore_prior_source_decision_rejects_outdated_confirmed_context(
+    field, stale_value,
+):
+    confirmed = {
+        "company_id": "company-1",
+        "provider": "json_feed",
+        "tenant": "fixture",
+        "endpoint": "https://employer.example/jobs.json",
+        "career_url": "https://employer.example/careers",
+        "collection_strategy": "PUBLIC_JSON",
+        "collector_source_id": None,
+    }
+    stale = {**confirmed, field: stale_value}
+    assert saved_decision_from_source_metadata(
+        stale, confirmed_source=confirmed,
+    ) is None
+
+
+def test_restore_prior_source_decision_rejects_malformed_confirmed_source():
+    with pytest.raises(
+        ValueError, match="^SOURCE_STRATEGY_SNAPSHOT_INVALID$",
+    ):
+        saved_decision_from_source_metadata(
+            {"collection_strategy": "PUBLIC_JSON"},
+            confirmed_source=[],
+        )
+
+
+def test_restore_prior_source_decision_rejects_missing_confirmed_identity():
+    assert saved_decision_from_source_metadata(
+        {"collection_strategy": "BROWSER"},
+        confirmed_source={
+            "company_id": "company-1",
+            "collection_strategy": "BROWSER",
+        },
+    ) is None
+
+
 def test_configured_browser_fallback_matches_exact_canonical_origin_and_loopback():
     configured = json.dumps({"loopback-employer": LOOPBACK})
     result = configured_browser_fallback(

@@ -380,13 +380,19 @@ def _recover_saved_strategy_decision(
         if isinstance(preserve_source_id, str) and preserve_source_id else None
     )
     source_metadata = None
+    confirmed_source = None
+    operation_entity_id = None
     with store.engine.connect() as connection:
         params = {}
         if isinstance(lookup_operation_id, str) and lookup_operation_id:
-            params_row = connection.execute(select(m.operations.c.params).where(
-                m.operations.c.id == lookup_operation_id)).scalar_one_or_none()
-            if isinstance(params_row, dict):
-                params = params_row
+            operation_row = connection.execute(select(
+                m.operations.c.entity_id, m.operations.c.params,
+            ).where(
+                m.operations.c.id == lookup_operation_id)).mappings().one_or_none()
+            if operation_row is not None:
+                operation_entity_id = operation_row["entity_id"]
+                if isinstance(operation_row["params"], dict):
+                    params = operation_row["params"]
         snapshot = params.get("monitoring_snapshot")
         if isinstance(snapshot, dict):
             source_metadata = snapshot
@@ -407,19 +413,31 @@ def _recover_saved_strategy_decision(
                 if isinstance(request["source_snapshot"], dict):
                     source_metadata = request["source_snapshot"]
                 source_id = request["company_source_id"]
-        if source_id is not None and (
-                not isinstance(source_metadata, dict)
-                or not isinstance(source_metadata.get("collection_strategy"), str)):
-            source = connection.execute(select(m.company_sources.c.collection_strategy).where(
-                m.company_sources.c.id == source_id)).mappings().one_or_none()
+        if source_id is not None:
+            source = connection.execute(select(
+                m.company_sources.c.id,
+                m.company_sources.c.company_id,
+                m.company_sources.c.provider,
+                m.company_sources.c.tenant,
+                m.company_sources.c.endpoint,
+                m.company_sources.c.career_url,
+                m.company_sources.c.collection_strategy,
+                m.company_sources.c.collector_source_id,
+            ).where(m.company_sources.c.id == source_id)).mappings().one_or_none()
             if source is not None:
-                source_metadata = {
-                    **(source_metadata if isinstance(source_metadata, dict) else {}),
-                    "collection_strategy": source["collection_strategy"],
-                }
+                confirmed_source = dict(source)
+                if (operation_entity_id is not None
+                        and confirmed_source["company_id"] != operation_entity_id):
+                    return None
+                if source_metadata is None:
+                    source_metadata = confirmed_source
+    if source_id is not None and confirmed_source is None:
+        return None
     if source_metadata is None:
         return None
-    return saved_decision_from_source_metadata(source_metadata)
+    return saved_decision_from_source_metadata(
+        source_metadata, confirmed_source=confirmed_source,
+    )
 
 
 def discover_company_source(store, candidate, client, check=None, search_provider=None,

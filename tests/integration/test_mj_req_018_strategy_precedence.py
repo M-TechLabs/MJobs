@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 import httpx
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
@@ -455,6 +455,7 @@ def test_worker_reopen_recovers_prior_selection_from_operation_metadata(
                 "fetch_mode": "PUBLIC_HTTPS",
                 "trigger_reason": "KNOWN_SOURCE_BROKEN",
                 "profile_id": PROFILE["id"],
+                "monitoring_source_id": prior["id"],
                 "monitoring_snapshot": snapshot,
             },
         )
@@ -511,6 +512,140 @@ def test_worker_reopen_recovers_prior_selection_from_operation_metadata(
             row["provider"] == "greenhouse"
             and row["collection_strategy"] == "API"
             for row in sources
+        )
+    finally:
+        reopened.engine.dispose()
+
+
+def test_worker_reopen_rejects_outdated_source_metadata_for_live_source(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    monkeypatch.setenv(
+        "MJOBS_BROWSER_COLLECTION_ORIGINS",
+        json.dumps({"employer-example": origin}),
+    )
+    store = _fixture_store(
+        tmp_path, "discover-restart-outdated.db", mode="PERSONAL",
+    )
+    url = str(store.engine.url)
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        stale = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="browser",
+            tenant_identifier="employer-example",
+            career_url=f"{origin}/careers",
+            search_url=f"{origin}/careers",
+            collection_strategy="BROWSER",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        stale_snapshot = {
+            "company_id": company_id,
+            "provider": "browser",
+            "tenant": "employer-example",
+            "endpoint": stale["endpoint"],
+            "career_url": stale["career_url"],
+            "collection_strategy": "BROWSER",
+            "collector_source_id": stale["collector_source_id"],
+        }
+        with store.engine.begin() as connection:
+            connection.execute(delete(m.company_sources).where(
+                m.company_sources.c.id == stale["id"],
+            ))
+        live = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="json_feed",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers",
+            public_api_url=f"{origin}/jobs.json",
+            collection_strategy="PUBLIC_JSON",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        operation_id = enqueue_operation(
+            store,
+            "COMPANY_DISCOVER",
+            company_id,
+            {
+                "candidate": {
+                    "company_name": "Employer Example",
+                    "company_website": f"{origin}/",
+                },
+                "fetch_mode": "PUBLIC_HTTPS",
+                "trigger_reason": "KNOWN_SOURCE_BROKEN",
+                "profile_id": PROFILE["id"],
+                "monitoring_source_id": live["id"],
+                "monitoring_snapshot": stale_snapshot,
+            },
+        )
+    finally:
+        store.engine.dispose()
+    reopened = Store(url)
+    reopened.bind_workspace_mode("PERSONAL")
+    try:
+        client = _OfflinePublicClient({
+            f"{origin}/": '<a href="/careers">Careers</a>',
+            f"{origin}/careers": (
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex">'
+                "</script>"
+            ),
+        })
+        real_collect = collect_source
+
+        def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
+            return real_collect(
+                s, sid, pid, pv,
+                check=check,
+                transport=transport or _structured_transport(
+                    "greenhouse", tenant="employerex",
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr("services.discovery.sources.collect.collect_source", _offline_collect)
+        result = discover_company_source(
+            reopened,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client,
+            profile_id=PROFILE["id"],
+            operation_id=operation_id,
+        )
+        assert result["provider"] == "greenhouse"
+        assert "strategy_reconciliation" not in result
+        assert "strategy_decision" not in result
+        sources = {
+            row["id"]: row for row in list_company_job_sources(reopened, company_id)
+        }
+        assert live["id"] in sources
+        assert sources[live["id"]]["collection_strategy"] == "PUBLIC_JSON"
+        assert any(
+            row["provider"] == "greenhouse"
+            and row["collection_strategy"] == "API"
+            for row in sources.values()
         )
     finally:
         reopened.engine.dispose()

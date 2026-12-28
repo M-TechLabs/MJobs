@@ -578,16 +578,40 @@ def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None
     return _decide_normalized(normalized, fallback, ignored_count=ignored)
 
 
-def saved_decision_from_source_metadata(source_metadata) -> dict | None:
+_SOURCE_IDENTITY_FIELDS = (
+    "company_id", "provider", "tenant", "endpoint", "career_url",
+    "collection_strategy", "collector_source_id",
+)
+
+
+def saved_decision_from_source_metadata(
+    source_metadata, *, confirmed_source=None,
+) -> dict | None:
     """Recover a bounded version-1 decision from persisted source metadata.
 
     Reads only the existing ``collection_strategy`` metadata used by source
     rows and request/monitoring snapshots. Non-automatic or unset strategies
-    return ``None``; malformed metadata fails closed.
+    return ``None``; malformed metadata fails closed. When a confirmed live
+    source is supplied, persisted identity fields must agree with it or the
+    outdated metadata is rejected without being associated with that source.
     """
     if not isinstance(source_metadata, Mapping):
         raise ValueError("SOURCE_STRATEGY_SNAPSHOT_INVALID")
-    raw = source_metadata.get("collection_strategy")
+    if confirmed_source is not None:
+        if not isinstance(confirmed_source, Mapping):
+            raise ValueError("SOURCE_STRATEGY_SNAPSHOT_INVALID")
+        if ("company_id" not in source_metadata
+                or "company_id" not in confirmed_source):
+            return None
+        for key in _SOURCE_IDENTITY_FIELDS:
+            if (key in source_metadata and key in confirmed_source
+                    and source_metadata[key] != confirmed_source[key]):
+                return None
+        raw = confirmed_source.get("collection_strategy")
+    else:
+        raw = source_metadata.get("collection_strategy")
+    if raw is None:
+        raw = source_metadata.get("collection_strategy")
     if raw is None:
         return None
     if not isinstance(raw, str):
