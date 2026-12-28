@@ -1,21 +1,6 @@
 name: AI task settings acceptance - synthetic
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-    branches: [main]
-    paths:
-      - '.github/workflows/ai-task-settings-acceptance.yml'
-      - 'services/ai/tasks.py'
-      - 'apps/web/src/ai-task-configuration.tsx'
-      - 'apps/web/src/main.tsx'
-      - 'apps/api/main.py'
-      - 'packages/persistence/store.py'
-      - 'tests/unit/test_ai_task_configuration.py'
-      - 'tests/integration/test_ai_task_settings_api.py'
-      - 'tests/integration/test_ai_seven_task_settings_acceptance.py'
-      - 'tests/browser/test_ai_task_settings.py'
-      - 'tests/browser/test_ai_seven_task_settings_acceptance.py'
   merge_group:
   workflow_dispatch:
 
@@ -23,12 +8,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ai-task-settings-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ai-task-settings-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   settings:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Seven independent task settings / API + Chromium
     runs-on: ubuntu-24.04
     timeout-minutes: 20

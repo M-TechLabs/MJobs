@@ -173,7 +173,9 @@ def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
     )
     events = ci["on"]["pull_request"]
     assert "ready_for_review" in events.get("types", [])
-    assert {"labeled", "unlabeled", "synchronize"} <= set(events.get("types", []))
+    assert "synchronize" in events.get("types", [])
+    assert "labeled" not in events.get("types", [])
+    assert "unlabeled" not in events.get("types", [])
     for workflow in ("integration.yml", "connected-acceptance.yml",
                      "dependency-review.yml", "secret-scan.yml"):
         doc = yaml.load(
@@ -184,13 +186,14 @@ def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
         assert "pull_request" not in doc["on"] and "merge_group" not in doc["on"], workflow
     for job_id in ("integration", "connected_acceptance"):
         condition = " ".join(ci["jobs"][job_id]["if"].split())
-        assert "github.event.pull_request.draft == false" in condition
-        assert "github.event.action !=" not in condition
+        assert condition == "github.event_name == 'merge_group'"
+        assert "audit-go" not in condition
     for job_id in ("dependency_review", "secret_scan"):
         condition = " ".join(ci["jobs"][job_id]["if"].split())
-        assert "github.event.action != 'labeled'" in condition
-        assert "github.event.action != 'unlabeled'" in condition
-        assert "ready_for_review" not in condition
+        assert condition == (
+            "(github.event_name == 'merge_group') || "
+            "(github.event_name == 'pull_request' && github.event.pull_request.draft == false)")
+        assert "audit-go" not in condition
 
 
 def test_only_main_writes_github_caches_and_setup_actions_do_not_cache():
