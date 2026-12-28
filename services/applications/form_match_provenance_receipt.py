@@ -75,7 +75,8 @@ def _selector_matches(provider, field_key, control):
 def _controls_from_analysis(provider, analysis, control_required):
     from services.applications.owned_ats_execution import _LABELS
 
-    if (provider not in PROVIDERS or not isinstance(analysis, dict)
+    if (not isinstance(provider, str) or provider not in PROVIDERS
+            or not isinstance(analysis, dict)
             or analysis.get("status") != "PASS"
             or not isinstance(analysis.get("fields"), list)
             or set(_LABELS) != FIELD_KEYS
@@ -88,14 +89,15 @@ def _controls_from_analysis(provider, analysis, control_required):
         return None, None
     fields_by_name = {}
     for field in fields:
-        if (not isinstance(field, dict) or field.get("name") not in FIELD_KEYS
-                or field.get("name") in fields_by_name):
+        name = field.get("name") if isinstance(field, dict) else None
+        if (not isinstance(name, str) or name not in FIELD_KEYS
+                or name in fields_by_name):
             return None, None
         tag = field.get("tag")
         if not isinstance(tag, str) or tag.casefold() not in {
                 "input", "select", "textarea"}:
             return None, None
-        fields_by_name[field["name"]] = field
+        fields_by_name[name] = field
     if set(fields_by_name) != FIELD_KEYS:
         return None, None
 
@@ -140,7 +142,7 @@ def build_selection_provenance(
     observation_sha256, analysis_sha256, template_sha256, decisions=None,
 ):
     """Build one value-free, digests-bound selection receipt or fail closed."""
-    if (provider not in PROVIDERS
+    if (not isinstance(provider, str) or provider not in PROVIDERS
             or not isinstance(application_id, str) or not application_id
             or not isinstance(attempt_id, str) or not attempt_id
             or any(not isinstance(value, str) or not _SHA256.fullmatch(value)
@@ -183,8 +185,9 @@ def build_selection_provenance(
             return None
     projected = []
     for row in rows:
+        tier = row.get("tier") if isinstance(row, dict) else None
         if (not isinstance(row, dict) or row.get("status") != "MATCHED"
-                or row.get("tier") not in MATCHED_TIERS
+                or not isinstance(tier, str) or tier not in MATCHED_TIERS
                 or row.get("reason") is not None
                 or not isinstance(row.get("field_id"), str)
                 or row.get("field_id") not in FIELD_KEYS):
@@ -195,7 +198,7 @@ def build_selection_provenance(
         projected.append({
             "field_key": row["field_id"],
             "status": "MATCHED",
-            "tier": row["tier"],
+            "tier": tier,
             "control_id": control_id,
             "reason": None,
         })
@@ -256,8 +259,9 @@ def _valid_field_rows(fields):
         if (not isinstance(field_key, str) or field_key not in FIELD_KEYS
                 or field_key in seen_fields):
             return None
+        tier = row.get("tier")
         if (row.get("status") != "MATCHED"
-                or row.get("tier") not in MATCHED_TIERS
+                or not isinstance(tier, str) or tier not in MATCHED_TIERS
                 or row.get("reason") is not None):
             return None
         control_id = row.get("control_id")
@@ -276,19 +280,36 @@ def validate_selection_provenance(
     payload, *, application_id, attempt_id, observation_receipt,
 ):
     """Return a bounded copy only when provenance and observation agree."""
-    if (not isinstance(payload, dict) or set(payload) != _PAYLOAD_KEYS
-            or payload.get("schema_version") != SCHEMA_VERSION
-            or payload.get("provider") not in PROVIDERS
-            or payload.get("application_id") != application_id
-            or payload.get("attempt_id") != attempt_id
+    if not isinstance(payload, dict):
+        return None
+    schema_version = payload.get("schema_version")
+    provider = payload.get("provider")
+    payload_application_id = payload.get("application_id")
+    payload_attempt_id = payload.get("attempt_id")
+    if (set(payload) != _PAYLOAD_KEYS
+            or type(schema_version) is not int
+            or schema_version != SCHEMA_VERSION
+            or not isinstance(provider, str)
+            or provider not in PROVIDERS
+            or not isinstance(payload_application_id, str)
+            or not payload_application_id
+            or not isinstance(payload_attempt_id, str)
+            or not payload_attempt_id
+            or payload_application_id != application_id
+            or payload_attempt_id != attempt_id
             or any(not isinstance(payload.get(key), str)
                    or not _SHA256.fullmatch(payload[key])
                    for key in ("observation_sha256", "analysis_sha256",
-                               "template_sha256"))
-            or payload.get("receipt_sha256") != _digest({
+                               "template_sha256"))):
+        return None
+    try:
+        expected_digest = _digest({
                 key: value for key, value in payload.items()
                 if key != "receipt_sha256"
-            })):
+        })
+    except (TypeError, ValueError):
+        return None
+    if payload.get("receipt_sha256") != expected_digest:
         return None
     field_keys = _valid_field_rows(payload.get("fields"))
     if field_keys is None or not isinstance(observation_receipt, dict):
@@ -312,6 +333,7 @@ def validate_selection_provenance(
         if isinstance(field, dict)
     ]
     if (len(observed_keys) != len(observed_fields)
+            or any(not isinstance(key, str) for key in observed_keys)
             or set(observed_keys) != field_keys):
         return None
     return {

@@ -195,7 +195,7 @@ def test_selection_provenance_records_genuine_lower_fallback_tier(
     )
 
 
-def _synthetic_witness(tmp_path, *, analysis):
+def _synthetic_witness(tmp_path, *, analysis, template=None):
     store = Store(f"sqlite:///{(tmp_path / 'selection-witness.sqlite').as_posix()}")
     store.migrate()
     store.bind_workspace_mode("FIXTURE")
@@ -218,7 +218,7 @@ def _synthetic_witness(tmp_path, *, analysis):
                   - timedelta(seconds=1)).isoformat(timespec="microseconds")
     worker_at = (datetime.fromisoformat(observed_at)
                  - timedelta(seconds=2)).isoformat(timespec="microseconds")
-    template = (
+    template = template or (
         "<!doctype html><form>"
         "<input id='ashby-name' aria-label='Name' name='name'>"
         "</form>"
@@ -555,3 +555,311 @@ def test_selection_provenance_builder_fails_closed_on_unknown_control_binding():
         attempt_id="synthetic-attempt-131",
         **_HASHES,
     ) is None
+
+
+@pytest.mark.parametrize(
+    "invalid_version",
+    [True, False, 1.0, 2.0, "1", None, [], {}],
+    ids=["true", "false", "float-one", "float-two", "string", "null", "array", "object"],
+)
+def test_selection_provenance_requires_integer_schema_discriminator(invalid_version):
+    payload = _payload()
+    assert payload is not None
+    receipt = _observation_receipt(payload)
+    args = dict(application_id=payload["application_id"],
+                attempt_id=payload["attempt_id"], observation_receipt=receipt)
+    assert validate_selection_provenance(payload, **args) == payload
+    malformed = json.loads(json.dumps(payload))
+    malformed["schema_version"] = invalid_version
+    malformed["receipt_sha256"] = provenance_digest({
+        key: value for key, value in malformed.items() if key != "receipt_sha256"
+    })
+    assert validate_selection_provenance(malformed, **args) is None
+
+
+@pytest.mark.parametrize(
+    "invalid_tier",
+    [["LABELS"], {"tier": "LABELS"}, 7, True, None],
+    ids=["array", "object", "integer", "boolean", "null"],
+)
+def test_selection_provenance_rejects_malformed_non_text_tiers(invalid_tier):
+    payload = _payload()
+    assert payload is not None
+    receipt = _observation_receipt(payload)
+    malformed = json.loads(json.dumps(payload))
+    malformed["fields"][0]["tier"] = invalid_tier
+    malformed["receipt_sha256"] = provenance_digest({
+        key: value for key, value in malformed.items() if key != "receipt_sha256"
+    })
+    assert validate_selection_provenance(
+        malformed,
+        application_id=payload["application_id"],
+        attempt_id=payload["attempt_id"],
+        observation_receipt=receipt,
+    ) is None
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        "analysis_field_name",
+        "analysis_provider",
+        "payload_provider_array",
+        "payload_tier_array",
+        "observed_field_key_array",
+    ],
+)
+def test_selection_provenance_fails_closed_on_non_text_structural_values(malformed):
+    analysis = _analysis_for("greenhouse")
+    payload = _payload()
+    receipt = _observation_receipt(payload)
+    if malformed == "analysis_field_name":
+        malformed_analysis = json.loads(json.dumps(analysis))
+        malformed_analysis["fields"][0]["name"] = ["name"]
+        result = build_selection_provenance(
+            provider="greenhouse",
+            analysis=malformed_analysis,
+            control_required=_CONTROL_REQUIRED,
+            application_id="synthetic-app-131",
+            attempt_id="synthetic-attempt-131",
+            **_HASHES,
+        )
+    elif malformed == "analysis_provider":
+        result = build_selection_provenance(
+            provider=["greenhouse"],
+            analysis=analysis,
+            control_required=_CONTROL_REQUIRED,
+            application_id="synthetic-app-131",
+            attempt_id="synthetic-attempt-131",
+            **_HASHES,
+        )
+    elif malformed == "payload_provider_array":
+        malformed_payload = json.loads(json.dumps(payload))
+        malformed_payload["provider"] = ["greenhouse"]
+        malformed_payload["receipt_sha256"] = provenance_digest({
+            key: value for key, value in malformed_payload.items()
+            if key != "receipt_sha256"
+        })
+        result = validate_selection_provenance(
+            malformed_payload,
+            application_id=payload["application_id"],
+            attempt_id=payload["attempt_id"],
+            observation_receipt=receipt,
+        )
+    elif malformed == "payload_tier_array":
+        malformed_payload = json.loads(json.dumps(payload))
+        malformed_payload["fields"][0]["tier"] = ["LABELS"]
+        malformed_payload["receipt_sha256"] = provenance_digest({
+            key: value for key, value in malformed_payload.items()
+            if key != "receipt_sha256"
+        })
+        result = validate_selection_provenance(
+            malformed_payload,
+            application_id=payload["application_id"],
+            attempt_id=payload["attempt_id"],
+            observation_receipt=receipt,
+        )
+    else:
+        malformed_receipt = json.loads(json.dumps(receipt))
+        malformed_receipt["observation"]["fields"][0]["field_key"] = ["name"]
+        result = validate_selection_provenance(
+            payload,
+            application_id=payload["application_id"],
+            attempt_id=payload["attempt_id"],
+            observation_receipt=malformed_receipt,
+        )
+    assert result is None
+
+
+def test_selection_provenance_requires_text_application_and_attempt_ids():
+    payload = _payload()
+    assert payload is not None
+    receipt = _observation_receipt(payload)
+    for key in ("application_id", "attempt_id"):
+        malformed = json.loads(json.dumps(payload))
+        malformed[key] = [payload[key]]
+        malformed["receipt_sha256"] = provenance_digest({
+            key_: value for key_, value in malformed.items()
+            if key_ != "receipt_sha256"
+        })
+        malformed_receipt = json.loads(json.dumps(receipt))
+        malformed_receipt[key] = malformed[key]
+        assert validate_selection_provenance(
+            malformed,
+            application_id=malformed["application_id"],
+            attempt_id=malformed["attempt_id"],
+            observation_receipt=malformed_receipt,
+        ) is None
+
+
+def test_selection_provenance_validation_refuses_non_serializable_payload():
+    payload = _payload()
+    assert payload is not None
+    receipt = _observation_receipt(payload)
+    malformed = json.loads(json.dumps(payload))
+    malformed["fields"][0]["tier"] = float("nan")
+    assert validate_selection_provenance(
+        malformed,
+        application_id=payload["application_id"],
+        attempt_id=payload["attempt_id"],
+        observation_receipt=receipt,
+    ) is None
+    non_serializable = json.loads(json.dumps(payload))
+    non_serializable["fields"][0]["other"] = object()
+    assert validate_selection_provenance(
+        non_serializable,
+        application_id=payload["application_id"],
+        attempt_id=payload["attempt_id"],
+        observation_receipt=receipt,
+    ) is None
+
+
+def test_record_adapter_evidence_uses_explicit_live_decisions_over_reconstruction(tmp_path):
+    witness = _synthetic_witness(tmp_path, analysis=_analysis_for("ashby"))
+    store = witness["store"]
+    try:
+        decisions = tuple(
+            (field["name"], "MATCHED",
+             "ARIA_ROLES" if field["name"] == "name" else "STABLE_ADAPTER_SELECTORS",
+             f"control-{index}", None)
+            for index, field in enumerate(witness["analysis"]["fields"])
+        )
+        revision = _implementation_revision("ashby", witness["adapter"])
+        record_adapter_evidence(
+            store,
+            application=witness["application"],
+            route=witness["route"],
+            profile=witness["profile"],
+            documents=witness["documents"],
+            adapter=witness["adapter"],
+            native=witness["native"],
+            questionnaire=witness["questionnaire"],
+            observed=witness["observed"],
+            template=witness["template"],
+            analysis=witness["analysis"],
+            implementation_revision_before=revision,
+            implementation_revision_after=revision,
+            observed_at_utc=witness["observed_at"],
+            attempt_id=witness["attempt_id"],
+            request_id=witness["request_id"],
+            control_required=_CONTROL_REQUIRED,
+            selection_decisions=decisions,
+        )
+        with store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == witness["request_id"],
+            ).values(state="COMPLETED"))
+            connection.execute(update(m.attempts).where(
+                m.attempts.c.id == witness["attempt_id"],
+            ).values(state="DRY_RUN_COMPLETE"))
+    finally:
+        store.engine.dispose()
+
+    reopened = Store(store.url)
+    try:
+        provenance = read_selection_provenance(
+            reopened, witness["application_id"], witness["attempt_id"])
+        assert provenance is not None
+        rows = {row["field_key"]: row for row in provenance["fields"]}
+        assert rows["name"]["tier"] == "ARIA_ROLES"
+        assert all(
+            rows[key]["tier"] == "STABLE_ADAPTER_SELECTORS"
+            for key in FIELD_KEYS if key != "name"
+        )
+    finally:
+        reopened.engine.dispose()
+
+
+@pytest.mark.parametrize(("seed_count", "duplicate_attempt"), [
+    (1, True),
+    (101, False),
+])
+def test_selection_provenance_duplicate_or_limit_refuses_observation_receipt(
+    tmp_path, seed_count, duplicate_attempt,
+):
+    witness = _synthetic_witness(tmp_path, analysis=_analysis_for("ashby"))
+    store = witness["store"]
+    try:
+        decisions = tuple(
+            (field["name"], "MATCHED", "STABLE_ADAPTER_SELECTORS",
+             f"control-{index}", None)
+            for index, field in enumerate(witness["analysis"]["fields"])
+        )
+        with store.engine.begin() as connection:
+            for index in range(seed_count):
+                connection.execute(insert(m.audit), {
+                    "id": f"selection-witness-seeded-{index}-131",
+                    "entity_id": witness["application_id"],
+                    "action": ACTION,
+                    "payload": {
+                        "attempt_id": (witness["attempt_id"] if duplicate_attempt
+                                       else f"other-attempt-{index}"),
+                    },
+                    "timestamp": witness["observed_at"],
+                })
+        revision = _implementation_revision("ashby", witness["adapter"])
+        with pytest.raises(ValueError, match="ADAPTER_EVIDENCE_SELECTION_UNAVAILABLE"):
+            record_adapter_evidence(
+                store,
+                application=witness["application"],
+                route=witness["route"],
+                profile=witness["profile"],
+                documents=witness["documents"],
+                adapter=witness["adapter"],
+                native=witness["native"],
+                questionnaire=witness["questionnaire"],
+                observed=witness["observed"],
+                template=witness["template"],
+                analysis=witness["analysis"],
+                implementation_revision_before=revision,
+                implementation_revision_after=revision,
+                observed_at_utc=witness["observed_at"],
+                attempt_id=witness["attempt_id"],
+                request_id=witness["request_id"],
+                control_required=_CONTROL_REQUIRED,
+                selection_decisions=decisions,
+            )
+        assert read_current_adapter_evidence(
+            store, witness["application_id"], witness["attempt_id"],
+        ) is None
+        assert read_selection_provenance(
+            store, witness["application_id"], witness["attempt_id"],
+        ) is None
+    finally:
+        store.engine.dispose()
+
+
+def test_explicit_invalid_decision_binding_refuses_observation_receipt(tmp_path):
+    witness = _synthetic_witness(tmp_path, analysis=_analysis_for("ashby"))
+    store = witness["store"]
+    try:
+        revision = _implementation_revision("ashby", witness["adapter"])
+        with pytest.raises(ValueError, match="ADAPTER_EVIDENCE_SELECTION_UNAVAILABLE"):
+            record_adapter_evidence(
+                store,
+                application=witness["application"],
+                route=witness["route"],
+                profile=witness["profile"],
+                documents=witness["documents"],
+                adapter=witness["adapter"],
+                native=witness["native"],
+                questionnaire=witness["questionnaire"],
+                observed=witness["observed"],
+                template=witness["template"],
+                analysis=witness["analysis"],
+                implementation_revision_before=revision,
+                implementation_revision_after=revision,
+                observed_at_utc=witness["observed_at"],
+                attempt_id=witness["attempt_id"],
+                request_id=witness["request_id"],
+                control_required=_CONTROL_REQUIRED,
+                selection_decisions=(),
+            )
+        assert read_current_adapter_evidence(
+            store, witness["application_id"], witness["attempt_id"],
+        ) is None
+        assert read_selection_provenance(
+            store, witness["application_id"], witness["attempt_id"],
+        ) is None
+    finally:
+        store.engine.dispose()

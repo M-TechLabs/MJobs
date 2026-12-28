@@ -795,7 +795,7 @@ def record_adapter_evidence(store, *, application, route, profile, documents,
         from services.applications.form_match_provenance_receipt import (
             record_selection_provenance,
         )
-        record_selection_provenance(
+        selection_provenance = record_selection_provenance(
             store, connection,
             application_id=application["id"], attempt_id=attempt_id,
             provider=provider, analysis=analysis,
@@ -805,6 +805,8 @@ def record_adapter_evidence(store, *, application, route, profile, documents,
             template_sha256=payload["template_sha256"],
             decisions=selection_decisions,
         )
+        if selection_decisions is not None and selection_provenance is None:
+            raise ValueError("ADAPTER_EVIDENCE_SELECTION_UNAVAILABLE")
     return payload
 
 
