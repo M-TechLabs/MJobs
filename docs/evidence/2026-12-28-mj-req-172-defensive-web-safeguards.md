@@ -24,13 +24,14 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `6ee9a565e8cf34310f4040dc0ca32eed94c5dd79` (tree
-  `047ef930a7c2c31fb708b4e6a6bd9fb33e606487`), followed only by this
+  `5b8a8e60c7060639c7662d7fde54d0ed138dc869` (tree
+  `c77eb809cdcbdcda111f0f14a71ad2813e33bbb4`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
   `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`,
-  `d10498c74...`, `79739dda5...`, and `555efb841...` remain preserved in
-  history. The final published head is recorded in the PR description.
+  `d10498c74...`, `79739dda5...`, `555efb841...`, and `6ee9a565e...` remain
+  preserved in history. The final published head is recorded in the PR
+  description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -498,6 +499,37 @@ free and 90% committed boundaries preserved).
   host admission requested), live probe, exploit, browser GUI, real data, or
   nested worker was used.
 
+## Continuation calculated/percentage zero-size clipping and mounted browser fixture (exact code head `5b8a8e60c`)
+
+- `5b8a8e60c` — `fix(discovery): resolve calculated and percentage zero-size
+  clipping (Refs #173)`: `structured_text` now evaluates bounded CSS math
+  (`calc`, `min`, `max`, `clamp`) for zero-size detection and resolves
+  percentage width/height/max sizes against zero parent dimensions, so
+  clipped words from calculated/inherited sizes stay omitted while visible
+  nearby labels and whitespace are preserved. Extended the inert mounted
+  synthetic browser fixture
+  (`tests/browser/test_third_party_job_description_rendering_173.py`) with
+  inherited overflow/size and ordered clip-path alias content plus hidden
+  sentinels, proving visible labels/whitespace survive through storage API and
+  mounted detail.
+- Two new calculated-size regressions failed before the fix (calculated and
+  percentage zero sizes leaked clipped words; mounted fixture expected prefix
+  did not match) and passed after it. Exact-head focused and affected group on
+  `5b8a8e60c7060639c7662d7fde54d0ed138dc869`: `770 passed, 337 subtests passed
+  in 22.43s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Headless mounted browser readback on the exact code
+  head: `1 passed in 9.07s` (isolated temp SQLite loopback, built assets,
+  headless Chromium, zero external requests, fresh memory 17.84 GiB free and
+  68% committed). Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  5b8a8e60c7060639c7662d7fde54d0ed138dc869` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  5b8a8e60c7060639c7662d7fde54d0ed138dc869` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -512,16 +544,13 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `6ee9a565e8cf34310f4040dc0ca32eed94c5dd79`) must be confirmed on that exact
+  `5b8a8e60c7060639c7662d7fde54d0ed138dc869`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `46bbce2a2705ea774aa8f29c456155f882107e56`; because code changed after that
-  head, a separate non-author exact GO is required on the new final head. The
-  headless mounted browser readback is NOT_RUN on this continuation (no named
-  isolated lease/fresh host admission requested; combined with the locked web
-  Vitest above). Full suites, PostgreSQL/Redis/Docker/Compose fixtures, and
-  any separately requested pinned-Docker gitleaks diagnostic scan are
-  NOT_RUN.
+  `b3d363722c2fb63b5abb9cb8d12c9f8888573ea6`; because code changed after that
+  head, a separate non-author exact GO is required on the new final head. Full
+  suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
+  requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
 - Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
   Project status, ready/queue/merge actions, and external submission remain
   unchanged. `MJ-REQ-172` stays `PARTIAL` until the owner supplies live-edge
