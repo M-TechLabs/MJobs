@@ -272,6 +272,47 @@ store.engine.dispose()
         replay.assert_not_called()
         self.assertEqual(len(self._audit_events(reopened, operation["id"])), 1)
 
+    def test_cancel_without_receipt_survives_fresh_process_recovery(self):
+        operation = self._insert_running_operation("cancel-008-fresh-no-receipt")
+        with TestClient(create_app(
+            self.store, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            response = client.post(f"/operations/{operation['id']}/cancel")
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertTrue(response.json()["cancel_requested"])
+        self._expire_lease(operation["id"])
+        self.store.engine.dispose()
+        script = """
+import json, sys
+from packages.persistence.store import Store
+from workers.operations import claim, recover_expired
+store = Store(sys.argv[1])
+store.bind_workspace_mode('FIXTURE')
+print(json.dumps({'first': recover_expired(store), 'second': recover_expired(store),
+                  'claim': claim(store, sys.argv[2])}, default=str))
+store.engine.dispose()
+"""
+        child = subprocess.run(
+            [sys.executable, "-c", script, self.database_url, operation["id"]],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(json.loads(child.stdout), {"first": 1, "second": 0, "claim": None})
+        reopened = self._reopen_store()
+        with TestClient(create_app(
+            reopened, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            response = client.get(f"/operations/{operation['id']}")
+            self.assertEqual(response.status_code, 200, response.text)
+            saved = response.json()
+            self.assertEqual(saved["state"], "CANCELLED")
+            self.assertEqual(saved["error"], "CANCEL_REQUESTED")
+            self.assertTrue(saved["cancel_requested"])
+            self.assertIsNotNone(saved["completed_at"])
+            self.assertIsNone(saved["lease_expires_at"])
+        self.assertIsNone(claim(reopened, operation["id"]))
+        self.assertEqual(self._audit_events(reopened, operation["id"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()
