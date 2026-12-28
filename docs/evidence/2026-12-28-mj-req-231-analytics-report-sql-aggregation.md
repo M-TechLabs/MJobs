@@ -1,109 +1,118 @@
 # MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial cardinality (PARTIAL)
 
-Refs #232. Tested executable source: `23a99883669bc59196391682e7a261c5b83da6bd`
+Refs #232. Tested executable source: `4640047c389a037abbd4c1f77ff1b503eb5b721c`
 (protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier executable
-heads `1eae00449cbc57d838de89fe697ab50ea1f2f545` and
-`4f26f097862993fcd2f4c4b499b15e9b2abcb80d`). This record is documentation only;
+heads `23a998836`, `1eae00449`, `4f26f0978`). This record is documentation only;
 its commit does not alter executable or verification inputs. The requirement
 remains **PARTIAL** and issue #232 stays open.
 
 ## Resumed candidate and slices
 
-The preserved unmerged local candidate `1bc8eeb1bc44c7e3bb400ae2e17a067cf0da7b02`
-from `MulattoTech/luna-232-bounded-performance` was resumed on the protected base
-as `72bf11742` (window-bounded `JOB_DISCOVERED` and application candidate reads,
-with the preserved `docs/evidence/2026-12-27-mj-req-231-analytics-window-bound.json`).
-Commit `4f26f097862993fcd2f4c4b499b15e9b2abcb80d` removed the unbounded historical
-posting and posting-value-candidate loads in `services/analytics/report.py` by
-aggregating source and company-source attribution in SQL, using dialect-safe
-JSON string checks and streamed salary-distribution job rows.
+The preserved unmerged candidate `1bc8eeb1b` from `MulattoTech/luna-232-bounded-performance`
+was resumed as `72bf11742` (window-bounded audit/application candidate reads,
+with preserved `docs/evidence/2026-12-27-mj-req-231-analytics-window-bound.json`).
+Commit `4f26f0978` removed unbounded historical posting/value-candidate reads in
+`services/analytics/report.py` by aggregating source/company-source attribution
+in SQL with dialect-safe JSON string checks and streamed salary rows.
 
-Commit `1eae00449cbc57d838de89fe697ab50ea1f2f545` bounded source attribution rows
-for adversarial source cardinality: top source/company-source rows are selected
-in SQL with label joins and `LIMIT 100`; exact `*_total_count` and `*_truncated`
-metadata are returned; `attribution_note` (already displayed by the Analytics
-view) discloses truncation; top-row application counts use only bounded top source
-ids and the application overlap.
+Commit `1eae00449` bounded source attribution rows for adversarial source
+cardinality via SQL top-N with label joins, `*_total_count`/`*_truncated` metadata
+and `attribution_note` disclosure. Commit `23a998836` bounded `salary_distribution`
+to the first 100 sorted currency/period groups with exact total/truncation metadata
+and note disclosure; job/application timelines were already bounded by `days`.
 
-Commit `23a99883669bc59196391682e7a261c5b83da6bd` bounds the response for
-adversarial salary metadata cardinality in the same profile analytics report:
+Commit `4640047c389a037abbd4c1f77ff1b503eb5b721c` advances the documented
+server-side application row processing in profile analytics:
 
-- `salary_distribution` is capped to the first 100 sorted currency/period groups.
-- Exact `salary_distribution_total_count` and `salary_distribution_truncated`
-  metadata are returned.
-- When truncated, `attribution_note` (displayed by the existing Analytics view)
-  discloses that the first 100 of N salary currency/period groups are shown, so
-  no common UI route is changed.
-- Job and application daily timelines are already bounded by the validated
-  `days` parameter (7..365 entries); salary grouping was the remaining unbounded
-  response array in this profile report.
+- Removes the unbounded in-window application row hydration. Exact UTC-window
+  aggregates now compute application total and daily timeline (bounded to
+  `days`, at most 365 groups), state counts (bounded by the application state
+  enum), and manual-attempt numerator/denominator in SQL.
+- Per-application tracking-status, confirmation and attribution processing uses
+  a deterministic newest-application sample bounded to 10,000 rows
+  (`_MAX_APPLICATION_ROWS`).
+- Adds `applications_sample_size` and `applications_truncated` metadata. When
+  truncated, `attribution_note` (already displayed by the Analytics view)
+  discloses that application total/timeline/state-and-attempt rates are exact
+  while tracking-status rates, confirmation count and attribution use the newest
+  N of total applications in the window.
+- Uses dialect-aware UTC application timestamp expressions (PostgreSQL
+  `TIMESTAMPTZ` cast/timezone conversion; SQLite `unixepoch(..., 'subsec')` and
+  `strftime`) so the bounded queries keep the existing window semantics.
 
 ## Failing regressions before fixes
 
-New salary regression:
-`tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_bounds_salary_distribution_rows_for_adversarial_metadata_cardinality`
+New application regression:
+`tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_bounds_application_row_processing_with_truthful_totals`
 
-It seeds 250 unique salary currency/period groups on discovered jobs using the
-synthetic cardinality fixture, then expects 100 capped rows, exact total count
-251 (including the existing USD group), truncation metadata and disclosure.
-Against baseline head `ab3eb663c5e63ffc3281a153f3570a1aefa7777a` it failed with
-`AssertionError: 251 != 100` because the response hydrated all 251 groups; after
-the fix it passes.
+It seeds 10,001 additional in-window applications plus the three existing
+applications (10,004 total) and asserts bounded application SQL, exact total and
+timeline sum, truthful sample/truncation metadata, exact state/attempt rates,
+sampled tracking-status rates, and disclosure. Against baseline head
+`8a9bd657e` it failed with `AssertionError: None != 10000` (no bounded metadata;
+application row fetch was unbounded). After the fix it passes.
 
-Earlier regressions also remain:
+Earlier regressions remain green:
+`test_report_bounds_salary_distribution_rows_for_adversarial_metadata_cardinality`
+(250 groups; baseline returned 251 rows),
 `test_report_bounds_source_attribution_rows_for_adversarial_source_cardinality`
-(33,000 global sources plus 150 company sources; baseline `e63b2a27c` failed
-with SQLite OperationalError on binding 33,001 source ids; fixed in `1eae00449`),
-and `test_report_aggregates_posting_attribution_without_fetching_every_posting`
-(pre-`4f26f0978` per-posting SQL row fetch).
+(33,000 global / 150 company sources; baseline SQLite OperationalError), and
+`test_report_aggregates_posting_attribution_without_fetching_every_posting`
+(pre-`4f26f0978` per-posting SQL fetch).
 
 ## Exact local checks
 
 Workspace interpreter was prepared with the protected
-`H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree ... -ExpectedHead ab3eb663c...`
+`H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree ... -ExpectedHead 8a9bd657e...`
 (Python 3.12.10 isolated venv, `pip check` clean).
 
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py`
-  -> `13 passed, 4 subtests passed in 12.00s`.
+  -> `14 passed, 4 subtests passed in 16.84s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py tests/integration/test_discovery_analytics_156.py tests/integration/test_user_confirmation_api_144.py tests/integration/test_company_source_view_scale_232.py tests/unit/test_mj_req_231_volume_harness.py`
-  -> `47 passed, 64 subtests passed in 36.90s`.
+  -> `48 passed, 64 subtests passed in 38.26s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py`
-  -> `5 passed in 42.53s`.
+  -> `5 passed in 45.10s`.
 - `.venv/Scripts/python.exe -m tools.verification.catalogue`, `progress validate`,
-  `progress_dashboard --check`, `commit_provenance --commit 23a998836...`,
+  `progress_dashboard --check`, `commit_provenance --commit 4640047c3...`,
   `py_compile` and `git diff --check HEAD^ HEAD` -> all PASS.
 
 ## Guarded synthetic PostgreSQL scale witnesses
 
-Exact head `4f26f0978` passed the 100,000-posting / 10,000-job / 2,000-application
-/ 100-source / 100,007-candidate stated-scale PostgreSQL fixture in 17.98s
-(named slot-2; log SHA-256 `e46cbb11...`), while resumed candidate `72bf11742`
-failed with the 65,535-parameter limit on the same volumes. Exact head
-`1eae00449` passed the same fixture in 26.53s with eight bounded attribution
-queries returning at most 100 rows (named slot-1; log SHA-256 `343f5a94...`).
-The CI run on `ab3eb663c` passed Repository / policy and docs and CI / required.
+Previous exact hands: `4f26f0978` passed the 100,000-posting / 10,000-job /
+2,000-application / 100-source / 100,007-candidate stated-scale PostgreSQL fixture
+in 17.98s; `1eae00449` passed in 26.53s with eight bounded attribution queries
+returning at most 100 rows. The salary head `23a998836` introduced no SQL dialect
+change and its PostgreSQL witness was NOT_RUN for lack of an admissible slot.
+Prior CI run on `8a9bd657e` passed Repository / policy and docs and CI / required.
 
-The salary head `23a998836...` changes only Python response capping and note/metadata
-fields; it introduces no SQL dialect changes beyond the already-witnessed
-`1eae00449` statements. A guarded PostgreSQL witness on the final salary head
-was NOT_RUN because no fresh admissible named slot (CPU admission below 70)
-became available within the wait window. A temporary fixture extension on
-intermediate head `c052887ea` that added unique salary metadata to all 10,000
-jobs caused the 512MiB disposable container to be OOM-killed; that fixture
-extension was reverted, leaving the heavy PostgreSQL test file byte-identical to
-the `1eae00449` witness. The salary cap is verified by the focused SQLite
-adversarial regression above.
+The application-bound head `4640047c3` was attempted under named `slot-1` lease
+(owner `task_ce4e5260d991`, dispatch `ctx_b4978ad09aec`, CPU samples 38/54/42,
+20.34 GiB free, 67% committed, 10-minute TTL, released 2026-12-28T14:14:31Z)
+against the existing stated-scale PostgreSQL fixture. The analytics request call
+returned before the existing test helper `_measure` failed at line 172 while
+re-executing captured SELECT statements: the 512MiB disposable container was
+OOM-killed (`server closed the connection unexpectedly`, `oom_killed=true`), so
+the test aborted before asserting the response. Per the dispatch instruction not
+to repeat the 512MiB OOM fixture, no further heavy PostgreSQL run was performed;
+the exact-head PostgreSQL witness for this slice remains NOT_RUN/NOT_PROVEN.
+PostgreSQL dialect SQL compiled successfully for the new bounded expressions
+(`CAST(created_at AS TIMESTAMP WITH TIME ZONE)` and
+`to_char(timezone(...), 'YYYY-MM-DD')`), and the SQLite focused/affected
+regressions plus prior exact-SQL PostgreSQL witness on `1eae00449` passed. Raw
+log: `issue232-analytics-application-pg-r1-20261228.log` SHA-256
+`0aa3c727aec10cd34b5d5a3767b02b77ae9baffff6d2289ad9a7e0f5754f8722`.
 
 ## Remaining gates and limitations
 
 - MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice and
   does not modify canonical acceptance matrices or planning records.
-- Source attribution tables and salary distribution are now capped at 100 rows
-  per response array with explicit metadata and `attribution_note` disclosure.
-  Job/application timelines are bounded by `days`; application row processing
-  remains server-side, and other application modes, deep pagination, sustained
-  browser/total process memory, sustained or concurrent latency and other
-  posting-consuming views remain unproven.
+- Application total, timeline, state counts and manual-attempt counts are exact
+  and SQL-bounded; on datasets above 10,000 in-window applications, tracking-status
+  rates, confirmation count and attribution use the disclosed bounded newest sample.
+  Salary distribution and source attribution tables are capped at 100 rows with
+  disclosure. Other application modes, deep pagination, sustained browser/total
+  process memory, sustained or concurrent latency, and other posting-consuming
+  views remain unproven.
 - Timings are local disposable-container observations, not an SLA or benchmark;
   hosted CI, pinned Docker Gitleaks via PR CI, automated DeepSeek first-pass
   review, independent non-author exact-head GO, unresolved-thread, readiness,
