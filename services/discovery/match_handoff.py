@@ -9,6 +9,7 @@ second handoff.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
 
@@ -20,6 +21,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now
 
 MATCH_HANDOFF_STAGED_ACTION = "PIPELINE_MATCH_HANDOFF_STAGED"
+MATCH_HANDOFF_STARTED_ACTION = "PIPELINE_MATCH_HANDOFF_STARTED"
 MATCH_HANDOFF_MATCHED_ACTION = "PIPELINE_MATCH_HANDOFF_MATCHED"
 MATCH_HANDOFF_CONSUMED_ACTION = "PIPELINE_MATCH_HANDOFF_CONSUMED"
 MATCH_HANDOFF_PENDING = "PENDING"
@@ -45,6 +47,11 @@ _MATCHED_FIELDS = frozenset({
     "schema_version", "handoff_id", "operation_id", "profile_id",
     "profile_version", "job_ids", "matched_count",
     "external_submission_enabled",
+})
+_STARTED_FIELDS = frozenset({
+    "schema_version", "handoff_id", "operation_id", "profile_id",
+    "profile_version", "job_ids", "sequence", "attempt_count",
+    "attempt_event_id", "pre_match_digest", "external_submission_enabled",
 })
 
 
@@ -348,49 +355,232 @@ def _matched_event(connection, handoff):
     return payload
 
 
-def _staged_timestamp(connection, handoff):
-    row = connection.execute(select(m.audit.c.timestamp).where(
-        m.audit.c.id == handoff["handoff_id"],
+def _started_event_id(handoff_id, sequence):
+    return identity(
+        "pipeline-match-handoff-started-v1", handoff_id, str(sequence),
+    )
+
+
+def _attempt_lineage_event_id(connection, operation_id, attempt_count):
+    rows = connection.execute(select(
+        m.audit.c.id, m.audit.c.payload,
+    ).where(
+        m.audit.c.entity_id == operation_id,
+        m.audit.c.action == "OPERATION_ATTEMPT_STARTED",
+    ).order_by(
+        m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+    ).limit(101)).mappings()
+    for row in rows:
+        payload = row["payload"]
+        if (isinstance(payload, dict)
+                and set(payload) == {"attempt_count"}
+                and type(payload["attempt_count"]) is int
+                and payload["attempt_count"] == attempt_count):
+            return row["id"]
+    return None
+
+
+def _started_entries(connection, handoff):
+    rows = list(connection.execute(select(m.audit).where(
         m.audit.c.entity_id == handoff["operation_id"],
-        m.audit.c.action == MATCH_HANDOFF_STAGED_ACTION,
-    )).mappings().one_or_none()
-    if (row is None or not isinstance(row["timestamp"], str)
-            or not row["timestamp"]):
+        m.audit.c.action == MATCH_HANDOFF_STARTED_ACTION,
+    ).order_by(
+        m.audit.c.timestamp.asc(), m.audit.c.id.asc(),
+    )).mappings())
+    entries = []
+    seen_sequences = set()
+    for row in rows:
+        payload = row["payload"]
+        if (not isinstance(payload, dict)
+                or set(payload) != _STARTED_FIELDS
+                or payload.get("schema_version") != _SCHEMA_VERSION
+                or payload.get("handoff_id") != handoff["handoff_id"]
+                or payload.get("operation_id") != handoff["operation_id"]
+                or payload.get("profile_id") != handoff["profile_id"]
+                or payload.get("profile_version") != handoff["profile_version"]
+                or payload.get("job_ids") != list(handoff["job_ids"])
+                or payload.get("external_submission_enabled") is not False):
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        sequence = payload.get("sequence")
+        if (type(sequence) is not int or sequence < 1
+                or sequence in seen_sequences):
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        attempt_count = payload.get("attempt_count")
+        attempt_event_id = payload.get("attempt_event_id")
+        if type(attempt_count) is not int or attempt_count < 0:
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        if attempt_count == 0:
+            if attempt_event_id is not None:
+                raise ValueError("MATCH_HANDOFF_INVALID")
+        elif not isinstance(attempt_event_id, str) or not attempt_event_id:
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        digest = payload.get("pre_match_digest")
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)):
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        if row["id"] != _started_event_id(handoff["handoff_id"], sequence):
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        seen_sequences.add(sequence)
+        entries.append({
+            "row_id": row["id"],
+            "timestamp": row["timestamp"],
+            "payload": payload,
+        })
+    entries.sort(key=lambda entry: entry["payload"]["sequence"])
+    if [entry["payload"]["sequence"] for entry in entries] != list(
+            range(1, len(entries) + 1)):
         raise ValueError("MATCH_HANDOFF_INVALID")
-    return row["timestamp"]
+    return entries
 
 
-def _committed_match_result(connection, handoff, staged_at):
-    """Detect a matching result persisted before the completion marker write."""
-    if not isinstance(staged_at, str) or not staged_at:
-        raise ValueError("MATCH_HANDOFF_INVALID")
-    audit = connection.execute(select(m.audit.c.id).where(
-        m.audit.c.entity_id == handoff["profile_id"],
-        m.audit.c.action == "MATCHES_RECALCULATED",
-        m.audit.c.payload["profile_version"].as_string()
-        == handoff["profile_version"],
-        m.audit.c.timestamp >= staged_at,
-    ).limit(1)).first()
-    if audit is None:
-        return False
+def _candidate_match_state(connection, handoff):
     job_ids = list(handoff["job_ids"])
-    if not job_ids:
-        return True
     existing_job_ids = set()
     matched_job_ids = set()
+    records = []
     for offset in range(0, len(job_ids), 500):
         chunk = job_ids[offset:offset + 500]
         existing_job_ids.update(connection.execute(select(
             m.jobs.c.id,
         ).where(m.jobs.c.id.in_(chunk))).scalars())
-        matched_job_ids.update(connection.execute(select(
+        for row in connection.execute(select(
+            m.matches.c.id,
             m.matches.c.job_id,
+            m.matches.c.profile_id,
+            m.matches.c.profile_version,
+            m.matches.c.score,
+            m.matches.c.missing,
+            m.matches.c.components,
         ).where(
             m.matches.c.profile_id == handoff["profile_id"],
             m.matches.c.profile_version == handoff["profile_version"],
             m.matches.c.job_id.in_(chunk),
-        )).scalars())
-    return existing_job_ids <= matched_job_ids
+        )).mappings():
+            matched_job_ids.add(row["job_id"])
+            records.append({
+                "id": row["id"],
+                "job_id": row["job_id"],
+                "profile_id": row["profile_id"],
+                "profile_version": row["profile_version"],
+                "score": row["score"],
+                "missing": row["missing"],
+                "components": row["components"],
+            })
+    records.sort(key=lambda record: (record["job_id"], record["id"]))
+    try:
+        encoded = json.dumps(
+            records, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise ValueError("MATCH_HANDOFF_INVALID") from None
+    return (
+        existing_job_ids, matched_job_ids,
+        hashlib.sha256(encoded).hexdigest(),
+    )
+
+
+def _validate_started_lineage(connection, handoff, entry, observed_operation):
+    payload = entry["payload"]
+    attempt_count = payload["attempt_count"]
+    if attempt_count == 0:
+        return observed_operation is None or observed_operation[1] == 0
+    if observed_operation is None:
+        return False
+    current_attempt = observed_operation[1]
+    if type(current_attempt) is not int or current_attempt < attempt_count:
+        return False
+    row = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.id == payload["attempt_event_id"],
+        m.audit.c.entity_id == handoff["operation_id"],
+        m.audit.c.action == "OPERATION_ATTEMPT_STARTED",
+    )).scalar_one_or_none()
+    return (
+        isinstance(row, dict)
+        and set(row) == {"attempt_count"}
+        and type(row["attempt_count"]) is int
+        and row["attempt_count"] == attempt_count
+    )
+
+
+def _committed_match_result(connection, handoff, entry, observed_operation):
+    """Detect a matching result persisted for this handoff's attempt lineage."""
+    payload = entry["payload"]
+    if not _validate_started_lineage(
+            connection, handoff, entry, observed_operation):
+        return False
+    latest_started = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.action == MATCH_HANDOFF_STARTED_ACTION,
+        m.audit.c.payload["profile_id"].as_string() == handoff["profile_id"],
+        m.audit.c.payload["profile_version"].as_string()
+        == handoff["profile_version"],
+    ).order_by(
+        m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+    ).limit(1)).scalar_one_or_none()
+    if (not isinstance(latest_started, dict)
+            or latest_started.get("handoff_id") != handoff["handoff_id"]
+            or latest_started.get("sequence") != payload["sequence"]):
+        return False
+    audit = connection.execute(select(m.audit.c.id).where(
+        m.audit.c.entity_id == handoff["profile_id"],
+        m.audit.c.action == "MATCHES_RECALCULATED",
+        m.audit.c.payload["profile_version"].as_string()
+        == handoff["profile_version"],
+        m.audit.c.timestamp >= entry["timestamp"],
+    ).limit(1)).first()
+    if audit is None:
+        return False
+    existing_job_ids, matched_job_ids, digest = _candidate_match_state(
+        connection, handoff,
+    )
+    if not existing_job_ids <= matched_job_ids:
+        return False
+    if not handoff["job_ids"]:
+        return True
+    return digest != payload["pre_match_digest"]
+
+
+def _write_started_event(store, handoff, observed_operation):
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        entries = _started_entries(connection, handoff)
+        sequence = (entries[-1]["payload"]["sequence"] + 1) if entries else 1
+        attempt_count = (
+            observed_operation[1] if observed_operation is not None else 0
+        )
+        if type(attempt_count) is not int or attempt_count < 0:
+            raise ValueError("MATCH_HANDOFF_INVALID")
+        attempt_event_id = None
+        if attempt_count > 0:
+            attempt_event_id = _attempt_lineage_event_id(
+                connection, handoff["operation_id"], attempt_count,
+            )
+            if attempt_event_id is None:
+                raise ValueError("MATCH_HANDOFF_INVALID")
+        _, _, pre_match_digest = _candidate_match_state(connection, handoff)
+        payload = {
+            "schema_version": _SCHEMA_VERSION,
+            "handoff_id": handoff["handoff_id"],
+            "operation_id": handoff["operation_id"],
+            "profile_id": handoff["profile_id"],
+            "profile_version": handoff["profile_version"],
+            "job_ids": list(handoff["job_ids"]),
+            "sequence": sequence,
+            "attempt_count": attempt_count,
+            "attempt_event_id": attempt_event_id,
+            "pre_match_digest": pre_match_digest,
+            "external_submission_enabled": False,
+        }
+        _append_once(
+            connection,
+            _started_event_id(handoff["handoff_id"], sequence),
+            handoff["operation_id"], MATCH_HANDOFF_STARTED_ACTION,
+            payload, timestamp=now(),
+        )
+        stored = _started_entries(connection, handoff)
+        if (not stored
+                or stored[-1]["payload"]["sequence"] != sequence):
+            raise ValueError("MATCH_HANDOFF_INVALID")
 
 
 def _project(payload, *, state, consumed_at=None):
@@ -562,18 +752,22 @@ def consume_match_handoff(store, handoff_id, *, check=None,
             expected_attempt=operation_attempt,
         )
         matched_marker = _matched_event(connection, handoff)
-        if matched_marker is None:
+        started_entries = _started_entries(connection, handoff)
+        if matched_marker is not None:
+            committed_result = True
+        elif started_entries:
             committed_result = _committed_match_result(
-                connection, handoff,
-                _staged_timestamp(connection, handoff),
+                connection, handoff, started_entries[-1],
+                observed_operation,
             )
         else:
-            committed_result = True
+            committed_result = False
     if handoff["state"] == MATCH_HANDOFF_CONSUMED:
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
         raise ValueError("MATCH_HANDOFF_INVALID")
     if not committed_result:
+        _write_started_event(store, handoff, observed_operation)
         if recalculate_fn is None:
             from services.discovery.matching import recalculate as recalculate_fn
         recalculate_fn(
@@ -675,6 +869,7 @@ __all__ = [
     "MATCH_HANDOFF_MATCHED_ACTION",
     "MATCH_HANDOFF_PENDING",
     "MATCH_HANDOFF_STAGED_ACTION",
+    "MATCH_HANDOFF_STARTED_ACTION",
     "consume_match_handoff",
     "find_operation_match_handoff",
     "read_match_handoff",

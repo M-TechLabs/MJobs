@@ -1230,6 +1230,134 @@ def test_interrupted_result_before_marker_resumes_without_rescoring(
     reopened.engine.dispose()
 
 
+def _seed_unrelated_sentinel_matches(store, staged_version, job_ids):
+    with store.engine.begin() as connection:
+        for job_id in job_ids:
+            upsert(connection, m.matches, {
+                "id": identity(job_id, "fixture", staged_version),
+                "job_id": job_id,
+                "profile_id": "fixture",
+                "profile_version": staged_version,
+                "score": 1.0,
+                "missing": ["sentinel-unrelated"],
+                "components": {"origin": "unrelated-handoff"},
+            })
+
+
+def test_other_handoff_scoring_audit_does_not_reuse_stale_matching_data(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="other-handoff-provenance",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    assert claimed["attempt_count"] == 2
+    _seed_unrelated_sentinel_matches(reopened, staged_version, expected_job_ids)
+    with reopened.engine.begin() as connection:
+        other = stage_match_handoff(
+            connection,
+            operation_id="unrelated-handoff-operation",
+            profile_id="fixture",
+            profile_version=staged_version,
+            source_id="unrelated-source",
+            search_profile_id="unrelated-search",
+            scoring_criteria={"include_titles": ["Unrelated"], "remote": "ANY"},
+            job_ids=[],
+            collection_summary=deepcopy(handoff["collection_summary"]),
+        )
+    other_result = consume_match_handoff(reopened, other["handoff_id"])
+    assert other_result["state"] == "CONSUMED"
+    calls = []
+
+    def tracking_recalculate(store_arg, profile_id, *args, **kwargs):
+        calls.append(profile_id)
+        return tasks_module.recalculate(store_arg, profile_id, *args, **kwargs)
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=claimed["attempt_count"],
+        recalculate_fn=tracking_recalculate,
+    )
+    assert result["state"] == "CONSUMED"
+    assert result["replayed"] is False
+    assert calls == ["fixture"]
+    assert result["matched_job_ids"] == expected_job_ids
+    rows = [
+        row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    ]
+    assert len(rows) == len(expected_job_ids)
+    for row in rows:
+        assert row["profile_version"] == staged_version
+        assert row["components"] != {"origin": "unrelated-handoff"}
+        assert row["missing"] != ["sentinel-unrelated"]
+        assert row["id"] == identity(
+            row["job_id"], "fixture", staged_version,
+        )
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
+def test_stale_scoring_audit_without_attempt_lineage_does_not_reuse_matches(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="stale-audit-provenance",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    _seed_unrelated_sentinel_matches(reopened, staged_version, expected_job_ids)
+    with reopened.engine.begin() as connection:
+        connection.execute(m.audit.insert().values(
+            id=identity("stale-scoring-audit", case["operation_id"]),
+            entity_id="fixture",
+            action="MATCHES_RECALCULATED",
+            payload={"profile_version": staged_version},
+            timestamp="2000-01-01T00:00:00+00:00",
+        ))
+    calls = []
+
+    def tracking_recalculate(store_arg, profile_id, *args, **kwargs):
+        calls.append(profile_id)
+        return tasks_module.recalculate(store_arg, profile_id, *args, **kwargs)
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=claimed["attempt_count"],
+        recalculate_fn=tracking_recalculate,
+    )
+    assert result["state"] == "CONSUMED"
+    assert calls == ["fixture"]
+    rows = [
+        row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    ]
+    for row in rows:
+        assert row["components"] != {"origin": "unrelated-handoff"}
+        assert row["missing"] != ["sentinel-unrelated"]
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
