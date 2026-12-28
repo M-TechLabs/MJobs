@@ -713,6 +713,13 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
+                if operation["kind"] == "COMPANY_DISCOVER":
+                    with store.engine.connect() as connection:
+                        discovery_pause = discovery_pause_reason(
+                            store, connection, operation["kind"],
+                            operation["entity_id"], operation["params"])
+                    if discovery_pause:
+                        raise DiscoveryPaused(discovery_pause)
                 if (operation["kind"] in QUEUE_PAUSE_KINDS
                         and not typed_route_profile_is_stale(store, operation)):
                     with store.engine.connect() as connection:
