@@ -201,8 +201,9 @@ def run(project, archive):
         guard.require_private_archive(archive)
         if verified_archive()['files']['database.dump']!=expected_dump:
             raise guard.MigrationRefused('Backup changed before migration launch')
-        published=False; launched=False
+        publish_started=False; published=False; launched=False
         try:
+            publish_started=True
             execute('mv','-T','--',destination+'/receipt.pending',destination+'/receipt.ready',
                   action='Publish one-use migration authorization')
             published=True
@@ -215,13 +216,19 @@ def run(project, archive):
                 backup._compose(project,'run','--rm','--no-deps','--pull','never','-T','migrate',
                                 'python','-m','cli.provision_database','--migration-run',run_id,
                                 environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
-        except Exception:
-            if published and not launched:
+        except (Exception,KeyboardInterrupt,SystemExit) as error:
+            if publish_started and not launched:
                 try:
                     execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
                           action='Withdraw unpublished migration authorization')
-                except Exception:
-                    pass
+                except (Exception,KeyboardInterrupt,SystemExit):
+                    if isinstance(error,guard.MigrationRefused):
+                        raise guard.MigrationRefused(
+                            f'{error}; authorization withdrawal could not be confirmed; preserve the archive and inspect the migration run') from None
+                    if isinstance(error,Exception):
+                        raise guard.MigrationRefused(
+                            'Migration authorization publication or withdrawal could not be confirmed; preserve the archive and inspect the migration run') from None
+                    raise
             raise
     return archive
 

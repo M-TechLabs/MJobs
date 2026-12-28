@@ -694,7 +694,8 @@ class MigrationPolicyTests(unittest.TestCase):
 
 class OfflineSequenceTests(unittest.TestCase):
     """Real host driver ordering; existing backup archive verifier, no Docker calls."""
-    def exercise(self, root, *, failure=None, archive_name='archive', capture_error=False):
+    def exercise(self, root, *, failure=None, archive_name='archive', capture_error=False,
+                 capture_state=False):
         from cli import guarded_migration as host
         from tests.unit.test_local_backup import LocalBackupTests
         events=[]; archive=root/archive_name; source={'identity':{'database':'mjobs_test','database_oid':42,
@@ -715,6 +716,7 @@ class OfflineSequenceTests(unittest.TestCase):
             if (failure=='staging' and args and args[0][:2]==['docker','cp']):
                 raise host.backup.BackupError('synthetic staging copy failure')
             return b''
+        markers={'pending':False,'ready':False}
         def execute(*args,**kwargs):
             action=kwargs['action']; events.append(action)
             if 'version' in args: return b'pg_dump (PostgreSQL) 17.6\n'
@@ -723,7 +725,24 @@ class OfflineSequenceTests(unittest.TestCase):
                 if failure=='list': raise host.backup.BackupError('synthetic invalid native dump')
                 return b'; synthetic list structure\n'
             if args[2:3]==('sha256sum',) or 'sha256sum' in args:
+                markers['pending']=True
                 return (host.backup.checksum(archive/'database.dump')+'  database.dump\n').encode()
+            if action=='Publish one-use migration authorization':
+                if failure=='publish_failed_before_rename':
+                    raise host.backup.BackupError('synthetic publish failure')
+                markers['pending']=False; markers['ready']=True
+                if failure=='publish_transport_failure':
+                    raise host.backup.BackupError('synthetic lost publish response')
+                if failure=='publish_interrupted':
+                    raise KeyboardInterrupt('synthetic interruption during publication')
+                return b''
+            if action=='Withdraw unpublished migration authorization':
+                if failure=='withdraw_failed':
+                    raise host.backup.BackupError('synthetic withdrawal failure')
+                if not markers['ready']:
+                    raise host.backup.BackupError('synthetic withdrawal has no ready marker')
+                markers['ready']=False; markers['pending']=True
+                return b''
             return b''
         def launch(*args,**kwargs):
             events.append('launch')
@@ -735,8 +754,10 @@ class OfflineSequenceTests(unittest.TestCase):
         def inspect(project,service,environment):
             if service=='postgres': return pg
             migrate_calls[0]+=1
-            if failure=='migration_identity' and migrate_calls[0]>=3:
+            if failure in ('migration_identity','withdraw_failed') and migrate_calls[0]>=3:
                 return dict(migration,container='d'*64)
+            if failure=='prelaunch_interrupted' and migrate_calls[0]>=3:
+                raise KeyboardInterrupt('synthetic interruption before launch')
             return migration
         script=MagicMock(); script.get_heads.return_value=['new']
         script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
@@ -755,13 +776,15 @@ class OfflineSequenceTests(unittest.TestCase):
                 stack.enter_context(patch.object(host.shutil,'copyfile',
                                                  side_effect=OSError('synthetic copy failure')))
             if failure:
-                with self.assertRaises((host.guard.MigrationRefused,host.backup.BackupError,OSError)) as caught:
+                with self.assertRaises((host.guard.MigrationRefused,host.backup.BackupError,OSError,
+                                        KeyboardInterrupt)) as caught:
                     host.run('synthetic',archive)
                 error=caught.exception
             else:
                 error=None
                 self.assertEqual(host.run('synthetic',archive),archive)
-        return (events,archive,error) if capture_error else (events,archive)
+        result=(events,archive,error) if capture_error else (events,archive)
+        return result+(markers,) if capture_state else result
 
     def test_missing_failed_or_wrong_source_backup_never_launches_migration(self):
         for failure in ('backup','list','wrong_project'):
@@ -817,6 +840,62 @@ class OfflineSequenceTests(unittest.TestCase):
             after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
                    for path in archive.rglob('*') if path.is_file()}
             self.assertEqual(before,after)
+
+    def test_interrupted_or_unconfirmed_publication_withdraws_unpublished_authorization(self):
+        from cli import guarded_migration as host
+        cases=(
+            ('publish_transport_failure',host.backup.BackupError),
+            ('publish_interrupted',KeyboardInterrupt),
+            ('prelaunch_interrupted',KeyboardInterrupt),
+        )
+        for failure,error_type in cases:
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                events,archive,error,markers=self.exercise(
+                    root,failure=failure,capture_error=True,capture_state=True)
+                self.assertIsInstance(error,error_type)
+                self.assertNotIn('launch',events)
+                self.assertIn('Publish one-use migration authorization',events)
+                self.assertIn('Withdraw unpublished migration authorization',events)
+                self.assertEqual(markers,{'pending':True,'ready':False})
+                before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                        for path in archive.rglob('*') if path.is_file()}
+                retry_events,retry_archive,_,retry_markers=self.exercise(
+                    root,archive_name='retry-archive',capture_error=True,capture_state=True)
+                after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                       for path in archive.rglob('*') if path.is_file()}
+                self.assertEqual(before,after)
+                self.assertEqual(retry_events.count('launch'),1)
+                self.assertEqual(retry_markers,{'pending':False,'ready':True})
+                self.assertTrue(retry_archive.is_dir())
+                self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
+
+    def test_failed_withdrawal_after_publish_refusal_reports_unconfirmed_state(self):
+        from cli import guarded_migration as host
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            events,archive,error,markers=self.exercise(
+                root,failure='withdraw_failed',capture_error=True,capture_state=True)
+            self.assertIsInstance(error,host.guard.MigrationRefused)
+            self.assertEqual(str(error),
+                'Migration service changed before launch; authorization withdrawal could not be '
+                'confirmed; preserve the archive and inspect the migration run')
+            self.assertNotIn(str(root),str(error))
+            self.assertNotIn('synthetic',str(error))
+            self.assertNotIn('launch',events)
+            self.assertIn('Publish one-use migration authorization',events)
+            self.assertIn('Withdraw unpublished migration authorization',events)
+            self.assertEqual(markers,{'pending':False,'ready':True})
+            before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in archive.rglob('*') if path.is_file()}
+            retry_events,retry_archive,_,retry_markers=self.exercise(
+                root,archive_name='retry-archive',capture_error=True,capture_state=True)
+            after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in archive.rglob('*') if path.is_file()}
+            self.assertEqual(before,after)
+            self.assertEqual(retry_events.count('launch'),1)
+            self.assertEqual(retry_markers,{'pending':False,'ready':True})
+            self.assertTrue(retry_archive.is_dir())
 
     def test_backup_native_verification_publish_then_launch_and_archive_retained(self):
         with tempfile.TemporaryDirectory() as directory:
