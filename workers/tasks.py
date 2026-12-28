@@ -909,6 +909,13 @@ def execute_operation(operation_id, *, registry_module=None,
                         })
                         if checkpoint is None:
                             raise ValueError("MATCH_HANDOFF_SUMMARY_INVALID")
+                        if records_search:
+                            # The resumed run scores with the staged criteria
+                            # snapshot, so its search history must describe that
+                            # snapshot rather than a later saved-search edit.
+                            history_filters = dict(
+                                resumed_handoff["scoring_criteria"],
+                            )
                         collection_validation = checkpoint["collection_result"]
                         if collection_validation is not None:
                             collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"

@@ -13,9 +13,12 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+from uuid import uuid4
 
-from sqlalchemy import select, update
+import pytest
+from sqlalchemy import create_engine, select, text, update
 
+from fixtures.postgres_ci_template import disposable_url
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.discovery import match_handoff as handoff_module
@@ -24,6 +27,7 @@ from services.discovery.match_handoff import (
     find_operation_match_handoff,
     consume_match_handoff,
     read_match_handoff,
+    stage_match_handoff,
 )
 from services.discovery.scheduler import scheduler_tick
 from services.discovery.search_profiles import save_search_profile
@@ -42,6 +46,8 @@ from tests.integration.test_spine import PROFILE
 from unittest.mock import Mock, patch
 from workers import tasks as tasks_module
 from workers.operations import retry_dead_letter
+
+POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 
 
 class _SeededHandoffAdapter(RemoteOK):
@@ -106,7 +112,12 @@ class _SeededHandoffAdapter(RemoteOK):
 
 def _seed_workspace(url, registry):
     store = Store(url)
-    store.migrate()
+    if url.startswith("sqlite:"):
+        store.migrate()
+    else:
+        # Opt-in PostgreSQL fixtures use an isolated applied schema in tests;
+        # production and deployment still use versioned Alembic migrations.
+        m.metadata.create_all(store.engine)
     store.bind_workspace_mode("FIXTURE")
     profile = deepcopy(PROFILE)
     profile.setdefault("preferences", {})["automation_switches"] = {
@@ -350,6 +361,7 @@ def test_scheduled_handoff_survives_pause_and_reopen_without_recollection(
             assert payload["results"] == 4
             assert payload["duplicates"] == 1
             assert payload["new_jobs"] == 2
+            assert payload["filters"] == handoff["scoring_criteria"]
             assert payload["status"] == "COMPLETED"
         finally:
             reopened.engine.dispose()
@@ -635,9 +647,231 @@ def test_paused_handoff_resumes_in_fresh_process_without_recollection(
         assert payload["results"] == 4
         assert payload["duplicates"] == 1
         assert payload["new_jobs"] == 2
+        assert payload["filters"] == handoff["scoring_criteria"]
         assert payload["status"] == "COMPLETED"
     finally:
         store.engine.dispose()
+
+
+def _postgres_schema_scoped_url(base):
+    schema = "mjobs_handoff156_" + uuid4().hex
+    admin = create_engine(
+        base, hide_parameters=True, connect_args={"connect_timeout": 5},
+    )
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    except BaseException:
+        admin.dispose()
+        raise
+    scoped = base.update_query_dict({
+        "options": (
+            f"-csearch_path={schema} -clock_timeout=8000 "
+            "-cstatement_timeout=20000"
+        ),
+    }).render_as_string(hide_password=False)
+    return admin, schema, scoped
+
+
+@pytest.mark.skipif(
+    not POSTGRES_URL,
+    reason=(
+        "Set MJOBS_TEST_POSTGRES_URL to an explicitly disposable loopback "
+        "mjobs_test database"
+    ),
+)
+def test_paused_postgresql_handoff_resumes_in_fresh_process(
+        tmp_path, monkeypatch):
+    _SeededHandoffAdapter.search_calls = 0
+    base = disposable_url(POSTGRES_URL)
+    admin, schema, url = _postgres_schema_scoped_url(base)
+    try:
+        root = tmp_path
+        monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+        monkeypatch.setenv("MJOBS_OPERATION_MODE", "FIXTURE")
+        monkeypatch.setenv("MJOBS_MOCK_ORIGIN", "http://127.0.0.1:1")
+        monkeypatch.setenv("MJOBS_OUTPUT_DIR", str(root / "outputs"))
+        registry = SourceAdapterRegistry((
+            ("fixture_handoff", _SeededHandoffAdapter),
+        ))
+        store, _source_id = _seed_workspace(url, registry)
+        try:
+            tick = scheduler_tick(store, Mock())
+            operation_id = next(
+                row["operation_id"]
+                for row in tick["saved_searches"]["scheduled"]
+                if row["search_profile_id"] == "handoff-search"
+            )
+            with store.engine.connect() as connection:
+                queued = dict(connection.execute(select(m.operations).where(
+                    m.operations.c.id == operation_id,
+                )).mappings().one())
+        finally:
+            store.engine.dispose()
+
+        env = {
+            **os.environ,
+            "MJOBS_DATABASE_URL": url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(root / "outputs"),
+            "PYTHONUTF8": "1",
+        }
+
+        def run(mode):
+            child = subprocess.run(
+                [sys.executable, "-m",
+                 "tests.integration.test_pipeline_match_handoff_156",
+                 mode, operation_id],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+                timeout=90,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            assert child.returncode == 0, child.stdout + child.stderr
+            lines = [
+                line.removeprefix("RESULT=")
+                for line in child.stdout.splitlines()
+                if line.startswith("RESULT=")
+            ]
+            assert len(lines) == 1, child.stdout
+            return json.loads(lines[0])
+
+        paused = run("execute-pause")
+        assert paused["result"]["status"] == "PAUSED", paused
+        assert paused["result"]["error_category"] == "SAVED_SEARCH_PAUSED", paused
+        assert paused["search_calls"] == 1, paused
+
+        store = Store(url)
+        try:
+            with store.engine.connect() as connection:
+                paused_operation = dict(connection.execute(select(
+                    m.operations,
+                ).where(m.operations.c.id == operation_id)).mappings().one())
+                jobs = {
+                    row["title"]: row["id"]
+                    for row in connection.execute(select(
+                        m.jobs.c.id, m.jobs.c.title,
+                    )).mappings()
+                }
+                new_matches = list(connection.execute(select(
+                    m.matches.c.job_id,
+                ).where(m.matches.c.job_id != "preexisting-job")).scalars())
+                preexisting = dict(connection.execute(select(m.matches).where(
+                    m.matches.c.job_id == "preexisting-job",
+                )).mappings().one())
+            assert paused_operation["state"] == "QUEUED"
+            assert paused_operation["error"] == "SAVED_SEARCH_PAUSED"
+            assert paused_operation["attempt_count"] == 1
+            assert paused_operation["completed_at"] is None
+            expected_job_ids = sorted((
+                jobs["Synthetic Systems Engineer"],
+                jobs["Synthetic Data Engineer"],
+            ))
+            sales_job_id = jobs["Synthetic Sales Representative"]
+            handoff = find_operation_match_handoff(store, operation_id)
+            assert handoff is not None
+            assert handoff["state"] == "PENDING"
+            assert handoff["job_ids"] == expected_job_ids
+            assert new_matches == []
+            assert preexisting["score"] == 73.0
+            assert preexisting["components"] == {"origin": "prior-match"}
+
+            with store.engine.begin() as connection:
+                restaged = stage_match_handoff(
+                    connection,
+                    operation_id=operation_id,
+                    profile_id=handoff["profile_id"],
+                    profile_version=handoff["profile_version"],
+                    source_id=handoff["source_id"],
+                    search_profile_id=handoff["search_profile_id"],
+                    scoring_criteria=handoff["scoring_criteria"],
+                    job_ids=handoff["job_ids"],
+                    collection_summary=handoff["collection_summary"],
+                )
+            assert restaged["handoff_id"] == handoff["handoff_id"]
+            assert restaged["state"] == "PENDING"
+
+            with store.engine.begin() as connection:
+                connection.execute(update(m.search_profiles).where(
+                    m.search_profiles.c.id == "handoff-search",
+                ).values(
+                    enabled=True,
+                    criteria={"include_titles": ["Sales"], "remote": "ANY"},
+                ))
+        finally:
+            store.engine.dispose()
+
+        resumed = run("execute-resume")
+        assert resumed["result"]["status"] == "COMPLETED", resumed
+        assert resumed["search_calls"] == 0, resumed
+
+        store = Store(url)
+        try:
+            consumed = read_match_handoff(store, handoff["handoff_id"])
+            assert consumed["state"] == "CONSUMED"
+            assert consumed["job_ids"] == expected_job_ids
+            assert consumed["scoring_criteria"]["include_titles"] == ["Engineer"]
+            replayed = consume_match_handoff(store, handoff["handoff_id"])
+            assert replayed["state"] == "CONSUMED"
+            assert replayed["replayed"] is True
+            assert replayed["matched_job_ids"] == expected_job_ids
+            assert replayed["external_submission_enabled"] is False
+            with store.engine.connect() as connection:
+                completed = dict(connection.execute(select(
+                    m.operations,
+                ).where(m.operations.c.id == operation_id)).mappings().one())
+                matches = {
+                    row["job_id"]: dict(row)
+                    for row in connection.execute(select(m.matches)).mappings()
+                }
+                consumed_events = list(connection.execute(select(
+                    m.audit.c.id,
+                ).where(
+                    m.audit.c.action == MATCH_HANDOFF_CONSUMED_ACTION,
+                    m.audit.c.entity_id == operation_id,
+                )).scalars())
+                history = [
+                    dict(row) for row in connection.execute(select(
+                        m.audit.c.action, m.audit.c.payload,
+                    ).where(
+                        m.audit.c.action == "SEARCH_RUN_COMPLETED",
+                        m.audit.c.entity_id == "fixture",
+                    )).mappings()
+                ]
+            assert completed["state"] == "COMPLETED"
+            assert completed["attempt_count"] == 2
+            assert completed["error"] is None
+            assert completed["params"] == queued["params"]
+            assert set(expected_job_ids) <= set(matches)
+            assert sales_job_id not in matches
+            assert matches["preexisting-job"]["score"] == 73.0
+            assert matches["preexisting-job"]["missing"] == [
+                "preserve this history",
+            ]
+            assert matches["preexisting-job"]["components"] == {
+                "origin": "prior-match",
+            }
+            assert consumed_events == [
+                identity(
+                    "pipeline-match-handoff-consumed-v1",
+                    handoff["handoff_id"],
+                ),
+            ]
+            assert len(history) == 1
+            payload = history[0]["payload"]
+            assert payload["results"] == 4
+            assert payload["duplicates"] == 1
+            assert payload["new_jobs"] == 2
+            assert payload["filters"] == handoff["scoring_criteria"]
+            assert payload["status"] == "COMPLETED"
+        finally:
+            store.engine.dispose()
+    finally:
+        try:
+            with admin.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        finally:
+            admin.dispose()
 
 
 if __name__ == "__main__":
