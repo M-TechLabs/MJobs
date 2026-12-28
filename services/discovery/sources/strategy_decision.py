@@ -206,9 +206,14 @@ def configured_browser_fallback(origin, *, environ=None) -> dict:
     try:
         raw = env.get("MJOBS_BROWSER_COLLECTION_ORIGINS", "")
     except (AttributeError, TypeError, ValueError):
-        raw = None
+        raw = ""
     if not isinstance(raw, str):
-        raw = None
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_CONFIGURATION_INVALID",
+        }
     if not raw:
         return {
             "available": False,
@@ -297,6 +302,8 @@ def _normalize_fallback(value) -> dict:
         reason = ("BROWSER_ORIGIN_CONFIGURED" if available
                   else "BROWSER_FALLBACK_UNAVAILABLE")
     if not available:
+        if reason == "BROWSER_ORIGIN_CONFIGURED":
+            reason = "BROWSER_FALLBACK_UNAVAILABLE"
         return {
             "available": False,
             "tenant": None,
@@ -308,11 +315,12 @@ def _normalize_fallback(value) -> dict:
             or tenant != tenant.casefold()):
         return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
     origin = value.get("origin")
-    if origin is not None:
-        try:
-            origin = _browser_origin(origin)
-        except (SourceError, TypeError, ValueError):
-            return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
+    if origin is None:
+        return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
+    try:
+        origin = _browser_origin(origin)
+    except (SourceError, TypeError, ValueError):
+        return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
     return {
         "available": True,
         "tenant": tenant,

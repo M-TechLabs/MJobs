@@ -1334,12 +1334,13 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 raise PublicFetchError("COMPANY_ATS_TENANT_REVIEW_REQUIRED")
             native_provider = "greenhouse"
         if (detected.status != "MATCH" or not detected.provider) and not native_provider:
-            fallback_decision = decide_source_collection(
-                (), browser_fallback=browser_fallback,
-            )
-            if fallback_decision["browser_fallback"]["selected"]:
-                raise (ValueError if fixture else PublicFetchError)(
-                    "COMPANY_BROWSER_FALLBACK_REQUIRED")
+            if detected.status == "NO_MATCH" and not detected.provider:
+                fallback_decision = decide_source_collection(
+                    (), browser_fallback=browser_fallback,
+                )
+                if fallback_decision["browser_fallback"]["selected"]:
+                    raise (ValueError if fixture else PublicFetchError)(
+                        "COMPANY_BROWSER_FALLBACK_REQUIRED")
             raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_REVIEW_REQUIRED")
         enrollment_provider = native_provider or detected.provider
         if not fixture and public_ats_provider_contract(enrollment_provider) is not None:

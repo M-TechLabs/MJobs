@@ -228,6 +228,12 @@ def test_missing_or_malformed_browser_fallback_fails_closed():
         ({"available": "yes"}, "BROWSER_FALLBACK_UNAVAILABLE"),
         ({"available": False, "reason": "private raw value"},
          "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": False, "reason": "BROWSER_ORIGIN_CONFIGURED"},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": True, "tenant": "fixture"},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": True, "tenant": "fixture", "origin": None},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
         ({"available": True, "tenant": "Bad Tenant"},
          "BROWSER_FALLBACK_UNAVAILABLE"),
         ({"available": True, "tenant": "Fixture", "origin": LOOPBACK},
@@ -361,6 +367,16 @@ def test_invalid_requested_origin_fails_closed():
     )
     assert result["available"] is False
     assert result["reason"] == "BROWSER_ORIGIN_INVALID"
+
+
+@pytest.mark.parametrize("configured", [None, 42, ["https://employer.example"]])
+def test_non_string_browser_configuration_fails_closed(configured):
+    result = configured_browser_fallback(
+        EMPLOYER, environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": configured},
+    )
+    assert result["available"] is False
+    assert result["tenant"] is None
+    assert result["reason"] == "BROWSER_CONFIGURATION_INVALID"
 
 
 def test_loopback_fake_sources_choose_structured_over_browser_or_browser_when_absent():

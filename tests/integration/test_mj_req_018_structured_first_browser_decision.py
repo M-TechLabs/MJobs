@@ -266,3 +266,32 @@ def test_no_structured_endpoint_selects_configured_browser_fallback_or_fails_clo
         assert decision["browser_fallback"]["reason"] == "BROWSER_ORIGIN_UNCONFIGURED"
     finally:
         store.engine.dispose()
+
+
+def test_ambiguous_ats_review_is_not_replaced_by_configured_browser_fallback(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    _configure_loopback_browser(monkeypatch)
+    assert configured_browser_fallback(ORIGIN)["available"] is True
+    store = _fixture_store(tmp_path, "ambiguous-ats-browser-fallback-loopback.db")
+    try:
+        pages = {
+            HOME: '<html><body><a href="/careers">Careers</a></body></html>',
+            CAREERS: (
+                '<div data-ats-provider="greenhouse"></div>'
+                '<div data-ats-provider="workday"></div>'
+            ),
+        }
+        with pytest.raises(ValueError, match="^COMPANY_ATS_REVIEW_REQUIRED$"):
+            discover_company_source(
+                store,
+                {"company_name": "Loopback Employer", "company_website": HOME},
+                _OfflineClient(pages),
+                profile_id=PROFILE["id"],
+            )
+        assert store.count("job_postings") == 0
+        with store.engine.connect() as connection:
+            assert connection.execute(select(m.company_sources)).all() == []
+    finally:
+        store.engine.dispose()
