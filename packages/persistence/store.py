@@ -131,10 +131,23 @@ class Store:
         # Python's legacy SQLite transaction control does not implicitly begin
         # a transaction for DDL. Explicitly batch the fixture schema so each
         # table/index does not require its own durable commit. Keep the same
-        # journal, synchronous and foreign-key settings; partial DDL rolls back.
-        with self.engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN")
-            m.metadata.create_all(connection)
+        # journal and foreign-key settings, restore synchronous before the
+        # connection is reused, and preserve atomic rollback of partial DDL.
+        # Only this throwaway fixture schema commit skips durable fsync: under
+        # CI disk contention its fsync can exceed the production 5s database
+        # network bound (issue #2391). Test data commits keep normal
+        # synchronous durability; production bounds are unchanged.
+        with self.engine.connect() as connection:
+            raw = connection.connection.driver_connection
+            previous_synchronous = raw.execute("PRAGMA synchronous").fetchone()[0]
+            raw.execute("PRAGMA synchronous=OFF")
+            try:
+                with connection.begin():
+                    connection.exec_driver_sql("BEGIN")
+                    m.metadata.create_all(connection)
+            finally:
+                if not connection.invalidated:
+                    raw.execute(f"PRAGMA synchronous={int(previous_synchronous)}")
 
     @staticmethod
     def _business_tables():

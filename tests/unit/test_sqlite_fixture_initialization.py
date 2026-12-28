@@ -1,10 +1,21 @@
 """Atomic fixture DDL must preserve the exact SQLite schema and durability."""
 from pathlib import Path
+import sqlite3
+from sqlite3 import dbapi2 as sqlite_dbapi
+from unittest import mock
 
 import pytest
 from sqlalchemy import event
 
 from packages.persistence import models as m
+from packages.persistence import (  # noqa: F401
+    ats_compatibility,
+    job_decision_briefs,
+    profile_section_recommendations,
+    resume_impact,
+    resume_outcomes,
+    resume_workspace,
+)
 from packages.persistence.store import Store
 from tests.integration.test_spine import PROFILE
 
@@ -21,8 +32,6 @@ def schema(store):
 
 @pytest.mark.parametrize("memory", [False, True])
 def test_fixture_ddl_matches_legacy_schema_and_preserves_existing_profile(tmp_path: Path, memory):
-    from packages.persistence import resume_workspace  # noqa: F401
-
     urls = ["sqlite:///:memory:"] * 2 if memory else [
         f"sqlite:///{(tmp_path / name).as_posix()}" for name in ("legacy.db", "atomic.db")
     ]
@@ -81,3 +90,40 @@ def test_interrupted_fixture_ddl_rolls_back_all_new_objects_and_can_retry(tmp_pa
         assert store.profile("fixture")["id"] == "fixture"
     finally:
         store.engine.dispose()
+
+
+def test_fixture_ddl_commit_skips_durable_fsync_and_restores_connection(tmp_path: Path):
+    observed_synchronous = []
+    real_connect = sqlite_dbapi.connect
+
+    class RecordingConnection(sqlite3.Connection):
+        def commit(self):
+            cursor = self.execute("PRAGMA synchronous")
+            try:
+                observed_synchronous.append(cursor.fetchone()[0])
+            finally:
+                cursor.close()
+            return super().commit()
+
+    def connect_with_recording(*args, **kwargs):
+        kwargs["factory"] = RecordingConnection
+        return real_connect(*args, **kwargs)
+
+    url = f"sqlite:///{(tmp_path / 'nondurable.db').as_posix()}"
+    with mock.patch.object(sqlite_dbapi, "connect", side_effect=connect_with_recording):
+        store = Store(url)
+        try:
+            store.migrate()
+        finally:
+            store.engine.dispose()
+    assert observed_synchronous == [0]
+
+    reopened = Store(url)
+    try:
+        with reopened.engine.connect() as connection:
+            assert connection.exec_driver_sql("PRAGMA synchronous").scalar_one() == 2
+            assert connection.exec_driver_sql("PRAGMA journal_mode").scalar_one() == "delete"
+            assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+        assert len(schema(reopened)[0]) > 100
+    finally:
+        reopened.engine.dispose()
