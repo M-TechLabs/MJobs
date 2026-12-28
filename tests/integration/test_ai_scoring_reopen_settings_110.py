@@ -81,7 +81,11 @@ def test_scoring_after_store_reopen_refuses_disabled_then_uses_saved_model():
         history_url = "/profiles/fixture/ai-cost-plan/evaluations"
         history = case.client.get(history_url)
         assert history.status_code == 200, history.text
-        evaluation = history.json()["runs"][0]["evaluations"][0]
+        run = history.json()["runs"][0]
+        assert run["run_id"] == queued.json()["operation_id"]
+        assert run["task_provider"] == "openai-compatible"
+        assert run["task_model"] == "synthetic-scoring-reopened"
+        evaluation = run["evaluations"][0]
         assert evaluation["input_status"] == "CURRENT"
         assert evaluation["category"] == "REVIEW"
         assert evaluation["rationale"] == "Synthetic advisory result."
