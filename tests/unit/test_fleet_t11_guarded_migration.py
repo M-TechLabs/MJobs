@@ -279,6 +279,53 @@ class MigrationPolicyTests(unittest.TestCase):
                 self.assertTrue((child/'receipt.consumed').exists())
                 self.assertFalse((child/'receipt.ready').exists())
 
+    def test_retry_after_fail_closed_marker_reports_interrupted_state_without_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); run_id='a'*32; nonce='b'*64
+            child=root/run_id; child.mkdir(); dump=b'fixed synthetic dump'
+            (child/'database.dump').write_bytes(dump)
+            identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+            anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+            required=guard.required_signature()
+            now=int(time.time())
+            receipt={'version':1,'run_id':run_id,'nonce_hash':hashlib.sha256(nonce.encode()).hexdigest(),
+                     'issued_at':now,'expires_at':now+900,'source_identity':identity,'source_heads':['old'],
+                     'target_head':'new','code_hash':guard.code_hash(),'schema_hash':guard.digest(required),
+                     'anchor':anchor,'dump_sha256':hashlib.sha256(dump).hexdigest(),'dump_size':len(dump),
+                     'archive_sha256':'e'*64,'project':'synthetic','postgres_container':'f'*64,
+                     'database_volume':'synthetic_database'}
+            (child/'receipt.ready').write_text(json.dumps(receipt))
+            config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+            script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+            engine=MagicMock()
+            from sqlalchemy.dialects.postgresql import dialect
+            engine.connect.return_value.__enter__.return_value.dialect=dialect()
+            with patch.object(guard,'RUN_ROOT',root), \
+                    patch.object(guard,'require_private_run'), \
+                    patch.object(guard,'create_engine',return_value=engine), \
+                    patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                    patch.object(guard,'current_heads',return_value=['old']), \
+                    patch.object(guard,'workspace_anchor',return_value=anchor), \
+                    patch.object(guard,'database_identity',return_value=identity), \
+                    patch.object(guard.os,'replace',
+                        side_effect=OSError('synthetic replace failure after marker')), \
+                    patch.object(Path,'unlink',
+                        side_effect=OSError('synthetic marker cleanup failure')), \
+                    patch.object(guard.time,'time',return_value=now+1), \
+                    patch.object(guard.command,'upgrade') as upgrade:
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'marker cleanup or ownership check failed'):
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'interrupted marker remains with ready receipt preserved'):
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                self.assertEqual(upgrade.call_count,0)
+            self.assertTrue((child/'receipt.ready').is_file())
+            self.assertTrue((child/'receipt.consumed').is_file())
+            self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+
     def test_interrupted_consumption_cleanup_failure_keeps_marker_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             root,run_id,nonce,expected,child=self._receipt_fixture(directory)
@@ -293,21 +340,24 @@ class MigrationPolicyTests(unittest.TestCase):
                 self.assertTrue((child/'receipt.consumed').is_file())
                 self.assertEqual((child/'receipt.consumed').stat().st_size,0)
                 self.assertTrue((child/'receipt.ready').is_file())
-                with self.assertRaises(guard.MigrationRefused):
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'interrupted marker remains with ready receipt preserved'):
                     guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
                 self.assertTrue((child/'receipt.consumed').is_file())
                 self.assertFalse((child/'receipt.consumed').stat().st_size)
 
     def test_interrupted_consumption_replaced_marker_is_not_deleted(self):
-        for replacement in ('nonempty','new_identity'):
+        for replacement in ('nonempty','empty_new_identity'):
             with self.subTest(replacement=replacement), \
                     tempfile.TemporaryDirectory() as directory:
                 root,run_id,nonce,expected,child=self._receipt_fixture(directory)
                 def replace(source,destination):
                     held=child/'receipt.consumed'
-                    if replacement=='new_identity':
+                    if replacement=='empty_new_identity':
                         held.unlink()
-                    held.write_text(json.dumps({'synthetic':'other-attempt'}))
+                        held.write_text('')
+                    else:
+                        held.write_text(json.dumps({'synthetic':'other-attempt'}))
                     raise OSError('synthetic replace failure after ownership change')
                 with patch.object(guard,'require_private_run'), \
                         patch.object(guard.os,'replace',side_effect=replace):
@@ -316,8 +366,23 @@ class MigrationPolicyTests(unittest.TestCase):
                         guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
                     held=child/'receipt.consumed'
                     self.assertTrue(held.is_file())
-                    self.assertEqual(json.loads(held.read_text(encoding='utf8')),
-                                     {'synthetic':'other-attempt'})
+                    if replacement=='nonempty':
+                        self.assertEqual(json.loads(held.read_text(encoding='utf8')),
+                                         {'synthetic':'other-attempt'})
+                        with self.assertRaisesRegex(guard.MigrationRefused,
+                                'receipt is already consumed'):
+                            guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                    else:
+                        self.assertEqual(held.stat().st_size,0)
+                        with self.assertRaisesRegex(guard.MigrationRefused,
+                                'interrupted marker remains with ready receipt preserved'):
+                            guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                    self.assertTrue(held.is_file())
+                    if replacement=='nonempty':
+                        self.assertEqual(json.loads(held.read_text(encoding='utf8')),
+                                         {'synthetic':'other-attempt'})
+                    else:
+                        self.assertEqual(held.stat().st_size,0)
                     self.assertTrue((child/'receipt.ready').is_file())
 
     def test_parent_permission_check_never_mutates_acl(self):

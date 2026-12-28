@@ -375,7 +375,8 @@ def require_private_run(directory):
         if (node==directory and not stat.S_ISDIR(info.st_mode)) or (node!=directory and not stat.S_ISREG(info.st_mode)):
             raise MigrationRefused('Unsafe migration receipt node')
     if (directory/'receipt.pending').exists() or (directory/'receipt.pending').is_symlink():
-        raise MigrationRefused('Withdrawn migration receipt is not consumable')
+        raise MigrationRefused(
+            'Migration authorization receipt is in pending (withdrawn) state; operator inspection required')
     if any(_link(p) for p in directory.parents): raise MigrationRefused('Unsafe migration root')
 
 
@@ -387,8 +388,32 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         require_private_run(directory)
         ready=directory/'receipt.ready'; consumed=directory/'receipt.consumed'
         pending=directory/'receipt.pending'
-        if (pending.exists() or pending.is_symlink() or consumed.exists()
-                or ready.stat().st_size>16384): raise ValueError()
+        pending_present=pending.exists() or pending.is_symlink()
+        consumed_present=consumed.exists() or consumed.is_symlink()
+        if pending_present and consumed_present:
+            raise MigrationRefused(
+                'Migration authorization receipt markers are ambiguous; operator inspection required')
+        if pending_present:
+            raise MigrationRefused(
+                'Migration authorization receipt is in pending (withdrawn) state; operator inspection required')
+        if consumed_present:
+            try:
+                marker=consumed.lstat()
+                regular=stat.S_ISREG(marker.st_mode) and not _link(consumed)
+            except OSError:
+                marker=None; regular=False
+            if not regular:
+                raise MigrationRefused(
+                    'Migration authorization consumed marker is not a regular file; operator inspection required')
+            if marker.st_size==0:
+                if ready.is_file() and not _link(ready):
+                    raise MigrationRefused(
+                        'Migration authorization interrupted marker remains with ready receipt preserved; operator inspection required')
+                raise MigrationRefused(
+                    'Migration authorization interrupted marker remains without ready receipt; operator inspection required')
+            raise MigrationRefused(
+                'Migration authorization receipt is already consumed; operator inspection required')
+        if ready.stat().st_size>16384: raise ValueError()
         receipt=strict_json(ready.read_text(encoding='utf8'))
         keys=set(expected)|{'version','run_id','nonce_hash','issued_at','expires_at','dump_sha256','dump_size',
                             'archive_sha256','project','postgres_container','database_volume'}
@@ -447,7 +472,7 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
             try: os.fsync(descriptor)
             finally: os.close(descriptor)
         return receipt
-    except (_ReceiptInterruptedRefusal, _ReceiptFailClosedRefusal):
+    except MigrationRefused:
         raise
     except (OSError, ValueError, KeyError, TypeError):
         raise MigrationRefused('Migration authorization missing, stale, consumed or invalid') from None
