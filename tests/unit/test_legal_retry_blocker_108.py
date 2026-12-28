@@ -166,3 +166,109 @@ def test_legacy_unbound_outbox_ignores_fact_receipt_changes_without_snapshot():
         ),
     )
     assert blocker is None
+
+
+def _fact_row(**overrides):
+    row = {
+        "profile_id": "synthetic",
+        "kind": "skill",
+        "text": "Python",
+        "source": "synthetic-source",
+        "verified": True,
+        "user_approved": True,
+        "confidence": 100,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_repeated_legacy_restore_chain_keeps_same_approved_source_retryable():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "legacy-chain"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-python", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(
+                id="row-v3-python", version="v3", fact_id="row-v2-python",
+            ),
+        ),
+    )
+    assert blocker is None
+
+
+def test_logical_reidentification_after_legacy_restore_keeps_same_approved_source_retryable():
+    blocker = _blocker(
+        pinned={"version": "v2", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "legacy-reidentify"},
+        fact_ids=["row-v1-python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-python", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v3-python", version="v3", fact_id="python"),
+        ),
+    )
+    assert blocker is None
+
+
+def test_archived_approved_same_text_copy_does_not_rescue_withdrawn_source():
+    blocker = _blocker(
+        pinned={"version": "v2", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "legacy-archived-withdraw"},
+        fact_ids=["row-v1-python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-python", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(
+                id="row-v3-python", version="v3", fact_id="python",
+                user_approved=False,
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_unrelated_approved_same_text_copy_does_not_rescue_legacy_source():
+    blocker = _blocker(
+        pinned={"version": "v2", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "legacy-unrelated-copy"},
+        fact_ids=["row-v1-python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-python", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v3-other", version="v3", fact_id="other"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_duplicate_persisted_current_fact_identifier_blocks_ambiguous_retry():
+    for second_approved in (False, True):
+        blocker = _blocker(
+            pinned={"version": "v1", "contact": {}},
+            current={"version": "v2", "contact": {}},
+            operation_params={"request_id": "duplicate-identifier"},
+            fact_ids=["python"],
+            fact_rows=(
+                _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+                _fact_row(id="row-v2-python-a", version="v2", fact_id="python"),
+                _fact_row(
+                    id="row-v2-python-b", version="v2", fact_id="python",
+                    user_approved=second_approved,
+                ),
+            ),
+        )
+        assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
