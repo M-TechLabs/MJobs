@@ -2,6 +2,7 @@
 import io
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,14 +24,14 @@ from services.documents.tailor import target_fingerprint
 from tests.integration.test_spine import PROFILE
 
 
-class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
+class ResumeWorkspaceLanguageFixture(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="mjobs-resume-workspace-language-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.store = Store(f"sqlite:///{(self.root / 'workspace.db').as_posix()}")
+        self.store = self.make_store()
         self.addCleanup(self.store.engine.dispose)
-        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE, name="Ana Íñiguez", facts=[
             {
                 "id": "fact-es", "text": "Administración de sistemas Linux.",
@@ -63,6 +64,11 @@ class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
         app.include_router(create_resume_workspace_editor_router(self.store))
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+
+    def make_store(self):
+        store = Store(f"sqlite:///{(self.root / 'workspace.db').as_posix()}")
+        store.migrate()
+        return store
 
     def preview_body(self, **overrides):
         body = {
@@ -117,6 +123,8 @@ class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
         pdf_text = " ".join(page.extract_text() or "" for page in reader.pages)
         self.assertIn("Administración de sistemas Linux.", pdf_text)
 
+
+class ResumeWorkspaceDocumentLanguageTests(ResumeWorkspaceLanguageFixture):
     def test_explicit_spanish_language_persists_across_reopen_and_tags_docx_and_pdf(self):
         preview = self.client.post(
             self.path + "/preview",
@@ -160,6 +168,96 @@ class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
         self.assertTrue(replay.json()["replayed"])
         self.assertEqual(replay.json()["workspace_revision"]["source_language"], "es-mx")
         self.assertEqual(replay.json()["workspace_revision"]["document_language"], "es")
+
+    def test_reopened_spanish_document_can_be_edited_and_exported(self):
+        languages = {"source_language": "es-MX", "document_language": "es"}
+        preview = self.client.post(self.path + "/preview", json=self.preview_body(**languages))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        saved = self.client.put(self.path, json=self.save_body(preview.json(), "initial-es", **languages))
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        reopened_store = Store(self.store.url)
+        self.addCleanup(reopened_store.engine.dispose)
+        app = FastAPI()
+        app.include_router(create_resume_workspace_editor_router(reopened_store))
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        current = client.get(self.path).json()["current"]
+        self.assertEqual(current["source_language"], "es-mx")
+        self.assertEqual(current["document_language"], "es")
+        edited_sections = [dict(section) for section in reversed(self.sections)]
+        for position, section in enumerate(edited_sections):
+            section["position"] = position
+        preview = client.post(self.path + "/preview", json=self.preview_body(
+            sections=edited_sections, expected_workspace_version=current["version"], **languages,
+        ))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        edited = client.put(self.path, json=self.save_body(
+            preview.json(), "edited-es", sections=edited_sections,
+            expected_version=current["version"], **languages,
+        ))
+        self.assertEqual(edited.status_code, 200, edited.text)
+        revision = edited.json()["workspace_revision"]
+        self.assertEqual(revision["source_language"], "es-mx")
+        self.assertEqual(revision["document_language"], "es")
+        self.assert_document_language(client, revision["version"], "es")
+
+    def test_reopened_unicode_docx_and_text_survive_pdf_font_failure(self):
+        from unittest.mock import patch
+        from services.documents.errors import PreparationError
+
+        languages = {"source_language": "es-MX", "document_language": "es"}
+        preview = self.client.post(self.path + "/preview", json=self.preview_body(**languages))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        saved = self.client.put(self.path, json=self.save_body(preview.json(), "unicode-formats", **languages))
+        self.assertEqual(saved.status_code, 200, saved.text)
+        version = saved.json()["workspace_revision"]["version"]
+        reopened_store = Store(self.store.url)
+        self.addCleanup(reopened_store.engine.dispose)
+        app = FastAPI()
+        app.include_router(create_resume_workspace_editor_router(reopened_store))
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with patch("services.documents.render.render_pdf", side_effect=PreparationError(
+            "DOCUMENT_UNSUPPORTED_GLYPH", "font cannot render text"
+        )):
+            text = client.get(f"{self.path}/versions/{version}/txt")
+            self.assertEqual(text.status_code, 200, text.text)
+            self.assertIn("Administración de sistemas Linux.", text.text)
+            docx = client.get(f"{self.path}/versions/{version}/docx")
+            self.assertEqual(docx.status_code, 200, docx.text)
+            document = Document(io.BytesIO(docx.content))
+            self.assertIn("Administración de sistemas Linux.", "\n".join(p.text for p in document.paragraphs))
+            pdf = client.get(f"{self.path}/versions/{version}/pdf")
+            self.assertNotEqual(pdf.status_code, 200)
+
+    def test_unreadable_format_reports_content_mismatch_and_other_formats_remain_available(self):
+        from unittest.mock import patch
+        from docx import Document as real_document
+
+        languages = {"source_language": "es-MX", "document_language": "es"}
+        preview = self.client.post(self.path + "/preview", json=self.preview_body(**languages))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        saved = self.client.put(self.path, json=self.save_body(preview.json(), "read-error", **languages))
+        self.assertEqual(saved.status_code, 200, saved.text)
+        version = saved.json()["workspace_revision"]["version"]
+        prefix = f"{self.path}/versions/{version}"
+        with patch("pypdf.PdfReader", side_effect=ValueError("synthetic private PDF parse error")):
+            response = self.client.get(prefix + "/pdf")
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.json(), {"detail": {"code": "DOCUMENT_CONTENT_MISMATCH"}})
+            self.assertEqual(self.client.get(prefix + "/txt").status_code, 200)
+            self.assertEqual(self.client.get(prefix + "/docx").status_code, 200)
+        def docx_read_error(path=None):
+            if path is not None:
+                raise ValueError("synthetic private DOCX parse error")
+            return real_document()
+        with patch("docx.Document", side_effect=docx_read_error):
+            response = self.client.get(prefix + "/docx")
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.json(), {"detail": {"code": "DOCUMENT_CONTENT_MISMATCH"}})
+            self.assertEqual(self.client.get(prefix + "/txt").status_code, 200)
+            self.assertEqual(self.client.get(prefix + "/pdf").status_code, 200)
 
     def test_absent_language_metadata_keeps_prior_untagged_export_behavior(self):
         preview = self.client.post(self.path + "/preview", json=self.preview_body())
@@ -428,3 +526,14 @@ class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.environ.get("MJOBS_TEST_POSTGRES_URL"),
+                     "NOT_RUN: guarded disposable PostgreSQL required")
+class ResumeWorkspaceLanguagePostgresTests(ResumeWorkspaceDocumentLanguageTests):
+    def make_store(self):
+        from fixtures.postgres_ci_template import OwnedDatabaseTemplate
+        pool = OwnedDatabaseTemplate(os.environ["MJOBS_TEST_POSTGRES_URL"])
+        self.addCleanup(pool.close)
+        _, url = pool.fresh()
+        return Store(url)

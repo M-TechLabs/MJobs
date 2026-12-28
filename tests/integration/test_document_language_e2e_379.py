@@ -85,7 +85,8 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["documents"]
 
-    def assert_spanish_artifacts(self, rows, expected_document_language="es"):
+    def assert_spanish_artifacts(self, rows, expected_document_language="es", client=None):
+        client = self.client if client is None else client
         for row in rows:
             with self.subTest(kind=row["kind"], version=row["version"]):
                 context = row["generation_context"]
@@ -93,7 +94,7 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
                 self.assertEqual(context["document_language"], expected_document_language)
                 outputs = {}
                 for file_format in ("txt", "docx", "pdf"):
-                    response = self.client.get(
+                    response = client.get(
                         f"/profiles/fixture/documents/{row['id']}/{file_format}",
                     )
                     self.assertEqual(response.status_code, 200, response.text)
@@ -256,6 +257,40 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         saved_config = event["payload"]["preparation_config"]
         self.assertEqual(saved_config["source_language"], "es-mx")
         self.assertEqual(saved_config["document_language"], "es")
+
+    def test_selected_language_survives_resume_export_and_reopen(self):
+        response = self.prepare_request(
+            "spanish-reopen-resume-export",
+            source_language="es-MX", document_language="es",
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        result = execute_operation(response.json()["operation_id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        before = self.documents()
+        resume_before = next(row for row in before if row["kind"] == "resume")
+        self.assertEqual(resume_before["generation_context"]["source_language"], "es-mx")
+        self.assertEqual(resume_before["generation_context"]["document_language"], "es")
+
+        reopened_store = Store(self.store.url)
+        self.addCleanup(reopened_store.engine.dispose)
+        reopened_client = TestClient(create_app(
+            reopened_store, self.origin, self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(reopened_client.close)
+
+        reopened = reopened_client.get(
+            f"/profiles/fixture/applications/{self.application_id}/documents",
+        )
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        reopened_rows = reopened.json()["documents"]
+        self.assertEqual(
+            [(row["id"], row["kind"], row["version"], row["sha256"]) for row in reopened_rows],
+            [(row["id"], row["kind"], row["version"], row["sha256"]) for row in before],
+        )
+        resume_after = next(row for row in reopened_rows if row["kind"] == "resume")
+        self.assertEqual(resume_after["id"], resume_before["id"])
+        self.assertEqual(resume_after["generation_context"], resume_before["generation_context"])
+        self.assert_spanish_artifacts([resume_after], client=reopened_client)
 
 
 if __name__ == "__main__":
