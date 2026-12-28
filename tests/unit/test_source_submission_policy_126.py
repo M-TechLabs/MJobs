@@ -131,6 +131,15 @@ class SourceSubmissionPolicyResolutionTests(unittest.TestCase):
         self.assertFalse(source_autofill_allowed(profile, "lever"))
         self.assertFalse(source_autosubmit_authorized(profile, "workday"))
 
+    def test_pause_all_overrides_submission_opt_in_without_editing_source_preferences(self):
+        profile = profile_with(switches={"auto_submit_enabled": True, "paused": True})
+        policy = resolve_source_submission_policy(
+            profile, "greenhouse", external_submissions_enabled=True,
+        )
+        self.assertTrue(policy["autosubmit"])
+        self.assertFalse(policy["autosubmit_authorized"])
+        self.assertTrue(policy["autofill"])
+
     def test_autosubmit_authorization_requires_both_global_gates(self):
         switches_on = {"auto_submit_enabled": True}
         profile = profile_with(switches=switches_on)

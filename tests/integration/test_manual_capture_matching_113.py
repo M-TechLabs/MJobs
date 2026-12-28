@@ -123,6 +123,34 @@ class ManualCaptureMatching113Tests(unittest.TestCase):
         self.assertEqual(fetched.status_code, 200, fetched.text)
         self.assertEqual(fetched.json()["match"], job["match"])
 
+    def test_pause_between_capture_and_automatic_rescore_preserves_saved_match(self):
+        profile_id = "skilled-profile"
+        switches_path = f"/profiles/{profile_id}/automation-switches"
+        payload = self._payload("pause-after-capture", profile_id=profile_id)
+        saved = self.client.post("/jobs/manual", json=payload).json()
+        self.assertTrue(saved["automatic_rescore_enabled"])
+        initial = self.client.get(switches_path).json()
+        for change in ({"paused": True}, {"paused": False, "discovery_enabled": False}):
+            current = self.client.get(switches_path).json()
+            changed = self.client.put(switches_path, json={
+                "expected_version": current["version"], "switches": {**initial["switches"], **change},
+            })
+            self.assertEqual(changed.status_code, 200, changed.text)
+            refused = self.client.post("/matches", json={
+                "profile_id": profile_id, "request_id": "capture-rescore", "automatic_after_capture": True,
+            })
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json()["detail"]["code"], "AUTOMATION_DISCOVERY_DISABLED")
+            replay = self.client.post("/jobs/manual", json=payload).json()
+            self.assertFalse(replay["automatic_rescore_enabled"])
+            self.assertEqual(replay["job"]["match"], saved["job"]["match"])
+            self.assertEqual(self.store.count(m.operations.name), 0)
+
+        # The explicit refresh API retains its pre-existing admission semantics.
+        manual = self.client.post("/matches", json={"profile_id": profile_id, "request_id": "explicit"})
+        self.assertEqual(manual.status_code, 202, manual.text)
+        self.assertEqual(self.store.count(m.operations.name), 1)
+
     def test_manual_capture_does_not_score_other_profile(self):
         response = self.client.post(
             "/jobs/manual",

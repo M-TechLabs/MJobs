@@ -66,13 +66,16 @@ def automation_policy_for_profile(
     job_preferences = JobPreferences.model_validate(preferences)
     user_opted_in = switches.auto_submit_enabled is True
     deployment_enabled = policy.external_submissions_enabled is True
-    effective_final = user_opted_in and deployment_enabled
+    active = not switches.paused
+    effective_final = active and user_opted_in and deployment_enabled
     preparation_available = (
-        switches.document_generation_enabled is True
+        active and switches.document_generation_enabled is True
         and switches.application_prep_enabled is True
     )
     reason = None
-    if not effective_final:
+    if switches.paused:
+        reason = "AUTOMATION_PAUSED"
+    elif not effective_final:
         reason = (
             "EXTERNAL_SUBMISSION_DISABLED"
             if user_opted_in
@@ -82,13 +85,13 @@ def automation_policy_for_profile(
         "schema_version": _SCHEMA_VERSION,
         "first_run_defaults": first_run_default_automation_policy(),
         "current": {
-            "discovery": _on_off(switches.discovery_enabled),
+            "discovery": _on_off(active and switches.discovery_enabled),
             "scoring": "ON",
             "resume_tailoring": _on_off(preparation_available),
             "cover_letter_generation": _on_off(preparation_available),
             "form_preparation": _on_off(job_preferences.form_preparation_enabled),
-            "document_generation": _on_off(switches.document_generation_enabled),
-            "application_preparation": _on_off(switches.application_prep_enabled),
+            "document_generation": _on_off(active and switches.document_generation_enabled),
+            "application_preparation": _on_off(active and switches.application_prep_enabled),
             "final_unattended_submission": {
                 "user_explicitly_enabled": user_opted_in,
                 "deployment_submission_policy": _on_off(deployment_enabled),
