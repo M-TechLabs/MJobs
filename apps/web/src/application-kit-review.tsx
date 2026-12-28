@@ -316,14 +316,14 @@ function KitReviewedAnswerEditor({
     <p className="muted">Add only answers you personally confirmed for this job and profile revision. Preparing the kit saves them as reviewed draft answers and never sends or submits anything.</p>
     {bindingError
       ? <p className="safety">{bindingError}</p>
-      : !binding ? <p className="muted">Application revision readback is unavailable. Reload the application before reviewing kit answers.</p> : null}
+      : !binding ? <p className="muted">The application revision is verified when a kit answer is added or the kit is prepared.</p> : null}
     {drafts.map((draft, index) => <div key={index} role="group" aria-label={`Kit answer ${index + 1}`}>
       <label>Kit question<textarea aria-label="Kit question" maxLength={2000} value={draft.question} disabled={disabled || !binding} onChange={event => onUpdate(index, {question:event.target.value, reviewed:false, reviewedFor:undefined})}/></label>
       <label>Kit answer<textarea aria-label="Kit answer" maxLength={10000} value={draft.text} disabled={disabled || !binding} onChange={event => onUpdate(index, {text:event.target.value, reviewed:false, reviewedFor:undefined})}/></label>
       <label className="consent"><input type="checkbox" checked={draft.reviewed} disabled={disabled || !binding || !draft.question.trim() || !draft.text.trim()} onChange={event => onUpdate(index, {reviewed:event.target.checked, reviewedFor:event.target.checked ? binding ?? undefined : undefined})}/> I reviewed this exact answer for this kit</label>
       <button type="button" disabled={disabled} onClick={() => onRemove(index)}>Remove kit answer</button>
     </div>)}
-    <button type="button" disabled={disabled || !binding} onClick={onAdd}>Add kit answer</button>
+    <button type="button" disabled={disabled} onClick={onAdd}>Add kit answer</button>
   </section>;
 }
 
@@ -459,28 +459,6 @@ export function ApplicationKitReview({
   }, [profileId, applicationId]);
 
   useEffect(() => {
-    if (useExternalAnswers || (jobId && profileVersion)) return;
-    let active = true;
-    api<{id?:string;job_id?:string;profile_version?:string}>(
-      `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
-    ).then(result => {
-      if (!active) return;
-      if (result.id === applicationId && typeof result.job_id === 'string'
-          && typeof result.profile_version === 'string') {
-        setLocalBinding({jobId:result.job_id, profileVersion:result.profile_version});
-      } else {
-        setLocalBinding(null);
-        setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
-      }
-    }).catch(() => {
-      if (!active) return;
-      setLocalBinding(null);
-      setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
-    });
-    return () => { active = false; };
-  }, [useExternalAnswers, jobId, profileVersion, profileId, applicationId]);
-
-  useEffect(() => {
     const sequence = ++requestSequence.current;
     let active = true;
     setLoading(false);
@@ -508,6 +486,33 @@ export function ApplicationKitReview({
     : localBinding ? {profileId, applicationId, ...localBinding} : null;
   const selectedDrafts = useExternalAnswers ? (answerDrafts ?? []) : localDrafts;
   const answers = reviewedKitAnswers(selectedDrafts, binding);
+
+  async function loadLocalBinding():Promise<KitAnswerBinding|null> {
+    if (jobId && profileVersion) return {profileId, applicationId, jobId, profileVersion};
+    try {
+      const result = await api<{id?:string;job_id?:string;profile_version?:string}>(
+        `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
+      );
+      if (result.id === applicationId && typeof result.job_id === 'string'
+          && typeof result.profile_version === 'string') {
+        const fresh = {jobId:result.job_id, profileVersion:result.profile_version};
+        setLocalBinding(fresh);
+        setBindingError(null);
+        return {profileId, applicationId, ...fresh};
+      }
+    } catch { /* Fall through to the fixed unavailable message below. */ }
+    setLocalBinding(null);
+    setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
+    return null;
+  }
+
+  async function addLocalDraft() {
+    if (!useExternalAnswers && !binding) {
+      const loaded = await loadLocalBinding();
+      if (!loaded) return;
+    }
+    setLocalDrafts(rows => [...rows, {question:'', text:'', reviewed:false}]);
+  }
 
   async function prepare() {
     const sequence = ++requestSequence.current;
@@ -621,7 +626,7 @@ export function ApplicationKitReview({
       downloadingKey={downloadingKey} downloadError={downloadError}/>
     {!useExternalAnswers && <KitReviewedAnswerEditor drafts={localDrafts} binding={binding}
       bindingError={bindingError} disabled={loading || !!downloadingKey}
-      onAdd={() => setLocalDrafts(rows => [...rows, {question:'', text:'', reviewed:false}])}
+      onAdd={() => void addLocalDraft()}
       onUpdate={(index, patch) => setLocalDrafts(rows => rows.map(
         (row, position) => position === index ? {...row, ...patch} : row))}
       onRemove={index => setLocalDrafts(rows => rows.filter((_, position) => position !== index))}/>}
