@@ -429,9 +429,14 @@ export function ApplicationKitReview({
   const [localDrafts, setLocalDrafts] = useState<KitAnswerDraft[]>([]);
   const [localBinding, setLocalBinding] = useState<{jobId:string;profileVersion:string}|null>(null);
   const [bindingError, setBindingError] = useState<string|null>(null);
+  const [bindingLoading, setBindingLoading] = useState(false);
   const useExternalAnswers = answerDrafts !== undefined;
   const requestSequence = useRef(0);
   const downloadSequence = useRef(0);
+  const bindingSequence = useRef(0);
+  const bindingBusy = useRef(false);
+  const currentSelection = useRef({profileId, applicationId, jobId, profileVersion});
+  currentSelection.current = {profileId, applicationId, jobId, profileVersion};
   const manifestBindingKey = manifest
     ? `${profileId}:${applicationId}:${manifest.application_id ?? ''}:${manifest.manifest_version ?? ''}:${manifest.manifest_id}`
     : '';
@@ -453,6 +458,9 @@ export function ApplicationKitReview({
   }, [manifestBindingKey]);
 
   useEffect(() => {
+    bindingSequence.current += 1;
+    bindingBusy.current = false;
+    setBindingLoading(false);
     setLocalDrafts([]);
     setLocalBinding(null);
     setBindingError(null);
@@ -487,35 +495,65 @@ export function ApplicationKitReview({
   const selectedDrafts = useExternalAnswers ? (answerDrafts ?? []) : localDrafts;
   const answers = reviewedKitAnswers(selectedDrafts, binding);
 
+  function selectionMatches(selection:{profileId:string;applicationId:string;jobId?:string;profileVersion?:string}) {
+    return currentSelection.current.profileId === selection.profileId
+      && currentSelection.current.applicationId === selection.applicationId
+      && currentSelection.current.jobId === selection.jobId
+      && currentSelection.current.profileVersion === selection.profileVersion;
+  }
+
   async function loadLocalBinding():Promise<KitAnswerBinding|null> {
     if (jobId && profileVersion) return {profileId, applicationId, jobId, profileVersion};
+    if (bindingBusy.current) return null;
+    const sequence = ++bindingSequence.current;
+    const selection = {...currentSelection.current};
+    bindingBusy.current = true;
+    setBindingLoading(true);
     try {
-      const result = await api<{id?:string;job_id?:string;profile_version?:string}>(
-        `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
-      );
-      if (result.id === applicationId && typeof result.job_id === 'string'
-          && typeof result.profile_version === 'string') {
-        const fresh = {jobId:result.job_id, profileVersion:result.profile_version};
-        setLocalBinding(fresh);
-        setBindingError(null);
-        return {profileId, applicationId, ...fresh};
-      }
-    } catch { /* Fall through to the fixed unavailable message below. */ }
-    setLocalBinding(null);
-    setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
-    return null;
+      try {
+        const result = await api<{id?:string;job_id?:string;profile_version?:string}>(
+          `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
+        );
+        if (bindingSequence.current !== sequence || !selectionMatches(selection)) return null;
+        if (result.id === applicationId && typeof result.job_id === 'string'
+            && typeof result.profile_version === 'string') {
+          const fresh = {jobId:result.job_id, profileVersion:result.profile_version};
+          setLocalBinding(fresh);
+          setBindingError(null);
+          return {profileId, applicationId, ...fresh};
+        }
+      } catch { /* Fall through to the fixed unavailable message below. */ }
+      if (bindingSequence.current !== sequence || !selectionMatches(selection)) return null;
+      setLocalBinding(null);
+      setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
+      return null;
+    } finally {
+      finishBindingRead(sequence, selection);
+    }
+  }
+
+  function finishBindingRead(sequence:number, selection:{profileId:string;applicationId:string;jobId?:string;profileVersion?:string}) {
+    if (bindingSequence.current === sequence && selectionMatches(selection)) {
+      bindingBusy.current = false;
+      setBindingLoading(false);
+    }
   }
 
   async function addLocalDraft() {
+    const selection = {...currentSelection.current};
     if (!useExternalAnswers && !binding) {
       const loaded = await loadLocalBinding();
       if (!loaded) return;
     }
+    if (!selectionMatches(selection)) return;
     setLocalDrafts(rows => [...rows, {question:'', text:'', reviewed:false}]);
   }
 
   async function prepare() {
     const sequence = ++requestSequence.current;
+    const selection = {...currentSelection.current};
+    const isCurrent = () => requestSequence.current === sequence
+      && selectionMatches(selection);
     setLoading(true);
     setError(null);
     setReadbackError(false);
@@ -531,29 +569,29 @@ export function ApplicationKitReview({
             const result = await api<{id?:string;job_id?:string;profile_version?:string}>(
               `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
             );
+            if (!isCurrent()) return;
             if (result.id === applicationId && typeof result.job_id === 'string'
                 && typeof result.profile_version === 'string') {
               fresh = {jobId:result.job_id, profileVersion:result.profile_version};
             }
           } catch {
+            if (!isCurrent()) return;
             fresh = null;
           }
         }
+        if (!isCurrent()) return;
         if (!fresh) {
-          if (requestSequence.current === sequence) {
-            setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
-            setError('The application kit could not be prepared. Try again.');
-          }
+          setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
+          setError('The application kit could not be prepared. Try again.');
           return;
         }
+        setBindingError(null);
         const freshBinding = {profileId, applicationId, ...fresh};
         if (localBinding && (localBinding.jobId !== freshBinding.jobId
             || localBinding.profileVersion !== freshBinding.profileVersion)) {
           setLocalBinding(fresh);
           setLocalDrafts(rows => rows.map(row => ({...row, reviewed:false, reviewedFor:undefined})));
-          if (requestSequence.current === sequence) {
-            setError('The application kit changed. Reload the application and review your answers again.');
-          }
+          setError('The application kit changed. Reload the application and review your answers again.');
           return;
         }
         if (!localBinding) setLocalBinding(fresh);
@@ -572,7 +610,7 @@ export function ApplicationKitReview({
           }) } : {}),
         },
       );
-      if (requestSequence.current !== sequence) return;
+      if (!isCurrent()) return;
       if (result.mode !== 'PREPARATION_ONLY'
           || result.submission_authorized !== false
           || result.send_authorized !== false) {
@@ -580,14 +618,17 @@ export function ApplicationKitReview({
       }
       setManifest(result);
     } catch (problem) {
-      if (requestSequence.current === sequence) {
-        setError(problem && typeof problem === 'object' && 'code' in problem
-          && problem.code === 'APPLICATION_KIT_INPUTS_CHANGED'
-          ? 'The application kit changed. Reload the application and review your answers again.'
-          : 'The application kit could not be prepared. Try again.');
+      if (!isCurrent()) return;
+      const changed = problem && typeof problem === 'object' && 'code' in problem
+        && problem.code === 'APPLICATION_KIT_INPUTS_CHANGED';
+      if (changed && !useExternalAnswers) {
+        setLocalDrafts(rows => rows.map(row => ({...row, reviewed:false, reviewedFor:undefined})));
       }
+      setError(changed
+        ? 'The application kit changed. Reload the application and review your answers again.'
+        : 'The application kit could not be prepared. Try again.');
     } finally {
-      if (requestSequence.current === sequence) setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }
 
@@ -625,7 +666,7 @@ export function ApplicationKitReview({
       onDownloadArtifact={download => void downloadArtifact(download)}
       downloadingKey={downloadingKey} downloadError={downloadError}/>
     {!useExternalAnswers && <KitReviewedAnswerEditor drafts={localDrafts} binding={binding}
-      bindingError={bindingError} disabled={loading || !!downloadingKey}
+      bindingError={bindingError} disabled={loading || !!downloadingKey || bindingLoading}
       onAdd={() => void addLocalDraft()}
       onUpdate={(index, patch) => setLocalDrafts(rows => rows.map(
         (row, position) => position === index ? {...row, ...patch} : row))}

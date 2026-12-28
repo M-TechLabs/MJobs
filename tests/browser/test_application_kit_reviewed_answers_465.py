@@ -33,6 +33,8 @@ TITLE = "Synthetic Kit Reviewed Answer Engineer"
 QUESTION = "Preferred working language?"
 FIRST_ANSWER = "English fixture"
 EDITED_ANSWER = "English and Spanish fixture"
+SECOND_QUESTION = "Preferred working arrangement?"
+SECOND_ANSWER = "Remote fixture"
 RETAINED_FIXTURE_BASE = ROOT / "test-tmp"
 RETAINED_FIXTURE_PARENT = (
     RETAINED_FIXTURE_BASE / "application-kit-reviewed-answers-465"
@@ -122,10 +124,10 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
     def tearDown(self):
         self.store.engine.dispose()
 
-    def _expected_bytes(self, text):
-        return f"Question: {QUESTION}\nAnswer: {text}\n".encode("utf-8")
+    def _expected_bytes(self, text, question=QUESTION):
+        return f"Question: {question}\nAnswer: {text}\n".encode("utf-8")
 
-    def _download_draft(self, page, region, manifest, text):
+    def _download_draft(self, page, region, manifest, text, question=QUESTION):
         artifact = manifest["artifacts"]["draft_answers"]
         with page.expect_download() as observed:
             region.get_by_role(
@@ -137,10 +139,279 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
             f"application-answer-export-v{artifact['version']}.txt",
         )
         content = Path(download.path()).read_bytes()
-        self.assertEqual(content, self._expected_bytes(text))
+        self.assertEqual(content, self._expected_bytes(text, question))
         self.assertEqual(
             hashlib.sha256(content).hexdigest(), artifact["sha256"]["txt"])
         return content
+
+    def _start_server(self):
+        sock = bound_browser_socket()
+        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        app = create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        )
+        server = uvicorn.Server(uvicorn.Config(
+            app, log_level="error", timeout_graceful_shutdown=3))
+        thread = threading.Thread(
+            target=run_owned_browser_server, args=(server,),
+            kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not server.started:
+            if not thread.is_alive() or time.monotonic() > deadline:
+                sock.close()
+                self.fail("Application kit reviewed-answer API did not start")
+            time.sleep(0.02)
+        return server, thread, sock, origin
+
+    @staticmethod
+    def _stop_server(server, thread, sock):
+        server.should_exit = True
+        if thread.ident is not None:
+            thread.join(timeout=5)
+        sock.close()
+        if thread.is_alive():
+            raise AssertionError(
+                "Application kit reviewed-answer API did not stop")
+
+    def _context_page(self, playwright, origin, *, collect):
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context(
+            accept_downloads=True, viewport={"width": 1440, "height": 900})
+        context.add_init_script(
+            "localStorage.setItem('mjobs-profile', 'fixture');")
+        origin_netloc = urlsplit(origin).netloc
+        local, external = [], []
+        collect["local"], collect["external"] = local, external
+
+        def local_only(route):
+            request = route.request
+            parsed = urlsplit(request.url)
+            if parsed.scheme in {"blob", "data"}:
+                route.continue_()
+                return
+            if parsed.netloc != origin_netloc:
+                external.append((request.method, parsed.netloc, parsed.path))
+                route.abort()
+                return
+            local.append((request.method, request.url, request.post_data))
+            route.continue_()
+
+        context.route("**/*", local_only)
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        return browser, context, page
+
+    def _open_application(self, page, origin):
+        page.goto(origin, wait_until="domcontentloaded")
+        page.get_by_role(
+            "navigation", name="Main navigation"
+        ).get_by_role("button", name="Applications").click()
+        card = page.locator(
+            ".application-pipeline .job-card"
+        ).filter(has_text=TITLE)
+        expect(card).to_be_visible()
+        card.click()
+        region = page.get_by_role(
+            "region", name="Application kit review", exact=True)
+        expect(region).to_be_visible()
+        return region
+
+    def _prepare_through_editor(self, page, origin, question, answer):
+        kit = page.get_by_role(
+            "region", name="Application kit review", exact=True)
+        answers = page.get_by_role(
+            "region", name="Kit reviewed answers", exact=True)
+        expect(answers.get_by_role(
+            "button", name="Add kit answer", exact=True)).to_be_enabled()
+        answers.get_by_role(
+            "button", name="Add kit answer", exact=True).click()
+        editor = answers.get_by_role(
+            "group", name="Kit answer 1", exact=True)
+        editor.get_by_role(
+            "textbox", name="Kit question", exact=True).fill(question)
+        editor.get_by_role(
+            "textbox", name="Kit answer", exact=True).fill(answer)
+        editor.get_by_role(
+            "checkbox", name="I reviewed this exact answer for this kit",
+            exact=True).check()
+        expect(kit).to_contain_text("1 reviewed answer")
+        manifest_path = (
+            f"/profiles/{PROFILE_ID}/applications/{APPLICATION_ID}"
+            "/application-kit-manifest"
+        )
+        with page.expect_response(
+            lambda response: response.url == origin + manifest_path
+            and response.request.method == "POST"
+        ) as response_info:
+            kit.get_by_role(
+                "button", name="Prepare kit for review", exact=True).click()
+        response = response_info.value
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.request.post_data_json, {
+            "generate": True,
+            "expected_profile_version": self.version,
+            "answers": [{
+                "question": question, "text": answer, "reviewed": True,
+            }],
+        })
+        return kit, response.json()
+
+    def test_reviewed_answer_kit_survives_api_store_restart_and_readback(self):
+        base = f"/profiles/{PROFILE_ID}/applications/{APPLICATION_ID}"
+        manifest_path = base + "/application-kit-manifest"
+        versions_path = base + "/application-kit-manifests"
+        first_bytes = (
+            f"Question: {QUESTION}\nAnswer: {FIRST_ANSWER}\n").encode("utf-8")
+        second_bytes = (
+            f"Question: {SECOND_QUESTION}\nAnswer: {SECOND_ANSWER}\n"
+        ).encode("utf-8")
+
+        server, thread, sock, origin = self._start_server()
+        try:
+            with sync_playwright() as playwright:
+                browser, context, page = self._context_page(
+                    playwright, origin, collect={})
+                try:
+                    self._open_application(page, origin)
+                    kit, first = self._prepare_through_editor(
+                        page, origin, QUESTION, FIRST_ANSWER)
+                    self.assertEqual(first["manifest_version"], 1)
+                    draft = first["artifacts"]["draft_answers"]
+                    self.assertEqual(draft["version"], 1)
+                    self.assertEqual(draft["sha256"]["txt"], hashlib.sha256(
+                        first_bytes).hexdigest())
+                    self.assertEqual(draft["answers"], [{
+                        "answer_id": f"{draft['artifact_id']}#1",
+                        "version": 1,
+                        "review_required": False,
+                    }])
+                    self.assertEqual(
+                        self._download_draft(page, kit, first, FIRST_ANSWER),
+                        first_bytes,
+                    )
+                finally:
+                    context.close()
+                    browser.close()
+        finally:
+            self._stop_server(server, thread, sock)
+        self.store.engine.dispose()
+
+        self.store = Store(
+            f"sqlite:///{(self.root / 'kit.sqlite').as_posix()}")
+        server, thread, sock, origin = self._start_server()
+        try:
+            collected = {}
+            with sync_playwright() as playwright:
+                browser, context, page = self._context_page(
+                    playwright, origin, collect=collected)
+                page_errors = []
+                page.on("pageerror",
+                        lambda error: page_errors.append(str(error)))
+                try:
+                    kit = self._open_application(page, origin)
+                    expect(kit.get_by_role("status")).to_contain_text(
+                        "Saved kit version 1")
+                    expect(kit).to_contain_text(
+                        "Submission and sending are not authorized from this review.")
+                    with page.expect_download() as observed:
+                        kit.get_by_role(
+                            "button", name="Download kit manifest",
+                            exact=True).click()
+                    manifest_download = observed.value
+                    self.assertIsNone(manifest_download.failure())
+                    self.assertEqual(
+                        manifest_download.suggested_filename,
+                        "application-kit-manifest-v1.json",
+                    )
+                    self.assertEqual(json.loads(
+                        Path(manifest_download.path()).read_text(
+                            encoding="utf-8")), first)
+                    self.assertEqual(
+                        self._download_draft(page, kit, first, FIRST_ANSWER),
+                        first_bytes,
+                    )
+                    self.assertNotIn(FIRST_ANSWER, kit.inner_text())
+                    self.assertEqual(kit.get_by_role(
+                        "button",
+                        name=re.compile("submit|send|apply", re.IGNORECASE),
+                    ).count(), 0)
+                    self.assertEqual(collected["external"], [])
+                    self.assertTrue(all(
+                        method in {"GET", "HEAD"}
+                        for method, _, _ in collected["local"]
+                    ))
+
+                    kit, second = self._prepare_through_editor(
+                        page, origin, SECOND_QUESTION, SECOND_ANSWER)
+                    self.assertEqual(second["manifest_version"], 2)
+                    self.assertNotEqual(
+                        second["manifest_id"], first["manifest_id"])
+                    second_draft = second["artifacts"]["draft_answers"]
+                    self.assertEqual(second_draft["version"], 2)
+                    self.assertNotEqual(
+                        second_draft["artifact_id"], draft["artifact_id"])
+                    self.assertEqual(
+                        second_draft["sha256"]["txt"],
+                        hashlib.sha256(second_bytes).hexdigest(),
+                    )
+                    self.assertEqual(
+                        self._download_draft(
+                            page, kit, second, SECOND_ANSWER, SECOND_QUESTION),
+                        second_bytes,
+                    )
+                    self.assertEqual(
+                        page.request.get(
+                            f"{origin}{versions_path}/1").json(), first)
+                    self.assertEqual(
+                        page.request.get(
+                            f"{origin}/profiles/{PROFILE_ID}/documents/"
+                            f"{draft['artifact_id']}/txt").body(),
+                        first_bytes,
+                    )
+                    expect(kit.get_by_role("status")).to_contain_text(
+                        "Saved kit version 2")
+                    self.assertEqual(kit.get_by_role(
+                        "button",
+                        name=re.compile("submit|send|apply", re.IGNORECASE),
+                    ).count(), 0)
+                    post_restart_writes = [
+                        (method, urlsplit(url).path)
+                        for method, url, _ in collected["local"]
+                        if method not in {"GET", "HEAD"}
+                    ]
+                    self.assertEqual(
+                        post_restart_writes, [("POST", manifest_path)])
+                    self.assertFalse(any(
+                        re.search(r"/(submit|send|apply)(?:/|$|\?)",
+                                  urlsplit(url).path, re.IGNORECASE)
+                        for _, url, _ in collected["local"]
+                    ))
+                    self.assertEqual(collected["external"], [])
+                    self.assertEqual(page_errors, [])
+                finally:
+                    context.close()
+                    browser.close()
+        finally:
+            self._stop_server(server, thread, sock)
+
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(m.applications).where(
+                m.applications.c.id == APPLICATION_ID)).mappings().one()
+            self.assertEqual(application["state"], "PREPARED")
+            self.assertIsNone(application["submitted_at"])
+            self.assertIsNone(application["confirmation"])
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts)).all(), [])
+            rows = connection.execute(select(
+                m.application_kit_manifests.c.manifest_version,
+            ).where(
+                m.application_kit_manifests.c.application_id == APPLICATION_ID,
+            ).order_by(
+                m.application_kit_manifests.c.manifest_version,
+            )).scalars().all()
+            self.assertEqual(rows, [1, 2])
 
     def test_one_click_prepare_download_and_edit_from_kit_reviewed_answers(self):
         sock = bound_browser_socket()

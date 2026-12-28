@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createHash, webcrypto } from 'node:crypto';
-import { fireEvent, getByRole, waitFor } from '@testing-library/dom';
+import { fireEvent, getByRole, queryByRole, waitFor } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { api } from './api';
@@ -24,6 +24,11 @@ vi.mock('./api', async importOriginal => {
 });
 const mockedApi = vi.mocked(api);
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 const manifest: ApplicationKitManifest = {
   manifest_id: 'abc', review_required: true, mode: 'PREPARATION_ONLY',
@@ -644,5 +649,199 @@ describe('ApplicationKitReview connected', () => {
     resolveDownload(new Blob(['LATE_ARTIFACT'], { type: 'text/plain' }));
     await act(async () => { await Promise.resolve(); });
     expect(saveArtifact).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late kit answer binding readback after the selected application changes', async () => {
+    const missing = Object.assign(new Error('missing'), {
+      status: 404, code: 'APPLICATION_KIT_MANIFEST_NOT_FOUND',
+    });
+    const firstBinding = deferred<{id: string; job_id: string; profile_version: string}>();
+    const secondBinding = deferred<{id: string; job_id: string; profile_version: string}>();
+    mockedApi.mockImplementation((path, init) => {
+      const value = String(path);
+      if (value.endsWith('/application-kit-manifests/latest')) return Promise.reject(missing) as never;
+      if (value === '/profiles/fixture/applications/first') return firstBinding.promise as never;
+      if (value === '/profiles/fixture/applications/second') return secondBinding.promise as never;
+      if (init?.method === 'POST') return Promise.resolve(completeDownloadManifest()) as never;
+      return Promise.resolve(completeDownloadManifest()) as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId="fixture" applicationId="first" />);
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    expect(mockedApi).toHaveBeenCalledWith('/profiles/fixture/applications/first');
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId="fixture" applicationId="second" />);
+    });
+    await act(async () => {
+      firstBinding.resolve({ id: 'first', job_id: 'job-first', profile_version: 'v-first' });
+      await Promise.resolve();
+    });
+    expect(queryByRole(container, 'textbox', { name: 'Kit question' })).toBeNull();
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    await act(async () => {
+      secondBinding.resolve({ id: 'second', job_id: 'job-second', profile_version: 'v-second' });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'textbox', { name: 'Kit question' })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), {
+        target: { value: 'Preferred language?' },
+      });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), {
+        target: { value: 'English fixture' },
+      });
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    expect(container.textContent).toContain('1 reviewed answer');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      '/profiles/fixture/applications/second/application-kit-manifest',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          generate: true,
+          expected_profile_version: 'v-second',
+          answers: [{
+            question: 'Preferred language?', text: 'English fixture', reviewed: true,
+          }],
+        }),
+      },
+    );
+  });
+
+  it('does not prepare the previous application after selection changes during revision readback', async () => {
+    const missing = Object.assign(new Error('missing'), {
+      status: 404, code: 'APPLICATION_KIT_MANIFEST_NOT_FOUND',
+    });
+    const fresh = deferred<{id: string; job_id: string; profile_version: string}>();
+    let firstReads = 0;
+    mockedApi.mockImplementation((path) => {
+      const value = String(path);
+      if (value.endsWith('/application-kit-manifests/latest')) return Promise.reject(missing) as never;
+      if (value === '/profiles/fixture/applications/first') {
+        firstReads += 1;
+        if (firstReads === 1) {
+          return Promise.resolve({
+            id: 'first', job_id: 'job-first', profile_version: 'v-first',
+          }) as never;
+        }
+        return fresh.promise as never;
+      }
+      if (value === '/profiles/fixture/applications/second') {
+        return Promise.resolve({
+          id: 'second', job_id: 'job-second', profile_version: 'v-second',
+        }) as never;
+      }
+      return Promise.resolve(completeDownloadManifest()) as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId="fixture" applicationId="first" />);
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'textbox', { name: 'Kit question' })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), {
+        target: { value: 'Preferred language?' },
+      });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), {
+        target: { value: 'English fixture' },
+      });
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(firstReads).toBe(2);
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId="fixture" applicationId="second" />);
+    });
+    await act(async () => {
+      fresh.resolve({ id: 'first', job_id: 'job-first', profile_version: 'v-first' });
+      await Promise.resolve();
+    });
+    expect(mockedApi.mock.calls.some(([path, init]) => (
+      init?.method === 'POST'
+      && String(path) === '/profiles/fixture/applications/first/application-kit-manifest'
+    ))).toBe(false);
+    expect(mockedApi.mock.calls.some(([path, init]) => (
+      init?.method === 'POST'
+      && String(path) === '/profiles/fixture/applications/second/application-kit-manifest'
+    ))).toBe(false);
+  });
+
+  it('requires a fresh answer review when the server rejects changed kit inputs', async () => {
+    const missing = Object.assign(new Error('missing'), {
+      status: 404, code: 'APPLICATION_KIT_MANIFEST_NOT_FOUND',
+    });
+    mockedApi.mockImplementation((path, init) => {
+      const value = String(path);
+      if (value.endsWith('/application-kit-manifests/latest')) return Promise.reject(missing) as never;
+      if (value === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
+        return Promise.resolve({
+          id: APPLICATION_ID, job_id: JOB_ID, profile_version: PROFILE_VERSION,
+        }) as never;
+      }
+      if (init?.method === 'POST') {
+        return Promise.reject(Object.assign(new Error('changed'), {
+          status: 409, code: 'APPLICATION_KIT_INPUTS_CHANGED',
+        })) as never;
+      }
+      return Promise.resolve(completeDownloadManifest()) as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'textbox', { name: 'Kit question' })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), {
+        target: { value: 'Preferred language?' },
+      });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), {
+        target: { value: 'English fixture' },
+      });
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    expect(container.textContent).toContain('1 reviewed answer');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    await waitFor(() => {
+      expect(getByRole(container, 'alert').textContent).toContain(
+        'review your answers again',
+      );
+    });
+    expect(container.textContent).not.toContain('1 reviewed answer');
+    const reviewed = getByRole(container, 'checkbox', {
+      name: 'I reviewed this exact answer for this kit',
+    }) as HTMLInputElement;
+    expect(reviewed.checked).toBe(false);
+    expect((getByRole(container, 'textbox', { name: 'Kit question' }) as HTMLTextAreaElement).value)
+      .toBe('Preferred language?');
+    expect((getByRole(container, 'textbox', { name: 'Kit answer' }) as HTMLTextAreaElement).value)
+      .toBe('English fixture');
   });
 });
