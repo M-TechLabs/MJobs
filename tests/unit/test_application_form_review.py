@@ -602,6 +602,141 @@ class ApplicationFormReviewTests(unittest.TestCase):
             },
         )
 
+    def test_form_owner_attributes_and_external_controls_preserve_association(self):
+        external = (
+            '<form id="application"></form>'
+            '<label for="ext_email">Social Security number</label>'
+            '<input id="ext_email" name="ext_email" type="text" form="application">'
+        )
+        report = analyze_form_html("greenhouse", external, route_url=self.route_url)
+        self.assertEqual(report, {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "ext_email", "name": "ext_email", "type": "text",
+                "required": False, "review_reason": "SENSITIVE_FIELD",
+            }],
+        })
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        external_before = (
+            '<input id="ext_name" name="ext_name" type="text" form="application">'
+            '<form id="application"></form>'
+            '<label for="ext_name">Contact details</label>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", external_before, route_url=self.route_url),
+            {
+                "status": "ANALYZED",
+                "reason": None,
+                "fields": [{
+                    "id": "ext_name", "name": "ext_name", "type": "text",
+                    "required": False, "review_reason": None,
+                }],
+            },
+        )
+
+        wrapping_external = (
+            '<form id="application"></form>'
+            '<label>Social Security number'
+            '<input id="wrap_email" name="wrap_email" type="text" form="application">'
+            '</label>'
+        )
+        report = analyze_form_html(
+            "greenhouse", wrapping_external, route_url=self.route_url,
+        )
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        external_select = (
+            '<form id="application"></form>'
+            '<label for="country">Country</label>'
+            '<select id="country" name="country" form="application">'
+            '<option>Gender</option></select>'
+        )
+        report = analyze_form_html(
+            "greenhouse", external_select, route_url=self.route_url,
+        )
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"], [{
+            "id": "country", "name": "country", "type": "select",
+            "required": False, "review_reason": "SENSITIVE_FIELD",
+        }])
+
+        explicit_inside = (
+            '<form id="application"><section>'
+            '<h2>Social Security number</h2>'
+            '<label for="q1">Contact details</label>'
+            '<input id="q1" name="q1" type="text" form="application">'
+            '</section></form>'
+        )
+        report = analyze_form_html(
+            "greenhouse", explicit_inside, route_url=self.route_url,
+        )
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+
+        only_foreign = (
+            '<form id="application"><label for="ghost">Social Security number</label>'
+            '<input id="ghost" name="ghost" type="text" form="missing"></form>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", only_foreign, route_url=self.route_url),
+            {"status": "REVIEW_REQUIRED", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        foreign_with_valid = (
+            '<form id="application"><label for="ghost">Social Security number</label>'
+            '<input id="ghost" name="ghost" type="text" form="missing">'
+            '<input id="valid" name="valid" type="text"></form>'
+        )
+        report = analyze_form_html(
+            "greenhouse", foreign_with_valid, route_url=self.route_url,
+        )
+        self.assertEqual(report, {
+            "status": "REVIEW_REQUIRED",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            "fields": [{
+                "id": "valid", "name": "valid", "type": "text",
+                "required": False, "review_reason": "AMBIGUOUS_FIELD",
+            }],
+        })
+
+        no_form_id = (
+            '<form><label for="ext_name">Contact details</label>'
+            '<input id="ext_name" name="ext_name" type="text" form="application"></form>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", no_form_id, route_url=self.route_url),
+            {"status": "REVIEW_REQUIRED", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        ambiguous_form_id = (
+            '<span id="application"></span>'
+            '<form id="application"><input id="q1" name="q1" type="text"></form>'
+        )
+        self.assertEqual(
+            analyze_form_html(
+                "greenhouse", ambiguous_form_id, route_url=self.route_url,
+            ),
+            {"status": "REVIEW_REQUIRED", "reason": "AMBIGUOUS_FORM", "fields": []},
+        )
+
+        for markup in (
+                '<form id="outer"><input id="a" name="a" type="text">'
+                '<form id="inner"><input id="b" name="b" type="text"></form></form>',
+                '<form id="one"><input id="a" name="a" type="text"></form>'
+                '<form id="two"><input id="b" name="b" type="text"></form>'):
+            with self.subTest(markup=markup):
+                self.assertEqual(
+                    analyze_form_html("greenhouse", markup, route_url=self.route_url),
+                    {"status": "REVIEW_REQUIRED", "reason": "AMBIGUOUS_FORM", "fields": []},
+                )
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'

@@ -11,6 +11,8 @@ reviewers never receive a partial classification as if it were complete.
 """
 from __future__ import annotations
 
+from html.parser import HTMLParser
+
 MAX_CONTEXT_LENGTH = 500
 MAX_CONTEXT_FRAMES = 10_000
 MAX_CONTEXT_DEPTH = 256
@@ -35,6 +37,56 @@ def _normalize_text(parts) -> str:
 
 def _normalize_segments(segments) -> str:
     return " ".join(" ".join(segments).split())
+
+
+_FORM_SCAN_RAW_TEXT_TAGS = frozenset({"option", "script", "style", "textarea"})
+
+
+class _FormBoundaryScanner(HTMLParser):
+    """Discover top-level form boundaries with the shared static HTML rules."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.raw_text_tag = None
+        self.forms = []
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.casefold()
+        if self.raw_text_tag is not None:
+            return
+        if tag in _FORM_SCAN_RAW_TEXT_TAGS:
+            self.raw_text_tag = tag
+        if tag != "form":
+            return
+        form_id = None
+        for name, value in attrs:
+            if str(name).casefold() == "id":
+                form_id = str(value or "")
+                break
+        self.forms.append(form_id)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self.raw_text_tag is not None and tag.casefold() == self.raw_text_tag:
+            self.raw_text_tag = None
+
+
+def discover_single_form_id(source) -> str | None:
+    """Return the sole form id when one inert form boundary is unambiguous."""
+    if not isinstance(source, str):
+        return None
+    scanner = _FormBoundaryScanner()
+    try:
+        scanner.feed(source)
+        scanner.close()
+    except Exception:
+        return None
+    if scanner.raw_text_tag is not None or len(scanner.forms) != 1:
+        return None
+    form_id = scanner.forms[0]
+    return form_id if isinstance(form_id, str) and form_id else None
 
 
 class StaticFormContext:

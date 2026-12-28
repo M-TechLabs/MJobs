@@ -12,7 +12,10 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
 
 from services.applications.form_analysis import analyze_controls
-from services.applications.form_html_context import StaticFormContext
+from services.applications.form_html_context import (
+    StaticFormContext,
+    discover_single_form_id,
+)
 
 
 _MAX_URL_LENGTH = 2048
@@ -188,8 +191,9 @@ class GenericHTMLApplicationAdapter:
 class _GenericControlParser(HTMLParser):
     """Small metadata-only parser for one static HTML form."""
 
-    def __init__(self):
+    def __init__(self, form_id=None):
         super().__init__(convert_charrefs=True)
+        self.form_id = form_id if isinstance(form_id, str) and form_id else None
         self.form_count = 0
         self.form_open = False
         self.form_closed = False
@@ -200,6 +204,7 @@ class _GenericControlParser(HTMLParser):
         self.id_occurrences = {}
         self.ambiguous_indices = set()
         self.unresolved_label = False
+        self.ambiguous_form_owner = False
         self._label_for = None
         self._label_has_for = False
         self._label_parts = None
@@ -214,6 +219,16 @@ class _GenericControlParser(HTMLParser):
         # non-void elements, so they stay raw until their real end tag.
         self.raw_text_tag = None
         self._context = StaticFormContext()
+
+    def _control_association(self, tag, values):
+        if tag not in {"input", "select", "textarea"}:
+            return "none"
+        if "form" in values:
+            if (self.form_id is not None
+                    and values.get("form") == self.form_id):
+                return "associated"
+            return "foreign"
+        return "associated" if self.form_open else "none"
 
     @staticmethod
     def _attrs(attrs):
@@ -252,7 +267,7 @@ class _GenericControlParser(HTMLParser):
                 self.malformed = True
             self.form_open = True
             self.form_closed = False
-            self._record_id(values, "other", in_form=True)
+            self._record_id(values, "form", in_form=True)
             if self.form_count == 1:
                 self._context.start_form()
             return
@@ -273,28 +288,33 @@ class _GenericControlParser(HTMLParser):
             if self.form_open:
                 self._context.start_tag(tag, values)
             return
-        if not self.form_open or tag not in {"input", "select", "textarea"}:
-            if tag in {"input", "select", "textarea"}:
-                self._record_id(values, "excluded_control")
-                raw_type = values.get("type") if tag == "input" else tag
-                outside_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
-                labelable = not (tag == "input" and outside_type == "hidden")
-                if (self._label_parts is not None
-                        and not self._label_has_for
-                        and self._implicit_label_control is None):
-                    self._label_saw_synthetic = True
-                    if labelable:
-                        self._label_unmodeled_target = True
-            else:
-                self._record_id(values, "other")
-                if (tag in {"button", "meter", "output", "progress"}
-                        and self._label_parts is not None
-                        and not self._label_has_for
-                        and self._implicit_label_control is None):
-                    self._label_saw_synthetic = True
-                    self._label_unmodeled_target = True
+        is_control = tag in {"input", "select", "textarea"}
+        if not is_control:
+            self._record_id(values, "other")
+            if (tag in {"button", "meter", "output", "progress"}
+                    and self._label_parts is not None
+                    and not self._label_has_for
+                    and self._implicit_label_control is None
+                    and not self._label_unmodeled_target):
+                self._label_saw_synthetic = True
+                self._label_unmodeled_target = True
             if self.form_open:
                 self._context.start_tag(tag, values)
+            return
+        association = self._control_association(tag, values)
+        if association in {"foreign", "none"}:
+            if association == "foreign":
+                self.ambiguous_form_owner = True
+            self._record_id(values, "excluded_control")
+            raw_type = values.get("type") if tag == "input" else tag
+            outside_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
+            labelable = not (tag == "input" and outside_type == "hidden")
+            if (self._label_parts is not None
+                    and not self._label_has_for
+                    and self._implicit_label_control is None):
+                self._label_saw_synthetic = True
+                if labelable:
+                    self._label_unmodeled_target = True
             return
         raw_type = values.get("type") if tag == "input" else tag
         input_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
@@ -421,7 +441,7 @@ def _extract_control_metadata(html):
     else:
         return [], [], "HTML_INPUT_INVALID", set()
 
-    parser = _GenericControlParser()
+    parser = _GenericControlParser(form_id=discover_single_form_id(source))
     try:
         parser.feed(source)
         parser.close()
@@ -431,6 +451,11 @@ def _extract_control_metadata(html):
             or not parser.form_closed or parser._label_parts is not None
             or parser.raw_text_tag is not None):
         return [], [], "FORM_STRUCTURE_UNSUPPORTED", set()
+    if parser.form_id is not None:
+        form_occurrences = parser.id_occurrences.get(parser.form_id, [])
+        if (len(form_occurrences) != 1
+                or form_occurrences[0].get("kind") != "form"):
+            return [], [], "FORM_STRUCTURE_UNSUPPORTED", set()
     ready, _reason = parser._context.finish()
     if not ready:
         return [], [], "FORM_STRUCTURE_UNSUPPORTED", set()
@@ -454,6 +479,8 @@ def _extract_control_metadata(html):
         if control.get("id") in duplicate_ids:
             parser.ambiguous_indices.add(index)
     if parser.unresolved_label:
+        parser.ambiguous_indices.update(range(len(parser.controls)))
+    if parser.ambiguous_form_owner:
         parser.ambiguous_indices.update(range(len(parser.controls)))
     if not parser.controls:
         return [], [], "NO_FORM_CONTROLS", set()

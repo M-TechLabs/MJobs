@@ -429,6 +429,111 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
             },
         )
 
+    def test_form_owner_attributes_and_external_controls_preserve_association(self):
+        external = (
+            '<form id="application"></form>'
+            '<label for="ext_email">Social Security number</label>'
+            '<input id="ext_email" name="ext_email" type="text" form="application">'
+        )
+        self.assertEqual(self.adapter.analyze_form(external), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "ext_email", "name": "ext_email", "type": "text",
+                "required": False, "review_reason": "SENSITIVE_FIELD",
+            }],
+        })
+
+        external_before = (
+            '<input id="ext_name" name="ext_name" type="text" form="application">'
+            '<form id="application"></form>'
+            '<label for="ext_name">Contact details</label>'
+        )
+        self.assertEqual(self.adapter.analyze_form(external_before), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "ext_name", "name": "ext_name", "type": "text",
+                "required": False, "review_reason": "UNKNOWN_QUESTION",
+            }],
+        })
+
+        wrapping_external = (
+            '<form id="application"></form>'
+            '<label>Social Security number'
+            '<input id="wrap_email" name="wrap_email" type="text" form="application">'
+            '</label>'
+        )
+        report = self.adapter.analyze_form(wrapping_external)
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        explicit_inside = (
+            '<form id="application"><section>'
+            '<h2>Social Security number</h2>'
+            '<label for="q1">Contact details</label>'
+            '<input id="q1" name="q1" type="text" form="application">'
+            '</section></form>'
+        )
+        report = self.adapter.analyze_form(explicit_inside)
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+
+        only_foreign = (
+            '<form id="application"><label for="ghost">Social Security number</label>'
+            '<input id="ghost" name="ghost" type="text" form="missing"></form>'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(only_foreign),
+            {"status": "UNKNOWN", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        foreign_with_valid = (
+            '<form id="application"><label for="ghost">Social Security number</label>'
+            '<input id="ghost" name="ghost" type="text" form="missing">'
+            '<input id="valid" name="valid" type="text"></form>'
+        )
+        self.assertEqual(self.adapter.analyze_form(foreign_with_valid), {
+            "status": "UNKNOWN",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            "fields": [{
+                "id": "valid", "name": "valid", "type": "text",
+                "required": False, "review_reason": "AMBIGUOUS_FIELD",
+            }],
+        })
+
+        no_form_id = (
+            '<form><label for="ext_name">Contact details</label>'
+            '<input id="ext_name" name="ext_name" type="text" form="application"></form>'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(no_form_id),
+            {"status": "UNKNOWN", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        ambiguous_form_id = (
+            '<span id="application"></span>'
+            '<form id="application"><input id="q1" name="q1" type="text"></form>'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(ambiguous_form_id),
+            {"status": "UNKNOWN", "reason": "FORM_STRUCTURE_UNSUPPORTED", "fields": []},
+        )
+
+        for markup in (
+                '<form id="outer"><input id="a" name="a" type="text">'
+                '<form id="inner"><input id="b" name="b" type="text"></form></form>',
+                '<form id="one"><input id="a" name="a" type="text"></form>'
+                '<form id="two"><input id="b" name="b" type="text"></form>'):
+            with self.subTest(markup=markup):
+                self.assertEqual(
+                    self.adapter.analyze_form(markup),
+                    {"status": "UNKNOWN", "reason": "FORM_STRUCTURE_UNSUPPORTED",
+                     "fields": []},
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

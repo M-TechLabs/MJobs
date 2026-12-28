@@ -234,8 +234,23 @@ _DOM_METADATA_SCRIPT = r"""form => {
   // Rendered semantic text can be static copy or a current answer. Detect only
   // whether it exists; never return its content.
   const hasRenderedText = node => Boolean(node && String(node.textContent || '').trim());
-  const controls = Array.from(form.querySelectorAll('input,select,textarea')).slice(0, 101);
-  return controls.map(element => {
+  const doc = form.ownerDocument || document;
+  const formId = form.getAttribute('id') || '';
+  const idOccurrences = formId
+    ? Array.from(doc.querySelectorAll('[id]'))
+      .filter(node => node.getAttribute('id') === formId).length
+    : 1;
+  const ambiguousForm = Boolean(formId && idOccurrences !== 1);
+  const ambiguousFormOwner = Array.from(
+    doc.querySelectorAll('input[form],select[form],textarea[form]')
+  ).some(element => element.form !== form);
+  const controls = Array.from(doc.querySelectorAll('input,select,textarea'))
+    .filter(element => element.form === form)
+    .slice(0, 101);
+  return {
+    ambiguous_form: ambiguousForm,
+    ambiguous_form_owner: ambiguousFormOwner,
+    controls: controls.map(element => {
     const tag = element.tagName.toLowerCase();
     const labelNodes = Array.from(element.labels || []);
     let section = element.parentElement;
@@ -279,7 +294,8 @@ _DOM_METADATA_SCRIPT = r"""form => {
         ? Array.from(element.options).slice(0, 101).map(option => option.label)
         : []
     };
-  });
+    })
+  };
 }"""
 
 
@@ -518,12 +534,33 @@ def analyze_form_page(page, *, check=None) -> dict:
         if form_count != 1:
             return _unknown("NO_FORM" if form_count == 0 else "AMBIGUOUS_FORM")
         forms = page.locator("form")
-        controls = call_bounded_browser_operation(
+        result = call_bounded_browser_operation(
             page, forms.first, "evaluate", _DOM_METADATA_SCRIPT, check=check
         )
         if check is not None:
             check()
-        return analyze_controls(controls)
+        if isinstance(result, dict):
+            if result.get("ambiguous_form") is True:
+                return _unknown("AMBIGUOUS_FORM")
+            controls = result.get("controls")
+            ambiguous_form_owner = result.get("ambiguous_form_owner") is True
+        else:
+            controls = result
+            ambiguous_form_owner = False
+        analysis = analyze_controls(controls)
+        if (ambiguous_form_owner and isinstance(analysis, dict)
+                and analysis.get("fields")):
+            for field in analysis["fields"]:
+                if isinstance(field, dict):
+                    field["ambiguous"] = True
+                    field["offline_eligible"] = False
+            if analysis.get("status") == "PASS":
+                analysis = {
+                    **analysis,
+                    "status": "UNKNOWN",
+                    "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+                }
+        return analysis
     except (OperationCancelled, OperationTimedOut, OperationControlUnavailable):
         # Preserve durable stop/control failures instead of returning form metadata.
         raise

@@ -11,7 +11,10 @@ from services.applications.form_analysis import (
     MAX_OPTIONS,
     analyze_controls,
 )
-from services.applications.form_html_context import StaticFormContext
+from services.applications.form_html_context import (
+    StaticFormContext,
+    discover_single_form_id,
+)
 
 
 MAX_FORM_HTML_BYTES = 2 * 1024 * 1024
@@ -30,8 +33,9 @@ _SAFE_TYPES = {
 class _FormMetadataParser(HTMLParser):
     """Collect analyzer inputs while discarding control values and page text."""
 
-    def __init__(self):
+    def __init__(self, form_id=None):
         super().__init__(convert_charrefs=True)
+        self.form_id = form_id if isinstance(form_id, str) and form_id else None
         self.form_count = 0
         self.controls = []
         self.challenge_protected = False
@@ -42,10 +46,21 @@ class _FormMetadataParser(HTMLParser):
         self.id_occurrences = {}
         self.ambiguous_indices = set()
         self.unresolved_label = False
+        self.ambiguous_form_owner = False
         self._option = None
         self._select = None
         self._raw_text_tag = None
         self._context = StaticFormContext()
+
+    def _control_association(self, tag, values):
+        if tag not in {"input", "select", "textarea"}:
+            return "none"
+        if "form" in values:
+            if (self.form_id is not None
+                    and values.get("form") == self.form_id):
+                return "associated"
+            return "foreign"
+        return "associated" if self._active_form else "none"
 
     def _challenge(self, value):
         text = str(value or "").casefold()
@@ -82,7 +97,7 @@ class _FormMetadataParser(HTMLParser):
         if tag == "form":
             self.form_count += 1
             self._active_form = self.form_count == 1
-            self._record_id(values, "other", in_form=self._active_form)
+            self._record_id(values, "form", in_form=self._active_form)
             if self._active_form:
                 self._context.start_form()
             return
@@ -101,29 +116,38 @@ class _FormMetadataParser(HTMLParser):
             if self._active_form:
                 self._context.start_tag(tag, values)
             return
-        if not self._active_form:
-            if tag in {"input", "select", "textarea"}:
-                self._record_id(values, "excluded_control")
-                if tag == "input":
-                    input_type = values.get("type", "text").casefold()
-                    labelable = input_type != "hidden"
-                else:
-                    labelable = True
+        is_control = tag in {"input", "select", "textarea"}
+        association = self._control_association(tag, values)
+        if is_control and association in {"foreign", "none"}:
+            if association == "foreign":
+                self.ambiguous_form_owner = True
+            self._record_id(values, "excluded_control")
+            if tag == "input":
+                input_type = values.get("type", "text").casefold()
+                labelable = input_type != "hidden"
+            else:
+                labelable = True
+            for label in self._labels:
+                if not label["has_for"] and label["first_control"] is None:
+                    label["saw_synthetic"] = True
+                    if labelable:
+                        label["unmodeled_target"] = True
+            return
+        if tag == "option" and self._select is not None and not self._active_form:
+            self._record_id(values, "other")
+            self._option = {"parts": []}
+            self._context.start_tag(tag, values)
+            return
+        if not is_control and not self._active_form:
+            self._record_id(values, "other")
+            if tag in {"button", "meter", "output", "progress"}:
                 for label in self._labels:
                     if not label["has_for"] and label["first_control"] is None:
                         label["saw_synthetic"] = True
-                        if labelable:
-                            label["unmodeled_target"] = True
-            else:
-                self._record_id(values, "other")
-                if tag in {"button", "meter", "output", "progress"}:
-                    for label in self._labels:
-                        if not label["has_for"] and label["first_control"] is None:
-                            label["saw_synthetic"] = True
-                            label["unmodeled_target"] = True
+                        label["unmodeled_target"] = True
             return
         control = None
-        if tag in {"input", "select", "textarea"}:
+        if is_control:
             input_type = values.get("type", "text").casefold() if tag == "input" else tag
             if tag == "input" and input_type in {"hidden", "submit", "button", "reset", "image"}:
                 self._record_id(values, "excluded_control")
@@ -252,6 +276,11 @@ class _FormMetadataParser(HTMLParser):
             return {"status": "UNKNOWN", "reason": "NO_FORM", "fields": []}
         if self.form_count != 1:
             return {"status": "UNKNOWN", "reason": "AMBIGUOUS_FORM", "fields": []}
+        if self.form_id is not None:
+            form_occurrences = self.id_occurrences.get(self.form_id, [])
+            if (len(form_occurrences) != 1
+                    or form_occurrences[0].get("kind") != "form"):
+                return {"status": "UNKNOWN", "reason": "AMBIGUOUS_FORM", "fields": []}
         ready, _reason = self._context.finish()
         if not ready:
             return {"status": "UNKNOWN", "reason": "INVALID_FORM_METADATA", "fields": []}
@@ -275,6 +304,8 @@ class _FormMetadataParser(HTMLParser):
             if control.get("id") in duplicate_ids:
                 self.ambiguous_indices.add(index)
         if self.unresolved_label:
+            self.ambiguous_indices.update(range(len(self.controls)))
+        if self.ambiguous_form_owner:
             self.ambiguous_indices.update(range(len(self.controls)))
         required = [control.get("required") is True for control in self.controls]
         controls = [{key: value for key, value in control.items() if key != "required"}
@@ -368,9 +399,10 @@ def analyze_form_html(provider, html, *, route_url):
     if len(raw) > MAX_FORM_HTML_BYTES:
         return {"status": "REVIEW_REQUIRED", "reason": "HTML_TOO_LARGE", "fields": []}
 
-    parser = _FormMetadataParser()
+    text = raw.decode("utf-8", errors="replace")
+    parser = _FormMetadataParser(form_id=discover_single_form_id(text))
     try:
-        parser.feed(raw.decode("utf-8", errors="replace"))
+        parser.feed(text)
         parser.close()
     except Exception:
         return {"status": "REVIEW_REQUIRED", "reason": "INVALID_FORM_HTML", "fields": []}
