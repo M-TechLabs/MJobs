@@ -71,6 +71,14 @@ _BLOCK_TAGS = {
     "nav", "ol", "p", "pre", "section", "table", "tbody", "td", "th",
     "thead", "tr", "ul",
 }
+_BLOCK_FILL_TAGS = (
+    _BLOCK_TAGS - {"table", "tbody", "thead", "tr", "td", "th"}
+) | {"html", "body", "li"}
+_BLOCK_DISPLAY_VALUES = {"block", "flow-root", "flex", "grid", "list-item"}
+_INLINE_DISPLAY_VALUES = {
+    "inline", "inline-block", "inline-flex", "inline-grid", "inline-table",
+    "table", "table-cell", "table-row", "table-caption", "contents", "none",
+}
 _MAX_ENTITY_DECODE_PASSES = 8
 
 
@@ -248,7 +256,7 @@ def _cascade_states(style):
     }
 
 
-def _resolved_style(declared, parent_styles):
+def _resolved_style(declared, parent_styles, block_level=False):
     """Resolve inline styles with parent values for inherited CSS-wide keywords."""
     resolved = {}
     for name, initial in _STYLE_INITIAL.items():
@@ -299,12 +307,25 @@ def _resolved_style(declared, parent_styles):
             else:
                 value = raw
         resolved[name] = value
+    if block_level and parent_styles and resolved.get("width") == "auto":
+        if _is_zero_size(parent_styles.get("width")):
+            resolved["width"] = "0"
     return resolved
 
 
-def _style_effects(style, parent_styles=None):
+def _is_block_level(element, declared):
+    display = declared.get("display")
+    if display in _BLOCK_DISPLAY_VALUES:
+        return True
+    if display in _INLINE_DISPLAY_VALUES:
+        return False
+    return element.name in _BLOCK_FILL_TAGS
+
+
+def _style_effects(style, parent_styles=None, element=None):
     declared = _cascade_states(style) if isinstance(style, str) else {}
-    declarations = _resolved_style(declared, parent_styles or {})
+    block_level = _is_block_level(element, declared) if element is not None else False
+    declarations = _resolved_style(declared, parent_styles or {}, block_level)
     if declarations.get("display") == "none":
         return True, None, declarations
     if declarations.get("content-visibility") == "hidden":
@@ -451,6 +472,9 @@ def _evaluate_css_math(value):
             return None, index
         character = value[index]
         if character in "+-":
+            next_character = value[index + 1] if index + 1 < length else ""
+            if not (next_character.isdigit() or next_character == "."):
+                return None, index
             factor, index = parse_factor(index + 1)
             if factor is None:
                 return None, index
@@ -691,7 +715,7 @@ def structured_text(value):
         aria_hidden = element.get("aria-hidden")
         parent_styles = computed_styles.get(id(element.parent), {})
         style_hidden, visibility, computed = _style_effects(
-            element.get("style"), parent_styles,
+            element.get("style"), parent_styles, element,
         )
         if element.has_attr("hidden") or (
             isinstance(aria_hidden, str) and aria_hidden.strip().casefold() == "true"

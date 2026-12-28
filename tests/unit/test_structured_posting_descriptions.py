@@ -490,6 +490,37 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_resolves_nested_auto_width_and_calc_unary_syntax(self):
+        result = structured_text(
+            "<div style='width:calc(0px)'><div>Visible label before "
+            "<div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Hidden auto wrapper pct</div> after label</div></div>"
+            "<div style='width:calc(0px)'><div style='width:auto'>"
+            "<div style='max-width:100%; overflow-x:hidden'>"
+            "Hidden explicit auto wrapper</div></div></div>"
+            "<div style='width:calc(200px)'><div>"
+            "<div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Visible nested auto label</div></div></div>"
+            "<p>Unary <span style='width:calc(- 0px); overflow-x:hidden'>"
+            "Visible spaced unary</span> label</p>"
+            "<p>Unary <span style='width:calc(+ 0px); overflow-x:hidden'>"
+            "Visible spaced plus</span> label</p>"
+            "<p>Unary <span style='width:calc(--0px); overflow-x:hidden'>"
+            "Visible double sign</span> label</p>"
+            "<p>Unary <span style='width:calc(-0px); overflow-x:hidden'>"
+            "Hidden valid unary</span> label</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible label before after label\nVisible nested auto label\n"
+            "Unary Visible spaced unary label\nUnary Visible spaced plus label\n"
+            "Unary Visible double sign label\nUnary label",
+        )
+        for sentinel in ("Hidden auto wrapper pct", "Hidden explicit auto wrapper",
+                         "Hidden valid unary"):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

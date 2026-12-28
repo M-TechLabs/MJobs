@@ -25,7 +25,8 @@ EXPECTED_PREFIX = (
     "Role summary\nBuild reliable services.\n- Keep the fixture readable.\n"
     "Visible label tail\nAlias kept alias label tail\nCalc label\n"
     "Visible nested calc label\nExponent label\n"
-    "Invalid calc visible invalid calc label"
+    "Invalid calc visible invalid calc label\nVisible auto wrapper label\n"
+    "Unary visible unary label ok\nUnary ok"
 )
 
 
@@ -60,7 +61,14 @@ def collected_lever_job():
                 "<p>Exponent <span style='width:0e0px; overflow-x:hidden'>"
                 "exponent clipped sentinel</span> label</p>"
                 "<p>Invalid calc <span style='width:calc(0px+0px); overflow-x:hidden'>"
-                "visible invalid calc</span> label</p><p>"
+                "visible invalid calc</span> label</p>"
+                "<div style='width:calc(0px)'><div>"
+                "<div style='width:100%; overflow-x:hidden; height:10px'>"
+                "auto wrapper clipped sentinel</div>Visible auto wrapper label</div></div>"
+                "<p>Unary <span style='width:calc(- 0px); overflow-x:hidden'>"
+                "visible unary label</span> ok</p>"
+                "<p>Unary <span style='width:calc(-0px); overflow-x:hidden'>"
+                "valid unary clipped sentinel</span> ok</p><p>"
                 + "Routine role note. " * 3_000
                 + "</p>"
             )
@@ -104,6 +112,8 @@ class ThirdPartyJobDescriptionRendering173Tests(unittest.TestCase):
                 "hidden calc sentinel",
                 "nested calc clipped sentinel",
                 "exponent clipped sentinel",
+                "auto wrapper clipped sentinel",
+                "valid unary clipped sentinel",
             ):
                 self.assertNotIn(sentinel, job["description"])
 

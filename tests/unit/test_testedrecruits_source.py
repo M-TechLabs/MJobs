@@ -398,6 +398,33 @@ def test_listing_description_handles_calculated_axis_sizes_and_exponent_syntax()
             assert sentinel not in value
 
 
+def test_listing_description_resolves_nested_auto_width_and_calc_unary_syntax():
+    description = (
+        '<div style="width:calc(0px)"><div>Visible '
+        '<div style="width:100%; overflow-x:hidden; height:10px">'
+        'hidden nested auto</div>label</div></div>'
+        '<p>Visible <span style="width:calc(- 0px); overflow-x:hidden">'
+        'kept invalid unary</span> label.</p>'
+        '<p>Visible <span style="width:calc(-0px); overflow-x:hidden">'
+        'hidden valid unary</span> label.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == (
+            'Visible label Visible kept invalid unary label. Visible label.'
+        )
+        assert 'hidden nested auto' not in value
+        assert 'hidden valid unary' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'
