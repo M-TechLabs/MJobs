@@ -153,6 +153,14 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._application_and_operation_state(), self.before_state)
         self.assertEqual(self.before_state, ([], []))
 
+    def test_extreme_snooze_is_rejected_without_writing(self):
+        before = self._decision_event_state()
+        for value in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"):
+            response = self._decision("profile-a", status="SNOOZED", snooze_until=value)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "DAILY_REVIEW_REQUEST_INVALID")
+        self.assertEqual(self._decision_event_state(), before)
+
     def _create_application(self, profile_id, job_id, application_id, *,
                             route_id=None,
                             created_at="2026-12-14T17:00:00+00:00"):
@@ -513,6 +521,184 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertFalse(payload["has_more"])
         self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
         self.assertEqual(self._decision_event_state(), [])
+
+    def test_minimum_day_with_matched_and_empty_profiles(self):
+        before = self._read_state()
+        for profile_id in ("profile-a", "profile-empty"):
+            response = self.client.get(f"/profiles/{profile_id}/daily-review-inbox", params={
+                "day": "0001-01-01", "timezone": "UTC",
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["items"], [])
+        self.assertEqual(self._read_state(), before)
+
+    def test_extreme_revision_dates_do_not_crash_mounted_route(self):
+        self._add_material_revision_pair(
+            "job-1", prev_recorded_at="0001-01-01T00:00:00+00:00",
+            curr_recorded_at="0001-01-01T00:30:00+02:00",
+        )
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: datetime(9999, 12, 31, 12, tzinfo=timezone.utc),
+        ))
+        with TestClient(app) as client:
+            for day, zone in (("0001-01-01", "America/Chicago"),
+                              ("0001-01-02", "UTC"),
+                              ("9999-12-30", "UTC"),
+                              ("9999-12-30", "America/Chicago")):
+                with self.subTest(day=day, zone=zone):
+                    response = client.get("/profiles/profile-a/daily-review-inbox", params={
+                        "day": day, "timezone": zone,
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["items"], [])
+
+    def test_unscored_tail_past_scan_limit_does_not_mark_scan_truncated(self):
+        profile = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(499):
+            job_id = f"scored-{index:03d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": f"Scored role {index:03d}",
+                "description": "Synthetic scored description", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 50, "missing": [], "components": {"matched": ["Python"]},
+            })
+            audit_rows.append({
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-13T15:00:00+00:00",
+            })
+        tail_id = "unscored-tail"
+        job_rows.append({
+            "id": tail_id, "company_id": "company-1", "requisition": tail_id,
+            "title": "Unscored tail role",
+            "description": "Synthetic unscored description", "skills": [],
+            "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+        })
+        route_rows.append({
+            "id": f"route-{tail_id}", "job_id": tail_id, "company_id": "company-1",
+            "provider": "fixture", "tenant": "fixture", "requisition": tail_id,
+            "url": f"https://jobs.example.invalid/{tail_id}",
+        })
+        match_rows.append({
+            "id": f"match-profile-a-{tail_id}", "job_id": tail_id,
+            "profile_id": "profile-a", "profile_version": profile["version"],
+            "score": None, "missing": [], "components": {"matched": []},
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        with patch("apps.api.daily_review_inbox_routes._source_evidence", return_value=[]):
+            response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertFalse(payload["candidate_scan_truncated"])
+        self.assertFalse(payload["has_more"])
+        self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
+        self.assertEqual(self._decision_event_state(), [])
+
+    def test_snooze_expiry_reselects_saved_decision_and_supersedes_across_reopen(self):
+        current_time = NOW
+        self.client.close()
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time,
+        ))
+        self.client = TestClient(app)
+
+        version = self._get("profile-a").json()["profile_version"]
+        snooze_until = "2026-12-14T21:00:00+00:00"
+        snoozed = self._decision(
+            "profile-a", status="SNOOZED", request_id="snooze-expire-1",
+            profile_version=version, snooze_until=snooze_until,
+        )
+        self.assertEqual(snoozed.status_code, 200, snoozed.text)
+        self.assertEqual(snoozed.json()["status"], "SNOOZED")
+        self.assertEqual(self._get("profile-a").json()["items"], [])
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        reopened_app = FastAPI()
+        reopened_app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time,
+        ))
+        self.client = TestClient(reopened_app)
+
+        current_time = datetime(2026, 12, 14, 20, 59, 59, tzinfo=timezone.utc)
+        self.assertEqual(self._get("profile-a").json()["items"], [])
+
+        current_time = datetime(2026, 12, 14, 21, 0, 0, tzinfo=timezone.utc)
+        reselected = self._get("profile-a")
+        self.assertEqual(reselected.status_code, 200, reselected.text)
+        items = reselected.json()["items"]
+        self.assertEqual([item["job_id"] for item in items], ["job-1"])
+        self.assertEqual(items[0]["decision"]["status"], "SNOOZED")
+        self.assertEqual(items[0]["decision"]["snooze_until"], snooze_until)
+
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="review-after-snooze",
+            profile_version=version,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["status"], "REVIEWED")
+        self.assertEqual(self._get("profile-a").json()["items"], [])
+
+        excluded_new = self._decision(
+            "profile-a", status="SNOOZED", request_id="new-after-reviewed",
+            profile_version=version, snooze_until="2026-12-15T06:00:00Z",
+        )
+        self.assertEqual(excluded_new.status_code, 404, excluded_new.text)
+        self.assertEqual(excluded_new.json()["detail"]["code"], "DAILY_REVIEW_JOB_NOT_SELECTED")
+
+        events = self._decision_event_state()
+        self.assertEqual(sorted(row[2]["sequence"] for row in events), [1, 2])
+        by_seq = {row[2]["sequence"]: row[2]["status"] for row in events}
+        self.assertEqual(by_seq, {1: "SNOOZED", 2: "REVIEWED"})
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        final_app = FastAPI()
+        final_app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time,
+        ))
+        self.client = TestClient(final_app)
+
+        self.assertEqual(self._get("profile-a").json()["items"], [])
+        replay_snooze = self._decision(
+            "profile-a", status="SNOOZED", request_id="snooze-expire-1",
+            profile_version=version, snooze_until=snooze_until,
+        )
+        replay_review = self._decision(
+            "profile-a", status="REVIEWED", request_id="review-after-snooze",
+            profile_version=version,
+        )
+        self.assertEqual(replay_snooze.status_code, 200, replay_snooze.text)
+        self.assertEqual(replay_review.status_code, 200, replay_review.text)
+        self.assertEqual(replay_snooze.json(), reviewed.json())
+        self.assertEqual(replay_review.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+        self._assert_no_application_or_operation_side_effect()
 
     def test_profile_scoped_get_and_empty_batch_are_stable(self):
         read_state = self._read_state()
@@ -1107,6 +1293,332 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([(item["job_id"], item["kind"]) for item in response.json()["items"]],
                          [(job_id, "NEW_MATCH")])
+
+    def _add_match_event_job(self, job_id, title, *, matched_at):
+        profile = self.store.profile("profile-a")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), {
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": title, "description": "Synthetic DST role description",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            connection.execute(m.matches.insert(), {
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 75, "missing": [], "components": {"matched": [title]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": matched_at,
+            })
+
+    def _add_material_revision_pair(self, job_id, *, prev_recorded_at, curr_recorded_at,
+                                    seed="1"):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.job_description_revisions.insert(), [{
+                "id": identity("job-description", job_id, sequence),
+                "job_id": job_id, "sequence": sequence, "candidate_id": None,
+                "description_hash": f"{seed}{sequence}" * 32,
+                "material_hash": f"{seed}{sequence}" * 32,
+                "description": f"Synthetic DST revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            } for sequence, recorded_at in (
+                (1, prev_recorded_at),
+                (2, curr_recorded_at),
+            )])
+
+    def _get_for_window(self, profile_id, *, day, clock_at):
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: clock_at,
+        ))
+        client = TestClient(app)
+        try:
+            return client.get(f"/profiles/{profile_id}/daily-review-inbox", params={
+                "day": day, "timezone": ZONE, "limit": 25,
+            })
+        finally:
+            client.close()
+
+    def test_dst_spring_forward_and_fallback_boundaries_include_only_in_window_events(self):
+        # Spring-forward day in America/Chicago (2026-03-08) is 23 hours long:
+        # [2026-03-08T06:00:00+00:00, 2026-03-09T05:00:00+00:00).
+        self._add_match_event_job("sf-match-before", "SF match before",
+                                  matched_at="2026-03-08T05:59:59+00:00")
+        self._add_match_event_job("sf-match-start", "SF match start",
+                                  matched_at="2026-03-08T06:00:00+00:00")
+        self._add_match_event_job("sf-match-late", "SF match late",
+                                  matched_at="2026-03-09T04:59:59+00:00")
+        self._add_match_event_job("sf-match-end", "SF match end",
+                                  matched_at="2026-03-09T05:00:00+00:00")
+
+        for job_id, curr_at, seed in (
+            ("sf-material-before", "2026-03-08T05:59:59+00:00", "a"),
+            ("sf-material-in", "2026-03-09T04:30:00+00:00", "b"),
+            ("sf-material-end", "2026-03-09T05:00:00+00:00", "c"),
+        ):
+            self._add_match_event_job(job_id, job_id, matched_at="2026-03-07T12:00:00+00:00")
+            self._add_material_revision_pair(
+                job_id, prev_recorded_at="2026-03-07T11:00:00+00:00",
+                curr_recorded_at=curr_at, seed=seed,
+            )
+
+        sf_response = self._get_for_window(
+            "profile-a", day="2026-03-08",
+            clock_at=datetime(2026, 3, 9, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(sf_response.status_code, 200, sf_response.text)
+        sf_payload = sf_response.json()
+        self.assertEqual(sf_payload["day"], "2026-03-08")
+        self.assertEqual(sf_payload["timezone"], ZONE)
+        self.assertEqual(sf_payload["cutoff_start"], "2026-03-08T06:00:00+00:00")
+        self.assertEqual(sf_payload["cutoff_end"], "2026-03-09T05:00:00+00:00")
+        self.assertEqual(
+            {item["job_id"]: (item["kind"], item["event_at"]) for item in sf_payload["items"]},
+            {
+                "sf-match-start": ("NEW_MATCH", "2026-03-08T06:00:00+00:00"),
+                "sf-match-late": ("NEW_MATCH", "2026-03-09T04:59:59+00:00"),
+                "sf-material-in": ("MATERIAL_CHANGE", "2026-03-09T04:30:00+00:00"),
+            },
+        )
+
+        # Fall-back day in America/Chicago (2026-11-01) is 25 hours long:
+        # [2026-11-01T05:00:00+00:00, 2026-11-02T06:00:00+00:00).
+        self._add_match_event_job("fb-match-before", "FB match before",
+                                  matched_at="2026-11-01T04:59:59+00:00")
+        self._add_match_event_job("fb-match-start", "FB match start",
+                                  matched_at="2026-11-01T05:00:00+00:00")
+        self._add_match_event_job("fb-match-late", "FB match late",
+                                  matched_at="2026-11-02T05:59:59+00:00")
+        self._add_match_event_job("fb-match-end", "FB match end",
+                                  matched_at="2026-11-02T06:00:00+00:00")
+
+        for job_id, curr_at, seed in (
+            ("fb-material-before", "2026-11-01T04:59:59+00:00", "d"),
+            ("fb-material-in", "2026-11-02T05:30:00+00:00", "e"),
+            ("fb-material-end", "2026-11-02T06:00:00+00:00", "f"),
+        ):
+            self._add_match_event_job(job_id, job_id, matched_at="2026-10-31T12:00:00+00:00")
+            self._add_material_revision_pair(
+                job_id, prev_recorded_at="2026-10-31T11:00:00+00:00",
+                curr_recorded_at=curr_at, seed=seed,
+            )
+
+        fb_response = self._get_for_window(
+            "profile-a", day="2026-11-01",
+            clock_at=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(fb_response.status_code, 200, fb_response.text)
+        fb_payload = fb_response.json()
+        self.assertEqual(fb_payload["day"], "2026-11-01")
+        self.assertEqual(fb_payload["timezone"], ZONE)
+        self.assertEqual(fb_payload["cutoff_start"], "2026-11-01T05:00:00+00:00")
+        self.assertEqual(fb_payload["cutoff_end"], "2026-11-02T06:00:00+00:00")
+        self.assertEqual(
+            {item["job_id"]: (item["kind"], item["event_at"]) for item in fb_payload["items"]},
+            {
+                "fb-match-start": ("NEW_MATCH", "2026-11-01T05:00:00+00:00"),
+                "fb-match-late": ("NEW_MATCH", "2026-11-02T05:59:59+00:00"),
+                "fb-material-in": ("MATERIAL_CHANGE", "2026-11-02T05:30:00+00:00"),
+            },
+        )
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_material_change_non_utc_offset_recorded_at_matches_utc_window(self):
+        # Oracle for non-UTC ISO timestamps accepted by job_description_revisions.recorded_at.
+        # In America/Chicago fall-back day 2026-11-01:
+        # [2026-11-01T05:00:00+00:00, 2026-11-02T06:00:00+00:00).
+        # 2026-11-01T00:00:00-05:00 == 2026-11-01T05:00:00+00:00 (exact cutoff_start).
+        # 2026-11-02T10:30:00+05:00 == 2026-11-02T05:30:00+00:00 (inside window).
+        for job_id, curr_at, seed in (
+            ("offset-start-minus-05", "2026-11-01T00:00:00-05:00", "7"),
+            ("offset-end-plus-05", "2026-11-02T10:30:00+05:00", "8"),
+        ):
+            self._add_match_event_job(job_id, job_id, matched_at="2026-10-31T12:00:00+00:00")
+            self._add_material_revision_pair(
+                job_id, prev_recorded_at="2026-10-31T11:00:00+00:00",
+                curr_recorded_at=curr_at, seed=seed,
+            )
+
+        response = self._get_for_window(
+            "profile-a", day="2026-11-01",
+            clock_at=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["cutoff_start"], "2026-11-01T05:00:00+00:00")
+        self.assertEqual(payload["cutoff_end"], "2026-11-02T06:00:00+00:00")
+        self.assertEqual(
+            {item["job_id"]: (item["kind"], item["event_at"]) for item in payload["items"]},
+            {
+                "offset-start-minus-05": ("MATERIAL_CHANGE", "2026-11-01T05:00:00+00:00"),
+                "offset-end-plus-05": ("MATERIAL_CHANGE", "2026-11-02T05:30:00+00:00"),
+            },
+        )
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_material_change_survives_more_than_50_newer_invalid_or_out_of_window_revisions(self):
+        job_id = "many-newer-revisions"
+        self._add_match_event_job(job_id, job_id, matched_at="2026-10-31T12:00:00+00:00")
+        rows = [
+            {
+                "id": identity("job-description", job_id, 1),
+                "job_id": job_id, "sequence": 1, "candidate_id": None,
+                "description_hash": "1" * 64, "material_hash": "1" * 64,
+                "description": "Baseline revision 1", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": "2026-10-31T11:00:00+00:00",
+            },
+            {
+                "id": identity("job-description", job_id, 2),
+                "job_id": job_id, "sequence": 2, "candidate_id": None,
+                "description_hash": "2" * 64, "material_hash": "2" * 64,
+                "description": "Valid in-window revision 2", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": "2026-11-01T00:00:00-05:00",
+            },
+        ]
+        # 55 higher-sequence rows inside the +/-1 day SQL prefilter that must
+        # never mask valid revision 2: out-of-window UTC, naive, and malformed.
+        for sequence in range(3, 58):
+            offset = sequence - 3
+            if offset % 3 == 0:
+                recorded_at = f"2026-11-02T07:{offset:02d}:00+00:00"
+            elif offset % 3 == 1:
+                recorded_at = f"2026-11-01T12:{offset:02d}:00"
+            else:
+                recorded_at = "2026-11-01T99:99:99+00:00"
+            digest = f"{sequence:064x}"
+            rows.append({
+                "id": identity("job-description", job_id, sequence),
+                "job_id": job_id, "sequence": sequence, "candidate_id": None,
+                "description_hash": digest, "material_hash": digest,
+                "description": f"Newer masked candidate revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.job_description_revisions.insert(), rows)
+
+        response = self._get_for_window(
+            "profile-a", day="2026-11-01",
+            clock_at=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["cutoff_start"], "2026-11-01T05:00:00+00:00")
+        self.assertEqual(payload["cutoff_end"], "2026-11-02T06:00:00+00:00")
+        self.assertEqual(
+            {item["job_id"]: (item["kind"], item["event_at"]) for item in payload["items"]},
+            {job_id: ("MATERIAL_CHANGE", "2026-11-01T05:00:00+00:00")},
+        )
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_material_change_keyset_pagination_crosses_page_boundary_without_skip_or_dup(self):
+        # 505 total sequence>=2 rows inside the +/-1 day padded SQL window for
+        # America/Chicago fall-back day 2026-11-01:
+        # [2026-10-31T05:00:00+00:00, 2026-11-03T06:00:00+00:00).
+        # Page 1 (page_size=500) is completely filled by page-job-a seq 2..501,
+        # all out-of-window, naive, or malformed. Valid in-window revisions for
+        # page-job-a (seq 502..504) and page-job-b (seq 2..3) sit on page 2.
+        # seq 503 (later UTC 05:30+00:00, lower sequence) must win over seq 504
+        # (earlier UTC 05:00+00:00, higher sequence), proving selection orders by
+        # UTC timestamp rather than sequence alone. Equal-UTC differing-offset
+        # tie-breaking is not separately asserted here because the API exposes
+        # only the normalized UTC event_at timestamp, not the winning sequence.
+        job_a = "page-job-a"
+        job_b = "page-job-b"
+        self._add_match_event_job(job_a, job_a, matched_at="2026-10-31T12:00:00+00:00")
+        self._add_match_event_job(job_b, job_b, matched_at="2026-10-31T12:00:00+00:00")
+
+        rows = [{
+            "id": identity("job-description", job_a, 1),
+            "job_id": job_a, "sequence": 1, "candidate_id": None,
+            "description_hash": f"{1:064x}", "material_hash": f"{1:064x}",
+            "description": "Baseline revision 1", "salary": {},
+            "location": None, "remote_policy": {}, "observed_at": None,
+            "recorded_at": "2026-10-31T11:00:00+00:00",
+        }]
+        for sequence in range(2, 501):
+            offset = sequence - 2
+            if offset % 3 == 0:
+                recorded_at = f"2026-11-02T{7 + (offset // 60):02d}:{offset % 60:02d}:00+00:00"
+            elif offset % 3 == 1:
+                recorded_at = f"2026-11-01T{10 + (offset // 60):02d}:{offset % 60:02d}:00"
+            else:
+                recorded_at = "2026-11-01T99:99:99+00:00"
+            digest = f"{sequence:064x}"
+            rows.append({
+                "id": identity("job-description", job_a, sequence),
+                "job_id": job_a, "sequence": sequence, "candidate_id": None,
+                "description_hash": digest, "material_hash": digest,
+                "description": f"Page 1 filler revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            })
+        # Exact page-1 boundary row (500th row of sequence>=2): valid UTC before
+        # cutoff_start so it is outside the review window yet serves as the
+        # valid predecessor for seq 502 on page 2. seq 503 has a later UTC
+        # instant than higher-sequence seq 504 (both valid in-window non-UTC
+        # offsets) so UTC timestamp selection wins over sequence order.
+        for sequence, recorded_at in (
+            (501, "2026-10-31T13:00:00+00:00"),
+            (502, "2026-11-01T00:00:00-05:00"),
+            (503, "2026-11-02T10:30:00+05:00"),
+            (504, "2026-11-01T23:00:00-06:00"),
+        ):
+            digest = f"{sequence:064x}"
+            rows.append({
+                "id": identity("job-description", job_a, sequence),
+                "job_id": job_a, "sequence": sequence, "candidate_id": None,
+                "description_hash": digest, "material_hash": digest,
+                "description": f"Boundary revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            })
+        for sequence, recorded_at in (
+            (1, "2026-10-31T11:00:00+00:00"),
+            (2, "2026-11-01T06:15:00+00:00"),
+            (3, "2026-11-01T06:20:00+00:00"),
+        ):
+            digest = f"b{sequence:063x}"
+            rows.append({
+                "id": identity("job-description", job_b, sequence),
+                "job_id": job_b, "sequence": sequence, "candidate_id": None,
+                "description_hash": digest, "material_hash": digest,
+                "description": f"Page 2 second-job revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.job_description_revisions.insert(), rows)
+
+        response = self._get_for_window(
+            "profile-a", day="2026-11-01",
+            clock_at=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["cutoff_start"], "2026-11-01T05:00:00+00:00")
+        self.assertEqual(payload["cutoff_end"], "2026-11-02T06:00:00+00:00")
+        self.assertEqual(
+            [(item["job_id"], item["kind"], item["event_at"]) for item in payload["items"]],
+            [
+                (job_a, "MATERIAL_CHANGE", "2026-11-02T05:30:00+00:00"),
+                (job_b, "MATERIAL_CHANGE", "2026-11-01T06:20:00+00:00"),
+            ],
+        )
+        self._assert_no_application_or_operation_side_effect()
 
 
 if __name__ == "__main__":

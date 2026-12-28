@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
@@ -65,7 +65,12 @@ def _event_time(value) -> datetime | None:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+    if parsed.tzinfo is None:
+        return None
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 def _is_sha256(value) -> bool:
@@ -110,28 +115,64 @@ def _material_change_times(store, job_ids: list[str], *, start: datetime,
     if not job_ids or not matched_at or end <= start:
         return {}
     revisions = m.job_description_revisions
-    rank = func.row_number().over(
-        partition_by=revisions.c.job_id,
-        order_by=(revisions.c.recorded_at.desc(), revisions.c.sequence.desc()),
-    ).label("window_rank")
-    ranked = select(
-        revisions.c.id, revisions.c.job_id, revisions.c.sequence,
-        revisions.c.material_hash, revisions.c.recorded_at, rank,
-    ).where(
-        revisions.c.job_id.in_(job_ids),
-        revisions.c.recorded_at >= start.isoformat(),
-        revisions.c.recorded_at < end.isoformat(),
-        revisions.c.sequence >= 2,
-    ).subquery()
+    # Widen the SQL prefilter by one day on each side so non-UTC ISO-8601
+    # offsets (within +/-24h of UTC) are not dropped by lexicographical order.
+    # Page completely over (job_id, sequence) so higher-sequence invalid or
+    # out-of-window rows never mask an earlier valid in-window revision.
+    # At the minimum representable UTC day there is no earlier ISO year;
+    # its date prefix is a conservative lexical lower bound for stored times.
+    padded_start = ("0001-01-01" if start.date() == date.min
+                    else (start - timedelta(days=1)).isoformat())
+    # Lexical sentinel after the last representable ISO date.
+    padded_end = ("9999-12-32" if end.date() == date.max
+                  else (end + timedelta(days=1)).isoformat())
+    page_size = 500
+    latest_by_job: dict[str, tuple[tuple[datetime, int], dict]] = {}
+    last_job_id: str | None = None
+    last_sequence: int | None = None
     with store.engine.connect() as connection:
-        current_rows = connection.execute(select(
-            ranked.c.id, ranked.c.job_id, ranked.c.sequence,
-            ranked.c.material_hash, ranked.c.recorded_at,
-        ).where(ranked.c.window_rank == 1).limit(len(job_ids))).mappings().all()
+        while True:
+            query = select(
+                revisions.c.id, revisions.c.job_id, revisions.c.sequence,
+                revisions.c.material_hash, revisions.c.recorded_at,
+            ).where(
+                revisions.c.job_id.in_(job_ids),
+                revisions.c.recorded_at >= padded_start,
+                revisions.c.recorded_at < padded_end,
+                revisions.c.sequence >= 2,
+            )
+            if last_job_id is not None and last_sequence is not None:
+                query = query.where(or_(
+                    revisions.c.job_id > last_job_id,
+                    and_(revisions.c.job_id == last_job_id,
+                         revisions.c.sequence > last_sequence),
+                ))
+            page = connection.execute(
+                query.order_by(revisions.c.job_id.asc(), revisions.c.sequence.asc())
+                .limit(page_size)
+            ).mappings().all()
+            if not page:
+                break
+            for row in page:
+                job_id, sequence = row["job_id"], row["sequence"]
+                if type(sequence) is not int or sequence < 2 or job_id not in matched_at:
+                    continue
+                occurred = _event_time(row["recorded_at"])
+                if occurred is None or not (start <= occurred < end):
+                    continue
+                key = (occurred, sequence)
+                existing = latest_by_job.get(job_id)
+                if existing is None or key > existing[0]:
+                    latest_by_job[job_id] = (key, row)
+            if len(page) < page_size:
+                break
+            last_row = page[-1]
+            last_job_id = last_row["job_id"]
+            last_sequence = last_row["sequence"]
+        current_rows = [entry[1] for entry in latest_by_job.values()]
         expected_previous_ids = [
             identity("job-description", row["job_id"], row["sequence"] - 1)
             for row in current_rows
-            if row["job_id"] in matched_at and type(row["sequence"]) is int and row["sequence"] >= 2
         ]
         previous_rows = connection.execute(select(
             revisions.c.id, revisions.c.job_id, revisions.c.sequence,
@@ -141,8 +182,6 @@ def _material_change_times(store, job_ids: list[str], *, start: datetime,
     result = {}
     for row in current_rows:
         job_id, sequence = row["job_id"], row["sequence"]
-        if type(sequence) is not int or sequence < 2 or job_id not in matched_at:
-            continue
         if row["id"] != identity("job-description", job_id, sequence):
             continue
         previous_id = identity("job-description", job_id, sequence - 1)
@@ -349,10 +388,13 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
         raise ValueError("A valid IANA timezone is required") from error
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ValueError("as_of must include a timezone")
-    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
-    end = min(datetime.combine(day + timedelta(days=1), time.min,
-                               tzinfo=zone).astimezone(timezone.utc),
-              as_of.astimezone(timezone.utc))
+    try:
+        start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
+        end = min(datetime.combine(day + timedelta(days=1), time.min,
+                                   tzinfo=zone).astimezone(timezone.utc),
+                  as_of.astimezone(timezone.utc))
+    except OverflowError as error:
+        raise ValueError("The requested date window is outside supported bounds") from error
     material_times = _material_change_times(store, [row["id"] for row in selected],
                                             start=start, end=end, matched_at=matched_at)
     attention_times = _current_application_attention_times(

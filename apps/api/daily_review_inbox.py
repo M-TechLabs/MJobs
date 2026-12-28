@@ -22,8 +22,11 @@ def _day_window(day: date, timezone_name: str) -> tuple[datetime, datetime]:
         zone = ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, TypeError) as error:
         raise ValueError("A valid IANA timezone is required") from error
-    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
-    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc)
+    try:
+        start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
+        end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("Daily review window is outside the supported date range") from error
     return start, end
 
 
@@ -36,7 +39,10 @@ def _event_at(value: object) -> datetime | None:
         return None
     if parsed.tzinfo is None:
         return None
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 def build_daily_review_batch(rows: list[dict], *, day: date, timezone_name: str,
@@ -54,8 +60,15 @@ def build_daily_review_batch(rows: list[dict], *, day: date, timezone_name: str,
     as_of = as_of or datetime.now(timezone.utc)
     if as_of.tzinfo is None:
         raise ValueError("as_of must include a timezone")
-    current = as_of.astimezone(timezone.utc)
-    end = min(end, current)
+    try:
+        current = as_of.astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("as_of is outside the supported date range") from error
+    # A requested local day that has not started yet (a future day, or a
+    # client/server clock boundary at local midnight) has no elapsed window.
+    # Clamp to a zero-length window at local start rather than letting
+    # cutoff_end fall before cutoff_start.
+    end = max(start, min(end, current))
     decisions = decisions or {}
 
     selected = {}

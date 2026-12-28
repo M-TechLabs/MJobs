@@ -1084,6 +1084,253 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
             finally:
                 reopened.engine.dispose()
 
+    def test_persisted_daily_batch_cutoff_and_decisions_read_back_across_api_restart(self):
+        frozen_at = datetime.combine(NOW.date(), datetime_time(12, 0), tzinfo=timezone.utc)
+
+        class _FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen_at if tz is None else frozen_at.astimezone(tz)
+
+        with tempfile.TemporaryDirectory(prefix="mjobs-review-inbox-restart-461-") as directory:
+            root = Path(directory)
+            database = root / "daily-review-inbox.sqlite"
+            database_url = f"sqlite:///{database.as_posix()}"
+            day = frozen_at.date().isoformat()
+            reviewed_job_id = "restart-reviewed-job"
+            snoozed_job_id = "restart-snoozed-job"
+            expected_cutoff_start = datetime.combine(
+                frozen_at.date(), datetime_time.min, tzinfo=timezone.utc,
+            ).isoformat()
+            expected_cutoff_end = frozen_at.isoformat()
+
+            def seed(profile_store):
+                profile_store.save_profile(dict(PROFILE))
+                profile_store.save_profile({
+                    **PROFILE, "id": "other-profile", "name": "Other synthetic profile",
+                    "email": "other@example.invalid",
+                })
+                profile = profile_store.profile("fixture")
+                with profile_store.engine.begin() as connection:
+                    connection.execute(m.companies.insert(), {
+                        "id": "restart-company", "name": "Synthetic Restart Employer",
+                        "domain": "example.invalid", "parent_company_id": None,
+                        "relationship_type": None,
+                    })
+                    for job_id, title, score, event_offset in (
+                        (reviewed_job_id, "Synthetic Restart Reviewed Role", 80, 120),
+                        (snoozed_job_id, "Synthetic Restart Snoozed Role", 75, 60),
+                    ):
+                        event_at = (frozen_at - timedelta(seconds=event_offset)).isoformat()
+                        connection.execute(m.jobs.insert(), {
+                            "id": job_id, "company_id": "restart-company",
+                            "requisition": f"{job_id}-req", "title": title,
+                            "description": "Synthetic restart role description.",
+                            "skills": ["Python"], "location": "Remote",
+                            "remote_type": "REMOTE", "attributes": {},
+                        })
+                        connection.execute(m.routes.insert(), {
+                            "id": f"{job_id}-route", "job_id": job_id,
+                            "company_id": "restart-company", "provider": "fixture",
+                            "tenant": "fixture", "requisition": f"{job_id}-req",
+                            "url": f"https://jobs.example.invalid/{job_id}",
+                        })
+                        connection.execute(m.postings.insert(), {
+                            "id": f"{job_id}-posting", "job_id": job_id,
+                            "source": "Synthetic restart board",
+                            "source_job_id": f"{job_id}-source",
+                            "source_url": f"https://jobs.example.invalid/{job_id}",
+                            "application_url": f"https://jobs.example.invalid/{job_id}",
+                            "raw": {"posted_at": day}, "fetched_at": event_at,
+                        })
+                        connection.execute(m.matches.insert(), {
+                            "id": f"{job_id}-match", "job_id": job_id,
+                            "profile_id": "fixture", "profile_version": profile["version"],
+                            "score": score, "missing": ["salary not provided"],
+                            "components": {"matched": ["Python matches approved evidence"]},
+                        })
+                        connection.execute(m.audit.insert(), {
+                            "id": identity("profile-audit", "MATCH_SCORED", "fixture",
+                                            job_id, profile["version"]),
+                            "entity_id": "fixture", "action": "MATCH_SCORED",
+                            "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                            "timestamp": event_at,
+                        })
+                return profile["version"]
+
+            def run_phase(profile_store, *, decide):
+                phase_external = []
+                phase_unexpected = []
+                phase_decisions = []
+                expected_decision_paths = {
+                    f"/profiles/fixture/daily-review-inbox/{job_id}/decision"
+                    for job_id in (reviewed_job_id, snoozed_job_id)
+                }
+                with ExitStack() as phase_resources:
+                    app = create_app(
+                        profile_store, "http://127.0.0.1:1", root,
+                        "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+                    )
+                    sock = bound_browser_socket()
+                    phase_resources.callback(sock.close)
+                    origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+                    server = uvicorn.Server(uvicorn.Config(
+                        app, log_level="error", timeout_graceful_shutdown=3,
+                    ))
+                    thread = threading.Thread(
+                        target=run_owned_browser_server, args=(server,),
+                        kwargs={"sockets": [sock]}, daemon=True,
+                    )
+
+                    def stop_server():
+                        server.should_exit = True
+                        if thread.ident is not None:
+                            thread.join(timeout=10)
+                            self.assertFalse(thread.is_alive(), "Isolated daily review inbox API did not stop")
+
+                    phase_resources.callback(stop_server)
+                    thread.start()
+                    deadline = time.monotonic() + 10
+                    while not server.started:
+                        if not thread.is_alive() or time.monotonic() > deadline:
+                            self.fail("Isolated daily review inbox API did not start")
+                        time.sleep(0.02)
+                    with sync_playwright() as playwright, ExitStack() as browser_resources:
+                        browser = playwright.chromium.launch(headless=True)
+                        browser_resources.callback(browser.close)
+                        context = browser.new_context(service_workers="block", timezone_id=ZONE)
+                        browser_resources.callback(context.close)
+
+                        def local_only(route):
+                            request = route.request
+                            if urlsplit(request.url).netloc != urlsplit(origin).netloc:
+                                phase_external.append((request.method, request.url))
+                                route.abort()
+                                return
+                            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                                path = urlsplit(request.url).path
+                                if request.method != "PUT" or path not in expected_decision_paths:
+                                    phase_unexpected.append((request.method, path))
+                                    route.abort()
+                                    return
+                                phase_decisions.append((request.method, path))
+                            route.continue_()
+
+                        context.route("**/*", local_only)
+                        page = context.new_page()
+                        page.set_default_timeout(10000)
+                        page.clock.install(time=frozen_at)
+                        page_errors = []
+                        page.on("pageerror", lambda error: page_errors.append(str(error)))
+                        page.goto(origin, wait_until="domcontentloaded")
+                        page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
+                        page.reload(wait_until="domcontentloaded")
+                        dismiss_setup = page.get_by_role("button", name="Set up later", exact=True)
+                        if dismiss_setup.is_visible():
+                            dismiss_setup.click()
+                        with page.expect_response(lambda response:
+                                urlsplit(response.url).path == "/profiles/fixture/daily-review-inbox"
+                                and response.request.method == "GET") as inbox_response:
+                            page.get_by_role("button", name="Review Queue", exact=False).click()
+                        self.assertEqual(inbox_response.value.status, 200, inbox_response.value.text())
+                        batch = inbox_response.value.json()
+                        inbox = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
+                        expect(inbox).to_contain_text(f"For {day} · {ZONE}")
+                        expect(inbox).to_contain_text(
+                            f"Cutoff: {batch['cutoff_start']} to {batch['cutoff_end']}")
+
+                        if decide:
+                            expect(inbox.get_by_role("article")).to_have_count(2)
+                            reviewed_item = inbox.get_by_role(
+                                "article", name="Synthetic Restart Reviewed Role at Synthetic Restart Employer",
+                                exact=True,
+                            )
+                            snoozed_item = inbox.get_by_role(
+                                "article", name="Synthetic Restart Snoozed Role at Synthetic Restart Employer",
+                                exact=True,
+                            )
+                            with page.expect_response(lambda response:
+                                    urlsplit(response.url).path ==
+                                    f"/profiles/fixture/daily-review-inbox/{reviewed_job_id}/decision"
+                                    and response.request.method == "PUT") as reviewed_response:
+                                reviewed_item.get_by_role("button", name="Mark reviewed", exact=True).click()
+                            self.assertEqual(reviewed_response.value.status, 200, reviewed_response.value.text())
+                            with page.expect_response(lambda response:
+                                    urlsplit(response.url).path ==
+                                    f"/profiles/fixture/daily-review-inbox/{snoozed_job_id}/decision"
+                                    and response.request.method == "PUT") as snoozed_response:
+                                snoozed_item.get_by_role("button", name="Snooze", exact=True).click()
+                            self.assertEqual(snoozed_response.value.status, 200, snoozed_response.value.text())
+                            self.assertEqual(snoozed_response.value.json()["status"], "SNOOZED")
+                            expect(inbox).to_contain_text(
+                                "No new matched jobs or review items in this daily window.")
+                        else:
+                            expect(inbox).to_contain_text(
+                                "No new matched jobs or review items in this daily window.")
+                            expect(inbox.get_by_role("article")).to_have_count(0)
+                            page.get_by_label("Active profile", exact=True).select_option("other-profile")
+                            foreign_inbox = page.get_by_role(
+                                "region", name="Daily matched jobs inbox", exact=True)
+                            expect(foreign_inbox).to_contain_text(
+                                "No new matched jobs or review items in this daily window.")
+                            expect(foreign_inbox.get_by_role("article")).to_have_count(0)
+                        self.assertEqual(phase_external, [])
+                        self.assertEqual(phase_unexpected, [])
+                        self.assertEqual(page_errors, [])
+                return batch, phase_decisions
+
+            with patch("apps.api.daily_review_inbox_routes.datetime", _FrozenDateTime):
+                store = Store(database_url)
+                try:
+                    store.migrate()
+                    store.bind_workspace_mode("FIXTURE")
+                    profile_version = seed(store)
+                    before = self._application_operation_state(store)
+                    self.assertEqual(before, ([], []))
+                    initial_batch, first_decisions = run_phase(store, decide=True)
+                finally:
+                    store.engine.dispose()
+
+                self.assertEqual(initial_batch["day"], day)
+                self.assertEqual(initial_batch["timezone"], ZONE)
+                self.assertEqual(initial_batch["profile_version"], profile_version)
+                self.assertEqual(initial_batch["cutoff_start"], expected_cutoff_start)
+                self.assertEqual(initial_batch["cutoff_end"], expected_cutoff_end)
+                self.assertEqual(
+                    {item["job_id"] for item in initial_batch["items"]},
+                    {reviewed_job_id, snoozed_job_id},
+                )
+                self.assertEqual(first_decisions, [
+                    ("PUT", f"/profiles/fixture/daily-review-inbox/{reviewed_job_id}/decision"),
+                    ("PUT", f"/profiles/fixture/daily-review-inbox/{snoozed_job_id}/decision"),
+                ])
+
+                reopened_store = Store(database_url)
+                try:
+                    self.assertIsNone(reopened_store.assert_workspace_mode("FIXTURE"))
+                    self.assertEqual(self._application_operation_state(reopened_store), before)
+                    decisions = read_review_decisions(
+                        reopened_store, "fixture", [reviewed_job_id, snoozed_job_id],
+                    )
+                    self.assertEqual(decisions[reviewed_job_id]["status"], "REVIEWED")
+                    self.assertEqual(decisions[snoozed_job_id]["status"], "SNOOZED")
+                    self.assertEqual(read_review_decisions(
+                        reopened_store, "other-profile", [reviewed_job_id, snoozed_job_id]), {},
+                    )
+                    reopened_batch, reopened_decisions = run_phase(reopened_store, decide=False)
+                    self.assertEqual(self._application_operation_state(reopened_store), before)
+                finally:
+                    reopened_store.engine.dispose()
+
+                self.assertEqual(reopened_batch["day"], initial_batch["day"])
+                self.assertEqual(reopened_batch["timezone"], initial_batch["timezone"])
+                self.assertEqual(reopened_batch["profile_version"], initial_batch["profile_version"])
+                self.assertEqual(reopened_batch["cutoff_start"], initial_batch["cutoff_start"])
+                self.assertEqual(reopened_batch["cutoff_end"], initial_batch["cutoff_end"])
+                self.assertEqual(reopened_batch["items"], [])
+                self.assertFalse(reopened_batch["has_more"])
+                self.assertEqual(reopened_decisions, [])
+
     @staticmethod
     def _scroll_into_view_below_topbar(locator):
         locator.evaluate("""el => {
