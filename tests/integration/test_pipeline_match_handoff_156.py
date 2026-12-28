@@ -1772,6 +1772,11 @@ def test_scoped_replay_recalculates_only_overlapping_successor_subset(
     staged_version = handoff["profile_version"]
     expected_job_ids = case["expected_job_ids"]
     overlap_job_id, unaffected_job_id = expected_job_ids
+    with store.engine.connect() as connection:
+        sales_job_id = connection.execute(select(m.jobs.c.id).where(
+            m.jobs.c.title == "Synthetic Sales Representative",
+        )).scalar_one()
+    assert sales_job_id not in expected_job_ids
     store.engine.dispose()
     reopened = Store(case["url"])
     with reopened.engine.begin() as connection:
@@ -1803,6 +1808,9 @@ def test_scoped_replay_recalculates_only_overlapping_successor_subset(
         if row["job_id"] in set(expected_job_ids)
     }
     assert set(a_rows) == set(expected_job_ids)
+    assert all(
+        row["job_id"] != sales_job_id for row in _match_rows(reopened)
+    )
     for row in a_rows.values():
         assert row["profile_version"] == staged_version
         assert row["id"] == identity(
@@ -1880,6 +1888,9 @@ def test_scoped_replay_recalculates_only_overlapping_successor_subset(
     assert (
         rows[unaffected_job_id]["components"]
         == a_rows[unaffected_job_id]["components"]
+    )
+    assert all(
+        row["job_id"] != sales_job_id for row in _match_rows(reopened)
     )
     with reopened.engine.connect() as connection:
         assert len(list(connection.execute(select(m.audit.c.id).where(
@@ -2521,6 +2532,7 @@ def test_postgresql_overlapping_successor_scoped_replay_and_cancel_before_ack(
             )).scalar_one()
         staged_version = handoff["profile_version"]
         overlap_job_id, unaffected_job_id = handoff["job_ids"]
+        assert sales_job_id not in handoff["job_ids"]
         store.engine.dispose()
 
         main_store = Store(url)
@@ -2571,6 +2583,9 @@ def test_postgresql_overlapping_successor_scoped_replay_and_cancel_before_ack(
             if row["job_id"] in {overlap_job_id, unaffected_job_id}
         }
         assert set(a_rows) == {overlap_job_id, unaffected_job_id}
+        assert all(
+            row["job_id"] != sales_job_id for row in _match_rows(main_store)
+        )
         with main_store.engine.begin() as connection:
             other = stage_match_handoff(
                 connection,
@@ -2686,8 +2701,8 @@ def test_postgresql_overlapping_successor_scoped_replay_and_cancel_before_ack(
         assert rows[unaffected_job_id]["components"] == (
             a_rows[unaffected_job_id]["components"]
         )
-        assert any(
-            row["job_id"] == sales_job_id for row in _match_rows(main_store)
+        assert all(
+            row["job_id"] != sales_job_id for row in _match_rows(main_store)
         )
         with main_store.engine.connect() as connection:
             operation = dict(connection.execute(select(m.operations).where(
