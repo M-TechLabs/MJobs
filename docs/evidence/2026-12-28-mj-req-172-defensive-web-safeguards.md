@@ -24,14 +24,14 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `92c3b2115ddfd8ac5482eff636261e1e598f3b8d` (tree
-  `9cac66069600ef32044cf4299018e8a1d159b4c5`), followed only by this
+  `c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2` (tree
+  `6fd7858d7417e07769baaab4950a1fc0568c7280`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
   `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`,
   `d10498c74...`, `79739dda5...`, `555efb841...`, `6ee9a565e...`,
-  `5b8a8e60c...`, and `e725da9c0...` remain preserved in history. The final
-  published head is recorded in the PR description.
+  `5b8a8e60c...`, `e725da9c0...`, and `92c3b2115...` remain preserved in
+  history. The final published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -585,6 +585,37 @@ free and 90% committed boundaries preserved).
   validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
   clean.
 
+## Continuation flex and grid zero-width child visibility (exact code head `c24ef77d3`)
+
+- `c24ef77d3` — `fix(discovery): resolve flex and grid zero-width child
+  visibility (Refs #173)`: `structured_text` now tracks bounded flex
+  shorthand/longhands (`flex`, `flex-grow`, `flex-shrink`, `flex-basis`),
+  `flex-direction`, and `grid-template-columns` track lists. It zeroes clipped
+  zero-basis and zero-track children, keeps grown zero-width flex items and
+  auto items under zero-width flex/grid containers visible (skipping block
+  auto-width propagation for flex/grid parents and shrinking clipped auto flex
+  items), preserves neighboring labels, and leaves invalid `calc()` syntax
+  visible. Extended the inert mounted synthetic browser fixture with flex,
+  grid, nested-zero-track, zero-container, and invalid flex syntax cases.
+- Two new flex/grid structured-text and TestedRecruits regressions failed
+  before the fix (clipped zero-basis/zero-track words leaked, grown zero-width
+  and auto zero-container labels were dropped) and passed after it.
+  Exact-head focused and affected group on
+  `c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2`: `776 passed, 337 subtests passed
+  in 24.41s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Headless mounted browser readback on the exact code
+  head: `1 passed in 9.69s` (isolated temp SQLite loopback, built assets,
+  headless Chromium, zero external requests, fresh memory 16.67 GiB free and
+  70% committed). Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -599,7 +630,7 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `92c3b2115ddfd8ac5482eff636261e1e598f3b8d`) must be confirmed on that exact
+  `c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
   `fd1ecdc88f57f5516ecacee88646a8982d4a516c`; because code changed after that
