@@ -1732,6 +1732,75 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._decision_event_state(), events)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_source_date_evidence_skips_unusable_claims_and_records_unknown_dates(self):
+        cases = {
+            "evidence-masked-nonstring": {
+                "raw": {"posted_at": {"unexpected": True}, "date_posted": " 2026-12-01 "},
+                "reported": None,
+                "posted_at": "2026-12-01",
+                "date_unknown": False,
+            },
+            "evidence-masked-invalid": {
+                "raw": {"posted_at": "not-a-date", "datePosted": "2026-12-03"},
+                "reported": None,
+                "posted_at": "2026-12-03",
+                "date_unknown": False,
+            },
+            "evidence-reported-fallback": {
+                "raw": {"posted_at": 1734192000},
+                "reported": "2026-12-02T10:00:00+00:00",
+                "posted_at": "2026-12-02T10:00:00+00:00",
+                "date_unknown": False,
+            },
+            "evidence-blank-date": {
+                "raw": {"posted_at": "   "},
+                "reported": None,
+                "posted_at": None,
+                "date_unknown": True,
+            },
+            "evidence-invalid-date": {
+                "raw": {"posted_at": "not-a-date"},
+                "reported": None,
+                "posted_at": None,
+                "date_unknown": True,
+            },
+        }
+        for index, (job_id, case) in enumerate(cases.items()):
+            self._add_match_event_job(
+                job_id, job_id, matched_at=f"2026-12-14T15:{index:02d}:00+00:00",
+            )
+            with self.store.engine.begin() as connection:
+                if case["reported"] is not None:
+                    connection.execute(m.jobs.update().where(
+                        m.jobs.c.id == job_id,
+                    ).values(attributes={"reported_posted_at": case["reported"]}))
+                connection.execute(m.postings.insert(), {
+                    "id": f"posting-{job_id}", "job_id": job_id,
+                    "source": "Evidence Board",
+                    "source_job_id": f"source-{job_id}",
+                    "source_url": f"https://jobs.example.invalid/{job_id}",
+                    "application_url": f"https://jobs.example.invalid/{job_id}",
+                    "raw": case["raw"], "fetched_at": "2026-12-14T14:00:00Z",
+                })
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), set(cases) | {"job-1"})
+        for job_id, case in cases.items():
+            with self.subTest(job_id=job_id):
+                item = items[job_id]
+                self.assertEqual(item["source_evidence"], [{
+                    "source": "Evidence Board",
+                    "url": f"https://jobs.example.invalid/{job_id}",
+                    "posted_at": case["posted_at"],
+                }])
+                date_unknown = "The source-reported posted date is unknown." in item["unknowns"]
+                self.assertIs(date_unknown, case["date_unknown"])
+        self.assertEqual(self._read_state(), before_read)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ from apps.api.daily_review_inbox import (
     record_review_decision,
 )
 from services.applications.review_queue import TERMINAL_STATES, derive_review_blockers
+from services.discovery.search_semantics import parse_timestamp
 
 
 _ATTENTION_STATES = frozenset({
@@ -36,6 +37,34 @@ class DailyReviewDecisionInput(BaseModel):
     snooze_until: str | None = Field(default=None, max_length=64)
 
 
+def _source_posted_at(posting: dict, raw: dict, detail: dict) -> str | None:
+    """Pick the first usable source-reported date, trimming display text."""
+    reference_at = None
+    for candidate in (
+        posting.get("fetched_at"),
+        detail.get("first_seen_at"),
+        detail.get("last_collected_at"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            reference_at = candidate.strip()
+            break
+    for candidate in (
+        raw.get("posted_at"),
+        raw.get("date_posted"),
+        raw.get("datePosted"),
+        detail.get("reported_posted_at"),
+    ):
+        if not isinstance(candidate, str):
+            continue
+        value = candidate.strip()
+        if not value:
+            continue
+        if parse_timestamp(value, reference_at=reference_at) is None:
+            continue
+        return value
+    return None
+
+
 def _source_evidence(store, row: dict, profile_id: str) -> list[dict]:
     """Project original posting source/date evidence from a canonical job."""
     try:
@@ -43,18 +72,24 @@ def _source_evidence(store, row: dict, profile_id: str) -> list[dict]:
     except (NoResultFound, ValueError):
         return []
     result = []
-    for posting in detail.get("postings", []):
+    postings = detail.get("postings", [])
+    if not isinstance(postings, list):
+        postings = []
+    for posting in postings:
+        if not isinstance(posting, dict):
+            continue
         raw = posting.get("raw")
         raw = raw if isinstance(raw, dict) else {}
-        posted_at = (raw.get("posted_at") or raw.get("date_posted") or raw.get("datePosted")
-                     or detail.get("reported_posted_at"))
         source = posting.get("source")
-        if isinstance(source, str) and source.strip():
-            result.append({
-                "source": source,
-                "url": posting.get("source_url"),
-                "posted_at": posted_at if isinstance(posted_at, str) else None,
-            })
+        if not isinstance(source, str) or not source.strip():
+            continue
+        url = posting.get("source_url")
+        url = url.strip() or None if isinstance(url, str) else None
+        result.append({
+            "source": source.strip(),
+            "url": url,
+            "posted_at": _source_posted_at(posting, raw, detail),
+        })
     return result
 
 
