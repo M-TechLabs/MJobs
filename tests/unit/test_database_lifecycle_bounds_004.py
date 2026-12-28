@@ -1229,6 +1229,214 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
 
+    def test_cross_thread_invalidation_cleans_epoch_for_late_inner_completion(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table nested_rows (x integer)")
+            connection.exec_driver_sql("insert into nested_rows values (1), (2), (3)")
+        close_count_before = self.control.close_count
+        inner_timeout = threading.Event()
+        inner_finished = threading.Event()
+        invalidated = threading.Event()
+        peer_ready = threading.Event()
+        peer_release = threading.Event()
+        inner_outcome = []
+        inner_errors = []
+        peer_outcome = []
+        outer_values = []
+        outer_holder = {}
+        peer_holder = {}
+        self.addCleanup(peer_release.set)
+        self.addCleanup(self.control.unstall, "fetchone")
+        try:
+            def outer_work():
+                outer_conn = self.store.engine.connect()
+                outer_holder["connection"] = outer_conn
+                outer_raw = outer_conn.connection.dbapi_connection
+                outer_holder["raw_ref"] = weakref.ref(outer_raw)
+                before = outer_conn.execute(
+                    text("select sum(x) from nested_rows"),
+                ).scalar_one()
+                outer_values.append(("before", before))
+                entered, release = self.control.stall("fetchone")
+                outer_holder["release"] = release
+
+                def inner_work():
+                    try:
+                        return outer_conn.execute(
+                            text("select sum(x) from nested_rows"),
+                        ).scalar_one()
+                    except BaseException as error:
+                        inner_errors.append((
+                            type(error).__name__, getattr(error, "code", None),
+                        ))
+                        raise
+                    finally:
+                        inner_finished.set()
+
+                def inner_caller():
+                    try:
+                        inner_outcome.append((
+                            "OK", self.store.run_bounded(inner_work, timeout=.15),
+                        ))
+                    except BaseException as error:
+                        inner_outcome.append((
+                            "ERROR", type(error).__name__, getattr(error, "code", None),
+                        ))
+                    finally:
+                        inner_timeout.set()
+
+                inner_thread = threading.Thread(
+                    target=inner_caller, name="nested-borrower-invalidated", daemon=True,
+                )
+                outer_holder["inner_thread"] = inner_thread
+                inner_thread.start()
+                if not entered.wait(3):
+                    raise RuntimeError("nested borrowed call did not reach its fetch")
+                if not inner_timeout.wait(3):
+                    raise RuntimeError("nested borrowed call did not time out")
+
+                def invalidator():
+                    try:
+                        outer_conn.invalidate()
+                    except BaseException as error:
+                        outer_holder["invalidate_error"] = (
+                            type(error).__name__, str(error)[:160],
+                        )
+                    finally:
+                        outer_holder["owners_after_invalidate"] = len(
+                            self.store.database_bounds._scope_owners,
+                        )
+                        outer_holder["epochs_after_invalidate"] = len(
+                            self.store.database_bounds._raw_epochs,
+                        )
+                        invalidated.set()
+
+                invalidator_thread = threading.Thread(
+                    target=invalidator, name="cross-thread-invalidate", daemon=True,
+                )
+                outer_holder["invalidator_thread"] = invalidator_thread
+                invalidator_thread.start()
+                if not invalidated.wait(3):
+                    raise RuntimeError("cross-thread invalidation did not finish")
+
+                def peer():
+                    try:
+                        with self.store.engine.connect() as peer_conn:
+                            peer_raw = peer_conn.connection.dbapi_connection
+                            outer_holder["peer_reused_old_raw"] = peer_raw is outer_raw
+                            first = sum(peer_conn.execute(
+                                text("select x from nested_rows order by x"),
+                            ).scalars().all())
+                            peer_holder["first"] = first
+                            peer_ready.set()
+                            if not peer_release.wait(5):
+                                raise RuntimeError("peer release latch timed out")
+                            second = sum(peer_conn.execute(
+                                text("select x from nested_rows order by x"),
+                            ).scalars().all())
+                            peer_outcome.append(("OK", first, second))
+                    except BaseException as error:
+                        peer_outcome.append((
+                            "ERROR", type(error).__name__, str(error)[:160],
+                        ))
+
+                peer_thread = threading.Thread(
+                    target=peer, name="normal-peer-after-invalidate", daemon=True,
+                )
+                peer_holder["thread"] = peer_thread
+                peer_thread.start()
+                if not peer_ready.wait(3):
+                    raise RuntimeError("new peer did not check out a replacement raw")
+
+                self.control.unstall("fetchone")
+                release.set()
+                if not inner_finished.wait(3):
+                    raise RuntimeError("late nested callback did not finish")
+                inner_thread.join(3)
+                if inner_thread.is_alive():
+                    raise RuntimeError("late nested caller did not finish")
+                outer_values.append(("inner_late_resolved", before))
+                return before
+
+            self.assertEqual(self.store.run_bounded(outer_work, timeout=5), 6)
+            self.assertEqual(
+                outer_values,
+                [("before", 6), ("inner_late_resolved", 6)],
+            )
+            self.assertEqual(
+                inner_outcome,
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+            )
+            self.assertEqual(len(inner_errors), 1)
+            self.assertEqual(inner_errors[0][0], "ProgrammingError")
+            self.assertEqual(
+                outer_holder.get("owners_after_invalidate"), 0,
+                "invalidation left stale scope ownership behind",
+            )
+            self.assertEqual(
+                outer_holder.get("epochs_after_invalidate"), 0,
+                "invalidation left a stale raw ownership epoch behind",
+            )
+            self.assertFalse(
+                outer_holder.get("peer_reused_old_raw"),
+                "new peer must receive a replacement raw after invalidation",
+            )
+            old_raw_ref = outer_holder["raw_ref"]
+            old_raw = old_raw_ref()
+            self.assertIsNotNone(old_raw)
+            self.assertIsNone(
+                self.store.database_bounds._scope_owner(old_raw),
+                "invalidated raw retained scope ownership",
+            )
+            self.assertNotIn(
+                id(old_raw), self.store.database_bounds._raw_epochs,
+                "invalidated raw retained its ownership epoch",
+            )
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            peer_release.set()
+            peer_holder["thread"].join(5)
+            self.assertFalse(peer_holder["thread"].is_alive())
+            self.assertEqual(peer_outcome, [("OK", 6, 6)])
+            self.assertEqual(
+                self.control.close_count, close_count_before + 1,
+                "invalidation cleanup closed the replacement peer raw or double-closed",
+            )
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
+            del old_raw
+            outer_holder.pop("connection", None)
+            gc.collect()
+            self.assertIsNone(
+                old_raw_ref(),
+                "bounds retained the invalidated raw after late inner completion",
+            )
+        finally:
+            self.control.unstall("fetchone")
+            release = outer_holder.get("release")
+            if release is not None:
+                release.set()
+            peer_release.set()
+            for key in ("inner_thread", "invalidator_thread"):
+                thread = outer_holder.get(key)
+                if thread is not None:
+                    thread.join(5)
+            peer_thread = peer_holder.get("thread")
+            if peer_thread is not None:
+                peer_thread.join(5)
+            connection = outer_holder.pop("connection", None)
+            if connection is not None:
+                try:
+                    connection.close()
+                except BaseException:
+                    pass
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+        self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+        self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
         with self.store.engine.begin() as connection:

@@ -238,16 +238,14 @@ class DatabaseBounds:
         self._install_execution_context()
         engine._mjobs_database_bounds = self
         event.listen(engine, "checkin", self._forget_scoped_checkin)
+        event.listen(engine, "invalidate", self._forget_invalidated)
+        event.listen(engine, "close", self._forget_invalidated)
         event.listen(engine, "handle_error", self._handle_bounded_error)
 
     def _active_scope(self):
         return getattr(self._worker_state, "scope", None)
 
-    def _forget_scoped_checkin(self, dbapi_connection, _connection_record):
-        # A connection returned to the pool is no longer owned by the scope
-        # that checked it out.  Later abandonment must never condemn or close
-        # a connection now held by another caller.
-        raw = _raw_connection(dbapi_connection)
+    def _forget_checked_raw(self, raw):
         if raw is None:
             return
         owner = self._scope_owner(raw)
@@ -267,6 +265,21 @@ class DatabaseBounds:
                     scope.active_raw = None
                     scope.active_owner = None
         self._forget_raw_ownership(raw, owner)
+
+    def _forget_scoped_checkin(self, dbapi_connection, _connection_record):
+        # A connection returned to the pool is no longer owned by the scope
+        # that checked it out.  Later abandonment must never condemn or close
+        # a connection now held by another caller.
+        self._forget_checked_raw(_raw_connection(dbapi_connection))
+
+    def _forget_invalidated(self, dbapi_connection, _connection_record, _exception=None):
+        # SQLAlchemy invalidates/closes a raw before its checkin event runs
+        # with a null connection, so clean ownership here too.  An abandoned
+        # raw is kept tracked for its own fail-closed late close.
+        raw = _raw_connection(dbapi_connection)
+        if raw is None or self._is_abandoned(raw):
+            return
+        self._forget_checked_raw(raw)
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -814,7 +827,10 @@ class DatabaseBounds:
             "DATABASE_NETWORK_TIMEOUT", scope_cleanup=scope_cleanup,
         )
 
-    def _run_owned(self, raw, owner, invoke, timeout, code, *, silent=False, scope_cleanup=False):
+    def _run_owned(
+        self, raw, owner, invoke, timeout, code, *, silent=False, scope_cleanup=False,
+        release_closed=False,
+    ):
         scope = self._active_scope()
         if scope is not None:
             cleanup = (silent or scope_cleanup
@@ -848,6 +864,8 @@ class DatabaseBounds:
                 raise DatabaseOperationTimeout(scope.active_code or code)
             if time.monotonic() >= scope.deadline and not cleanup:
                 raise DatabaseOperationTimeout(scope.active_code or code)
+            if release_closed:
+                self._forget_checked_raw(raw)
             return result
 
         detached = threading.Event()
@@ -872,9 +890,12 @@ class DatabaseBounds:
                 self._late_close(raw, epoch)
 
         try:
-            return self._pool_worker.run(
+            result = self._pool_worker.run(
                 invoke, timeout, on_late=late_cleanup, on_timeout=mark_timeout,
             )
+            if release_closed:
+                self._forget_checked_raw(raw)
+            return result
         except BoundedCallTimeout:
             if not timed_out:
                 raise
@@ -939,7 +960,10 @@ class DatabaseBounds:
                 return original(connection, *args, **kwargs)
 
             owner = connection if name in {"do_rollback", "do_commit"} else None
-            return bounds._run_owned(raw, owner, invoke, timeout, code, silent=silent)
+            return bounds._run_owned(
+                raw, owner, invoke, timeout, code, silent=silent,
+                release_closed=name in {"do_close", "do_terminate"},
+            )
 
         wrapper.__name__ = f"bounded_{name}"
         return wrapper
