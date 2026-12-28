@@ -74,6 +74,38 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
 
         self.assertEqual(result, "Visible duty\nVisible row")
 
+    def test_structured_text_omits_closed_dialog_and_details_content(self):
+        result = structured_text(
+            "<p>Visible duty</p>"
+            "<dialog><p>Closed dialog sentinel</p></dialog>"
+            "<details><summary>Role summary</summary>"
+            "<p>Closed details sentinel</p></details>"
+            "<dialog open><p>Open dialog duty</p></dialog>"
+            "<details open><summary>Expanded summary</summary>"
+            "<p>Expanded details duty</p></details>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible duty\nRole summary\nOpen dialog duty\nExpanded summary\n"
+            "Expanded details duty",
+        )
+        for sentinel in ("Closed dialog sentinel", "Closed details sentinel"):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_omits_content_visibility_and_document_metadata(self):
+        result = structured_text(
+            "<html><head><title>Head title sentinel</title></head>"
+            "<body><p>Visible duty</p>"
+            "<div style='content-visibility: hidden !important'>"
+            "Content visibility sentinel</div>"
+            "<p>Visible tail</p></body></html>"
+        )
+
+        self.assertEqual(result, "Visible duty\nVisible tail")
+        self.assertNotIn("Head title sentinel", result)
+        self.assertNotIn("Content visibility sentinel", result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

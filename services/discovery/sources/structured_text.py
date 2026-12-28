@@ -8,7 +8,8 @@ from bs4.element import NavigableString
 
 _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
 _HIDDEN_STYLE = re.compile(
-    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))"
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)"
+    r"|content-visibility\s*:\s*hidden)"
     r"\s*(?:!\s*important\s*)?(?:;|$)",
     re.I,
 )
@@ -35,8 +36,12 @@ def structured_text(value):
             return ""
 
     parsed = BeautifulSoup(value, "html.parser")
-    for element in parsed(("script", "style", "noscript", "template", "iframe", "object", "embed")):
+    for element in parsed(("script", "style", "noscript", "template", "iframe", "object",
+                           "embed", "head")):
         element.decompose()
+    for element in list(parsed.find_all("title")):
+        if element.parent is not None:
+            element.decompose()
     for element in list(parsed.find_all(True)):
         if element.parent is None:
             continue
@@ -48,6 +53,19 @@ def structured_text(value):
             isinstance(aria_hidden, str) and aria_hidden.strip().casefold() == "true"
         ) or (isinstance(style, str) and _HIDDEN_STYLE.search(style)):
             element.decompose()
+            continue
+        if element.name == "dialog" and not element.has_attr("open"):
+            element.decompose()
+            continue
+        if element.name == "details" and not element.has_attr("open"):
+            summary = element.find("summary", recursive=False)
+            for child in list(element.children):
+                if child is summary:
+                    continue
+                if isinstance(child, NavigableString):
+                    child.extract()
+                else:
+                    child.decompose()
 
     for element in list(parsed.find_all("br")):
         element.replace_with(NavigableString("\n"))
