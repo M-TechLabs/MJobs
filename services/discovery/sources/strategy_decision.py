@@ -239,7 +239,7 @@ def configured_browser_fallback(origin, *, environ=None) -> dict:
         }
     try:
         configured = json.loads(raw, object_pairs_hook=_unique_json_object)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         configured = None
     if (not isinstance(configured, dict) or not configured
             or len(configured) > _MAX_TENANTS):

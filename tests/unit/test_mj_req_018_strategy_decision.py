@@ -472,6 +472,18 @@ def test_duplicate_browser_tenant_keys_in_configuration_fail_closed():
     assert result["reason"] == "BROWSER_CONFIGURATION_INVALID"
 
 
+def test_deeply_nested_browser_configuration_fails_closed():
+    configured = "[" * 4000 + "]" * 4000
+    assert len(configured) <= 8192
+    result = configured_browser_fallback(
+        EMPLOYER,
+        environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": configured},
+    )
+    assert result["available"] is False
+    assert result["tenant"] is None
+    assert result["reason"] == "BROWSER_CONFIGURATION_INVALID"
+
+
 @pytest.mark.parametrize("configured", [None, 42, ["https://employer.example"]])
 def test_non_string_browser_configuration_fails_closed(configured):
     result = configured_browser_fallback(
