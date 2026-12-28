@@ -338,4 +338,94 @@ class OfflineSequenceTests(unittest.TestCase):
             self.assertTrue((archive/'database.dump').is_file())
 
 
+class GuardedMigrationMetadataIntegrityTests(unittest.TestCase):
+    """Ambiguous Docker/database metadata must never authorize a guarded migration."""
+    def _service_outputs(self, overrides):
+        from cli import guarded_migration as host
+        values = {
+            'labels': json.dumps({'com.docker.compose.service': 'migrate'}).encode(),
+            'mounts': json.dumps([{
+                'Type': 'volume',
+                'Name': 'synthetic_migration_backups',
+                'Destination': host.VOLUME_PATH,
+            }]).encode(),
+            'volume_labels': json.dumps({
+                'com.docker.compose.project': 'synthetic',
+                'com.docker.compose.volume': 'migration-backups',
+            }).encode(),
+            'image': b'sha256:' + b'a' * 64,
+        }
+        values.update(overrides)
+        order = iter(('labels', 'mounts', 'volume_labels', 'image'))
+        return values, lambda command, **kwargs: values[next(order)]
+
+    def test_duplicate_docker_inspection_keys_are_refused(self):
+        from cli import guarded_migration as host
+        cases = {
+            'service_label': {
+                'labels': ('{"com.docker.compose.service":"other",'
+                           '"com.docker.compose.service":"migrate"}').encode(),
+            },
+            'mount_destination': {
+                'mounts': ('[{"Type":"volume","Destination":"/other",'
+                           '"Destination":"' + host.VOLUME_PATH + '",'
+                           '"Name":"synthetic_migration_backups"}]').encode(),
+            },
+            'volume_owner': {
+                'volume_labels': ('{"com.docker.compose.project":"other",'
+                                  '"com.docker.compose.project":"synthetic",'
+                                  '"com.docker.compose.volume":"migration-backups"}').encode(),
+            },
+        }
+        for name, overrides in cases.items():
+            with self.subTest(name=name):
+                values, run = self._service_outputs(overrides)
+                with patch.object(host.backup, '_container', return_value='synthetic-container'), \
+                        patch.object(host.backup, '_run', side_effect=run):
+                    with self.assertRaisesRegex(host.guard.MigrationRefused, 'ambiguous'):
+                        host.inspect_service('synthetic', 'migrate', {})
+
+    def test_duplicate_database_identity_and_anchor_keys_are_refused(self):
+        from cli import guarded_migration as host
+        pg = {'container': 'f' * 64, 'image': 'sha256:' + 'a' * 64,
+              'volumes': {'migration-backups': 'synthetic_migration_backups',
+                          'database': 'synthetic_database'}}
+        valid_identity = '{"system_identifier":"123","database":"mjobs_test","database_oid":42}'
+        valid_heads = '["old"]'
+        valid_rows = ('[{"id":"workspace","operation_mode":"PERSONAL",'
+                      '"bound_at":"2026-10-17T00:00:00Z"}]')
+        cases = {
+            'identity': (
+                '{"system_identifier":"123","database":"other",'
+                '"database":"mjobs_test","database_oid":42}',
+                valid_heads, valid_rows),
+            'anchor': (
+                valid_identity, valid_heads,
+                '[{"id":"workspace","operation_mode":"FIXTURE",'
+                '"operation_mode":"PERSONAL","bound_at":"2026-10-17T00:00:00Z"}]'),
+        }
+        for name, outputs in cases.items():
+            with self.subTest(name=name), \
+                    patch.object(host, 'inspect_service', return_value=pg), \
+                    patch.object(host.backup, '_sql', side_effect=list(outputs)):
+                with self.assertRaisesRegex(host.guard.MigrationRefused, 'ambiguous'):
+                    host._state('synthetic', {})
+
+    def test_duplicate_windows_acl_metadata_keys_are_refused(self):
+        from cli import migration_precondition as guard
+        cases = {
+            'owner': ('{"user":"S-1-5-21-synthetic","rows":[{"owner":"S-1-5-18",'
+                      '"owner":"S-1-5-21-synthetic","rules":[]}]}'),
+            'allow': ('{"user":"S-1-5-21-synthetic","rows":[{"owner":"S-1-5-21-synthetic",'
+                      '"rules":[{"sid":"S-1-5-21-other","allow":true,"allow":false,'
+                      '"rights":1,"inherited":false,"inheritance":0,"propagation":0}]}]}'),
+        }
+        for name, raw in cases.items():
+            with self.subTest(name=name), patch.object(
+                    guard.subprocess, 'run',
+                    return_value=MagicMock(stdout=raw.encode())):
+                with self.assertRaises(guard.MigrationRefused):
+                    guard._check_windows_parent(Path('synthetic'))
+
+
 if __name__=='__main__': unittest.main()

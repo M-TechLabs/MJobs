@@ -300,7 +300,7 @@ $rows=@(); while($null -ne $p) {
         process = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],
                                  env=environment, capture_output=True, timeout=10, check=True)
         if len(process.stdout)>65536: raise ValueError()
-        data=json.loads(process.stdout); trusted={data['user'],'S-1-5-18','S-1-5-32-544'}
+        data=strict_json(process.stdout); trusted={data['user'],'S-1-5-18','S-1-5-32-544'}
         ancestor_owners=trusted | {TRUSTED_INSTALLER_OWNER}
         if data['rows'][0]['owner'] != data['user']: raise ValueError()
         # Include unmapped GENERIC_ALL as well as concrete replacement rights.
