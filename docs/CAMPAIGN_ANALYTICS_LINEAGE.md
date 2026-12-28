@@ -55,6 +55,15 @@ job's recorded `attributes.source_id` when it is valid, otherwise `UNKNOWN`.
   otherwise it shows the event counts without an application denominator and
   labels the rate not comparable (or unverified when the bounded drill-through
   records are incomplete).
+- Target presentation is read-only and does not change attribution counts.
+  `MOCK` records are marked `Local-only mock` and counted in `local_only`;
+  `EXTERNAL_REPORTED` records are marked `Externally reported` and are neither
+  local-only mock records nor automated MJobs submissions; `REAL` records have
+  no target marker; missing or unrecognised legacy targets remain
+  `Target not recorded`. When `local_only` is absent from a legacy payload, the
+  panel derives mock counts only from complete drill-through lists whose
+  records all carry a recognised target (`MOCK`, `REAL`, or
+  `EXTERNAL_REPORTED`); otherwise the breakdown stays unavailable.
 - Out-of-window application rows never create a campaign/source group by
   themselves; groups require an in-window discovery run, match capture or
   attributed application/stage event. An empty window therefore returns no
@@ -80,6 +89,8 @@ job's recorded `attributes.source_id` when it is valid, otherwise `UNKNOWN`.
   500-record drill-through truncation bound, and a generated campaign
   preparation receipt.
 - `apps/web/src/campaign-analytics.tsx`, `apps/web/src/campaign-analytics.test.tsx`,
-  and `tests/browser/test_campaign_analytics_connected_460.py` cover mounted
+  `tests/browser/test_campaign_analytics_connected_460.py`, and
+  `tests/browser/test_campaign_analytics_local_only_460.py` cover mounted
   rendering, the observational funnel and daily discovery charts, interactive
-  stage drill-through reconciliation, and truthful unknown/unattributed readback.
+  stage drill-through reconciliation, and truthful unknown/unattributed and
+  target-status readback.
