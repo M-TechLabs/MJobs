@@ -279,7 +279,10 @@ def _seed_discovery_request(
     return request_id
 
 
-def _record_migration_approval(store, old_id, new_id, *, timestamp):
+def _record_migration_approval(
+    store, old_id, new_id, *, timestamp, profile_id=None,
+    profile_version=None,
+):
     with store.engine.begin() as connection:
         connection.execute(insert(m.audit).values(
             id=identity("migration-approval", old_id, new_id, timestamp),
@@ -288,6 +291,8 @@ def _record_migration_approval(store, old_id, new_id, *, timestamp):
             payload={
                 "company_source_id": old_id,
                 "replacement_source_id": new_id,
+                "profile_id": profile_id,
+                "profile_version": profile_version,
                 "approved_at": timestamp,
             },
             timestamp=timestamp,
@@ -1269,6 +1274,418 @@ def test_worker_reopen_follows_approved_replacement_chain_from_obsolete_request(
         assert sources[final["id"]]["collection_strategy"] == "PUBLIC_JSON"
         assert sources[final["id"]]["enabled"] is True
         assert sources[obsolete["id"]]["enabled"] is False
+        assert any(
+            row["provider"] == "greenhouse"
+            and row["collection_strategy"] == "API"
+            for row in sources.values()
+        )
+    finally:
+        reopened.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "divergent_context", ["profile", "profile_version", "company"],
+)
+def test_worker_reopen_isolates_competing_approved_replacement_alternatives(
+    tmp_path, monkeypatch, divergent_context,
+):
+    _forbid_browser(monkeypatch)
+    monkeypatch.delenv("MJOBS_BROWSER_COLLECTION_ORIGINS", raising=False)
+    origin = "https://employer.example"
+    store = _fixture_store(
+        tmp_path, f"discover-approved-alternatives-{divergent_context}.db",
+        mode="PERSONAL",
+    )
+    url = str(store.engine.url)
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        other_profile = deepcopy(PROFILE)
+        other_profile["id"] = "other-profile"
+        other_profile["name"] = "Other Profile"
+        store.save_profile(other_profile)
+        other_company = identity("company", "other-employer")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=other_company,
+                name="Other Employer",
+                domain="other.example",
+            ))
+        profile_version = store.profile(PROFILE["id"])["version"]
+        other_profile_version = store.profile(other_profile["id"])["version"]
+        obsolete = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="rss",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers",
+            feed_url=f"{origin}/jobs.xml",
+            collection_strategy="RSS",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        current = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="json_feed",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers",
+            public_api_url=f"{origin}/jobs-v2.json",
+            collection_strategy="PUBLIC_JSON",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        alternate_company = (
+            other_company if divergent_context == "company" else company_id
+        )
+        alternate = upsert_company_job_source(
+            store,
+            company_id=alternate_company,
+            provider="structured_html",
+            tenant_identifier=alternate_company,
+            career_url=f"{origin}/careers",
+            collection_strategy="PUBLIC_HTML",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        request_id = _seed_discovery_request(
+            store, company_id=company_id, source=obsolete, origin=origin,
+        )
+        with store.engine.begin() as connection:
+            connection.execute(
+                m.company_sources.update().where(
+                    m.company_sources.c.id == obsolete["id"],
+                ).values(enabled=False),
+            )
+        _record_migration_approval(
+            store, obsolete["id"], current["id"],
+            timestamp="2026-12-12T00:00:01Z",
+            profile_id=PROFILE["id"],
+            profile_version=profile_version,
+        )
+        alternate_profile = PROFILE["id"]
+        alternate_version = profile_version
+        if divergent_context == "profile":
+            alternate_profile = other_profile["id"]
+            alternate_version = other_profile_version
+        elif divergent_context == "profile_version":
+            alternate_version = "0" * 64
+        _record_migration_approval(
+            store, obsolete["id"], alternate["id"],
+            timestamp="2026-12-12T00:00:02Z",
+            profile_id=alternate_profile,
+            profile_version=alternate_version,
+        )
+        operation_id = enqueue_operation(
+            store,
+            "COMPANY_DISCOVER",
+            company_id,
+            {
+                "candidate": {
+                    "company_name": "Employer Example",
+                    "company_website": f"{origin}/",
+                },
+                "fetch_mode": "PUBLIC_HTTPS",
+                "trigger_reason": "HIGH_MATCH_JOB",
+                "profile_id": PROFILE["id"],
+                "profile_version": profile_version,
+                "discovery_request_id": request_id,
+            },
+        )
+    finally:
+        store.engine.dispose()
+    reopened = Store(url)
+    reopened.bind_workspace_mode("PERSONAL")
+    try:
+        client = _OfflinePublicClient({
+            f"{origin}/": '<a href="/careers">Careers</a>',
+            f"{origin}/careers": (
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex">'
+                "</script>"
+            ),
+        })
+        real_collect = collect_source
+
+        def _offline_collect(
+            s, sid, pid, pv=None, *, check=None, transport=None, **kwargs,
+        ):
+            return real_collect(
+                s, sid, pid, pv,
+                check=check,
+                transport=transport or _structured_transport(
+                    "greenhouse", tenant="employerex",
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr(
+            "services.discovery.sources.collect.collect_source", _offline_collect,
+        )
+        result = discover_company_source(
+            reopened,
+            {
+                "company_name": "Employer Example",
+                "company_website": f"{origin}/",
+            },
+            client,
+            profile_id=PROFILE["id"],
+            operation_id=operation_id,
+        )
+        assert result["provider"] == "greenhouse"
+        decision = result["strategy_decision"]
+        assert decision["selected"] == {
+            "strategy": "API",
+            "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+            "precedence_order": 1,
+            "documented": True,
+        }
+        assert decision["browser_fallback"] == {
+            "configured": False,
+            "eligible": False,
+            "selected": False,
+            "reason": "STRUCTURED_ENDPOINT_PRESENT",
+        }
+        reconciliation = result["strategy_reconciliation"]
+        assert reconciliation["previous_selected"] == {
+            "strategy": "PUBLIC_JSON",
+            "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+            "precedence_order": 4,
+            "documented": False,
+        }
+        assert reconciliation["previous_selected_from"] == "CANDIDATE"
+        assert reconciliation["previous_selection_superseded"] is True
+        assert reconciliation["superseding_selection"] == decision["selected"]
+        assert reconciliation["obsolete_fallback_metadata_cleared"] is False
+        assert reconciliation["cleanup_reason"] is None
+        assert reconciliation["malformed_candidates_unselected"] is False
+        sources = {
+            row["id"]: row for row in list_company_job_sources(reopened, company_id)
+        }
+        assert current["id"] in sources
+        assert sources[current["id"]]["collection_strategy"] == "PUBLIC_JSON"
+        assert sources[current["id"]]["enabled"] is True
+        if divergent_context != "company":
+            assert alternate["id"] in sources
+            assert sources[alternate["id"]]["collection_strategy"] == "PUBLIC_HTML"
+        assert any(
+            row["provider"] == "greenhouse"
+            and row["collection_strategy"] == "API"
+            for row in sources.values()
+        )
+    finally:
+        reopened.engine.dispose()
+
+
+@pytest.mark.parametrize("divergent_context", ["profile", "company"])
+def test_worker_reopen_stops_approved_chain_at_scoped_current_route(
+    tmp_path, monkeypatch, divergent_context,
+):
+    _forbid_browser(monkeypatch)
+    monkeypatch.delenv("MJOBS_BROWSER_COLLECTION_ORIGINS", raising=False)
+    origin = "https://employer.example"
+    store = _fixture_store(
+        tmp_path, f"discover-approved-chain-scope-{divergent_context}.db",
+        mode="PERSONAL",
+    )
+    url = str(store.engine.url)
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        other_profile = deepcopy(PROFILE)
+        other_profile["id"] = "other-profile"
+        other_profile["name"] = "Other Profile"
+        store.save_profile(other_profile)
+        other_company = identity("company", "other-employer")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=other_company,
+                name="Other Employer",
+                domain="other.example",
+            ))
+        profile_version = store.profile(PROFILE["id"])["version"]
+        other_profile_version = store.profile(other_profile["id"])["version"]
+        obsolete = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="rss",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers",
+            feed_url=f"{origin}/jobs.xml",
+            collection_strategy="RSS",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        current = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="json_feed",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers",
+            public_api_url=f"{origin}/jobs-v2.json",
+            collection_strategy="PUBLIC_JSON",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        later_company = (
+            other_company if divergent_context == "company" else company_id
+        )
+        later = upsert_company_job_source(
+            store,
+            company_id=later_company,
+            provider="structured_html",
+            tenant_identifier=later_company,
+            career_url=f"{origin}/careers",
+            collection_strategy="PUBLIC_HTML",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        request_id = _seed_discovery_request(
+            store, company_id=company_id, source=obsolete, origin=origin,
+        )
+        with store.engine.begin() as connection:
+            connection.execute(
+                m.company_sources.update().where(
+                    m.company_sources.c.id == obsolete["id"],
+                ).values(enabled=False),
+            )
+        _record_migration_approval(
+            store, obsolete["id"], current["id"],
+            timestamp="2026-12-12T00:00:01Z",
+            profile_id=PROFILE["id"],
+            profile_version=profile_version,
+        )
+        later_profile = (
+            other_profile["id"] if divergent_context == "profile"
+            else PROFILE["id"]
+        )
+        later_version = (
+            other_profile_version if divergent_context == "profile"
+            else profile_version
+        )
+        _record_migration_approval(
+            store, current["id"], later["id"],
+            timestamp="2026-12-12T00:00:02Z",
+            profile_id=later_profile,
+            profile_version=later_version,
+        )
+        operation_id = enqueue_operation(
+            store,
+            "COMPANY_DISCOVER",
+            company_id,
+            {
+                "candidate": {
+                    "company_name": "Employer Example",
+                    "company_website": f"{origin}/",
+                },
+                "fetch_mode": "PUBLIC_HTTPS",
+                "trigger_reason": "HIGH_MATCH_JOB",
+                "profile_id": PROFILE["id"],
+                "profile_version": profile_version,
+                "discovery_request_id": request_id,
+            },
+        )
+    finally:
+        store.engine.dispose()
+    reopened = Store(url)
+    reopened.bind_workspace_mode("PERSONAL")
+    try:
+        client = _OfflinePublicClient({
+            f"{origin}/": '<a href="/careers">Careers</a>',
+            f"{origin}/careers": (
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex">'
+                "</script>"
+            ),
+        })
+        real_collect = collect_source
+
+        def _offline_collect(
+            s, sid, pid, pv=None, *, check=None, transport=None, **kwargs,
+        ):
+            return real_collect(
+                s, sid, pid, pv,
+                check=check,
+                transport=transport or _structured_transport(
+                    "greenhouse", tenant="employerex",
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr(
+            "services.discovery.sources.collect.collect_source", _offline_collect,
+        )
+        result = discover_company_source(
+            reopened,
+            {
+                "company_name": "Employer Example",
+                "company_website": f"{origin}/",
+            },
+            client,
+            profile_id=PROFILE["id"],
+            operation_id=operation_id,
+        )
+        assert result["provider"] == "greenhouse"
+        decision = result["strategy_decision"]
+        assert decision["browser_fallback"] == {
+            "configured": False,
+            "eligible": False,
+            "selected": False,
+            "reason": "STRUCTURED_ENDPOINT_PRESENT",
+        }
+        reconciliation = result["strategy_reconciliation"]
+        assert reconciliation["previous_selected"] == {
+            "strategy": "PUBLIC_JSON",
+            "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+            "precedence_order": 4,
+            "documented": False,
+        }
+        assert reconciliation["previous_selected_from"] == "CANDIDATE"
+        assert reconciliation["previous_selection_superseded"] is True
+        assert reconciliation["obsolete_fallback_metadata_cleared"] is False
+        assert reconciliation["cleanup_reason"] is None
+        sources = {
+            row["id"]: row for row in list_company_job_sources(reopened, company_id)
+        }
+        assert current["id"] in sources
+        assert sources[current["id"]]["collection_strategy"] == "PUBLIC_JSON"
+        assert sources[current["id"]]["enabled"] is True
         assert any(
             row["provider"] == "greenhouse"
             and row["collection_strategy"] == "API"

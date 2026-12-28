@@ -419,48 +419,93 @@ def _recover_saved_strategy_decision(
             ).where(m.company_sources.c.id == source_id)).mappings().one_or_none()
             return dict(row) if row is not None else None
 
+        def approval_rows(source_id):
+            return connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == source_id,
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
+            ).order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+            )).mappings().all()
+
+        def approval_scope_allows(payload):
+            approval_profile = payload.get("profile_id")
+            approval_version = payload.get("profile_version")
+            if approval_profile is None and approval_version is None:
+                return True
+            if not isinstance(approval_profile, str) or not approval_profile:
+                return False
+            if scope_profile_id is None or approval_profile != scope_profile_id:
+                return False
+            if (scope_profile_version is not None
+                    and approval_version is not None
+                    and approval_version != scope_profile_version):
+                return False
+            if approval_version is not None and not isinstance(
+                approval_version, str,
+            ):
+                return False
+            return True
+
         def approved_successor(source_id, company_id):
-            current_id = source_id
-            current = load_source(current_id)
-            seen = {source_id}
-            for depth in range(6):
-                rows = connection.execute(select(m.audit.c.payload).where(
-                    m.audit.c.entity_id == current_id,
-                    m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
-                ).order_by(
-                    m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
-                )).mappings().all()
+            initial_rows = approval_rows(source_id)
+            if not initial_rows:
+                return None, "none"
+
+            def walk(current_id, current, seen, depth):
+                rows = approval_rows(current_id)
                 if not rows:
-                    if current_id == source_id:
-                        return None, "none"
-                    if current is not None and current["enabled"]:
+                    if (current_id != source_id and current is not None
+                            and current["enabled"]
+                            and current["company_id"] == company_id):
                         return current, "approved"
                     return None, "invalid"
-                if depth == 5:
+                if depth >= 5:
                     return None, "invalid"
-                successor_id = None
+                applicable = False
                 for row in rows:
                     payload = row["payload"]
                     if not isinstance(payload, dict):
+                        applicable = True
                         continue
                     if payload.get("company_source_id") not in (None, current_id):
+                        applicable = True
+                        continue
+                    if not approval_scope_allows(payload):
                         continue
                     replacement_id = payload.get("replacement_source_id")
-                    if (not isinstance(replacement_id, str) or not replacement_id
-                            or replacement_id in seen):
-                        if isinstance(replacement_id, str) and replacement_id in seen:
-                            return None, "invalid"
+                    if (not isinstance(replacement_id, str)
+                            or not replacement_id):
+                        applicable = True
                         continue
-                    successor_id = replacement_id
-                    break
-                if successor_id is None:
-                    return None, "invalid"
-                successor = load_source(successor_id)
-                if (successor is not None
-                        and successor["company_id"] != company_id):
-                    return None, "invalid"
-                seen.add(successor_id)
-                current, current_id = successor, successor_id
+                    if replacement_id in seen:
+                        applicable = True
+                        continue
+                    candidate = load_source(replacement_id)
+                    if (candidate is not None
+                            and candidate["company_id"] != company_id):
+                        continue
+                    applicable = True
+                    successor, approval = walk(
+                        replacement_id, candidate,
+                        seen | {replacement_id}, depth + 1,
+                    )
+                    if successor is not None:
+                        return successor, approval
+                if not applicable:
+                    if current_id == source_id:
+                        return None, "none"
+                    if (current is not None and current["enabled"]
+                            and current["company_id"] == company_id):
+                        return current, "approved"
+                return None, "invalid"
+
+            successor, approval = walk(
+                source_id, load_source(source_id), {source_id}, 0,
+            )
+            if successor is not None:
+                return successor, approval
+            if approval == "none":
+                return None, "none"
             return None, "invalid"
 
         contexts = []
