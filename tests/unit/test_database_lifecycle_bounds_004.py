@@ -121,8 +121,8 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.connect_patch.start()
         self.store = Store(self.url)
         # LIFO cleanup: release stalls, dispose bounded engine, restore driver,
-        # then remove the temporary database directory.
-        self.addCleanup(self.directory.cleanup)
+        # then remove the temporary database directory (registered above so it
+        # also runs when Store setup fails).
         self.addCleanup(self.connect_patch.stop)
         self.addCleanup(self.store.engine.dispose)
         self.addCleanup(self._release_all_stalls)
@@ -462,6 +462,8 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self._assert_bounded(started)
         self.assertTrue(entered.wait(2))
         self.control.unstall("connect")
+        self.assertTrue(self.control.close_event.wait(2),
+                        "late-created connection was not closed after control read timeout")
 
     def test_database_timeout_has_fixed_safe_classification(self):
         error = DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT")
