@@ -148,6 +148,25 @@ def _operation_params(bound, collector, profile, company, resolved, failure_kind
 
 
 def _verified_employer_resolution(store, connection, company, bound, *, lock):
+    if bound.get("identity_authorization") is not None:
+        from services.company_discovery.requests import authorize_confirmed_source
+
+        try:
+            resolved = authorize_confirmed_source(connection, bound, lock=lock)
+        except (PublicFetchError, ValueError, TypeError, KeyError, NoResultFound):
+            return None
+        if (resolved.get("company_id") != bound["company_id"]
+                or "USER_CONFIRMED_DOMAIN" not in (resolved.get("evidence") or [])):
+            return None
+        try:
+            confidence = float(bound.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            return None
+        return {
+            "company_id": resolved["company_id"],
+            "confidence": confidence,
+            "evidence": ["USER_CONFIRMED_DOMAIN"],
+        }
     try:
         resolved = resolve_public_company(
             store, {"company_name": company["name"], "company_website": bound["career_url"]},
@@ -437,6 +456,24 @@ def _validate_authorization(connection, store, operation, *, lock=False):
     expected = _operation_params(bound, collector, profile, company, resolved, failure_kind)
     if _canonical_json(params) != _canonical_json(expected):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    source_authorization = None
+    reference = bound.get("identity_authorization")
+    if reference is not None:
+        if not isinstance(reference, dict):
+            raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+        source_authorization = {
+            key: reference.get(key) for key in (
+                "kind", "request_id", "revision", "operation_id",
+                "website", "proof_sha256",
+            )
+        }
+        if (source_authorization["kind"] != "USER_CONFIRMED_DOMAIN"
+                or any(not isinstance(source_authorization[key], str)
+                       or not source_authorization[key]
+                       for key in ("request_id", "operation_id", "website", "proof_sha256"))
+                or type(source_authorization["revision"]) is not int
+                or source_authorization["revision"] < 1):
+            raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     receipt = {
         "company_source_id": bound["id"], "provider": bound["provider"],
         "tenant": bound["tenant"], "careers_url": bound["career_url"],
@@ -455,7 +492,14 @@ def _validate_authorization(connection, store, operation, *, lock=False):
         raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
     if recovered_for_operation and existing is None and queued["id"] == _authority_id(operation_id):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-    return receipt, existing
+    authorization = None
+    if source_authorization is not None:
+        authorization = {
+            "authorization": "USER_CONFIRMED_DOMAIN",
+            "company_id": bound["company_id"],
+            "source_authorization": source_authorization,
+        }
+    return receipt, existing, authorization
 
 
 def _requires_source_broken_authority(connection, operation, params):
@@ -493,11 +537,17 @@ def validate_source_broken_dispatch(connection, store, operation):
 
 
 def authorize_source_broken_rediscovery(store, operation, *, connection=None):
-    """Revalidate the broken-source binding and origin before any egress."""
+    """Revalidate the broken-source binding and origin before any egress.
+
+    Returns the live reviewed-source authorization when the bound source uses
+    USER_CONFIRMED_DOMAIN identity, otherwise None for verified-domain sources.
+    """
     try:
         with (nullcontext(connection) if connection is not None
               else store.engine.connect()) as active:
-            _validate_authorization(active, store, operation)
+            _receipt, _existing, authorization = _validate_authorization(
+                active, store, operation)
+            return authorization
     except ValueError as failure:
         raise SourceBrokenAuthorizationError(str(failure)) from None
 
@@ -517,7 +567,7 @@ class SourceBrokenEnrollmentGuard:
     def bind_ats(self, connection, *, company_id, provider, tenant, career_url, endpoint):
         """Record one exact enrollment for the source already owned by this operation."""
         try:
-            receipt, existing = _validate_authorization(
+            receipt, existing, _authorization = _validate_authorization(
                 connection, self.store, self.operation, lock=True)
             if (self.operation["state"] != "RUNNING" or self.operation["entity_id"] != company_id
                     or (provider, tenant, _url(career_url, "CAREER_URL"), _url(endpoint, "ENDPOINT"))

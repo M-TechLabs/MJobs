@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,10 +27,12 @@ from sqlalchemy import func, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity, upsert
 from services.company_discovery.domains import record_company_domain
 from services.dedupe.route_redirects import RouteRedirectProbeClient
 from tests.integration import test_company_redirect_discovery_57 as fixture
+from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
+from tests.integration.test_spine import PROFILE
 from workers.operations import recover_expired
 
 
@@ -980,6 +984,371 @@ class KnownSourceBrokenRecovery57Tests(unittest.TestCase):
             self.assertTrue(validate_source_broken_dispatch(
                 connection, self.case.store, self._operation(operation["id"]),
             ))
+
+
+class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
+    """Reviewed first-party source repair after the old source is re-enabled/superseded."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-reviewed-source-recovery-57-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = Store(f"sqlite:///{(self.root / 'review-recovery.db').as_posix()}")
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(PROFILE)
+        from services.discovery.search_profiles import save_search_profile
+        from services.discovery.sources.collect import configure_source
+        self.aggregator_source = configure_source(
+            self.store, "default", provider="remotive",
+        )
+        self.env = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_OUTPUT_DIR": str(self.root / "outputs"),
+        }
+        save_search_profile(self.store, {
+            "id": "all-sources", "profile_id": "fixture",
+            "name": "All employers", "enabled": True, "source_ids": [],
+        })
+        self.jobs = [{
+            "id": 101, "title": "Python Engineer",
+            "content": "<p>Python remote role</p>",
+            "location": {"name": "Remote"},
+            "absolute_url": "https://job-boards.greenhouse.io/reviewed/jobs/101",
+        }]
+        for target, message in (
+            (socket.create_connection, "socket"),
+            (socket.getaddrinfo, "DNS"),
+        ):
+            guard = patch.object(
+                socket, target.__name__,
+                side_effect=AssertionError(
+                    f"reviewed source recovery test attempted {message}"
+                ),
+            )
+            guard.start()
+            self.addCleanup(guard.stop)
+
+    def _collect(self):
+        from services.company_discovery.requests import list_discovery_requests
+        from services.discovery.sources.collect import collect_source
+        payload = dict(RAW_REMOTIVE_PAYLOAD, jobs=[RAW_REMOTIVE_PAYLOAD["jobs"][0]])
+        collect_source(
+            self.store, self.aggregator_source, "fixture",
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json=payload)
+            ),
+        )
+        request = list_discovery_requests(self.store)[0]
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"],
+            )).mappings().one()
+            self.company_id = row["company_id"]
+            upsert(connection, m.routes, {
+                "id": "reviewed-employer-original-route",
+                "job_id": row["trigger_job_id"],
+                "company_id": self.company_id,
+                "provider": "greenhouse",
+                "tenant": "reviewed",
+                "requisition": "101",
+                "url": "https://job-boards.greenhouse.io/reviewed/jobs/101",
+            })
+        return request
+
+    def _page(self, _client, url, _deadline):
+        request = httpx.Request("GET", url)
+        pages = {
+            "/robots.txt": "User-agent: *\nAllow: /",
+            "/": '<a rel="careers" href="/careers">Careers</a>',
+            "/careers": '<a href="https://job-boards.greenhouse.io/reviewed">Open jobs</a>',
+        }
+        return httpx.Response(
+            200 if request.url.path in pages else 404,
+            text=pages.get(request.url.path, ""),
+            request=request,
+        )
+
+    def _board(self, adapter, suffix, params=None):
+        return {"name": "Different provider display name"} if not suffix else {"jobs": self.jobs}
+
+    def _enroll(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.requests import approve_discovery_request
+        from services.discovery.sources.greenhouse import Greenhouse
+        from tests.integration.verified_company_fixture import confirmed_company_name
+        from workers.tasks import execute_operation
+        request = self._collect()
+        queued = approve_discovery_request(
+            self.store, request["id"], "https://employer.example/",
+            request["revision"], confirm_company_identity=True,
+            confirmed_company_name=confirmed_company_name(self.store, request),
+        )
+        with patch.dict(os.environ, self.env), \
+                patch.object(
+                    PublicCompanyClient, "_request_once",
+                    lambda client, url, deadline: self._page(client, url, deadline),
+                ), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            result = execute_operation(queued["operation_id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        with self.store.engine.connect() as connection:
+            source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.tenant == "reviewed",
+            )).mappings().one())
+        self.request = request
+        self.source = source
+        self.collector_id = source["collector_source_id"]
+        return request, source
+
+    def _fail_normal_queued_run(self, code="SOURCE_HTTP_404"):
+        from services.discovery.scheduler import schedule_due_sources
+        from services.discovery.sources.errors import SourceError
+        from workers.tasks import execute_operation
+        from services.discovery.sources.greenhouse import Greenhouse
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == self.collector_id,
+            ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+        scheduled = schedule_due_sources(self.store)["scheduled"]
+        target = [row for row in scheduled if row["source_id"] == self.collector_id]
+        self.assertEqual(len(target), 1, scheduled)
+        with patch.dict(os.environ, self.env), patch.object(
+                Greenhouse, "_get", side_effect=SourceError(code)):
+            return execute_operation(target[0]["operation_id"])
+
+    def _broken_operations(self):
+        with self.store.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(select(m.operations).where(
+                m.operations.c.kind == "COMPANY_DISCOVER",
+                m.operations.c.params["trigger_reason"].as_string() == "KNOWN_SOURCE_BROKEN",
+            )).mappings()]
+
+    def _collector(self):
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == self.collector_id,
+            )).mappings().one())
+
+    def _audits(self, action):
+        with self.store.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.action == action,
+            )).mappings()]
+
+    def _table_counts(self):
+        tables = (
+            m.companies, m.company_sources, m.job_sources, m.postings, m.jobs,
+            m.routes, m.company_domains, m.company_discovery_requests,
+        )
+        with self.store.engine.connect() as connection:
+            return {
+                table.name: connection.execute(
+                    select(func.count()).select_from(table)
+                ).scalar_one()
+                for table in tables
+            }
+
+    def _read_progress(self, operation_id, profile_id="fixture"):
+        reopened = Store(self.store.url)
+        try:
+            app = create_app(
+                reopened, "http://127.0.0.1:1", self.root / "outputs",
+                redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+            )
+            client = TestClient(app)
+            try:
+                return client.get(
+                    f"/profiles/{profile_id}/operations/{operation_id}/progress",
+                )
+            finally:
+                client.close()
+        finally:
+            reopened.engine.dispose()
+
+    def test_reviewed_source_failure_recovers_after_old_source_re_enabled(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.source_failure import (
+            authorize_source_broken_rediscovery, validate_source_broken_dispatch,
+        )
+        from services.company_discovery.sources import set_company_source_enabled
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.tasks import execute_operation
+        _request, source = self._enroll()
+        self.assertIsNotNone(source["identity_authorization"])
+        self.assertEqual(self.store.count("company_domains"), 0)
+        before = self._table_counts()
+
+        set_company_source_enabled(self.store, source["id"], enabled=False)
+        set_company_source_enabled(self.store, source["id"], enabled=True)
+
+        result = self._fail_normal_queued_run()
+        self.assertNotEqual(result["status"], "COMPLETED")
+        self.assertEqual(self._collector()["health_status"], "FAILED")
+        operations = self._broken_operations()
+        self.assertEqual(len(operations), 1, operations)
+        operation = operations[0]
+        params = operation["params"]
+        self.assertEqual(operation["state"], "QUEUED")
+        self.assertEqual(operation["entity_id"], self.company_id)
+        self.assertEqual(params["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertEqual(params["source_broken_id"], source["id"])
+        self.assertEqual(params["source_broken_collector_id"], self.collector_id)
+        self.assertEqual(params["source_broken_failure_kind"], "STRUCTURAL")
+        self.assertEqual(params["candidate"]["ats_provider"], "greenhouse")
+        self.assertEqual(params["candidate"]["ats_tenant"], "reviewed")
+        self.assertEqual(params["candidate"]["company_website"], source["career_url"])
+        self.assertEqual(params["resolution"], {
+            "company_id": self.company_id,
+            "confidence": 0.99,
+            "evidence": ["USER_CONFIRMED_DOMAIN"],
+        })
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 1)
+        authorization = authorize_source_broken_rediscovery(self.store, operation)
+        self.assertEqual(authorization, {
+            "authorization": "USER_CONFIRMED_DOMAIN",
+            "company_id": source["company_id"],
+            "source_authorization": {
+                key: value for key, value in source["identity_authorization"].items()
+                if key != "binding_sha256"
+            },
+        })
+        with self.store.engine.connect() as connection:
+            self.assertTrue(validate_source_broken_dispatch(
+                connection, self.store, operation))
+
+        # Replaying the same failure episode never rewrites or duplicates the trigger.
+        self._fail_normal_queued_run()
+        self.assertEqual([row["id"] for row in self._broken_operations()], [operation["id"]])
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 1)
+
+        employer_requests = []
+
+        def page(client, url, deadline):
+            employer_requests.append(str(url))
+            return self._page(client, url, deadline)
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", page), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            completed = execute_operation(operation["id"])
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        self.assertIsNone(completed.get("error_category"))
+        self.assertTrue(employer_requests)
+        self.assertTrue(all(
+            url.startswith("https://employer.example/") for url in employer_requests
+        ), employer_requests)
+        self.assertEqual(self._table_counts(), before)
+        public_origin_id = identity("public-company-origin", "https://employer.example")
+        with self.store.engine.connect() as connection:
+            saved_operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation["id"],
+            )).mappings().one())
+            self.assertEqual(saved_operation["state"], "COMPLETED")
+            self.assertIsNone(saved_operation["error"])
+            restored_source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"],
+            )).mappings().one())
+            self.assertEqual(restored_source["identity_authorization"],
+                             source["identity_authorization"])
+            self.assertTrue(restored_source["enabled"])
+            self.assertTrue(restored_source["discovered_automatically"])
+            self.assertEqual(self._collector()["health_status"], "HEALTHY")
+            self.assertTrue(self._collector()["enabled"])
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.companies,
+            ).where(m.companies.c.id == public_origin_id)).scalar_one(), 0)
+            detections = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_ATS_DETECTION_REVIEW",
+            )).mappings()]
+            self.assertEqual(
+                {row["entity_id"] for row in detections}, {self.company_id},
+            )
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.audit,
+            ).where(m.audit.c.entity_id == public_origin_id)).scalar_one(), 0)
+            receipts = [row for row in self._audits("COMPANY_SOURCE_DISCOVERED")
+                        if row["payload"].get("discovery_operation_id") == operation["id"]]
+            self.assertEqual(len(receipts), 1)
+
+        forbidden = []
+
+        def forbid_request(*args, **kwargs):
+            forbidden.append("request")
+            raise AssertionError("completed reviewed recovery replay must not fetch")
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", side_effect=forbid_request), \
+                patch.object(Greenhouse, "_get", side_effect=forbid_request):
+            replay = execute_operation(operation["id"])
+        self.assertEqual(replay["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertEqual(forbidden, [])
+        self.assertEqual(self._table_counts(), before)
+        other = PROFILE.copy()
+        other["id"] = "reviewed-other-profile"
+        self.store.save_profile(other)
+        owned = self._read_progress(operation["id"], "fixture")
+        self.assertEqual(owned.status_code, 200, owned.text)
+        self.assertEqual(owned.json()["state"], "COMPLETED")
+        foreign = self._read_progress(operation["id"], "reviewed-other-profile")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+
+    def test_superseded_reviewed_confirmation_refuses_recovery_before_egress(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.source_failure import (
+            SourceBrokenAuthorizationError,
+            authorize_source_broken_rediscovery, validate_source_broken_dispatch,
+        )
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.tasks import execute_operation
+        request, _source = self._enroll()
+        self._fail_normal_queued_run()
+        operation = self._broken_operations()[0]
+        # The old review confirmation request is renewed and superseded: its
+        # revision advances, its prior operation link is cleared, and its
+        # confirmation authorization no longer applies.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"],
+            ).values(
+                state="NEEDS_ORIGIN_REVIEW",
+                revision=request["revision"] + 1,
+                authorization=None,
+                operation_id=None,
+                domain_evidence=[],
+            ))
+        with self.assertRaisesRegex(
+                SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(self.store, operation)
+        with self.store.engine.connect() as connection:
+            with self.assertRaisesRegex(ValueError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                validate_source_broken_dispatch(connection, self.store, operation)
+        before = self._table_counts()
+        forbidden = []
+
+        def forbid(*args, **kwargs):
+            forbidden.append("egress")
+            raise AssertionError("superseded reviewed recovery attempted egress")
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", side_effect=forbid), \
+                patch.object(Greenhouse, "_get", side_effect=forbid):
+            result = execute_operation(operation["id"])
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(result["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(forbidden, [])
+        self.assertEqual(self._table_counts(), before)
 
 
 if __name__ == "__main__":
