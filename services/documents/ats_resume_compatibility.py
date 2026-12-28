@@ -224,7 +224,11 @@ def evaluate_ats_resume_compatibility(
         applicability = "APPLICABLE" if rule["scope"] == "GENERIC" else "UNKNOWN_PROVIDER_APPLICABILITY"
         status = "UNKNOWN"
         reason = "RULE_NOT_IMPLEMENTED"
-        if rule["evaluator"] == "LOCAL_FORMAT_SUPPORTED":
+        # A local observation cannot establish a provider-scoped result.
+        if rule["scope"] == "PROVIDER" or rule["evaluator"] == "PROVIDER_RULE_UNAVAILABLE":
+            applicability = "UNKNOWN_PROVIDER_APPLICABILITY" if not provider_verified else "UNKNOWN_PROVIDER_RULE"
+            reason = "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE"
+        elif rule["evaluator"] == "LOCAL_FORMAT_SUPPORTED":
             if type(document_format) is str and len(document_format) <= 8 and document_format.casefold() in _FORMATS:
                 status, reason = "OBSERVED", "SUPPORTED_LOCAL_FORMAT"
             elif document_format is not None:
@@ -242,9 +246,6 @@ def evaluate_ats_resume_compatibility(
                 status, reason = "NOT_OBSERVED", "LOCAL_TEXT_EXTRACTION_NOT_READY"
             else:
                 reason = "LOCAL_PARSER_OBSERVATION_UNKNOWN"
-        elif rule["evaluator"] == "PROVIDER_RULE_UNAVAILABLE":
-            applicability = "UNKNOWN_PROVIDER_APPLICABILITY" if not provider_verified else "UNKNOWN_PROVIDER_RULE"
-            reason = "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE"
         signals.append({
             "id": rule["id"],
             "scope": rule["scope"],

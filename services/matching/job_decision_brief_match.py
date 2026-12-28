@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.ai.tasks import AITaskRouter
 from services.discovery.matching import (
     LEGACY_SCORING_METHOD_VERSION,
     SCORING_METHOD_VERSION,
@@ -862,9 +863,12 @@ def _persisted_rationale(
 
 def build_persisted_job_decision_brief_complete(
     connection, profile: Mapping[str, Any], job_id: str,
+    *, router: AITaskRouter | None = None,
 ) -> dict[str, Any]:
     """Build the current persisted brief with a source-bound match rationale."""
-    brief = build_persisted_job_decision_brief(connection, profile, job_id)
+    brief = build_persisted_job_decision_brief(
+        connection, profile, job_id, router=router,
+    )
     job_row = connection.execute(
         select(m.jobs).where(m.jobs.c.id == job_id)
     ).mappings().one()

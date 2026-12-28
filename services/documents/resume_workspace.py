@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 
 from packages.persistence import models as m
 from packages.persistence.resume_workspace import resume_workspace_revisions
+from services.documents.language import document_language_metadata
 from services.documents.tailor import eligible_rows, target_fingerprint
 from services.documents.templates import CONTRACTS, HEADINGS
 from services.normalization.jobs import canonical_job_view
@@ -34,6 +35,52 @@ def _invalid(message: str):
 
 def _stale(message: str):
     raise ResumeWorkspaceError("RESUME_WORKSPACE_STALE_VERSION", message)
+
+
+def explicit_workspace_language_metadata(
+    source_language: str | None = None,
+    document_language: str | None = None,
+) -> dict[str, str]:
+    """Validate only explicitly supplied language tags without inferring either."""
+    values = {}
+    for field, value in (
+        ("source_language", source_language),
+        ("document_language", document_language),
+    ):
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            _invalid(f"{field} must be an explicit language tag")
+        try:
+            values[field] = document_language_metadata(value, value)[field]
+        except ValueError:
+            _invalid(f"{field} must be an explicit valid language tag")
+    return values
+
+
+def workspace_language_metadata(source_refs) -> dict[str, str]:
+    """Read only stored explicit language metadata; legacy and invalid values stay absent."""
+    if not isinstance(source_refs, dict):
+        return {}
+    stored = source_refs.get("language")
+    if not isinstance(stored, dict):
+        return {}
+    values = {}
+    for field in ("source_language", "document_language"):
+        value = stored.get(field)
+        if not isinstance(value, str):
+            continue
+        try:
+            values[field] = document_language_metadata(value, value)[field]
+        except ValueError:
+            continue
+    return values
+
+
+def with_workspace_language_metadata(row: dict) -> dict:
+    result = dict(row)
+    result.update(workspace_language_metadata(result.get("source_refs")))
+    return result
 
 
 def _scope_snapshot(connection, store, profile_id: str, job_id: str):
@@ -99,6 +146,7 @@ def _row(row):
     result["sections"] = deepcopy(result["sections"])
     if result.get("source_refs") is not None:
         result["source_refs"] = deepcopy(result["source_refs"])
+    result.update(workspace_language_metadata(result.get("source_refs")))
     return result
 
 

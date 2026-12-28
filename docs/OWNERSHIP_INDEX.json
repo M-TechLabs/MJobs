@@ -347,7 +347,7 @@
         "MJ-REQ-109",
         "MJ-REQ-110"
       ],
-      "sha256": "85ae961b2e512f8446e5766538cbd92eafc62bd32494c5a3ac2194610d22256a"
+      "sha256": "b91e4ccb88ee39b5ff476b9e4ac3d5ef77f3a59e7ca1c1b26f720b74ff361194"
     },
     {
       "path": "services/ai/providers/AREA.md",

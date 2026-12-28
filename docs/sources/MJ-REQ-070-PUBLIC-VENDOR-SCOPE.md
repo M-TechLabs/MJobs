@@ -47,10 +47,15 @@ the same posting. This scope does not claim that a provider tenant has been
 observed, that every employer has enabled a public board, or that provider live
 behavior has been independently qualified.
 
-The new adapters use only bounded public GETs and declare no submission
-capability. SmartRecruiters uses the documented public Posting API list and
-detail endpoints; it does not use the
-separate authenticated `/feed/publications` route. SmartRecruiters collection
+The registered public collectors use only bounded public GETs; normalized
+Recruitee and SmartRecruiters postings declare `submission_capability` as
+`MANUAL_ONLY`, and their application adapters' `capabilities()` declarations
+set `submission: false`, `live_form_interaction: false`, and
+`document_upload: false`, with only route normalization, form metadata
+extraction, human review for uncertainty, and `mock_fixture_upload` true.
+SmartRecruiters uses the documented public Posting API list and detail
+endpoints; it does not use the separate authenticated `/feed/publications`
+route. SmartRecruiters collection
 is capped at 50 postings per refresh so its per-posting detail reads stay inside
 the existing bounded worker budget. A public endpoint being documented does not
 imply access to private or unpublished jobs. Ashby collection stays unsupported
@@ -77,21 +82,35 @@ Official provider documentation:
 - Workable and Recruitee detailed collection, fixture and precedence contracts:
   `tests/unit/test_workable_recruitee_ats_collectors.py`.
 - Route-intent and redirect-probe boundary coverage for Workable, Recruitee,
-  and SmartRecruiters (including the `COLLECTOR_PROVIDERS` boundary,
-  sanitized redirect resolution, unverified blocked-redirect hints, cross-tenant
-  and reserved-tenant refusals, unproven-origin approval refusal, and
-  collectorless review persistence for Recruitee and SmartRecruiters):
+  and SmartRecruiters (including the five-provider `COLLECTOR_PROVIDERS`
+  boundary and collectorless `DISCOVERY_PROVIDERS` remainder, sanitized
+  redirect resolution, unverified blocked-redirect hints, cross-tenant and
+  reserved-tenant refusals, unproven-origin approval refusal, review-only
+  behavior for a SmartRecruiters tenant outside the collector contract, and
+  approved redirect queue/enrollment for Workable, Recruitee, and
+  SmartRecruiters):
   `tests/unit/test_route_intent_workable_recruitee_71.py` and
   `tests/integration/test_route_intent_workable_recruitee_71.py`.
+- Recruitee and SmartRecruiters application-adapter capability declarations:
+  `tests/unit/test_recruitee_adapter_351.py`,
+  `tests/unit/test_recruitee_application_adapter.py`, and
+  `tests/unit/test_smartrecruiters_application_adapter.py`.
 
 Completion for this code slice means SmartRecruiters has tenant parsing,
 registered read-only collection, enrollment and monitoring contracts, synthetic
 collection tests, and documented precedence through the existing API collector
 strategy, alongside the existing Greenhouse, Lever, Recruitee, and Workable
-contracts. Route-intent review persistence and redirect-probe refusal behavior
-are covered offline for Workable, Recruitee, and SmartRecruiters; Recruitee and
-SmartRecruiters intentionally remain outside
-`verified_route_intents.COLLECTOR_PROVIDERS` (commit `709c6446c`) until their
-route-save collector policy is independently supported. It does not mean
-live-provider, hosted, UI-filter, route-intent collector admission for
-Recruitee/SmartRecruiters, or deployment acceptance.
+contracts. Route-intent review persistence, redirect-probe refusal behavior,
+and bounded collector admission are covered offline for Workable, Recruitee,
+and SmartRecruiters. On current main all five registered public collectors,
+including Recruitee and SmartRecruiters, are in
+`verified_route_intents.COLLECTOR_PROVIDERS` (commit `8bda231ea`, merged in PR
+#2264); an approved `NEW_ATS_TENANT` intent queues one bounded
+`COMPANY_DISCOVER` operation only after the existing employer-origin, tenant,
+policy, and authorization checks pass, and approval replay returns the same
+operation. SmartRecruiters keeps the exact stored route and intent tenant
+spelling for provenance while board enrollment uses its canonical tenant
+identifier; a SmartRecruiters tenant outside the collector contract remains
+review-only. This does not mean live-provider or employer-tenant acceptance,
+hosted deployment, UI-filter or other per-vendor UI availability, or
+deployment acceptance.

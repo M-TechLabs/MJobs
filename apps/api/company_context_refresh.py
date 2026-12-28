@@ -10,7 +10,7 @@ capability-disabled providers perform no first-party fetch or row mutation.
 from __future__ import annotations
 
 import json
-from typing import Callable
+from typing import Callable, NoReturn
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -59,7 +59,7 @@ class CompanyContextRestoreInput(BaseModel):
     request_id: str = Field(min_length=1, max_length=64)
 
 
-def _error(status_code: int, code: str) -> None:
+def _error(status_code: int, code: str) -> NoReturn:
     raise HTTPException(status_code, {"code": code})
 
 
@@ -130,18 +130,18 @@ def _source_for_scope(store, profile_id: str, profile_version: str,
         return dict(source)
 
 
-def _require_origin(value) -> None:
+def _require_origin(value) -> str:
     try:
-        _website(value)
+        return _website(value)
     except (TypeError, ValueError):
         _error(409, "COMPANY_CONTEXT_SOURCE_ORIGIN_NOT_FIRST_PARTY")
 
 
-def _authorize_refresh_source(store, source: dict, source_url: str) -> None:
+def _authorize_refresh_source(store, source: dict, source_url: str) -> str:
     if not source.get("enabled"):
         _error(409, "COMPANY_CONTEXT_SOURCE_DISABLED")
     _require_origin(source.get("career_url"))
-    _require_origin(source_url)
+    source_url = _require_origin(source_url)
     with store.engine.connect() as connection:
         proof = _identity_for_source_url(
             connection, source["id"], source_url, source["company_id"],
@@ -159,6 +159,7 @@ def _authorize_refresh_source(store, source: dict, source_url: str) -> None:
     if (capabilities.strategy == CollectionStrategy.DISABLED
             or not capabilities.supports(SourceCapability.DISCOVERY)):
         _error(409, "COMPANY_CONTEXT_SOURCE_CAPABILITY_DISABLED")
+    return source_url
 
 
 def _summary_prompt(payload: dict) -> str:
@@ -279,11 +280,11 @@ def create_company_context_refresh_router(
         source = _source_for_scope(
             store, profile_id, value.expected_profile_version, source_id,
         )
-        _authorize_refresh_source(store, source, value.source_url)
+        source_url = _authorize_refresh_source(store, source, value.source_url)
         summarize = _provider_summarizer(store, profile_id, router_factory)
         try:
             client = (
-                client_factory(value.source_url)
+                client_factory(source_url)
                 if client_factory is not None else None
             )
         except Exception:
@@ -294,7 +295,7 @@ def create_company_context_refresh_router(
                 expected_profile_version=value.expected_profile_version,
                 expected_revision=value.expected_revision,
                 request_id=value.request_id,
-                source_url=value.source_url,
+                source_url=source_url,
                 summarize=summarize, client=client,
             )
         except ValueError as error:

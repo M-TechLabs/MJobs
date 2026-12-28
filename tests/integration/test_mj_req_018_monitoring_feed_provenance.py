@@ -10,9 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 import httpx
 from sqlalchemy import select, update
 
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.audit_history import record_company_source_enrolled
@@ -208,6 +210,90 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
                 },
             },
         )
+
+    def test_verify_readback_adds_only_bounded_recognized_failure_reason(self):
+        self.pages["/careers"] = "<html>feed declaration temporarily missing</html>"
+        request_id = "verify-readback-failure-reason"
+        queued = queue_verify(
+            self.store,
+            self.source["id"],
+            "fixture",
+            source_version(self.source),
+            1,
+            request_id,
+        )
+        self.assertEqual(
+            self._run_operation(queued["operation_id"])["status"], "COMPLETED"
+        )
+        path = (
+            f"/profiles/fixture/company-sources/{self.source['id']}"
+            f"/verifications/{request_id}"
+        )
+        app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            operation_mode="PERSONAL",
+        )
+        with TestClient(app) as client:
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), {
+                "profile_id": "fixture",
+                "source_id": self.source["id"],
+                "request_id": request_id,
+                "operation_id": queued["operation_id"],
+                "operation_status": "COMPLETED",
+                "verification_status": "ENDPOINT_UNAVAILABLE",
+                "error_category": "ENDPOINT_UNAVAILABLE",
+                "failure_reason": "MONITOR_FEED_CHANGED",
+            })
+            with self.store.engine.connect() as c:
+                audit = c.execute(select(m.audit).where(
+                    m.audit.c.entity_id == self.source["id"],
+                    m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                    m.audit.c.payload["request_id"].as_string() == request_id,
+                )).mappings().one()
+                operation = dict(c.execute(select(m.operations).where(
+                    m.operations.c.id == queued["operation_id"],
+                )).mappings().one())
+                _, spec = _validated_verify_authority(c, operation)
+                self.assertEqual(set(_read_verify_receipt(c, operation, spec)), {
+                    "source_id", "operation_id", "profile_id", "request_id",
+                    "status", "error_code",
+                })
+            original = copy.deepcopy(audit["payload"])
+            unknown = copy.deepcopy(original)
+            unknown["failure_reason"] = "SYNTHETIC_PRIVATE_DETAIL"
+            legacy = copy.deepcopy(original)
+            legacy.pop("failure_reason")
+            malformed = copy.deepcopy(original)
+            malformed["failure_reason"] = "https://private.example/x?token=secret"
+            for mutation, expected_status in (
+                (unknown, 200),
+                (legacy, 200),
+                (malformed, 409),
+            ):
+                with self.store.engine.begin() as c:
+                    c.execute(update(m.audit).where(
+                        m.audit.c.id == audit["id"],
+                    ).values(payload=mutation))
+                checked = client.get(path)
+                self.assertEqual(checked.status_code, expected_status, checked.text)
+                if expected_status == 200:
+                    body = checked.json()
+                    self.assertNotIn("failure_reason", body)
+                    self.assertEqual(body, {
+                        "profile_id": "fixture",
+                        "source_id": self.source["id"],
+                        "request_id": request_id,
+                        "operation_id": queued["operation_id"],
+                        "operation_status": "COMPLETED",
+                        "verification_status": "ENDPOINT_UNAVAILABLE",
+                        "error_category": "ENDPOINT_UNAVAILABLE",
+                    })
+                    self.assertNotIn("SYNTHETIC_PRIVATE_DETAIL", checked.text)
+                else:
+                    self.assertNotIn("private.example", checked.text)
+                    self.assertNotIn("secret", checked.text)
 
     def test_verify_downgrades_mismatched_response_media_type(self):
         self.feed_content_type = "text/html; charset=utf-8"

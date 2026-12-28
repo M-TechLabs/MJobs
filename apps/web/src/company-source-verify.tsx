@@ -18,7 +18,7 @@ type Readback = {
   profile_id: string; source_id: string; request_id: string; operation_id: string;
   operation_status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED' | 'BLOCKED' | 'DEAD_LETTERED';
   verification_status: 'ENDPOINT_AVAILABLE' | 'ENDPOINT_CHANGED' | 'ENDPOINT_UNAVAILABLE' | null;
-  error_category: 'SOURCE_CHANGED' | 'ENDPOINT_UNAVAILABLE' | null;
+  error_category: 'SOURCE_CHANGED' | 'MONITOR_FEED_CHANGED' | 'ENDPOINT_UNAVAILABLE' | null;
 };
 
 const generatedRequestId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -45,7 +45,7 @@ const resultLabels: Record<NonNullable<Readback['verification_status']>, string>
 };
 const operationStates = new Set(['QUEUED', 'RUNNING', 'COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED']);
 const verifyResults = new Set(['ENDPOINT_AVAILABLE', 'ENDPOINT_CHANGED', 'ENDPOINT_UNAVAILABLE']);
-const verifyErrors = new Set(['SOURCE_CHANGED', 'ENDPOINT_UNAVAILABLE']);
+const verifyErrors = new Set(['SOURCE_CHANGED', 'MONITOR_FEED_CHANGED', 'ENDPOINT_UNAVAILABLE']);
 
 function validQueue(value: unknown, profileId: string, sourceId: string, requestId: string): value is QueueReceipt {
   if (!value || typeof value !== 'object') return false;
@@ -60,7 +60,8 @@ function validReadback(value: unknown, profileId: string, sourceId: string, requ
   const outcomeMatchesError = result.verification_status === null
     ? result.error_category === null
     : result.verification_status === 'ENDPOINT_AVAILABLE' ? result.error_category === null
-      : result.verification_status === 'ENDPOINT_CHANGED' ? result.error_category === 'SOURCE_CHANGED'
+      : result.verification_status === 'ENDPOINT_CHANGED'
+        ? result.error_category === 'SOURCE_CHANGED' || result.error_category === 'MONITOR_FEED_CHANGED'
         : result.verification_status === 'ENDPOINT_UNAVAILABLE' && result.error_category === 'ENDPOINT_UNAVAILABLE';
   return result.profile_id === profileId && result.source_id === sourceId && result.request_id === requestId
     && typeof result.operation_id === 'string' && result.operation_id.length > 0

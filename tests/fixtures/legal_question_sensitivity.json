@@ -139,7 +139,9 @@
     "Are you 5 years old?",
     "Are you over 18?",
     "Are you at least eighteen?",
-    "Do you confirm the information in your profile is current for this legal filing?"
+    "Do you confirm the information in your profile is current for this legal filing?",
+    "What compensation range are you seeking?",
+    "What compensation range are you looking for?"
   ],
   "ordinary_questions": [
     "Do you have over 18 years of experience?",
@@ -164,6 +166,8 @@
     "Have you worked with minor version upgrades?",
     "How do you ensure current pay bands are competitive?",
     "What current compensation systems have you used?",
+    "How do you ensure compensation ranges are competitive?",
+    "What compensation range systems have you used?",
     "Do you have 18+ years of développement experience?",
     "Do you have 18 years of développement experience?",
     "Do you have 18 years or more of développement experience?"

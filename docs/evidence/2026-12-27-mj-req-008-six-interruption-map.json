@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-27T20:56:16Z",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "PARTIAL",
+  "base_revision": "81462ef2b05a91b2f5df6f263b672332006f8d7e",
+  "scope": "Map the six contractual interruption points to exact existing tests and recorded evidence, and add one missing local fixture-backed interruption test where not already proven in the local test suite. No actual host reboot, power or data loss, Docker/container operation, provider or Codex session, remote write, real planning-journal modification, or scheduling/architecture file change was performed.",
+  "changed_paths": {
+    "tests/unit/test_agent_context_interruption_008.py": "EB65B6678BE067EF05D65A0F4327BB7A3DEC0A07FC667B304C8141A00A0F3046"
+  },
+  "missing_local_fixture_coverage_added": {
+    "interruption_point": "Codex interruption",
+    "test": "tests/unit/test_agent_context_interruption_008.py::AgentContextInterruption008Tests::test_owned_agent_turn_checkpoint_staging_interruption_resumes_in_fresh_process",
+    "why_this_one": "Terminal, browser-crash and worker-crash points already have local fixture tests; container restart has recorded real task-owned container kill/restart evidence and host restart has recorded guest-host Hyper-V cuts (physical host restart remains NOT_RUN). Codex turn interruption had recorded actual-turn evidence and non-interruption agent-context recovery tests, but no local fixture-backed interruption of the agent handoff checkpoint staging path that persists MJ-REQ-008 implementation_state.",
+    "isolation": "Fresh temporary Git repository plus a separate temporary control directory; the parent starts an exact Popen-owned Python child and interrupts only that retained child handle after validating an atomic ready marker carrying pid, owner pid, token, phase, root, target and staging path. The real planning journal and real handoff files are never used.",
+    "observed": "The owned child wrote a non-JSON partial .handoff-*.tmp staging file before atomic replace and was killed. The baseline checkpoint bytes stayed exact; fresh-process bootstrap and recover returned the baseline owner, next_action and all eleven implementation_state fields; the abandoned staging file was ignored and recovery reported SAME_HEAD with no uncommitted changes. A fresh CLI checkpoint then wrote the successor checkpoint once, and another fresh bootstrap read the successor state and action.",
+    "limits": "This simulates an interrupted Codex/agent turn at isolated checkpoint serialization; it does not run Codex or any provider, prove a real provider turn interruption, or establish physical host restart/power-loss durability."
+  },
+  "interruption_map": [
+    {
+      "point": "terminal interruption",
+      "status": "LOCAL_FIXTURE_TEST_PRESENT",
+      "existing_tests": [
+        "tests/unit/test_progress_journal_interruption_008.py::ProgressJournalInterruption008Tests::test_kill_during_canonical_staging_preserves_prior_checkpoint_and_retries_once",
+        "tests/unit/test_progress_journal_interruption_008.py::ProgressJournalInterruption008Tests::test_kill_during_derived_staging_recovers_canonical_once",
+        "tests/unit/test_progress_journal_interruption_008.py::ProgressJournalInterruption008Tests::test_kill_after_derived_publication_resumes_exactly_once",
+        "tests/unit/test_progress_journal_recovery.py::ProgressJournalRecoveryTests::test_parent_terminates_owned_record_child_at_canonical_replace_barrier",
+        "tests/unit/test_progress_journal.py::ProgressJournalTests::test_journal_survives_writer_exit_and_accepts_a_future_process_milestone"
+      ],
+      "recorded_evidence": [
+        "docs/evidence/2026-12-27-mj-req-008-progress-interruption-persistence.json",
+        "docs/evidence/2026-11-03-webpro-1e2ff1-journal-recovery/source-execution.json",
+        "docs/evidence/2026-11-05-web-02e5ae3c-journal-readers.md"
+      ],
+      "notes": "Owned child-process kills at canonical staging, derived staging and post-publication boundaries leave a resumable canonical checkpoint, exact eleven-field readback and no duplicate milestone. The guest PTY hangup script also exists at tools/verification/durability_vm/terminal_vm.py but was not run by this local dispatch."
+    },
+    {
+      "point": "Codex interruption",
+      "status": "LOCAL_FIXTURE_TEST_ADDED",
+      "existing_tests": [
+        "tests/unit/test_agent_context.py::AgentContextTests::test_recover_session_after_interruption",
+        "tests/unit/test_agent_context.py::AgentContextTests::test_implementation_state_cli_roundtrip_in_fresh_process_preserves_dirty_file",
+        "tests/unit/test_agent_context_interruption_008.py::AgentContextInterruption008Tests::test_owned_agent_turn_checkpoint_staging_interruption_resumes_in_fresh_process"
+      ],
+      "recorded_evidence": [
+        "docs/evidence/2026-12-14-mj-req-008-codex-turn-recovery.json"
+      ],
+      "notes": "The recorded actual Codex turn interruption and fresh-turn resume used the progress journal after durable publication. The existing agent-context unit tests cover recovery logic and fresh-process CLI roundtrip without an interrupted write. This slice adds the missing local fixture-backed interruption at agent handoff checkpoint staging before atomic replace. No real Codex process or provider was used."
+    },
+    {
+      "point": "container restart",
+      "status": "RECORDED_ENVIRONMENT_EVIDENCE_NOT_RERUN",
+      "existing_tests": [],
+      "recorded_evidence": [
+        "docs/evidence/2026-10-06-progress-container-crash-recovery.json",
+        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+      ],
+      "notes": "Recorded guarded task-owned Linux container SIGKILL/start and read-only bind-mounted journal readback passed on their recorded source revisions. No Docker command, container operation, volume, or cleanup was performed in this dispatch; this point was not rerun and no new local test was added because environment evidence already exists."
+    },
+    {
+      "point": "host restart",
+      "status": "GUEST_HOST_EVIDENCE_ONLY_PHYSICAL_HOST_NOT_RUN",
+      "existing_tests": [],
+      "recorded_evidence": [
+        "tools/verification/durability_vm/README.md",
+        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
+      ],
+      "notes": "The recorded Hyper-V guest-host cuts and fresh-boot journal checks remain the only host-restart-class evidence and were not rerun. Physical host restart and power-loss durability remain NOT_RUN; no actual reboot or loss was induced. The local process-interruption tests exercise the same journal publication boundaries without claiming physical-host durability."
+    },
+    {
+      "point": "browser crash",
+      "status": "LOCAL_FIXTURE_TEST_PRESENT",
+      "existing_tests": [
+        "tests/browser/test_journal_browser_crash_008.py::JournalBrowserCrash008Tests::test_isolated_journal_checkpoint_resume_and_browser_config_fail_closed",
+        "tests/browser/test_journal_browser_crash_008.py::JournalBrowserCrash008Tests::test_opt_in_owned_renderer_crash_resumes_from_durable_checkpoint",
+        "tests/browser/test_journal_browser_crash_008.py::JournalBrowserCrash008Tests::test_opt_in_owned_browser_process_crash_fails_closed",
+        "tests/browser/test_application_pipeline.py::ApplicationPipelineBrowserTests::test_application_tracking_recovers_after_browser_renderer_crash",
+        "tests/browser/test_application_pipeline.py::ApplicationPipelineBrowserTests::test_application_tracking_recovers_after_browser_process_crash"
+      ],
+      "recorded_evidence": [
+        "docs/evidence/2026-10-07-browser-crash-recovery.json",
+        "docs/evidence/2026-10-07-browser-process-crash-recovery.json",
+        "docs/evidence/2026-12-14-mj-req-008-journal-browser-recovery.json"
+      ],
+      "notes": "The isolated journal/browser-config test runs without launching a browser and passed in this dispatch. The two owned renderer/browser-process crash tests are opt-in behind MJOBS_BROWSER_CRASH_008_LIVE=1 (the browser-process case also requires Windows); their recorded 2026-12-14 run passed 3/3. Live browser launch was not repeated in this dispatch."
+    },
+    {
+      "point": "worker crash",
+      "status": "LOCAL_FIXTURE_TEST_PRESENT",
+      "existing_tests": [
+        "tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_product_worker_process_crash_recovers_from_durable_lease",
+        "tests/integration/test_worker_lifecycle.py::PostgreSQLWorkerCrashRecoveryTests::test_postgresql_worker_process_crash_recovers_and_reclaims_durable_operation",
+        "tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse",
+        "tests/integration/test_application_worker_crash_postgres.py::PostgreSQLApplicationWorkerCrashTests::test_post_submit_worker_crash_recovers_from_receipt_without_second_browser_or_submit",
+        "tests/integration/test_application_worker_crash_postgres.py::PostgreSQLApplicationWorkerCrashTests::test_ambiguous_post_crash_receipt_check_resolves_without_browser_or_resubmit",
+        "tests/integration/test_application_worker_crash_postgres.py::PostgreSQLApplicationWorkerCrashTests::test_confirmed_submit_crash_before_worker_ack_replays_completed_attempt"
+      ],
+      "recorded_evidence": [
+        "docs/evidence/2026-10-07-product-worker-crash-recovery.json",
+        "docs/evidence/2026-10-07-postgres-worker-crash-recovery.json",
+        "docs/evidence/2026-12-05-protected-main-scoped-acceptance-96434b41.md"
+      ],
+      "notes": "The SQLite product-worker owned-process crash test passed in this dispatch. PostgreSQL and Linux RQ/Redis cases require their explicit disposable environment variables or platform and were not rerun here; their recorded evidence remains source-qualified."
+    }
+  ],
+  "executed_checks": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_agent_context_interruption_008.py",
+      "result": "1 passed in 2.37s",
+      "environment": "Windows, lock-matched Python 3.12.10, pytest 9.0.3, isolated temporary Git repository"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_agent_context_interruption_008.py tests/unit/test_progress_journal_interruption_008.py tests/unit/test_progress_journal_recovery.py::ProgressJournalRecoveryTests::test_parent_terminates_owned_record_child_at_canonical_replace_barrier tests/unit/test_progress_journal.py::ProgressJournalTests::test_journal_survives_writer_exit_and_accepts_a_future_process_milestone tests/unit/test_agent_context.py::AgentContextTests::test_recover_session_after_interruption tests/unit/test_agent_context.py::AgentContextTests::test_implementation_state_cli_roundtrip_in_fresh_process_preserves_dirty_file tests/browser/test_journal_browser_crash_008.py::JournalBrowserCrash008Tests::test_isolated_journal_checkpoint_resume_and_browser_config_fail_closed tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_product_worker_process_crash_recovers_from_durable_lease",
+      "result": "10 passed in 10.69s",
+      "environment": "Windows, lock-matched Python 3.12.10, pytest 9.0.3; no live browser, Docker, Redis/PostgreSQL or provider flags set"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.catalogue",
+      "result": "PASS",
+      "environment": "Lock-matched Python 3.12.10; read-only repository validation"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "known_limits": [
+    "Physical host restart and power-loss durability remain NOT_RUN; no actual reboot, power loss or data loss was induced.",
+    "Container restart evidence was not rerun; no Docker operation or change occurred.",
+    "Actual Codex/provider interruption was not rerun; the new local test simulates an owned child interrupted during isolated agent handoff checkpoint staging.",
+    "The opt-in live Chromium crash tests were not rerun; only the non-browser journal/browser-config test was executed.",
+    "PostgreSQL and Linux RQ/Redis worker-crash tests were not rerun in this dispatch; the SQLite product-worker crash test passed.",
+    "The real planning journal was not modified; issue #9 and MJ-REQ-008 remain OPEN/PARTIAL, and #156/#299 were untouched.",
+    "No hosted CI, independent review, publication, remote write, or acceptance-ledger update was performed or claimed."
+  ]
+}

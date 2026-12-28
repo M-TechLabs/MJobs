@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "task_id": "task_02e9b1a0de8d",
+  "objective": "Reproduce malformed percent escapes including percent GG and trailing percent before proof verification, make a narrow fail-closed correction without changing valid UTF-8 or encoded reserved delimiter behavior, and carry issue #71 through code, lock-matched tests, criterion evidence, local commits, handoff and gated PR eligibility on a separate local branch from verified protected main.",
+  "owner": "DeepSeek Harness / deepseek-account/deepseek-flash",
+  "branch": "MulattoTech/sweep-02e9-71-endpoints",
+  "head_sha": "d376cfc75d6733de4ac501252271960db0f952fc",
+  "routing_state": "VERIFY",
+  "next_action": "Coordinator review of exact source commit d376cfc75d6733de4ac501252271960db0f952fc on MulattoTech/sweep-02e9-71-endpoints built from protected main 02354ee0c7a438a42127c30d3ac776f9a3cb4ff8. Publication, independent exact-head review, fresh secret scan if authorized, hosted CI / required, owner vendor breadth/live provider evidence and shared flywheel wiring coordination with #78 4f211730 remain gated or NOT_RUN. Keep #71 OPEN/PARTIAL and use Refs #71 only.",
+  "created_at": "2026-12-28T00:43:49Z",
+  "requirements": [],
+  "base_main_commit": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
+  "preserved_previous_branch": "MulattoTech/sweep-1237-71",
+  "preserved_previous_head": "fa12ea6376699da27552c2e9a20372721046c2e5",
+  "preserved_receipt_commits": [
+    "9e21776de5bdf9d60751566b92999463c37c4cf9",
+    "2c854dddb23399ca6cd3ef1d6793a50373231973"
+  ],
+  "review_context": "Exact fa12ea6376699da27552c2e9a20372721046c2e5 was NO-GO msg_81345fe66309; reproduced malformed percent escapes on that candidate before correction.",
+  "tested_source_commit": "d376cfc75d6733de4ac501252271960db0f952fc",
+  "files_modified": [
+    "services/company_discovery/endpoints.py",
+    "tests/unit/test_mj_req_070_unicode_endpoint_canonicalization_71.py",
+    "tests/integration/test_mj_req_070_unicode_endpoint_readback_71.py",
+    "docs/evidence/2026-12-28-mj-req-070-malformed-percent-endpoint-canonicalization.json",
+    "planning/agent_handoffs/task_02e9b1a0de8d.json"
+  ],
+  "evaluation_findings": [
+    "Reconciled protected main as origin/main 02354ee0c7a438a42127c30d3ac776f9a3cb4ff8 (matched by GitHub ls-remote), created separate local branch MulattoTech/sweep-02e9-71-endpoints from that exact main, and preserved earlier branch MulattoTech/sweep-1237-71 at fa12ea6376 and its receipts/evidence untouched. No open PR referenced #71; #2299, #391 and #57 paths plus named holds were left untouched.",
+    "Reproduced before correction: malformed percent endpoints /jobs/%GG.json, /jobs/trailing%, /jobs/%G0.json and /jobs/%0.json passed URL canonicalization and machine-readable feed discovery and verified as DOCUMENTED_PUBLIC_FEED when documentation named the same malformed spelling; malformed page URLs were also accepted during verification.",
+    "Implemented narrow fail-closed correction: reject any percent not followed by two hex digits in endpoint path, query, fragment, host and documentation URL before proof verification, mark uncanonicalizable declaration page URLs as DECLARATION_PAGE_INVALID, and keep valid UTF-8 percent canonicalization plus encoded reserved delimiters (%2F, %3F, %23, %25) unchanged and undecoded.",
+    "New branch diff from protected main contains only services/company_discovery/endpoints.py, two new unique #71 test files, this task evidence file and this handoff. It excludes services/company_discovery/flywheel.py and the prior shared monitoring/fetch_policy wiring; candidate #78 4f211730 inherited flywheel bytes were not modified and remain separately coordinated.",
+    "Added 41 focused unit cases covering valid literal/UTF-8/reserved spellings and malformed path/query/fragment/host/documentation/page/proof cases, plus one offline ordinary-caller SQLite integration readback test proving canonical endpoint, verified declaration, source view and API readback. Issue #71 remains OPEN/PARTIAL with Refs #71 only."
+  ],
+  "criteria_evidence": [
+    {
+      "criterion": "Reject malformed percent escapes including %GG and trailing percent before proof verification.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Malformed endpoint URLs return None from canonicalization, are omitted by machine_readable_job_endpoints, and cannot verify as DOCUMENTED_PUBLIC_FEED even when documentation names the exact malformed spelling; malformed page URL marks declaration invalid."
+    },
+    {
+      "criterion": "Preserve valid UTF-8 and encoded reserved delimiter behavior.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Literal Unicode and uppercase/lowercase UTF-8 escapes canonicalize to one uppercase spelling; valid %2F, %3F, %23 and %25 remain encoded and distinct, with proof refusal when a reserved delimiter is decoded."
+    },
+    {
+      "criterion": "Carry evidence readback for canonical Unicode path endpoint proof.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Synthetic offline ordinary discovery integration test proves literal Unicode href canonical fetch, encoded documentation proof at DOCUMENTED_PUBLIC_FEED order 2, store reopen and source view plus API feed_declaration readback."
+    }
+  ],
+  "hold_boundaries": [
+    "Protected main observed as 02354ee0c7a438a42127c30d3ac776f9a3cb4ff8; local commits only on MulattoTech/sweep-02e9-71-endpoints; no remote write, push, PR mutation, force-push or history rewrite.",
+    "Preserved earlier branch MulattoTech/sweep-1237-71 at fa12ea6376699da27552c2e9a20372721046c2e5, prior receipts 9e21776de5 and 2c854dddb2, and all earlier handoff/evidence files; no earlier ref or receipt was modified.",
+    "New branch excludes services/company_discovery/flywheel.py and prior shared monitoring/fetch_policy wiring; candidate #78 4f211730 shared flywheel wiring was not touched and remains separately coordinated.",
+    "#57 source paths services/company_discovery/requests.py and services/discovery/pipeline.py, #2299 paths, #391 paths and all named holds were not modified.",
+    "Issue #71 / MJ-REQ-070 remains OPEN/PARTIAL; Refs #71 only; no Closes claim, acceptance promotion, matrix refresh, queue change or dashboard change.",
+    "No scan was run: the 9e21776d conditional scan remains suspended/unused and existing receipts are retained. Only separately authorized pinned Docker ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f v8.30.1 fresh-temporary-clone scan or approved CI secret-scan applies. New candidate publication is separately gated and not performed.",
+    "Resource gate observed before targeted run: FreePhysGiB=19.79 CommitPct=71.2, at least 8 GiB physical RAM free and committed memory below 90 percent. No pressure, GUI window/dialog, C:/Tools/Diagnostics or old evidence folder access, secrets, settings, deletions, paid features, deployments or external submissions were used."
+  ],
+  "remaining_gates": [
+    "Coordinator publication timing, remote push/draft or ready PR publication, independent non-author exact-head review of d376cfc75d6733de4ac501252271960db0f952fc and any fresh secret-scan grant are NOT_RUN and separately gated; no scan or publication of the new candidate until reviewed.",
+    "Shared canonicalization wiring on services/company_discovery/flywheel.py, monitoring.py and fetch_policy.py from the preserved earlier branch is excluded and requires separate coordination, including candidate #78 4f211730 inherited flywheel bytes.",
+    "Owner vendor scope decision remains open: a few Greenhouse and Lever boards are not enough proof for 1.0; broader vendor coverage, real adapters, live provider/employer endpoint evidence, Ashby/SmartRecruiters refusals and Workable/Recruitee route-intent/UI partial gaps remain NOT_RUN outside this slice.",
+    "Hosted CI / required on the exact published head is NOT_RUN; no remote write or workflow launch was performed.",
+    "Full Python suite, guarded PostgreSQL/Redis fixtures, Compose/browser journeys and deployment behavior are NOT_RUN; this slice ran focused synthetic offline SQLite tests only.",
+    "No acceptance ledger, capability matrix, PR queue or dashboard promotion was made; Closes #71 remains unsupported until all issue criteria including owner vendor breadth and live provider evidence are proven on exact head."
+  ],
+  "tests": [
+    {
+      "command": "Exact tested source commit d376cfc75d6733de4ac501252271960db0f952fc (branch MulattoTech/sweep-02e9-71-endpoints from verified protected main 02354ee0c7a438a42127c30d3ac776f9a3cb4ff8): lock-matched H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe Python 3.12.10 / pytest 9.0.3; resource gate FreePhysGiB=19.79 CommitPct=71.2%; focused offline pytest 176 passed, 50 subtests passed in 18.84s across new malformed-percent unit suite, new Unicode endpoint readback integration test, company_job_endpoints, documented_feed_admission_018, company_feed_xml_safety, #71 endpoint documentation/provenance readback and #18 documented-feed/strategy/unverified suites",
+      "result": "PASS"
+    },
+    {
+      "command": "New focused unit tests: pytest -q -p no:cacheprovider tests/unit/test_mj_req_070_unicode_endpoint_canonicalization_71.py -> 41 passed in 0.84s; new integration readback test: pytest -q -p no:cacheprovider tests/integration/test_mj_req_070_unicode_endpoint_readback_71.py -> 1 passed in 2.66s",
+      "result": "PASS"
+    },
+    {
+      "command": "Exact source commit d376cfc75d6733de4ac501252271960db0f952fc: python -m tools.verification.commit_provenance --commit d376cfc75d6733de4ac501252271960db0f952fc -> PASS provenance complete for 3 source files; python -m tools.verification.catalogue -> PASS; python -m tools.verification.progress validate -> PASS; python -m tools.verification.progress_dashboard --check -> CURRENT; py_compile and git diff --check -> PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "Real/live vendor provider endpoints, employer feeds, vendor breadth, route-intent/UI partial gaps and credential/browser flows: NOT_RUN under assignment and owner vendor scope",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Full Python suite, PostgreSQL/Redis/Compose/browser checks and deployment behavior: NOT_RUN (focused synthetic offline SQLite tests only)",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Hosted CI / required, remote push/PR publication and independent non-author exact-head review: NOT_RUN pending coordinator gates; no scan or publication of new candidate",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Secret scan/Gitleaks: NOT_RUN; 9e21776d conditional scan suspended/unused and existing receipts retained; pinned Docker v8.30.1 fresh-clone or approved CI secret-scan requires separate authorization",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "External coordinator gates required before publication: review of new candidate d376cfc75d6733de4ac501252271960db0f952fc, publication timing and any fresh secret-scan grant are not granted; no scan or publication of the new candidate until reviewed. Shared flywheel/monitoring/fetch-policy canonicalization wiring remains excluded for separate coordination with #78 4f211730; owner vendor breadth and live provider evidence remain open for full issue acceptance."
+  ],
+  "evidence_path": "docs/evidence/2026-12-28-mj-req-070-malformed-percent-endpoint-canonicalization.json"
+}

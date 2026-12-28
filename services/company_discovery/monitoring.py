@@ -659,6 +659,23 @@ def queue_rediscovery(store, source_id, profile_id, expected_source_version,
 _VERIFY_STATUSES = frozenset({'IDLE', 'SCHEDULED', 'HEALTHY', 'FAILED', 'BLOCKED', 'REDISCOVERY_REQUIRED'})
 _VERIFY_RESULTS = frozenset({'ENDPOINT_AVAILABLE', 'ENDPOINT_CHANGED', 'ENDPOINT_UNAVAILABLE'})
 _VERIFY_ERRORS = frozenset({'SOURCE_CHANGED', 'ENDPOINT_UNAVAILABLE', 'MONITOR_FEED_CHANGED'})
+_VERIFY_FAILURE_REASONS = frozenset({
+    *_VERIFY_ERRORS,
+    *_BOARD_STRUCTURAL_CODES,
+    'MONITOR_CAREER_URL_CHANGED', 'MONITOR_ATS_IDENTITY_CHANGED', 'MONITOR_SOURCE_UNSUPPORTED',
+    'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID',
+    'COMPANY_STRUCTURED_HTML_INVALID',
+    'URL_NOT_ALLOWED', 'CLIENT_CLOSED',
+    'FETCH_DEADLINE', 'NETWORK_FAILED', 'TRANSPORT_TRANSIENT', 'REQUEST_BUDGET',
+    'RESPONSE_HEADERS_TOO_LARGE', 'RESPONSE_LENGTH_INVALID', 'RESPONSE_TOO_LARGE',
+    'CONTENT_ENCODING_UNSUPPORTED',
+    'DNS_INVALID', 'DNS_PRIVATE', 'DNS_NOT_GLOBAL', 'DNS_EMPTY', 'DNS_BUSY',
+    'DNS_TIMEOUT', 'DNS_FAILED',
+    'ROBOTS_DENIED', 'ROBOTS_UNAVAILABLE',
+    'HTTP_STATUS_ERROR', 'HTTP_STATUS_BLOCKED',
+    'REDIRECT_BLOCKED', 'REDIRECT_LIMIT', 'REDIRECT_LOOP', 'REDIRECT_LOCATION_MISSING',
+    'MONITOR_RATE_DEFERRED',
+})
 _VERIFY_OPERATION_STATES = frozenset({
     'QUEUED', 'RUNNING', 'COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'})
 
@@ -1557,7 +1574,7 @@ def _valid_feed_declaration_receipt(declaration):
     return True
 
 
-def _read_verify_receipt(connection, operation, spec):
+def _read_verify_receipt(connection, operation, spec, *, include_failure_reason=False):
     row = connection.execute(select(m.audit).where(
         m.audit.c.id == _verify_result_id(operation['entity_id'], spec['profile_id'], spec['request_id']),
         m.audit.c.entity_id == operation['entity_id'],
@@ -1629,9 +1646,13 @@ def _read_verify_receipt(connection, operation, spec):
             and payload['ats_observation'].get('provider')
             != payload['ats_endpoint_observation'].get('provider')):
         return None
-    return dict(source_id=operation['entity_id'], operation_id=operation['id'],
+    result = dict(source_id=operation['entity_id'], operation_id=operation['id'],
         profile_id=spec['profile_id'], request_id=spec['request_id'],
         status=payload['result'], error_code=payload.get('error_code'))
+    reason = payload.get('failure_reason')
+    if include_failure_reason and type(reason) is str and reason in _VERIFY_FAILURE_REASONS:
+        result['failure_reason'] = reason
+    return result
 
 
 def read_verify_status(store, profile_id, source_id, request_id):
@@ -1677,13 +1698,17 @@ def read_verify_status(store, profile_id, source_id, request_id):
             m.audit.c.id == _verify_result_id(source_id, profile_id, request_id),
             m.audit.c.entity_id == source_id, m.audit.c.action == 'COMPANY_SOURCE_VERIFIED'))\
             .scalar_one_or_none()
-        result = _read_verify_receipt(connection, operation, spec)
+        result = _read_verify_receipt(
+            connection, operation, spec, include_failure_reason=True)
         if result_row is not None and result is None:
             raise ValueError('MONITOR_VERIFY_RESULT_INVALID')
-        return dict(profile_id=profile_id, source_id=source_id, request_id=request_id,
+        readback = dict(profile_id=profile_id, source_id=source_id, request_id=request_id,
             operation_id=operation_id, operation_status=operation['state'],
             verification_status=result['status'] if result else None,
             error_category=result['error_code'] if result else None)
+        if result and 'failure_reason' in result:
+            readback['failure_reason'] = result['failure_reason']
+        return readback
 
 
 def _refresh_receipt_observation(payload, operation, source):

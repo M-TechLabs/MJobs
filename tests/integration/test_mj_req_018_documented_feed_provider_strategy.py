@@ -451,7 +451,7 @@ def test_machine_readable_endpoint_declarations_remain_unverified_until_fetched(
         '<link rel="alternate" type="application/feed+json" href="/jobs.json">',
         include_provenance=True,
     )
-    assert [feed["strategy"] for feed in feeds] == ["PUBLIC_JSON", "RSS"]
+    assert [feed["strategy"] for feed in feeds] == ["RSS", "PUBLIC_JSON"]
     for feed in feeds:
         assert feed["declaration"]["endpoint_documentation_verified"] is False
         assert "verification" not in feed["declaration"]
