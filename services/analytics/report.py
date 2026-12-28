@@ -574,8 +574,15 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     if applications_truncated:
         attribution_note += (
             f" Application total, timeline, state/attempt-based and tracking-status rates "
-            f"are exact; confirmation count and attribution use the newest "
-            f"{len(applications):,} of {applications_total:,} applications in this window."
+            f"are exact; attribution uses the newest {len(applications):,} of "
+            f"{applications_total:,} applications in this window. Confirmation count uses "
+            f"the same eligible sample: numerator {len(reported):,}, denominator "
+            f"{len(applications):,} applications (of {applications_total:,} total)."
+        )
+    else:
+        attribution_note += (
+            f" Confirmation count uses all {len(applications):,} eligible applications in "
+            f"this window: numerator {len(reported):,}, denominator {len(applications):,}."
         )
 
     return {
@@ -588,6 +595,12 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         "applications_sample_size": len(applications),
         "applications_truncated": applications_truncated,
         "confirmations_reported_by_you": len(reported),
+        "confirmations_reported_by_you_sample": {
+            "numerator": len(reported),
+            "denominator": len(applications),
+            "total_applications": applications_total,
+            "truncated": applications_truncated,
+        },
         "source_effectiveness": source_effectiveness,
         "source_effectiveness_total_count": source_total,
         "source_effectiveness_truncated": source_truncated,

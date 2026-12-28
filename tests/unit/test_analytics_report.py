@@ -9,6 +9,7 @@ from sqlalchemy import event
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+from services.applications.user_confirmation import record_user_confirmation
 from services.tracking.applications import set_application_pipeline_status
 from services.analytics.report import _measured_match_scores
 from apps.api.analytics import create_analytics_router
@@ -163,6 +164,11 @@ class AnalyticsReportTests(unittest.TestCase):
         self.assertEqual(report["applications"]["total"], 3)
         self.assertEqual(report["applications_sample_size"], 3)
         self.assertFalse(report["applications_truncated"])
+        self.assertEqual(report["confirmations_reported_by_you"], 0)
+        self.assertEqual(report["confirmations_reported_by_you_sample"], {
+            "numerator": 0, "denominator": 3,
+            "total_applications": 3, "truncated": False,
+        })
         self.assertEqual(sum(point["count"] for point in report["jobs"]["timeline"]), 4)
         self.assertEqual(report["average_match"]["value"], 50.0)
         self.assertEqual(report["interview_rate"], {"value": 33.3, "numerator": 1, "denominator": 3})
@@ -184,6 +190,11 @@ class AnalyticsReportTests(unittest.TestCase):
         self.assertFalse(report["salary_distribution_truncated"])
         self.assertEqual(report["salary_distribution_total_count"], 1)
         self.assertIn("not causal", report["attribution_note"].lower())
+        self.assertIn(
+            "Confirmation count uses all 3 eligible applications in this window: "
+            "numerator 0, denominator 3.",
+            report["attribution_note"],
+        )
 
     def test_report_reads_only_its_window_with_large_historical_inputs(self):
         profile = self.store.profile("profile-a")
@@ -631,9 +642,18 @@ class AnalyticsReportTests(unittest.TestCase):
             report["attribution_note"],
         )
         self.assertIn(
-            "confirmation count and attribution use the newest 10,000 of 10,004 applications",
+            "attribution uses the newest 10,000 of 10,004 applications in this window",
             report["attribution_note"],
         )
+        self.assertIn(
+            "Confirmation count uses the same eligible sample: numerator 0, "
+            "denominator 10,000 applications (of 10,004 total).",
+            report["attribution_note"],
+        )
+        self.assertEqual(report["confirmations_reported_by_you_sample"], {
+            "numerator": 0, "denominator": 10_000,
+            "total_applications": 10_004, "truncated": True,
+        })
         tracking_selects = [
             sql for sql in statements
             if "row_number() over" in sql and "join applications" in sql
@@ -691,6 +711,41 @@ class AnalyticsReportTests(unittest.TestCase):
             "value": 0.0, "numerator": 0, "denominator": 1,
         })
 
+    def test_report_ties_sampled_confirmation_count_to_eligible_sample(self):
+        timestamp = (self.now - timedelta(days=1)).isoformat()
+        self._insert_bulk_applications(10_001, timestamp)
+        for application_id, request_id, reference in (
+            ("bulk-application-10000", "sample-confirmation-inside", "REF-INSIDE"),
+            ("bulk-application-00000", "sample-confirmation-outside", "REF-OUTSIDE"),
+        ):
+            record_user_confirmation(
+                self.store, "profile-a", application_id,
+                request_id=request_id,
+                confirmed_at=(self.now - timedelta(hours=1)).isoformat(),
+                confirmation_url="https://boards.example.test/confirmation",
+                confirmation_text="Synthetic confirmation receipt.",
+                reference_number=reference,
+            )
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["applications"]["total"], 10_004)
+        self.assertEqual(report["applications_sample_size"], 10_000)
+        self.assertTrue(report["applications_truncated"])
+        self.assertEqual(report["confirmations_reported_by_you"], 1)
+        self.assertIn(
+            "Confirmation count uses the same eligible sample: numerator 1, "
+            "denominator 10,000 applications (of 10,004 total).",
+            report["attribution_note"],
+        )
+        self.assertEqual(report["confirmations_reported_by_you_sample"], {
+            "numerator": 1,
+            "denominator": 10_000,
+            "total_applications": 10_004,
+            "truncated": True,
+        })
+
     def test_empty_profile_reports_unknown_rates_and_never_exposes_another_profile(self):
         response = self.client.get("/profiles/profile-b/analytics", params={"days": 30})
 
@@ -700,6 +755,10 @@ class AnalyticsReportTests(unittest.TestCase):
         self.assertEqual(report["applications"]["total"], 0)
         self.assertEqual(report["applications_sample_size"], 0)
         self.assertFalse(report["applications_truncated"])
+        self.assertEqual(report["confirmations_reported_by_you_sample"], {
+            "numerator": 0, "denominator": 0,
+            "total_applications": 0, "truncated": False,
+        })
         self.assertIsNone(report["average_match"]["value"])
         self.assertEqual(report["interview_rate"], {"value": None, "numerator": 0, "denominator": 0})
         self.assertEqual(report["ats_success_rate"], {"value": None, "numerator": 0, "denominator": 0})
