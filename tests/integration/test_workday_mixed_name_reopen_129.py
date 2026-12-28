@@ -8,8 +8,7 @@ from packages.persistence.store import Store
 from tests.integration import test_application_form_review_flow as shared
 
 
-def test_workday_mixed_name_review_survives_reopen_without_submission():
-    fixture = shared.ApplicationFormReviewFlowTests(methodName='runTest')
+def _mixed_name_review_scenario(fixture):
     fixture.setUp()
     try:
         route = 'https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R129'
@@ -53,8 +52,7 @@ def test_workday_mixed_name_review_survives_reopen_without_submission():
         fixture.tearDown()
 
 
-def test_workday_malformed_control_type_refuses_after_reopen():
-    fixture = shared.ApplicationFormReviewFlowTests(methodName='runTest')
+def _malformed_control_type_scenario(fixture):
     fixture.setUp()
     try:
         route = 'https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R130'
@@ -88,3 +86,15 @@ def test_workday_malformed_control_type_refuses_after_reopen():
             reopened.engine.dispose()
     finally:
         fixture.tearDown()
+
+
+def test_workday_mixed_name_review_survives_reopen_without_submission():
+    _mixed_name_review_scenario(
+        shared.ApplicationFormReviewFlowTests(methodName='runTest'),
+    )
+
+
+def test_workday_malformed_control_type_refuses_after_reopen():
+    _malformed_control_type_scenario(
+        shared.ApplicationFormReviewFlowTests(methodName='runTest'),
+    )
