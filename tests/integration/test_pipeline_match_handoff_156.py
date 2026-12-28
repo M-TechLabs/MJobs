@@ -45,7 +45,13 @@ from services.discovery.sources.remoteok import RemoteOK
 from tests.integration.test_spine import PROFILE
 from unittest.mock import Mock, patch
 from workers import tasks as tasks_module
-from workers.operations import OperationCancelled, request_cancel, retry_dead_letter
+from workers.operations import (
+    OperationCancelled,
+    claim,
+    recover_expired,
+    request_cancel,
+    retry_dead_letter,
+)
 
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 
@@ -711,6 +717,188 @@ def test_worker_retry_after_cancelled_consumption_and_profile_edit_completes_onc
         assert payload["status"] == "COMPLETED"
     finally:
         final.engine.dispose()
+
+
+def test_expired_attempt_cutoff_loses_to_restarted_matching_attempt(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="expired-cutoff",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    assert claimed["attempt_count"] == 2
+    expired_attempt = claimed["attempt_count"]
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+
+    with pytest.raises(ValueError) as cutoff:
+        consume_match_handoff(reopened, handoff["handoff_id"])
+    assert str(cutoff.value) == "MATCH_HANDOFF_CUTOFF"
+    with pytest.raises(ValueError) as stale_cutoff:
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=expired_attempt,
+        )
+    assert str(stale_cutoff.value) == "MATCH_HANDOFF_CUTOFF"
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert _consumed_events(reopened, case["operation_id"]) == []
+    assert {row["job_id"] for row in _match_rows(reopened)} == {
+        "preexisting-job",
+    }
+    assert recover_expired(reopened) == 1
+    with reopened.engine.connect() as connection:
+        recovered = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        )).mappings().one())
+    assert recovered["state"] == "QUEUED"
+    assert recovered["error"] == "LEASE_EXPIRED"
+    assert recovered["attempt_count"] == expired_attempt
+    reopened.engine.dispose()
+
+    completed = tasks_module.execute_operation(
+        case["operation_id"], source_registry=case["registry"],
+    )
+    assert completed["status"] == "COMPLETED", completed
+    assert _SeededHandoffAdapter.search_calls == 1
+    final = Store(case["url"])
+    try:
+        consumed = read_match_handoff(final, handoff["handoff_id"])
+        assert consumed["state"] == "CONSUMED"
+        assert consumed["profile_version"] == staged_version
+        with final.engine.connect() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == case["operation_id"],
+            )).mappings().one())
+        assert operation["state"] == "COMPLETED"
+        assert operation["attempt_count"] == expired_attempt + 1
+        rows = _match_rows(final)
+        assert len(rows) == len({row["id"] for row in rows})
+        candidate_rows = [
+            row for row in rows if row["job_id"] in set(expected_job_ids)
+        ]
+        assert len(candidate_rows) == len(expected_job_ids)
+        for row in candidate_rows:
+            assert row["profile_version"] == staged_version
+            assert row["id"] == identity(
+                row["job_id"], "fixture", staged_version,
+            )
+        assert len(_consumed_events(final, case["operation_id"])) == 1
+
+        def cancelled():
+            raise OperationCancelled(
+                "Operation no longer authorized to continue",
+            )
+
+        with pytest.raises(OperationCancelled):
+            consume_match_handoff(
+                final, handoff["handoff_id"], check=cancelled,
+            )
+        with pytest.raises(ValueError) as stale_replay:
+            consume_match_handoff(
+                final, handoff["handoff_id"],
+                operation_attempt=expired_attempt,
+            )
+        assert str(stale_replay.value) == "MATCH_HANDOFF_CUTOFF"
+        assert sorted([row["id"] for row in _match_rows(final)]) == sorted(
+            [row["id"] for row in rows],
+        )
+        assert len(_consumed_events(final, case["operation_id"])) == 1
+    finally:
+        final.engine.dispose()
+
+
+def test_cancelled_running_attempt_cutoff_before_restarted_handoff_retry(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="cancelled-cutoff",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    request_cancel(reopened, case["operation_id"])
+    with reopened.engine.connect() as connection:
+        cancelling = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        )).mappings().one())
+    assert cancelling["state"] == "RUNNING"
+    assert cancelling["cancel_requested"] is True
+
+    with pytest.raises(ValueError) as cutoff:
+        consume_match_handoff(reopened, handoff["handoff_id"])
+    assert str(cutoff.value) == "MATCH_HANDOFF_CUTOFF"
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert _consumed_events(reopened, case["operation_id"]) == []
+    assert {row["job_id"] for row in _match_rows(reopened)} == {
+        "preexisting-job",
+    }
+
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    assert recover_expired(reopened) == 1
+    with reopened.engine.connect() as connection:
+        cancelled = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        )).mappings().one())
+    assert cancelled["state"] == "CANCELLED"
+    assert cancelled["error"] == "CANCEL_REQUESTED"
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+
+    retried = consume_match_handoff(reopened, handoff["handoff_id"])
+    assert retried["state"] == "CONSUMED"
+    assert retried["replayed"] is False
+    assert retried["profile_version"] == staged_version
+    rows = _match_rows(reopened)
+    candidate_rows = [
+        row for row in rows if row["job_id"] in set(expected_job_ids)
+    ]
+    assert len(candidate_rows) == len(expected_job_ids)
+    for row in candidate_rows:
+        assert row["profile_version"] == staged_version
+        assert row["id"] == identity(
+            row["job_id"], "fixture", staged_version,
+        )
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+
+    def cancelled_check():
+        raise OperationCancelled(
+            "Operation no longer authorized to continue",
+        )
+
+    with pytest.raises(OperationCancelled):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"], check=cancelled_check,
+        )
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
 
 
 ROOT = Path(__file__).resolve().parents[2]

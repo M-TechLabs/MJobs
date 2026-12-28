@@ -10,6 +10,7 @@ second handoff.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -22,6 +23,7 @@ MATCH_HANDOFF_STAGED_ACTION = "PIPELINE_MATCH_HANDOFF_STAGED"
 MATCH_HANDOFF_CONSUMED_ACTION = "PIPELINE_MATCH_HANDOFF_CONSUMED"
 MATCH_HANDOFF_PENDING = "PENDING"
 MATCH_HANDOFF_CONSUMED = "CONSUMED"
+MATCH_HANDOFF_CUTOFF = "MATCH_HANDOFF_CUTOFF"
 
 _SCHEMA_VERSION = 1
 MAX_HANDOFF_JOB_IDS = 10_000
@@ -56,6 +58,67 @@ def _json_bytes(value, *, field, maximum):
     if len(data) > maximum:
         raise ValueError(f"MATCH_HANDOFF_{field}_INVALID")
     return data
+
+
+def _bounded_operation_attempt(operation_attempt):
+    if operation_attempt is None:
+        return None
+    if type(operation_attempt) is not int or operation_attempt < 1:
+        raise ValueError(MATCH_HANDOFF_CUTOFF)
+    return operation_attempt
+
+
+def _live_lease(lease_expires_at):
+    if not isinstance(lease_expires_at, str) or not lease_expires_at:
+        return False
+    try:
+        lease = datetime.fromisoformat(lease_expires_at)
+        current = datetime.fromisoformat(now())
+    except ValueError:
+        return False
+    if lease.tzinfo is None or lease.utcoffset() is None:
+        return False
+    if current.tzinfo is None or current.utcoffset() is None:
+        return False
+    return lease > current
+
+
+def _validate_operation_cutoff(connection, handoff, *, require_running,
+                               expected_attempt, lock=False):
+    """Cut off expired, cancelled, or superseded operation attempts.
+
+    Standalone handoff fixtures without an operation row keep their existing
+    contract. A live operation row must belong to this DISCOVER lineage; while
+    RUNNING it must carry an unexpired lease and no cancellation request.
+    Worker calls pass their authority check and must remain on the current
+    RUNNING attempt, including replayed consumption after a restarted attempt.
+    """
+    query = select(
+        m.operations.c.kind,
+        m.operations.c.entity_id,
+        m.operations.c.state,
+        m.operations.c.attempt_count,
+        m.operations.c.cancel_requested,
+        m.operations.c.lease_expires_at,
+    ).where(m.operations.c.id == handoff["operation_id"])
+    if lock and connection.dialect.name == "postgresql":
+        query = query.with_for_update()
+    row = connection.execute(query).mappings().one_or_none()
+    if row is None:
+        return
+    if row["kind"] != "DISCOVER" or row["entity_id"] != handoff["profile_id"]:
+        raise ValueError("MATCH_HANDOFF_SCOPE_MISMATCH")
+    if row["state"] == "RUNNING":
+        if (bool(row["cancel_requested"])
+                or type(row["attempt_count"]) is not int
+                or row["attempt_count"] < 1
+                or not _live_lease(row["lease_expires_at"])):
+            raise ValueError(MATCH_HANDOFF_CUTOFF)
+    elif require_running:
+        raise ValueError(MATCH_HANDOFF_CUTOFF)
+    if (expected_attempt is not None
+            and row["attempt_count"] != expected_attempt):
+        raise ValueError(MATCH_HANDOFF_CUTOFF)
 
 
 def _validate_job_ids(job_ids):
@@ -361,32 +424,43 @@ def find_operation_match_handoff(store, operation_id):
 def consume_match_handoff(store, handoff_id, *, check=None,
                           profile_version=None,
                           allow_source_less_discovery=False,
-                          recalculate_fn=None):
+                          recalculate_fn=None,
+                          operation_attempt=None):
     """Score the staged deduplicated candidates and acknowledge the handoff.
 
     Matching writes and the handoff acknowledgement are separate transactions.
     Replaying after the matching commit but before acknowledgement is safe
     because ``recalculate`` upserts each match and the acknowledgement event
-    has a deterministic ID. Cancellation or pause observed after matching
-    therefore leaves the handoff PENDING for an idempotent retry instead of
-    recording a consumed receipt for an unauthorized attempt.
+    has a deterministic ID. Cancellation, pause, an expired lease, or a
+    superseded attempt is cut off before work and again in the acknowledgement
+    transaction, leaving the handoff PENDING for an idempotent retry instead
+    of recording a consumed receipt for an unauthorized attempt.
     """
+    operation_attempt = _bounded_operation_attempt(operation_attempt)
+    authority_check = check
+    check = check or (lambda: None)
     handoff = read_match_handoff(store, handoff_id)
     if handoff is None:
         raise ValueError("MATCH_HANDOFF_NOT_FOUND")
+    check()
     # Consumption always scores the profile snapshot admitted when the handoff
     # was staged. A caller-supplied version may confirm that snapshot but may
     # never substitute a later profile edit after pause or process restart.
     if (profile_version is not None
             and profile_version != handoff["profile_version"]):
         raise ValueError("MATCH_HANDOFF_CONFLICT")
+    require_running = authority_check is not None or operation_attempt is not None
+    with store.engine.connect() as connection:
+        _validate_operation_cutoff(
+            connection, handoff, require_running=require_running,
+            expected_attempt=operation_attempt,
+        )
     if handoff["state"] == MATCH_HANDOFF_CONSUMED:
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
         raise ValueError("MATCH_HANDOFF_INVALID")
     if recalculate_fn is None:
         from services.discovery.matching import recalculate as recalculate_fn
-    check = check or (lambda: None)
 
     recalculate_fn(
         store, handoff["profile_id"],
@@ -413,6 +487,10 @@ def consume_match_handoff(store, handoff_id, *, check=None,
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        _validate_operation_cutoff(
+            connection, handoff, require_running=require_running,
+            expected_attempt=operation_attempt, lock=True,
+        )
         inserted = _append_once(
             connection, consumed_id, handoff["operation_id"],
             MATCH_HANDOFF_CONSUMED_ACTION, consumed_payload,
@@ -462,6 +540,7 @@ def _consumed_result(handoff, *, replayed):
 __all__ = [
     "MATCH_HANDOFF_CONSUMED",
     "MATCH_HANDOFF_CONSUMED_ACTION",
+    "MATCH_HANDOFF_CUTOFF",
     "MATCH_HANDOFF_PENDING",
     "MATCH_HANDOFF_STAGED_ACTION",
     "consume_match_handoff",

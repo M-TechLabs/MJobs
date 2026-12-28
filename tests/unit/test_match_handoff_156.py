@@ -281,6 +281,27 @@ class MatchHandoffTests(unittest.TestCase):
             len(self._events(MATCH_HANDOFF_CONSUMED_ACTION, "op-cancelled")), 1,
         )
 
+    def test_consumed_replay_observes_authority_cutoff(self):
+        staged = self._stage(operation_id="op-replay-cutoff")
+        consumed = consume_match_handoff(self.store, staged["handoff_id"])
+        self.assertEqual(consumed["state"], "CONSUMED")
+
+        def cancelled():
+            raise OperationCancelled(
+                "Operation no longer authorized to continue",
+            )
+
+        with patch.object(matching, "recalculate") as ignored, \
+                self.assertRaises(OperationCancelled):
+            consume_match_handoff(
+                self.store, staged["handoff_id"], check=cancelled,
+            )
+        ignored.assert_not_called()
+        self.assertEqual(
+            len(self._events(MATCH_HANDOFF_CONSUMED_ACTION, "op-replay-cutoff")),
+            1,
+        )
+
     def test_validation_and_unknown_handoffs_fail_closed_without_echo(self):
         with self.assertRaises(ValueError) as bad_jobs:
             self._stage(job_ids=("job-a", ""))
