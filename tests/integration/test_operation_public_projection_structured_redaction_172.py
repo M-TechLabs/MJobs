@@ -1158,7 +1158,11 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                 "name": "Synthetic campaign",
                 "criteria": {
                     "include_titles": ["Synthetic Engineer"],
-                    "technology_aliases": {"python": ["py", "python3"]},
+                    "technology_aliases": {
+                        "python": ["py", "python3"],
+                        "Microsoft 365": ["M365", "Office 365"],
+                        "AWS": ["Amazon Web Services"],
+                    },
                     "remote": "ANY",
                     "countries": ["US"],
                     "remote_residence_state": "OH",
@@ -1240,6 +1244,186 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             with self.subTest(alternate=alternate):
                 alternate_projection = operation_public_record({"params": alternate})
                 self.assertEqual(alternate_projection["params"], alternate)
+
+    def test_persisted_status_siblings_and_private_nested_params_stay_stable_after_restart(self):
+        sentinel = self.sentinel
+        contact = "SYNTHETIC CONTACT RESTART 172 jane.roe@example.test +1 555 0100"
+        resume_content = "SYNTHETIC RESUME RESTART 172: twelve years of delivery"
+        session_data = "SYNTHETIC SESSION RESTART 172: cookie=opaque; token=private"
+        identifier = "restart-stability-operation-172"
+        request_id = "request-restart-stability-172"
+        priority = {
+            "policy": "fresh-preparation-v1",
+            "tier": 1,
+            "queue_priority": "HIGH",
+            "match_score": 88.5,
+            "freshness_band": "FRESH",
+            "enqueued_at": "2026-12-27T00:00:00Z",
+            "timestamp_source": "attributes.reported_posted_at",
+            "timestamp_kind": "POSTED",
+            "timestamp_state": "KNOWN",
+        }
+        binding = {
+            "version": 1,
+            "digest": "a" * 64,
+            "db_scope_digest": "b" * 64,
+        }
+        params = {
+            "request_id": request_id,
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "scheduler": "source-policy-v1",
+            "scheduled_for": "2026-12-27T00:00:00Z",
+            "max_pages": 2,
+            "preparation_priority": priority,
+            "collection_contract": {"expected_count": 2},
+            "browser_admission_binding": binding,
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic restart campaign",
+                "criteria": {
+                    "include_titles": ["Synthetic Engineer"],
+                    "technology_aliases": {
+                        "python": ["py", f"{sentinel}_ALIAS", {"private": sentinel}],
+                        "private_synthetic": [sentinel],
+                        "private_aliases": [{"private": session_data}],
+                    },
+                    "private_criteria_note": contact,
+                },
+                "source_ids": ["source-172"],
+                "updated_at": "2026-12-27T00:00:00Z",
+                "private_snapshot_note": resume_content,
+            },
+            "private_contact": contact,
+            "resume_result": {"private": resume_content},
+            "api_token": session_data,
+        }
+        recovery_metadata = {
+            "action": "RETRY",
+            "reason_code": "NETWORK_ERROR",
+            "error_category": "NETWORK_ERROR",
+            "retry_after_seconds": 30,
+            "retryable": True,
+            "next_step": "PREPARING",
+            "manual_auth_owner": {
+                "profile_id": "fixture",
+                "private": session_data,
+            },
+            "private_note": contact,
+        }
+        expected_params = {
+            "request_id": request_id,
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "scheduler": "source-policy-v1",
+            "scheduled_for": "2026-12-27T00:00:00Z",
+            "max_pages": 2,
+            "preparation_priority": priority,
+            "collection_contract": {"expected_count": 2},
+            "browser_admission_binding": binding,
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic restart campaign",
+                "criteria": {
+                    "include_titles": ["Synthetic Engineer"],
+                    "technology_aliases": {"python": ["py"]},
+                },
+                "source_ids": ["source-172"],
+                "updated_at": "2026-12-27T00:00:00Z",
+            },
+        }
+        expected_metadata = {
+            "action": "RETRY",
+            "reason_code": "NETWORK_ERROR",
+            "error_category": "NETWORK_ERROR",
+            "retry_after_seconds": 30,
+            "retryable": True,
+            "next_step": "PREPARING",
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id=identifier, kind="DISCOVER", entity_id="fixture",
+                params=params, state="DEAD_LETTERED", error="NETWORK_ERROR",
+                current_step="PREPARING", progress=100,
+                updated_at="2026-12-27T00:00:00Z", attempt_count=1,
+                started_at="2026-12-27T00:00:00Z",
+                completed_at="2026-12-27T00:00:00Z",
+                dead_lettered_at="2026-12-27T00:00:00Z",
+                retry_count=1, recovery_metadata=recovery_metadata,
+                cancel_requested=False,
+            ))
+        before = self._rows(identifier)
+
+        def read_responses():
+            responses = {
+                "detail": self.client.get(f"/operations/{identifier}"),
+                "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+                "request": self.client.get(
+                    "/operations", params={"profile_id": "fixture", "request_id": request_id}),
+                "dead_letter": self.client.get(
+                    "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+                "progress": self.client.get("/profiles/fixture/operations/progress"),
+                "progress_detail": self.client.get(
+                    f"/profiles/fixture/operations/{identifier}/progress"),
+            }
+            for label, response in responses.items():
+                with self.subTest(readback=label):
+                    self.assertEqual(response.status_code, 200, response.text)
+                    for private in (sentinel, contact, resume_content, session_data):
+                        self.assertNotIn(private, response.text)
+            detail = responses["detail"].json()
+            self.assertEqual(detail["state"], "DEAD_LETTERED")
+            self.assertEqual(detail["progress"], 100)
+            self.assertEqual(detail["current_step"], "PREPARING")
+            self.assertEqual(detail["error"], "NETWORK_ERROR")
+            self.assertEqual(detail["error_category"], "NETWORK_ERROR")
+            self.assertEqual(detail["recovery_metadata"], expected_metadata)
+            self.assertEqual(detail["params"], expected_params)
+            self.assertEqual(detail["public_params_sha256"],
+                             canonical_digest(expected_params))
+            listed = next(row for row in responses["list"].json()["operations"]
+                          if row["id"] == identifier)
+            requested = responses["request"].json()["operations"][0]
+            dead_letter = next(row for row in responses["dead_letter"].json()["operations"]
+                               if row["id"] == identifier)
+            for row in (listed, requested, dead_letter):
+                self.assertEqual(row["params"], expected_params)
+                self.assertEqual(row["recovery_metadata"], expected_metadata)
+                self.assertEqual(row["current_step"], "PREPARING")
+                self.assertEqual(row["error"], "NETWORK_ERROR")
+                self.assertEqual(row["error_category"], "NETWORK_ERROR")
+            progress = next(row for row in responses["progress"].json()["operations"]
+                            if row["operation_id"] == identifier)
+            progress_detail = responses["progress_detail"].json()
+            for row in (progress, progress_detail):
+                self.assertEqual(row["state"], "DEAD_LETTERED")
+                self.assertEqual(row["progress"], 100)
+                self.assertEqual(row["current_step"], "PREPARING")
+                self.assertEqual(row["recovery_summary"], "RETRY: NETWORK_ERROR")
+                self.assertEqual(row["error_category"], "NETWORK_ERROR")
+                self.assertNotIn("params", row)
+                self.assertNotIn("error", row)
+                self.assertNotIn("recovery_metadata", row)
+            return {label: response.json() for label, response in responses.items()}
+
+        before_restart = read_responses()
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.addCleanup(self.store.engine.dispose)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(self.client.close)
+        after_restart = read_responses()
+        repeated = read_responses()
+        self.assertEqual(after_restart, before_restart)
+        self.assertEqual(repeated, after_restart)
+        self.assertEqual(self._rows(identifier), before)
+        self.assertIn(sentinel, json.dumps(before["params"], sort_keys=True))
+        self.assertIn(contact, json.dumps(before["recovery_metadata"], sort_keys=True))
 
 
 if __name__ == "__main__":

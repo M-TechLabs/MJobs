@@ -121,6 +121,7 @@ _PUBLIC_DATE_BOUND = re.compile(
 )
 _PUBLIC_TIME_ZONE = re.compile(r"^[A-Za-z0-9_./+-]{1,64}$")
 _PUBLIC_LOCAL_TIME = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+_PUBLIC_DEFINITION_TOKEN = re.compile(r"^[^\x00-\x1f\x7f@:;=]+$")
 _PUBLIC_BOOL_PARAM_KEYS = frozenset({
     "application_channel_fanout", "include_resume_contact", "manual",
     "rescore_only", "submit", "tailor_resume",
@@ -587,6 +588,25 @@ def _public_identifier(value, pattern=_PUBLIC_PARAM_ID):
     return value
 
 
+def _public_definition_token(value, *, max_length=100):
+    """Keep bounded user-defined criteria tokens while omitting marker/private text."""
+    if (type(value) is not str or not 1 <= len(value) <= max_length
+            or value != value.strip() or not value.isprintable()
+            or _PUBLIC_DEFINITION_TOKEN.fullmatch(value) is None):
+        return _DROP
+    if not any(character.islower() for character in value):
+        compact = "".join(character for character in value if character.isalnum())
+        if len(compact) > 8:
+            return _DROP
+    return value
+
+
+def _public_skill_token(value):
+    from services.discovery.skill_taxonomy import canonical_skill_id
+
+    return value if type(value) is str and canonical_skill_id(value) is not None else _DROP
+
+
 def _public_instant(value):
     if type(value) is not str or _PUBLIC_INSTANT.fullmatch(value) is None:
         return _DROP
@@ -776,24 +796,30 @@ def _public_technology_aliases(value):
         return _DROP
     cleaned = {}
     for canonical, aliases in value.items():
-        if type(canonical) is not str or not isinstance(aliases, list):
+        public_canonical = _public_definition_token(canonical)
+        if public_canonical is _DROP or not isinstance(aliases, list):
             continue
-        cleaned[canonical] = [
-            item for item in aliases if type(item) is str
-        ]
+        public_aliases = []
+        for alias in aliases:
+            public_alias = _public_definition_token(alias)
+            if public_alias is not _DROP:
+                public_aliases.append(public_alias)
+        if public_aliases:
+            cleaned[public_canonical] = public_aliases
     return cleaned
 
 
 def _public_job_filters(value):
     if not isinstance(value, dict):
         return _DROP
+
     cleaned = {}
     for key in _PUBLIC_JOB_FILTER_KEYS:
         if key not in value:
             continue
         raw = value[key]
         if key in ("q", "title", "company", "location"):
-            item = raw if type(raw) is str and len(raw) <= 200 else _DROP
+            item = "" if raw == "" else _public_definition_token(raw, max_length=200)
         elif key in ("include_dismissed", "include_blacklisted"):
             item = raw if type(raw) is bool else _DROP
         elif key in ("provider", "ats_provider"):
@@ -817,7 +843,10 @@ def _public_job_filters(value):
         elif key in _PUBLIC_JOB_FILTER_ENUMS:
             item = raw if type(raw) is str and raw in _PUBLIC_JOB_FILTER_ENUMS[key] else _DROP
         elif key in ("skill", "job_source_id"):
-            item = raw if type(raw) is str and len(raw) <= 128 and raw.isprintable() else _DROP
+            if key == "skill":
+                item = "" if raw == "" else _public_skill_token(raw)
+            else:
+                item = "" if raw == "" else _public_identifier(raw)
         else:
             item = _public_scalar(raw)
         if item is not _DROP:
@@ -828,6 +857,7 @@ def _public_job_filters(value):
 def _public_campaign_criteria(value):
     if not isinstance(value, dict):
         return _DROP
+
     cleaned = {}
     for key, raw in value.items():
         if key not in _PUBLIC_CAMPAIGN_CRITERIA_KEYS:
@@ -841,7 +871,27 @@ def _public_campaign_criteria(value):
         elif key == "technology_aliases":
             item = _public_technology_aliases(raw)
         elif key in _PUBLIC_CAMPAIGN_LIST_KEYS:
-            item = _public_criteria_value(raw)
+            if isinstance(raw, list):
+                item = []
+                for entry in raw:
+                    if type(entry) is not str:
+                        continue
+                    if key in {"required_skills", "optional_skills", "excluded_skills"}:
+                        public_skill = _public_skill_token(entry)
+                        if public_skill is not _DROP:
+                            item.append(public_skill)
+                    else:
+                        public_entry = _public_definition_token(entry, max_length=200)
+                        if public_entry is not _DROP:
+                            item.append(public_entry)
+            else:
+                if type(raw) is str:
+                    if key in {"required_skills", "optional_skills", "excluded_skills"}:
+                        item = _public_skill_token(raw)
+                    else:
+                        item = _public_definition_token(raw, max_length=200)
+                else:
+                    item = _public_scalar(raw)
         elif key in _PUBLIC_CAMPAIGN_BOOL_KEYS:
             item = raw if type(raw) is bool else _DROP
         elif key in _PUBLIC_CAMPAIGN_NUMBER_KEYS:
@@ -887,6 +937,8 @@ def _public_campaign_snapshot(value):
             item = _public_identifier(raw)
         elif key == "updated_at":
             item = _public_instant(raw)
+        elif key == "name":
+            item = _public_definition_token(raw, max_length=200)
         elif type(raw) is str:
             item = raw
         else:
@@ -968,6 +1020,9 @@ def _public_recovery_metadata(value):
                                or reason in OPERATION_ERROR_CATEGORIES
                                or re.fullmatch(r"SOURCE_HTTP_5[0-9]{2}", reason)):
         cleaned["reason_code"] = reason
+    next_step = _public_step_code(value.get("next_step"))
+    if next_step is not None:
+        cleaned["next_step"] = next_step
     category = value.get("error_category")
     if type(category) is str and category in OPERATION_ERROR_CATEGORIES:
         cleaned["error_category"] = category
