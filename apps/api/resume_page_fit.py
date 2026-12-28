@@ -141,6 +141,44 @@ def _preview_language_metadata(result) -> dict[str, str]:
     return metadata
 
 
+def _requested_preview_language(value: PageFitPreviewInput) -> dict[str, str]:
+    """Normalize only the language tags explicitly selected on the preview request."""
+    from services.documents.language import stored_language_tag
+    requested = {}
+    for key in ("source_language", "document_language"):
+        raw = getattr(value, key)
+        if raw is None:
+            continue
+        tag = stored_language_tag(raw)
+        if tag is not None:
+            requested[key] = tag
+    return requested
+
+
+def _pinned_preview_language(store, profile_id, job_id, requested, metadata):
+    """Keep explicit or legacy-explicit tags; let inferred tags follow current profile locale."""
+    from services.documents.language import resolve_language_metadata
+    if not metadata:
+        return {}
+    if not requested:
+        return dict(metadata)
+    try:
+        resolved = resolve_language_metadata(
+            store, profile_id, job_id,
+            requested.get("source_language"),
+            requested.get("document_language"),
+        )
+    except (TypeError, ValueError):
+        resolved = {}
+    pinned = {}
+    for key in ("source_language", "document_language"):
+        if key in requested:
+            pinned[key] = metadata.get(key, requested[key])
+        elif key in metadata and metadata.get(key) != resolved.get(key):
+            pinned[key] = metadata[key]
+    return pinned
+
+
 def _load_profile(store, profile_id):
     try:
         return store.profile(profile_id)
@@ -298,6 +336,10 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
 
         preview_id = secrets.token_urlsafe(32)
         language_metadata = _preview_language_metadata(result)
+        requested_language = _requested_preview_language(value)
+        pinned_language = _pinned_preview_language(
+            store, profile_id, job_id, requested_language, language_metadata,
+        )
         record = {
             "profile_id": profile_id,
             "job_id": job_id,
@@ -308,6 +350,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             "page_fit": page_fit,
             "runner_result": result,
             "language_metadata": language_metadata,
+            "pinned_language_metadata": pinned_language,
         }
         with lock:
             now = clock()
@@ -386,16 +429,24 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_ALREADY_CONSUMED"})
             current["state"] = "GENERATING"
         try:
-            language_metadata = record.get("language_metadata")
-            if not isinstance(language_metadata, dict):
-                language_metadata = _preview_language_metadata(record.get("runner_result"))
+            pinned_language = record.get("pinned_language_metadata")
             preview_payload = {
                 **record["runner_result"],
                 "page_fit": record["page_fit"],
                 "profile_version": record["profile_version"],
                 "job_fingerprint": record["job_fingerprint"],
-                **language_metadata,
             }
+            if isinstance(pinned_language, dict):
+                # Only explicitly selected or stored legacy tags stay pinned;
+                # omitted/inferred tags resolve from the current profile locale.
+                preview_payload.pop("source_language", None)
+                preview_payload.pop("document_language", None)
+                preview_payload.update(pinned_language)
+            else:
+                language_metadata = record.get("language_metadata")
+                if not isinstance(language_metadata, dict):
+                    language_metadata = _preview_language_metadata(record.get("runner_result"))
+                preview_payload.update(language_metadata)
             generated = generate_runner(
                 store, profile_id, job_id, output_dir, preview_payload,
             )
