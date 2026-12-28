@@ -1350,6 +1350,142 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
         self.assertEqual(forbidden, [])
         self.assertEqual(self._table_counts(), before)
 
+    def test_reviewed_source_binding_change_recovery_is_new_and_replay_idempotent(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.requests import source_binding_digest
+        from services.company_discovery.source_failure import (
+            SourceBrokenAuthorizationError,
+            authorize_source_broken_rediscovery,
+            queue_broken_source_rediscovery,
+        )
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.tasks import execute_operation
+        _request, source = self._enroll()
+        self.assertEqual(self.store.count("company_domains"), 0)
+        # First failure intake queues one operation bound to the original source.
+        self._fail_normal_queued_run()
+        first = self._broken_operations()[0]
+        first_id = first["id"]
+        first_fingerprint = first["params"]["source_broken_fingerprint"]
+        # Replaying the reviewed-domain failure intake is idempotent while the
+        # binding is unchanged.
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        self.assertEqual([row["id"] for row in self._broken_operations()], [first_id])
+
+        # The authorized reviewed source's binding changes before the next safe
+        # queue request. The reviewed confirmation is re-bound to the new source
+        # fields (same company/identity authorization request and proof).
+        new_career_url = "https://employer.example/careers-next"
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"],
+            )).mappings().one())
+            reference = dict(row["identity_authorization"])
+            reference["binding_sha256"] = source_binding_digest(
+                {**row, "career_url": new_career_url})
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == source["id"],
+            ).values(
+                career_url=new_career_url,
+                identity_authorization=reference,
+            ))
+        with self.store.engine.connect() as connection:
+            rebound = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"],
+            )).mappings().one())
+        self.assertNotEqual(rebound["career_url"], source["career_url"])
+        with self.assertRaisesRegex(
+                SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(self.store, first)
+
+        # The stale first operation is refused before any egress.
+        forbidden = []
+
+        def forbid(*args, **kwargs):
+            forbidden.append("egress")
+            raise AssertionError("stale binding recovery attempted egress")
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", side_effect=forbid), \
+                patch.object(Greenhouse, "_get", side_effect=forbid):
+            stale_result = execute_operation(first_id)
+        self.assertEqual(stale_result["status"], "BLOCKED", stale_result)
+        self.assertEqual(stale_result["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(forbidden, [])
+        self.assertEqual(self._broken_operations()[0]["state"], "BLOCKED")
+
+        # The next safe queue request binds a distinct operation to the new
+        # reviewed binding, and replay of that queue request is idempotent.
+        second_id = queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        )
+        self.assertIsNotNone(second_id)
+        self.assertNotEqual(second_id, first_id)
+        operations = self._broken_operations()
+        self.assertEqual(len(operations), 2, operations)
+        second = next(row for row in operations if row["id"] == second_id)
+        self.assertEqual(second["state"], "QUEUED")
+        self.assertEqual(second["params"]["candidate"]["company_website"], new_career_url)
+        self.assertNotEqual(
+            second["params"]["source_broken_fingerprint"], first_fingerprint,
+        )
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        self.assertEqual(len(self._broken_operations()), 2)
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 2)
+        authorization = authorize_source_broken_rediscovery(self.store, second)
+        self.assertEqual(authorization["authorization"], "USER_CONFIRMED_DOMAIN")
+        self.assertEqual(authorization["company_id"], source["company_id"])
+        self.assertEqual(
+            authorization["source_authorization"],
+            {key: value for key, value in rebound["identity_authorization"].items()
+             if key != "binding_sha256"},
+        )
+
+        # Execute the new safe operation through the worker with local fixtures.
+        def page(client, url, deadline):
+            if url.endswith("/careers-next"):
+                return httpx.Response(
+                    200,
+                    text='<a href="https://job-boards.greenhouse.io/reviewed">Open jobs</a>',
+                    request=httpx.Request("GET", url),
+                )
+            return self._page(client, url, deadline)
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", page), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            completed = execute_operation(second_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        with self.store.engine.connect() as connection:
+            restored = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source["id"],
+            )).mappings().one())
+        self.assertEqual(restored["id"], source["id"])
+        self.assertEqual(restored["career_url"], new_career_url)
+        self.assertEqual(restored["identity_authorization"],
+                         rebound["identity_authorization"])
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
+        self.assertEqual(len([
+            row for row in self._audits("COMPANY_SOURCE_DISCOVERED")
+            if row["payload"].get("discovery_operation_id") == second_id
+        ]), 1)
+        other = PROFILE.copy()
+        other["id"] = "binding-other-profile"
+        self.store.save_profile(other)
+        owned = self._read_progress(second_id, "fixture")
+        self.assertEqual(owned.status_code, 200, owned.text)
+        self.assertEqual(owned.json()["state"], "COMPLETED")
+        foreign = self._read_progress(second_id, "binding-other-profile")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+
 
 if __name__ == "__main__":
     unittest.main()

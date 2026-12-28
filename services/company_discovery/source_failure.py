@@ -221,9 +221,13 @@ def _enrollment_id(operation_id):
     return identity("broken-source-enrollment", operation_id)
 
 
-def _task_key(source_id, profile_id, profile_version, last_success):
-    return identity("company-source-broken-v1", source_id, profile_id,
-                    profile_version, last_success or "never")
+def _task_key(source_id, profile_id, profile_version, last_success,
+              binding_fingerprint=None):
+    parts = ["company-source-broken-v1", source_id, profile_id,
+             profile_version, last_success or "never"]
+    if binding_fingerprint is not None:
+        parts.append(binding_fingerprint)
+    return identity(*parts)
 
 
 def _queued_authority(connection, operation_id):
@@ -309,10 +313,29 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
         ).limit(1)).scalar_one_or_none()
         if active is not None:
             return None
-        task_key = _task_key(bound["id"], profile_id, profile["version"], bound["last_success"])
+        task_key = _task_key(
+            bound["id"], profile_id, profile["version"], bound["last_success"],
+            params["source_broken_fingerprint"],
+        )
         operation_id = identity("operation-task", "COMPANY_DISCOVER", task_key)
         if connection.execute(select(m.operations.c.id).where(
                 m.operations.c.id == operation_id)).first() is not None:
+            return None
+        # Legacy operations used an identity without the binding fingerprint.
+        # Replay remains idempotent while their exact binding is unchanged; a
+        # changed binding may still queue its own distinct safe operation.
+        legacy_task_key = _task_key(
+            bound["id"], profile_id, profile["version"], bound["last_success"],
+        )
+        legacy_id = identity("operation-task", "COMPANY_DISCOVER", legacy_task_key)
+        legacy = connection.execute(select(m.operations.c.params).where(
+            m.operations.c.id == legacy_id)).scalar_one_or_none()
+        if isinstance(legacy, dict) and (
+                legacy.get("source_broken_fingerprint")
+                == params["source_broken_fingerprint"]
+                and legacy.get("source_broken_id") == bound["id"]
+                and legacy.get("profile_id") == profile_id
+                and legacy.get("profile_version") == profile["version"]):
             return None
         operation_id = enqueue_operation(
             store, "COMPANY_DISCOVER", bound["company_id"], params,
@@ -386,9 +409,22 @@ def _validate_authorization(connection, store, operation, *, lock=False):
             or (queued["id"] == _authority_id(operation_id)
                 and payload.get("binding_fingerprint") != params["source_broken_fingerprint"])
             or "last_success" not in payload
-            or operation_id != identity("operation-task", "COMPANY_DISCOVER", _task_key(
-                params["source_broken_id"], params.get("profile_id"),
-                params.get("profile_version"), payload["last_success"]))):
+            or operation_id not in {
+                identity("operation-task", "COMPANY_DISCOVER", key)
+                for key in (
+                    _task_key(
+                        params["source_broken_id"], params.get("profile_id"),
+                        params.get("profile_version"), payload["last_success"],
+                        params["source_broken_fingerprint"],
+                    ),
+                    # Accept already-queued legacy operations whose identity
+                    # predates binding-fingerprint episode binding.
+                    _task_key(
+                        params["source_broken_id"], params.get("profile_id"),
+                        params.get("profile_version"), payload["last_success"],
+                    ),
+                )
+            }):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     bound = connection.execute(select(m.company_sources).where(
         m.company_sources.c.id == params["source_broken_id"],
