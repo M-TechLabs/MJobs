@@ -24,14 +24,14 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `e725da9c0ad63d68f9352ea5287eea0d2161d25e` (tree
-  `ac9c74d683e76c9d8ee66ba1a474cb6c41e80068`), followed only by this
+  `92c3b2115ddfd8ac5482eff636261e1e598f3b8d` (tree
+  `9cac66069600ef32044cf4299018e8a1d159b4c5`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
   `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`,
-  `d10498c74...`, `79739dda5...`, `555efb841...`, `6ee9a565e...`, and
-  `5b8a8e60c...` remain preserved in history. The final published head is
-  recorded in the PR description.
+  `d10498c74...`, `79739dda5...`, `555efb841...`, `6ee9a565e...`,
+  `5b8a8e60c...`, and `e725da9c0...` remain preserved in history. The final
+  published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -557,6 +557,34 @@ free and 90% committed boundaries preserved).
   validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
   clean.
 
+## Continuation nested block auto width and calc unary syntax (exact code head `92c3b2115`)
+
+- `92c3b2115` — `fix(discovery): resolve nested block auto width and calc
+  unary syntax (Refs #173)`: zero containing-block width now propagates
+  through auto-width block wrappers so nested percentage/max-width clipping is
+  suppressed, and `calc()` unary signs must immediately precede numeric
+  literals so invalid spaced or doubled signs no longer hide visible labels.
+  Extended the inert mounted synthetic browser fixture with nested auto-width
+  and calc unary cases.
+- Two new nested-auto/unary structured-text and TestedRecruits regressions
+  failed before the fix (auto-width block wrappers leaked nested percentage
+  clipped words; invalid `- 0px`, `+ 0px`, and `--0px` hid visible labels) and
+  passed after it. Exact-head focused and affected group on
+  `92c3b2115ddfd8ac5482eff636261e1e598f3b8d`: `774 passed, 337 subtests passed
+  in 19.94s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Headless mounted browser readback on the exact code
+  head: `1 passed in 8.48s` (isolated temp SQLite loopback, built assets,
+  headless Chromium, zero external requests, fresh memory 12.76 GiB free and
+  73% committed). Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  92c3b2115ddfd8ac5482eff636261e1e598f3b8d` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  92c3b2115ddfd8ac5482eff636261e1e598f3b8d` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -571,10 +599,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `e725da9c0ad63d68f9352ea5287eea0d2161d25e`) must be confirmed on that exact
+  `92c3b2115ddfd8ac5482eff636261e1e598f3b8d`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `a41bf9063ac037d34d73f33da2252db01da8ff1f`; because code changed after that
+  `fd1ecdc88f57f5516ecacee88646a8982d4a516c`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. Full
   suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
   requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
