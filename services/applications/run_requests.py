@@ -400,14 +400,6 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
                 connection, profile_id,
             )
         linked = _linked_fact_rows(identity_rows, pinned_row)
-        linked_by_version = {}
-        for row in linked:
-            linked_by_version.setdefault(
-                row["version"], [],
-            ).append(row)
-        raw_fork_size = max(
-            (len(rows) for rows in linked_by_version.values()), default=0,
-        )
         linked_ids = {row["id"] for row in linked}
         candidates = [
             row for row in current if row["id"] in linked_ids
@@ -440,9 +432,15 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             # withdrawn or retired aliases while rejecting conflicting
             # approved forks and duplicate identifiers.
             continue
-        if raw_fork_size > 1 or len(candidates) != 1:
+        if len(candidates) != 1:
             return True
         if approved(candidates[0]) != pinned_row["text"]:
+            return True
+        if any(
+            approved(row) is not None
+            and approved(row) != pinned_row["text"]
+            for row in linked
+        ):
             return True
     return False
 
