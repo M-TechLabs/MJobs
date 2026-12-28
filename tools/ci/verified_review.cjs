@@ -5,12 +5,13 @@
 const REPO = 'M-TechLabs/MJobs';
 const BOT_LOGIN = 'github-actions[bot]';
 const GITHUB_ACTIONS_APP_ID = 15368;
-// Workflow-policy list of exact-head check names. It is NOT the repository's branch-protection
-// required-check set; native branch rules remain the only merge authority.
+// Workflow-policy list of exact-head light PR check names. It is NOT the repository's
+// branch-protection required-check set; native branch rules remain the only merge authority.
+// Pull requests run the fast/light gates only; heavy integration and Compose run in the queue.
 const GATE_CHECKS = [
-  'CI / required', 'Integration / PostgreSQL and Redis',
-  'Disposable Compose / mock end-to-end',
-  'Dependencies / introduced vulnerabilities', 'Security / secret scan',
+  'CI / required',
+  'Dependency review worker / Dependencies / introduced vulnerabilities',
+  'Secret scan worker / Security / secret scan',
 ];
 const UPSTREAM_WORKFLOWS = [
   'CI - fast', 'Integration - PostgreSQL and Redis', 'Connected acceptance — synthetic',
@@ -45,7 +46,7 @@ function evaluate({pr, files, checks, reviews = [], expectedSha}) {
 
 function commentBody(sha) {
   return `${markerFor(sha)}
-Automated verification-only comment for \`${sha}\`. This owner-authored documentation change has all five listed exact-head workflow checks successful. This comment is not an approval, a human review, a semantic code review, a security certification, or product-release acceptance. Repository branch protection and required reviews remain authoritative.`;
+Automated verification-only comment for \`${sha}\`. This owner-authored documentation change has all listed exact-head light workflow checks successful. Heavy validation runs in the merge queue. This comment is not an approval, a human review, a semantic code review, a security certification, or product-release acceptance. Repository branch protection and required reviews remain authoritative.`;
 }
 
 async function run({github, context, core}) {

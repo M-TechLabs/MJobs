@@ -33,17 +33,18 @@ def test_fast_gate_skips_are_limited_to_draft_or_docs_only_python_web_jobs():
             assert not changed_scope.fast_gate_skip_allowed(job, draft=draft, heavy=heavy)
 
 
-def test_heavy_jobs_skip_drafts_and_docs_but_run_for_ready_code_and_code_queue_heads():
+def test_heavy_jobs_run_only_outside_pull_requests_and_once_in_the_merge_queue():
     cases = (
         ('pull_request', True, True, False),
-        ('pull_request', False, True, True),
+        ('pull_request', False, True, False),
         ('pull_request', False, False, False),
         ('merge_group', False, True, True),
         ('merge_group', False, False, True),
         ('push', False, False, True),
+        ('workflow_dispatch', False, False, True),
     )
     for event, draft, heavy, expected in cases:
-        assert changed_scope.heavy_job_should_run(event, draft=draft, heavy=heavy, audit_go=True) is expected
+        assert changed_scope.heavy_job_should_run(event, draft=draft, heavy=heavy) is expected
     assert changed_scope.heavy_required('merge_group', ['docs/policy.md'])
 
 
@@ -91,44 +92,31 @@ def test_sibling_verdicts_fail_closed_on_every_non_success():
     assert sibling_gates.evaluate(_needs(python='skipped'), event='merge_group') == 'fail'
 
 
-def test_sibling_skip_semantics_preserve_pre_go_draft_docs_and_label_events():
+def test_sibling_skip_semantics_preserve_draft_docs_light_pr_and_merge_queue():
     draft = _needs(python='skipped', web='skipped', integration='skipped',
                    connected_acceptance='skipped', dependency_review='skipped',
                    secret_scan='skipped')
     assert sibling_gates.evaluate(draft, event='pull_request', draft=True, heavy=True) == 'pass'
+    assert sibling_gates.evaluate(draft, event='pull_request', draft=True, heavy=True,
+                                  deferred=True) == 'pass'
     assert sibling_gates.evaluate(_needs(changes='skipped'), event='pull_request', draft=True) == 'fail'
     assert sibling_gates.evaluate(_needs(repository='skipped'), event='pull_request', draft=True) == 'fail'
-    docs = _needs(integration='skipped', connected_acceptance='skipped')
-    assert sibling_gates.evaluate(docs, event='pull_request', heavy=False) == 'pass'
+    docs = _needs(python='skipped', web='skipped', integration='skipped',
+                  connected_acceptance='skipped')
+    assert sibling_gates.evaluate(docs, event='pull_request', heavy=False, deferred=True) == 'pass'
     for gate in sibling_gates.LIGHT_GATE_NAMES:
-        assert sibling_gates.evaluate(_needs({gate: 'skipped'}), event='pull_request', heavy=False) == 'fail'
-        assert sibling_gates.evaluate(_needs({gate: 'skipped'}), event='pull_request', deferred=True) == 'fail'
-    pre_go = _needs(integration='skipped', connected_acceptance='skipped')
-    assert sibling_gates.evaluate(pre_go, event='pull_request', deferred=True) == 'pass'
+        assert sibling_gates.evaluate(_needs({gate: 'skipped'}), event='pull_request',
+                                      heavy=False, deferred=True) == 'fail'
+        assert sibling_gates.evaluate(_needs({gate: 'skipped'}), event='pull_request',
+                                      heavy=True, deferred=True) == 'fail'
+    heavy_skipped = _needs(integration='skipped', connected_acceptance='skipped')
+    assert sibling_gates.evaluate(heavy_skipped, event='pull_request', deferred=True) == 'pass'
     for gate in sibling_gates.HEAVY_GATE_NAMES:
-        assert sibling_gates.evaluate(_needs({gate: 'skipped'}), event='pull_request') == 'fail'
-    assert sibling_gates.evaluate(_needs(integration='skipped'), event='pull_request',
-                                  deferred=False, heavy=True) == 'fail'
-    assert sibling_gates.evaluate(pre_go, event='merge_group') == 'fail'
+        assert sibling_gates.evaluate(_needs({gate: 'skipped'}), event='pull_request',
+                                      deferred=False, heavy=True) == 'fail'
+    assert sibling_gates.evaluate(heavy_skipped, event='merge_group') == 'fail'
     assert sibling_gates.evaluate(_needs(), event='merge_group', deferred=True) == 'fail'
-    labeled = _needs(dependency_review='skipped', secret_scan='skipped')
-    for action in ('labeled', 'unlabeled'):
-        assert sibling_gates.evaluate(labeled, event='pull_request', action=action) == 'fail'
-        assert sibling_gates.evaluate(labeled, event='pull_request', action=action,
-                                      verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'pass'
-        assert sibling_gates.evaluate(labeled, event='pull_request', action=action,
-                                      verified_light=frozenset({'dependency_review'})) == 'fail'
-        assert sibling_gates.evaluate(labeled, event='pull_request', action='synchronize') == 'fail'
-        assert sibling_gates.evaluate(labeled, event='pull_request', action='synchronize',
-                                      verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'fail'
-        assert sibling_gates.evaluate(_needs(integration='skipped', dependency_review='skipped',
-                                             secret_scan='skipped'),
-                                       event='pull_request', action=action,
-                                       verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'fail'
-        assert sibling_gates.evaluate(_needs(integration='skipped', connected_acceptance='skipped',
-                                             dependency_review='skipped', secret_scan='skipped'),
-                                       event='pull_request', action=action, deferred=True,
-                                       verified_light=frozenset(sibling_gates.LIGHT_GATE_NAMES)) == 'pass'
+    assert sibling_gates.evaluate(_needs(), event='merge_group') == 'pass'
     for event in ('push', 'workflow_dispatch'):
         assert sibling_gates.evaluate(_needs(integration='skipped', connected_acceptance='skipped',
                                              dependency_review='skipped', secret_scan='skipped'),
@@ -184,14 +172,13 @@ def test_rename_into_docs_still_requires_heavy_jobs(tmp_path, monkeypatch):
 
 
 def test_required_evaluator_cli_reads_exact_env_and_fails_closed(monkeypatch, capsys):
-    for name in ('RESULTS', 'EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY'):
+    for name in ('RESULTS', 'EVENT_NAME', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY'):
         monkeypatch.delenv(name, raising=False)
     assert sibling_gates.main([]) == 1
     monkeypatch.setenv('RESULTS', '{bad json')
     assert sibling_gates.main([]) == 1
     monkeypatch.setenv('RESULTS', json.dumps(_needs()))
     monkeypatch.setenv('EVENT_NAME', 'pull_request')
-    monkeypatch.setenv('ACTION', 'synchronize')
     monkeypatch.setenv('IS_DRAFT', 'false')
     monkeypatch.setenv('HEAVY', 'true')
     monkeypatch.setenv('DEFER_HEAVY', 'false')
@@ -200,7 +187,7 @@ def test_required_evaluator_cli_reads_exact_env_and_fails_closed(monkeypatch, ca
     monkeypatch.setenv('DEFER_HEAVY', 'true')
     monkeypatch.setenv('RESULTS', json.dumps(_needs(integration='skipped', connected_acceptance='skipped')))
     assert sibling_gates.main([]) == 0
-    assert 'heavy validation remains DEFERRED' in capsys.readouterr().out
+    assert 'heavy validation runs only in the merge queue' in capsys.readouterr().out
     monkeypatch.setenv('EVENT_NAME', 'merge_group')
     assert sibling_gates.main([]) == 1
     monkeypatch.setenv('DEFER_HEAVY', 'false')
@@ -210,56 +197,12 @@ def test_required_evaluator_cli_reads_exact_env_and_fails_closed(monkeypatch, ca
     assert sibling_gates.main([]) == 1
 
 
-def test_label_event_light_skip_requires_verified_prior_exact_head_success(monkeypatch, capsys):
-    for name in ('RESULTS', 'EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY',
-                 'GATE_SHA', 'GH_TOKEN'):
-        monkeypatch.delenv(name, raising=False)
-    needs = _needs(dependency_review='skipped', secret_scan='skipped')
-    monkeypatch.setenv('RESULTS', json.dumps(needs))
-    monkeypatch.setenv('EVENT_NAME', 'pull_request')
-    monkeypatch.setenv('ACTION', 'labeled')
-    monkeypatch.setenv('IS_DRAFT', 'false')
-    monkeypatch.setenv('HEAVY', 'true')
-    monkeypatch.setenv('DEFER_HEAVY', 'false')
-    monkeypatch.setenv('GATE_SHA', 'a' * 40)
-    monkeypatch.setenv('GH_TOKEN', 'synthetic-token')
-    calls = []
-    status = {}
-
-    def fake_retrieve(sha, *, token='', deadline=None):
-        calls.append((sha, token))
-        return [{'synthetic': True}]
-
-    def fake_assess(checks, required):
-        assert set(required) == set(sibling_gates.LIGHT_GATE_CHECK_NAMES.values())
-        return {name: status.get(name, 'MISSING') for name in required}
-
-    monkeypatch.setattr(sibling_gates, 'retrieve_checks', fake_retrieve)
-    monkeypatch.setattr(sibling_gates, 'assess_checks', fake_assess)
-    dep_check = sibling_gates.LIGHT_GATE_CHECK_NAMES['dependency_review']
-    sec_check = sibling_gates.LIGHT_GATE_CHECK_NAMES['secret_scan']
-    # Failed, cancelled, running, missing or partially successful prior scans block.
-    for bad in ({}, {dep_check: 'FAILURE'}, {dep_check: 'CANCELLED'},
-                {dep_check: 'PENDING'}, {dep_check: 'SUCCESS'},
-                {dep_check: 'SUCCESS', sec_check: 'FAILURE'}):
-        status.clear()
-        status.update(bad)
-        assert sibling_gates.main([]) == 1, bad
-    assert all(sha == 'a' * 40 and token == 'synthetic-token' for sha, token in calls)
-    # Both prior exact-head light checks succeeded: the non-rerun skip passes.
-    status.clear()
-    status.update({dep_check: 'SUCCESS', sec_check: 'SUCCESS'})
-    assert sibling_gates.main([]) == 0
-    assert 'Every required fast and sibling gate passed' in capsys.readouterr().out
-    # Without a verified exact-head SHA, the skip stays blocked.
-    monkeypatch.setenv('GATE_SHA', '')
-    assert sibling_gates.main([]) == 1
-    monkeypatch.setenv('GATE_SHA', 'a' * 40)
-    # A non-label event never accepts a skipped light gate even if old checks exist.
-    monkeypatch.setenv('ACTION', 'synchronize')
-    calls.clear()
-    assert sibling_gates.main([]) == 1
-    assert calls == []
+def test_required_evaluator_has_no_label_or_check_run_lookup():
+    source = (ROOT / 'tools/ci/sibling_gates.py').read_text('utf-8')
+    assert 'audit-go' not in source
+    assert 'retrieve_checks' not in source
+    assert 'GH_TOKEN' not in source
+    assert 'GATE_SHA' not in source
 
 
 def _workflows():
@@ -351,39 +294,42 @@ def test_cancel_in_progress_is_never_unconditional_for_push_or_queue_runs():
                     assert name == 'mjobs-deployment-candidate.yml'
 
 
-def test_ci_reruns_on_ready_for_review_and_light_scans_skip_label_only_events():
+def test_pr_ci_is_light_and_ready_for_review_reruns_without_label_events():
     docs = dict(_workflows())
     ci = docs['ci.yml']
-    assert 'ready_for_review' in ci['on']['pull_request']['types']
-    assert {'labeled', 'unlabeled', 'synchronize'} <= set(ci['on']['pull_request']['types'])
+    types = set(ci['on']['pull_request']['types'])
+    assert {'opened', 'synchronize', 'reopened', 'ready_for_review'} == types
+    assert 'labeled' not in types and 'unlabeled' not in types
     assert ci['jobs']['required']['if'] == 'always()'
     assert "github.event.pull_request.draft == false" in ci['jobs']['python']['if']
     assert "needs.changes.outputs.heavy == 'true'" in ci['jobs']['web']['if']
     for job_id in ('integration', 'connected_acceptance'):
-        condition = ' '.join(ci['jobs'][job_id]['if'].split())
-        assert "github.event_name == 'merge_group'" in condition
-        assert "github.event_name == 'pull_request'" in condition
-        assert 'github.event.pull_request.draft == false' in condition
-        assert "needs.changes.outputs.heavy == 'true'" in condition
-        assert "github.event.action !=" not in condition
+        assert ' '.join(ci['jobs'][job_id]['if'].split()) == "github.event_name == 'merge_group'"
     for job_id in ('dependency_review', 'secret_scan'):
         condition = ' '.join(ci['jobs'][job_id]['if'].split())
-        assert "github.event.action != 'labeled'" in condition
-        assert "github.event.action != 'unlabeled'" in condition
-        assert 'ready_for_review' not in condition
+        assert condition == (
+            "(github.event_name == 'merge_group') || "
+            "(github.event_name == 'pull_request' && github.event.pull_request.draft == false)"
+        )
     for worker in ('integration.yml', 'connected-acceptance.yml',
                    'dependency-review.yml', 'secret-scan.yml'):
         assert 'pull_request' not in docs[worker]['on'] and 'merge_group' not in docs[worker]['on']
-    assert 'github.event.pull_request.draft == false' in docs['integration.yml']['jobs']['shard']['if']
-    assert 'github.event.pull_request.draft == false' in docs['connected-acceptance.yml']['jobs']['full-stack']['if']
-    assert 'github.event.pull_request.draft == false' in docs['dependency-review.yml']['jobs']['review']['if']
-    assert 'github.event.pull_request.draft == false' in docs['secret-scan.yml']['jobs']['scan']['if']
+    assert docs['integration.yml']['jobs']['changes']['if'] == "github.event_name != 'pull_request'"
+    assert docs['integration.yml']['jobs']['shard']['if'] == "github.event_name != 'pull_request'"
+    assert docs['connected-acceptance.yml']['jobs']['changes']['if'] == "github.event_name != 'pull_request'"
+    assert docs['connected-acceptance.yml']['jobs']['full-stack']['if'] == "github.event_name != 'pull_request'"
+    assert docs['integration.yml']['jobs']['required']['if'] == 'always()'
+    assert docs['connected-acceptance.yml']['jobs']['required']['if'] == 'always()'
+    assert docs['dependency-review.yml']['jobs']['review']['if'] == "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
+    assert docs['secret-scan.yml']['jobs']['scan']['if'] == "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
     integration_required = docs['integration.yml']['jobs']['required']
     post_shard = [step for step in integration_required['steps']
                   if step.get('uses', '').startswith(('actions/checkout@', 'actions/download-artifact@'))
                   or step.get('name', '').startswith('Reconcile every exact integration')]
     assert len(post_shard) == 3
-    assert all("env.DRAFT != 'true'" in step.get('if', '') for step in post_shard)
+    assert all('if' not in step for step in post_shard)
+    script = ' '.join(integration_required['steps'][0]['run'].split())
+    assert 'DRAFT' not in script and 'HEAVY' not in script
 
 
 def test_merge_group_uses_separate_non_cancelling_ci_group():
@@ -476,7 +422,7 @@ def test_integration_changes_job_uses_its_own_switch_and_heartbeat():
 
 
 @pytest.mark.parametrize('event,fork,template,local', [
-    ('pull_request', False, False, True), ('pull_request', True, False, False),
+    ('pull_request', False, False, False), ('pull_request', True, False, False),
     ('workflow_dispatch', False, False, True), ('workflow_dispatch', False, True, False),
     ('schedule', False, False, False),
 ])
@@ -572,57 +518,73 @@ def test_required_gate_is_hosted_and_evaluates_results_without_polling():
     assert job['runs-on'] == 'ubuntu-24.04'
     assert job['timeout-minutes'] == '10'
     assert set(job['needs']) == set(sibling_gates.REQUIRED_NEED_NAMES)
-    assert job['permissions'] == {'checks': 'read', 'contents': 'read'}
-    assert job['env']['GH_TOKEN'] == '${{ github.token }}'
-    assert job['env']['GATE_SHA'] == '${{ github.event.pull_request.head.sha || github.sha }}'
+    assert job['permissions'] == {'contents': 'read'}
     assert job['env']['RESULTS'] == '${{ toJSON(needs) }}'
+    assert job['env']['DEFER_HEAVY'] == "${{ github.event_name == 'pull_request' }}"
+    assert 'GH_TOKEN' not in job['env'] and 'GATE_SHA' not in job['env']
     assert job['steps'][-1]['run'] == 'python -m tools.ci.sibling_gates'
     assert '--timeout-seconds' not in job['steps'][-1]['run']
 
 
-def test_exact_head_labels_and_inventory():
+def test_pr_audit_labels_never_schedule_heavy_ci_and_check_names_remain():
     docs = dict(_workflows())
-    light = {'ci.yml'}
-    invalid = [(), ('audit-go',), ('audit-go:' + 'b' * 40,), ('audit-go:aaaaaaa',),
-               ('comment audit-go:' + 'a' * 40,), ('audit-go:' + 'a' * 41,),
-               ('audit-go:' + 'a' * 40 + ' ',)]
-    for labels in invalid:
-        active = set()
-        for name, doc in docs.items():
-            if 'pull_request' not in doc['on']:
-                continue
-            for job in doc['jobs'].values():
-                if _condition(job.get('if', 'True'), labels=labels):
-                    active.add(name)
-        assert active == light
-    for name in ('integration.yml', 'connected-acceptance.yml'):
+    exact = ('audit-go:' + 'a' * 40,)
+    assert {
+        name for name, doc in docs.items() if 'pull_request' in doc['on']
+    } == {'ci.yml', 'deepseek-pr-review.yml'}
+    for name in docs:
+        source = (ROOT / '.github/workflows' / name).read_text('utf-8')
+        if name == 'deepseek-pr-review.yml':
+            continue
+        assert 'audit-go' not in source, name
+    # Heavy specialized suites run from merge groups and non-PR schedules/dispatch.
+    for name in ('scoring-acceptance.yml', 'ai-task-settings-acceptance.yml',
+                 'codespaces.yml', 'fleet-control.yml'):
+        triggers = set(docs[name]['on'])
+        assert 'merge_group' in triggers and 'pull_request' not in triggers, name
         for job in docs[name]['jobs'].values():
-            expr = job.get('if', 'True')
-            assert _condition(expr, labels=('audit-go:' + 'a' * 40,))
-            assert _condition(expr, labels=('AUDIT-GO:' + 'A' * 40,))  # documented limitation
-            assert not _condition(expr, labels=('audit-go:' + 'a' * 40,), head='b' * 40)
-            assert _condition(expr, labels=('audit-go:' + 'a' * 40,), fork=True)
+            assert _condition(job.get('if', 'True'), event='pull_request', labels=exact)
+            assert _condition(job.get('if', 'True'), event='merge_group', labels=exact)
     ci_jobs = docs['ci.yml']['jobs']
     for job_id in ('integration', 'connected_acceptance'):
         expr = ci_jobs[job_id]['if']
-        exact = ('audit-go:' + 'a' * 40,)
-        assert _condition(expr, labels=exact)
-        assert _condition(expr, labels=('AUDIT-GO:' + 'A' * 40,))
-        assert not _condition(expr, labels=('audit-go:' + 'b' * 40,))
-        assert not _condition(expr, labels=())
-        assert not _condition(expr, labels=exact, draft=True)
-        assert not _condition(expr, labels=exact, heavy=False)
+        assert not _condition(expr, event='pull_request', labels=())
+        assert not _condition(expr, event='pull_request', labels=exact)
+        assert not _condition(expr, event='pull_request', labels=exact, draft=False)
         assert _condition(expr, event='merge_group', heavy=False)
-        assert _condition(expr, labels=exact, fork=True)
+        assert _condition(expr, event='merge_group', labels=exact)
     for job_id in ('dependency_review', 'secret_scan'):
         expr = ci_jobs[job_id]['if']
-        assert _condition(expr, labels=())
-        assert _condition(expr, labels=('audit-go:' + 'a' * 40,))
-        assert _condition(expr, action='ready_for_review')
-        assert not _condition(expr, action='labeled')
-        assert not _condition(expr, action='unlabeled')
+        assert _condition(expr, event='pull_request', labels=())
+        assert _condition(expr, event='pull_request', labels=exact)
+        assert _condition(expr, event='pull_request', labels=exact, action='labeled')
         assert not _condition(expr, draft=True)
         assert _condition(expr, event='merge_group', heavy=False)
+        assert not _condition(expr, event='push')
+        assert not _condition(expr, event='workflow_dispatch')
+    for name, heavy_job in (('integration.yml', 'shard'),
+                            ('connected-acceptance.yml', 'full-stack')):
+        for job_id in ('changes', heavy_job):
+            expr = docs[name]['jobs'][job_id]['if']
+            assert not _condition(expr, event='pull_request', labels=exact)
+            assert not _condition(expr, event='pull_request', labels=())
+            assert _condition(expr, event='merge_group', labels=exact)
+            assert _condition(expr, event='schedule', labels=())
+            assert _condition(expr, event='workflow_dispatch', labels=())
+        assert docs[name]['jobs']['required']['if'] == 'always()'
+    # The comment-only first-pass review remains fork-guarded and exact-head label gated.
+    review = docs['deepseek-pr-review.yml']['jobs']['review']['if']
+    assert _condition(review, labels=exact)
+    assert not _condition(review, labels=())
+    assert not _condition(review, labels=exact, fork=True)
+    # Preserve stable caller/job names used by required checks and downstream tooling.
+    assert ci_jobs['required']['name'] == 'CI / required'
+    assert ci_jobs['integration']['name'] == 'Integration worker'
+    assert ci_jobs['connected_acceptance']['name'] == 'Connected acceptance worker'
+    assert docs['integration.yml']['jobs']['required']['name'] == 'Integration / PostgreSQL and Redis'
+    assert docs['connected-acceptance.yml']['jobs']['required']['name'] == 'Disposable Compose / mock end-to-end'
+    assert docs['dependency-review.yml']['jobs']['review']['name'] == 'Dependencies / introduced vulnerabilities'
+    assert docs['secret-scan.yml']['jobs']['scan']['name'] == 'Security / secret scan'
     for name, doc in docs.items():
         if not isinstance(doc.get('on'), dict) or 'merge_group' not in doc['on']:
             continue
@@ -637,7 +599,11 @@ def test_exact_head_labels_and_inventory():
             assert _runner_labels(job['runs-on'], event='merge_group') <= {'ubuntu-24.04', 'windows-latest'}
             assert _runner_labels(job['runs-on'], event='pull_request', fork=True) <= {'ubuntu-24.04', 'windows-latest'}
         assert 'github.run_id' in doc['concurrency']['group']
-        assert not _condition(doc['concurrency']['cancel-in-progress'][3:-2], event='merge_group')
+        cancel = doc['concurrency']['cancel-in-progress']
+        if cancel.startswith('${{'):
+            assert not _condition(cancel[3:-2], event='merge_group')
+        else:
+            assert cancel == 'false', name
 
 
 def test_audit_policy_rejects_missing_gate_extra_job_and_missing_queue(tmp_path):
@@ -652,18 +618,19 @@ def test_audit_policy_rejects_missing_gate_extra_job_and_missing_queue(tmp_path)
     for mutated in (original.replace('  workflow_call:\n', '  pull_request:\n    branches: [main]\n', 1),
                     original.replace("  schedule:\n    - cron: '17 3 * * *'\n", ''),
                     original.replace('jobs:\n', 'jobs:\n  surprise:\n    runs-on: ubuntu-24.04\n'),
-                    original.replace('cancel-in-progress: ${{', 'cancel-in-progress: true # ${{')):
+                    original.replace('cancel-in-progress: ${{', 'cancel-in-progress: true # ${{'),
+                    original.replace('if: github.event_name != \'pull_request\'\n    name: Scope',
+                                     'if: github.event_name != \'pull_request\' || contains(github.event.pull_request.labels.*.name, \'audit-go\')\n    name: Scope')):
         target.write_text(mutated, encoding='utf-8')
         assert check_pr_audit_contract(tmp_path)
     target.write_text(original, encoding='utf-8')
     ci_target = folder / 'ci.yml'
     ci_original = ci_target.read_text('utf-8')
     for mutated in (
-            ci_original.replace("github.event.action != 'labeled'", 'true'),
-            ci_original.replace(
-                "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', "
-                "github.event.pull_request.head.sha)) &&\n       needs.changes.outputs.heavy == 'true')",
-                "needs.changes.outputs.heavy == 'true')", 1),
+            ci_original.replace('types: [opened, synchronize, reopened, ready_for_review]',
+                                'types: [opened, synchronize, reopened, ready_for_review, labeled]'),
+            ci_original.replace("    if: github.event_name == 'merge_group'\n    uses: ./.github/workflows/integration.yml",
+                                "    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'audit-go')\n    uses: ./.github/workflows/integration.yml", 1),
             ci_original.replace('    uses: ./.github/workflows/secret-scan.yml\n',
                                 '    uses: ./.github/workflows/secret-scan.yml\n    secrets: inherit\n'),
             ci_original.replace('      contents: read\n      pull-requests: read', '      contents: write'),
@@ -673,18 +640,17 @@ def test_audit_policy_rejects_missing_gate_extra_job_and_missing_queue(tmp_path)
     ci_target.write_text(ci_original, encoding='utf-8')
 
 
-def test_pre_go_sibling_deferral_is_pr_only_and_still_requires_light_checks(monkeypatch, capsys):
-    for name in ('RESULTS', 'EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY'):
+def test_pr_heavy_deferral_is_pr_only_and_still_requires_light_checks(monkeypatch, capsys):
+    for name in ('RESULTS', 'EVENT_NAME', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY'):
         monkeypatch.delenv(name, raising=False)
     needs = _needs(integration='skipped', connected_acceptance='skipped')
     monkeypatch.setenv('RESULTS', json.dumps(needs))
     monkeypatch.setenv('EVENT_NAME', 'pull_request')
-    monkeypatch.setenv('ACTION', 'synchronize')
     monkeypatch.setenv('IS_DRAFT', 'false')
     monkeypatch.setenv('HEAVY', 'true')
     monkeypatch.setenv('DEFER_HEAVY', 'true')
     assert sibling_gates.main([]) == 0
-    assert 'heavy validation remains DEFERRED' in capsys.readouterr().out
+    assert 'heavy validation runs only in the merge queue' in capsys.readouterr().out
     monkeypatch.setenv('RESULTS', json.dumps(_needs(integration='skipped',
                                                      connected_acceptance='skipped',
                                                      secret_scan='failure')))
@@ -700,20 +666,18 @@ def test_pre_go_sibling_deferral_is_pr_only_and_still_requires_light_checks(monk
     assert sibling_gates.main([]) == 1
 
 
-def test_heavy_aggregate_shell_requires_success_unless_pr_scope_exception():
+def test_heavy_aggregate_shell_requires_success_without_pr_scope_exception():
     import os
     import shutil
     bash = shutil.which('bash') if os.name != 'nt' else r'C:\Program Files\Git\bin\bash.exe'
     docs = dict(_workflows())
     for name in ('integration.yml', 'connected-acceptance.yml'):
         script = docs[name]['jobs']['required']['steps'][0]['run']
-        for result, heavy, draft, expected in (
-                ('success', 'true', '', 0), ('failure', 'true', '', 1),
-                ('cancelled', 'true', '', 1), ('skipped', 'true', '', 1),
-                ('skipped', 'false', 'false', 0), ('skipped', 'true', 'true', 0)):
-            env = dict(os.environ, RESULT=result, HEAVY=heavy, DRAFT=draft)
+        for result, expected in (
+                ('success', 0), ('failure', 1), ('cancelled', 1), ('skipped', 1)):
+            env = dict(os.environ, RESULT=result)
             run = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, check=False)
-            assert run.returncode == expected, (name, result, heavy, draft, run.stdout)
+            assert run.returncode == expected, (name, result, run.stdout)
 
 
 def test_web_caps_vitest_workers_only_on_the_local_runner():

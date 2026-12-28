@@ -32,11 +32,9 @@ def fast_gate_skip_allowed(job: str, *, draft: bool, heavy: bool) -> bool:
     return job in {'python', 'web'} and (draft or not heavy)
 
 
-def heavy_job_should_run(event: str, *, draft: bool, heavy: bool, audit_go: bool = False) -> bool:
-    """Mirror scheduling for tests; workflow expressions enforce audit GO directly."""
-    if event != 'pull_request':
-        return True
-    return audit_go and heavy and not draft
+def heavy_job_should_run(event: str, *, draft: bool = False, heavy: bool = True) -> bool:
+    """Mirror scheduling for tests; heavy jobs run outside pull requests only."""
+    return event != 'pull_request'
 
 
 def changed_paths() -> list[str] | None:

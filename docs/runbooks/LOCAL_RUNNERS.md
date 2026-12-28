@@ -1,9 +1,10 @@
 # Local CI runners (mtl-local)
 
 Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may run on M-TechLabs
-organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
-request, manual and merge-group runs. Privileged Docker-capable ephemeral runners are approved. Fork
-pull requests never use them. A merge group uses the local Docker runners only when the merge queue
+organization runners on MulattoTechBox for pull request runs, and the integration shards for manual
+and merge-group runs. Pull-request CI is light and does not run integration or Compose. Privileged
+Docker-capable ephemeral runners are approved. Fork pull requests never use them. A merge group uses
+the local Docker runners only when the merge queue
 is readable, the queue entry for the group's own pull request has this run's merge commit as its
 `headCommit`, every pull request in that commit range is same-repository, the base commit is on
 `main`, the queue contains no fork pull request, and no older active merge-group integration run

@@ -39,8 +39,7 @@ ROUTED_RUNS_ON = (
 ROUTED_DOCKER_RUNS_ON = (
     "${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
     "&& github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) "
-    "&& !inputs.postgres_template || github.event_name == 'pull_request' "
-    "&& github.event.pull_request.head.repo.full_name == github.repository "
+    "&& !inputs.postgres_template "
     "|| github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)) "
     "&& needs.changes.outputs.local == 'true' && "
     """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
@@ -94,15 +93,10 @@ CALLED_WORKFLOW_CONCURRENCY = {
         'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
     },
 }
-HEAVY_CALL_CONDITION = (
-    "(github.event_name == 'merge_group') || "
-    "(github.event_name == 'pull_request' && github.event.pull_request.draft == false && "
-    "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && "
-    "needs.changes.outputs.heavy == 'true')")
+HEAVY_CALL_CONDITION = "github.event_name == 'merge_group'"
 LIGHT_CALL_CONDITION = (
     "(github.event_name == 'merge_group') || "
-    "(github.event_name == 'pull_request' && github.event.pull_request.draft == false && "
-    "github.event.action != 'labeled' && github.event.action != 'unlabeled')")
+    "(github.event_name == 'pull_request' && github.event.pull_request.draft == false)")
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
@@ -135,7 +129,6 @@ def check_markdown(root: Path, paths: list[str]) -> list[str]:
 # first-pass review may only write PR comments, and only for same-repository PRs.
 COMMENT_ONLY_PR_JOB = ('deepseek-pr-review.yml', 'review')
 AUDIT_GO = "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))"
-PR_AUDIT_GATE = "github.event_name != 'pull_request' || " + AUDIT_GO
 FORK_GUARD = (
     'github.event.pull_request.head.repo.full_name == github.repository && '
     'github.event.pull_request.head.repo.fork == false && '
@@ -277,13 +270,14 @@ def _unconditional_failure_gate(item: object) -> bool:
             and item.get('continue-on-error') in (None, False, 'false'))
 
 
-# Reviewed conditions: PR draft/docs scoping and direct exact-head audit membership.
-# Merge groups never use PR scope exceptions; their aggregates require execution.
+# Reviewed conditions: PR draft/docs scoping and merge-queue-only heavy workers.
+# Heavy integration and connected acceptance never run for pull requests; their
+# aggregates require every shard/full-stack result on merge groups and other
+# non-PR events.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
 FAST_SCOPE_JOB_CONDITION = "(github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')"
-HEAVY_SCOPE_JOB_CONDITION = (
-    "github.event_name != 'pull_request' || (" + AUDIT_GO
-    + " && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')")
+WORKER_JOB_CONDITION = "github.event_name != 'pull_request'"
+HEAVY_SCOPE_JOB_CONDITION = WORKER_JOB_CONDITION
 
 
 HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
@@ -603,15 +597,15 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     needs = set(needs_raw) if isinstance(needs_raw, list) else {needs_raw}
     if required.get('if') != 'always()' or needs != expected_needs:
         errors.append('ci.yml: CI / required must always aggregate the exact fast and sibling job inventory')
-    if required.get('permissions') != {'checks': 'read', 'contents': 'read'}:
-        errors.append('ci.yml: CI / required must use only contents: read and checks: read for result evaluation')
+    if required.get('permissions') != {'contents': 'read'}:
+        errors.append('ci.yml: CI / required must use only contents: read for result evaluation')
     required_env = required.get('env') if isinstance(required, dict) else None
     if not isinstance(required_env, dict):
         errors.append('ci.yml: CI / required must declare its evaluation environment')
         required_env = {}
     if _normalize_expression(required_env.get('RESULTS')) != '${{ toJSON(needs) }}':
         errors.append('ci.yml: CI / required must evaluate the exact needs results')
-    for key in ('EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY', 'GATE_SHA', 'GH_TOKEN'):
+    for key in ('EVENT_NAME', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY'):
         if key not in required_env:
             errors.append(f'ci.yml: CI / required evaluation environment is missing {key}')
     required_steps = required.get('steps', []) if isinstance(required, dict) else []
@@ -635,8 +629,7 @@ def check_fast_skip_contract(root: Path) -> list[str]:
     except OSError:
         errors.append('tools/ci/sibling_gates.py: required gate evaluator source is missing')
     else:
-        for token in ('fast_gate_skip_allowed', 'sibling_skip_allowed',
-                      'verified_prior_light_successes'):
+        for token in ('fast_gate_skip_allowed', 'sibling_skip_allowed'):
             if token not in evaluator_source:
                 errors.append(f'tools/ci/sibling_gates.py: required evaluator must use {token}')
     return errors
@@ -655,16 +648,39 @@ def check_private_paths(root: Path) -> list[str]:
 
 
 def check_pr_audit_contract(root: Path) -> list[str]:
-    """Pin the reviewed scheduling boundary; no candidate script authorizes heavy PR jobs."""
-    extra = {'scoring-acceptance.yml', 'ai-task-settings-acceptance.yml',
-             'codespaces.yml', 'fleet-control.yml'}
-    expected_pr = {'ci.yml', 'deepseek-pr-review.yml'} | extra
+    """Pin the light-PR / heavy-merge-queue boundary.
+
+    Only the fast CI caller and the comment-only first-pass review may trigger on
+    pull_request. Heavy integration, connected acceptance and specialized
+    acceptance workflows run from merge_group (plus their non-PR schedules or
+    manual dispatches); exact-head audit labels never schedule them on a PR.
+    """
+    expected_pr = {'ci.yml', 'deepseek-pr-review.yml'}
+    heavy_specialized = ('scoring-acceptance.yml', 'ai-task-settings-acceptance.yml',
+                         'codespaces.yml', 'fleet-control.yml')
     errors = []
     docs = {p.name: yaml.load(p.read_text('utf-8'), Loader=yaml.BaseLoader)
             for p in (root / '.github/workflows').glob('*.yml')}
+    sources = {p.name: p.read_text('utf-8')
+               for p in (root / '.github/workflows').glob('*.yml')}
     actual_pr = {name for name, doc in docs.items() if 'pull_request' in _trigger_names(doc)}
     if actual_pr != expected_pr:
-        errors.append('PR audit: unexpected pull_request workflow inventory')
+        errors.append('PR audit: expected only ci.yml and deepseek-pr-review.yml to trigger on pull_request')
+    expected_worker_jobs = {
+        'ci.yml': {'changes', 'python', 'web', 'repository', 'integration',
+                   'connected_acceptance', 'dependency_review', 'secret_scan', 'required'},
+        'integration.yml': {'changes', 'shard', 'required'},
+        'connected-acceptance.yml': {'changes', 'full-stack', 'required'},
+        'dependency-review.yml': {'review'},
+        'secret-scan.yml': {'scan'},
+    }
+    for filename, expected_jobs in expected_worker_jobs.items():
+        actual_jobs = set(docs.get(filename, {}).get('jobs', {}))
+        if actual_jobs != expected_jobs:
+            errors.append(f'{filename}: gating job inventory changed')
+    for name, source in sources.items():
+        if name != 'deepseek-pr-review.yml' and 'audit-go' in source:
+            errors.append(f'{name}: audit-go labels must not schedule CI or heavy gates')
     for name in expected_pr:
         doc = docs.get(name, {})
         triggers = doc.get('on', {}) if isinstance(doc, dict) else {}
@@ -677,22 +693,24 @@ def check_pr_audit_contract(root: Path) -> list[str]:
             errors.append(f'{name}: merge groups need full validation and unique non-cancelling groups')
         if name == 'ci.yml':
             types = triggers.get('pull_request', {}).get('types', []) if isinstance(triggers, dict) else []
-            if not {'opened', 'synchronize', 'reopened', 'ready_for_review',
-                    'labeled', 'unlabeled'} <= set(types):
-                errors.append('ci.yml: pull_request action inventory changed')
+            if set(types) != {'opened', 'synchronize', 'reopened', 'ready_for_review'}:
+                errors.append('ci.yml: pull_request action inventory changed; audit label actions must not trigger CI')
             continue
         types = triggers.get('pull_request', {}).get('types', []) if isinstance(triggers, dict) else []
-        if name != 'deepseek-pr-review.yml' and not {'labeled', 'unlabeled', 'synchronize'} <= set(types):
-            errors.append(f'{name}: audit label changes and new heads must reevaluate')
-        jobs = doc.get('jobs', {})
-        for job_id, job in jobs.items():
-            expected = PR_AUDIT_GATE
-            if name == 'deepseek-pr-review.yml':
-                expected = FORK_GUARD
-            if _normalize_expression(job.get('if')) != expected:
-                errors.append(f'{name}/{job_id}: exact-head audit expression changed or missing')
+        if not {'opened', 'synchronize', 'reopened', 'ready_for_review',
+                'labeled', 'unlabeled'} <= set(types):
+            errors.append(f'{name}: exact-head review action inventory changed')
+        job = doc.get('jobs', {}).get('review', {}) if isinstance(doc, dict) else {}
+        if _normalize_expression(job.get('if')) != FORK_GUARD:
+            errors.append(f'{name}/review: exact-head audit expression changed or missing')
     if set(docs.get('verified-review.yml', {}).get('on', {})) != {'workflow_dispatch'}:
         errors.append('verified-review.yml: documentation comments must be manual, not a fourth pre-GO family')
+    for filename in heavy_specialized:
+        triggers = _trigger_names(docs.get(filename, {}))
+        if 'merge_group' not in triggers:
+            errors.append(f'{filename}: heavy acceptance must run on merge_group')
+        if 'pull_request' in triggers:
+            errors.append(f'{filename}: heavy acceptance must not run on pull_request')
     for filename, expected_triggers in CALLED_WORKFLOW_TRIGGERS.items():
         doc = docs.get(filename, {})
         actual_triggers = _trigger_names(doc)
@@ -705,12 +723,12 @@ def check_pr_audit_contract(root: Path) -> list[str]:
     for filename, heavy_job in (('integration.yml', 'shard'), ('connected-acceptance.yml', 'full-stack')):
         doc = docs.get(filename, {})
         jobs = doc.get('jobs', {}) if isinstance(doc, dict) else {}
-        for job_id, job in jobs.items():
-            expected = (HEAVY_SCOPE_JOB_CONDITION if job_id == heavy_job
-                        else f'always() && ({PR_AUDIT_GATE})' if job_id == 'required'
-                        else PR_AUDIT_GATE)
-            if _normalize_expression(job.get('if')) != expected:
-                errors.append(f'{filename}/{job_id}: exact-head audit expression changed or missing')
+        if _normalize_expression(jobs.get('changes', {}).get('if')) != WORKER_JOB_CONDITION:
+            errors.append(f'{filename}/changes: heavy worker scope condition changed or missing')
+        if _normalize_expression(jobs.get(heavy_job, {}).get('if')) != WORKER_JOB_CONDITION:
+            errors.append(f'{filename}/{heavy_job}: heavy worker must not run for pull_request')
+        if _normalize_expression(jobs.get('required', {}).get('if')) != 'always()':
+            errors.append(f'{filename}/required: aggregate must always report')
     for filename, job_id in (('dependency-review.yml', 'review'), ('secret-scan.yml', 'scan')):
         doc = docs.get(filename, {})
         job = doc.get('jobs', {}).get(job_id, {}) if isinstance(doc, dict) else {}
