@@ -1319,3 +1319,254 @@ def test_reopened_partial_repair_conflict_refuses_stale_repair_after_winner_appe
                 assert connection.execute(select(m.attempts.c.id)).first() is None
     finally:
         reopened.engine.dispose()
+
+
+def test_reopened_repeated_partial_regeneration_preserves_answers_and_follow_up(tmp_path):
+    store, database, output, app_id = _create_application(
+        tmp_path, name="repeat-partial", applied=False)
+    fingerprint, _ = _insert_mocked_documents(store, app_id)
+    _insert_answer_export(store, app_id, fingerprint)
+    version = store.profile(PROFILE_ID)["version"]
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+
+    with _client(store, output) as client:
+        prepared = client.post(manifest_url)
+        assert prepared.status_code == 200, prepared.text
+        first = prepared.json()
+        assert first["manifest_version"] == 1
+        assert first["artifacts"]["follow_up"]["state"] == "missing"
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        failed = _mark_follow_up_unbound(
+            _mark_draft_answers_failed(first))
+        failed_id = _replace_persisted_manifest(reopened, app_id, 1, failed)
+        with _client(reopened, output) as client:
+            partial = client.get(versions_url + "/latest").json()
+            assert partial["manifest_id"] == failed_id
+            assert partial["invalid_artifacts"] == [
+                "draft_answers", "follow_up"]
+            old_follow_up = client.get(versions_url + "/1/follow-up")
+            assert old_follow_up.status_code == 409
+            assert old_follow_up.json()["detail"]["code"] == (
+                "APPLICATION_KIT_MANIFEST_CHANGED")
+
+            typed_text = "Typed partial answer preserved"
+            writer_one = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 1,
+                "answers": [{"question": QUESTION, "text": typed_text,
+                             "reviewed": True}],
+            })
+            assert writer_one.status_code == 200, writer_one.text
+            second = writer_one.json()
+            assert second["manifest_version"] == 2
+            assert "invalid_artifacts" not in second
+            assert second["profile"] == first["profile"]
+            assert second["job"] == first["job"]
+            for name in ("tailored_resume", "cover_letter"):
+                assert second["artifacts"][name] == first["artifacts"][name], name
+            draft = second["artifacts"]["draft_answers"]
+            typed_bytes = (
+                f"Question: {QUESTION}\nAnswer: {typed_text}\n"
+            ).encode("utf-8")
+            assert draft["version"] == 2
+            assert draft["sha256"]["txt"] == hashlib.sha256(
+                typed_bytes).hexdigest()
+            follow_up = second["artifacts"]["follow_up"]
+            assert follow_up["state"] == "missing"
+            assert not any(key in follow_up for key in (
+                "artifact_id", "version", "sha256"))
+            new_follow_up = client.get(versions_url + "/2/follow-up")
+            assert new_follow_up.status_code == 404
+            assert new_follow_up.json()["detail"]["code"] == (
+                "APPLICATION_KIT_FOLLOW_UP_NOT_FOUND")
+            assert client.get(versions_url + "/1").json() == partial
+            assert [row["manifest_version"] for row in _kit_rows_for(
+                reopened, app_id)] == [1, 2]
+    finally:
+        reopened.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with _client(reopened, output) as client:
+            assert client.get(versions_url + "/latest").json() == second
+            repeated_plain = client.post(manifest_url)
+            assert repeated_plain.status_code == 200, repeated_plain.text
+            assert repeated_plain.json() == second
+            assert [row["manifest_version"] for row in _kit_rows_for(
+                reopened, app_id)] == [1, 2]
+
+            set_application_pipeline_status(
+                reopened, PROFILE_ID, app_id, "APPLIED", "repeat-partial-status")
+            writer_two = client.post(manifest_url)
+            assert writer_two.status_code == 200, writer_two.text
+            third = writer_two.json()
+            assert third["manifest_version"] == 3
+            assert "invalid_artifacts" not in third
+            assert third["profile"] == first["profile"]
+            assert third["job"] == first["job"]
+            for name in ("tailored_resume", "cover_letter", "draft_answers"):
+                assert third["artifacts"][name] == second["artifacts"][name], name
+            new_follow_up = third["artifacts"]["follow_up"]
+            assert new_follow_up["state"] == "review_required"
+            downloaded = client.get(versions_url + "/3/follow-up")
+            assert downloaded.status_code == 200, downloaded.text
+            assert hashlib.sha256(downloaded.content).hexdigest() == (
+                new_follow_up["sha256"]["txt"])
+            assert client.get(versions_url + "/2/follow-up").status_code == 404
+            assert client.get(versions_url + "/1/follow-up").status_code == 409
+            assert client.get(versions_url + "/1").json() == partial
+            assert client.get(versions_url + "/2").json() == second
+            assert client.get(versions_url + "/latest").json() == third
+            assert [row["manifest_version"] for row in _kit_rows_for(
+                reopened, app_id)] == [1, 2, 3]
+
+            stale_retry = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 2,
+                "answers": [{"question": QUESTION, "text": typed_text,
+                             "reviewed": True}],
+            })
+            assert stale_retry.status_code == 200, stale_retry.text
+            assert stale_retry.json() == third
+            assert [row["manifest_version"] for row in _kit_rows_for(
+                reopened, app_id)] == [1, 2, 3]
+
+            current_retry = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 3,
+                "answers": [{"question": QUESTION, "text": typed_text,
+                             "reviewed": True}],
+            })
+            assert current_retry.status_code == 200, current_retry.text
+            assert current_retry.json() == third
+            with reopened.engine.connect() as connection:
+                export_versions = connection.execute(select(
+                    m.documents.c.version,
+                ).where(
+                    m.documents.c.application_id == app_id,
+                    m.documents.c.kind == "application-answer-export",
+                ).order_by(m.documents.c.version)).scalars().all()
+                assert list(export_versions) == [1, 2]
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(m.applications.c.id == app_id)).one()
+                assert tuple(application) == ("PREPARED", None)
+                assert connection.execute(select(m.operations.c.id)).first() is None
+                assert connection.execute(select(m.attempts.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()
+
+
+def test_reopened_competing_writers_different_artifacts_reuse_identical_winner(tmp_path):
+    from services.applications import kit_manifest as kit_service
+
+    store, database, output, app_id = _create_application(
+        tmp_path, name="competing-writers", applied=False)
+    fingerprint, _ = _insert_mocked_documents(store, app_id)
+    _insert_answer_export(store, app_id, fingerprint)
+    version = store.profile(PROFILE_ID)["version"]
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+
+    with _client(store, output) as client:
+        prepared = client.post(manifest_url)
+        assert prepared.status_code == 200, prepared.text
+        first = prepared.json()
+        assert first["manifest_version"] == 1
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        failed = _mark_follow_up_unbound(
+            _mark_draft_answers_failed(first))
+        failed_id = _replace_persisted_manifest(reopened, app_id, 1, failed)
+        with _client(reopened, output) as client:
+            partial = client.get(versions_url + "/latest").json()
+            assert partial["manifest_id"] == failed_id
+            assert partial["invalid_artifacts"] == [
+                "draft_answers", "follow_up"]
+            original_prepare = (
+                kit_service.prepare_application_kit_manifest_for_application)
+            race = {"entered": False, "winner": None}
+
+            def interleaved_prepare(*args, **kwargs):
+                if race["entered"]:
+                    return original_prepare(*args, **kwargs)
+                race["entered"] = True
+                set_application_pipeline_status(
+                    reopened, PROFILE_ID, app_id, "APPLIED",
+                    "competing-writers-status")
+                winner_response = client.post(manifest_url)
+                assert winner_response.status_code == 200, winner_response.text
+                race["winner"] = winner_response.json()
+                return original_prepare(*args, **kwargs)
+
+            typed_text = "Competing typed answer"
+            typed_bytes = (
+                f"Question: {QUESTION}\nAnswer: {typed_text}\n"
+            ).encode("utf-8")
+            with patch(
+                "services.applications.kit_manifest."
+                "prepare_application_kit_manifest_for_application",
+                new=interleaved_prepare,
+            ):
+                writer_one = client.post(manifest_url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": 1,
+                    "answers": [{"question": QUESTION, "text": typed_text,
+                                 "reviewed": True}],
+                })
+            assert writer_one.status_code == 200, writer_one.text
+            winning = writer_one.json()
+            assert race["winner"] is not None
+            assert winning == race["winner"]
+            assert winning["manifest_version"] == 2
+            assert "invalid_artifacts" not in winning
+            assert winning["profile"] == first["profile"]
+            assert winning["job"] == first["job"]
+            for name in ("tailored_resume", "cover_letter"):
+                assert winning["artifacts"][name] == first["artifacts"][name], name
+            draft = winning["artifacts"]["draft_answers"]
+            assert draft["version"] == 2
+            assert draft["sha256"]["txt"] == hashlib.sha256(
+                typed_bytes).hexdigest()
+            follow_up = winning["artifacts"]["follow_up"]
+            assert follow_up["state"] == "review_required"
+            downloaded = client.get(versions_url + "/2/follow-up")
+            assert downloaded.status_code == 200, downloaded.text
+            assert hashlib.sha256(downloaded.content).hexdigest() == (
+                follow_up["sha256"]["txt"])
+            assert client.get(versions_url + "/1/follow-up").status_code == 409
+            assert client.get(versions_url + "/1").json() == partial
+            assert client.get(versions_url + "/latest").json() == winning
+            assert [row["manifest_version"] for row in _kit_rows_for(
+                reopened, app_id)] == [1, 2]
+            repeated = client.post(manifest_url)
+            assert repeated.status_code == 200, repeated.text
+            assert repeated.json() == winning
+            with reopened.engine.connect() as connection:
+                export_versions = connection.execute(select(
+                    m.documents.c.version,
+                ).where(
+                    m.documents.c.application_id == app_id,
+                    m.documents.c.kind == "application-answer-export",
+                ).order_by(m.documents.c.version)).scalars().all()
+                assert list(export_versions) == [1, 2]
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(m.applications.c.id == app_id)).one()
+                assert tuple(application) == ("PREPARED", None)
+                assert connection.execute(select(m.operations.c.id)).first() is None
+                assert connection.execute(select(m.attempts.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()

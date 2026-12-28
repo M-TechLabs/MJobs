@@ -212,6 +212,93 @@ def _validate_regenerated_manifest(connection, row, latest_invalid) -> dict:
     return manifest
 
 
+def _latest_manifest_row(connection, profile_id: str, application_id: str):
+    return connection.execute(select(m.application_kit_manifests).where(
+        m.application_kit_manifests.c.application_id == application_id,
+        m.application_kit_manifests.c.profile_id == profile_id,
+    ).order_by(
+        m.application_kit_manifests.c.manifest_version.desc(),
+    ).limit(1)).mappings().one_or_none()
+
+
+def _answer_field(item, name):
+    if isinstance(item, dict):
+        return item.get(name)
+    return getattr(item, name, None)
+
+
+def _idempotent_answers_bound(connection, store, profile_id: str,
+                              application_id: str, answers, latest_manifest: dict,
+                              *, profile_version: str,
+                              job_fingerprint: str) -> bool:
+    """A stale reviewed-answer retry is idempotent only if it reproduces the winner."""
+    items = list(answers or [])
+    if not items:
+        return True
+    artifact = latest_manifest["artifacts"].get("draft_answers")
+    if not isinstance(artifact, dict) or artifact.get("state") == "missing":
+        return False
+    if (artifact.get("profile_id") != profile_id
+            or artifact.get("profile_version") != profile_version
+            or artifact.get("job_fingerprint") != job_fingerprint):
+        return False
+    document = connection.execute(select(m.documents).where(
+        m.documents.c.id == artifact.get("artifact_id"),
+    )).mappings().one_or_none()
+    if (document is None
+            or document["application_id"] != application_id
+            or document["kind"] != _ANSWER_EXPORT_KIND
+            or document["profile_version"] != profile_version
+            or document["version"] != artifact.get("version")):
+        return False
+    document_sha = _digest_map(document["sha256"], _ANSWER_SHA_FORMATS)
+    artifact_sha = _digest_map(artifact.get("sha256"), _ANSWER_SHA_FORMATS)
+    if (document_sha is None or artifact_sha is None
+            or set(document_sha) != {"txt"}
+            or document_sha != artifact_sha):
+        return False
+    context = document["generation_context"]
+    if not isinstance(context, dict):
+        return False
+    context_items = context.get("items")
+    if (context.get("job_fingerprint") != job_fingerprint
+            or not isinstance(context_items, list)
+            or len(context_items) != len(items)):
+        return False
+    from services.documents.answers import get_answer_confidence_policy
+    policy = get_answer_confidence_policy(
+        store, profile_id, connection=connection)
+    exported = []
+    for item, recorded in zip(items, context_items):
+        question = _answer_field(item, "question")
+        text = _answer_field(item, "text")
+        answer_id = _answer_field(item, "answer_id")
+        if (not isinstance(question, str) or not isinstance(text, str)
+                or not isinstance(recorded, dict) or answer_id):
+            return False
+        question = question.strip()
+        text = text.strip()
+        expected_recorded = {
+            "question": question,
+            "answer_id": None,
+            "source": "Entered and reviewed for this application",
+            "confidence": None,
+            "minimum_saved_answer_confidence": policy[
+                "minimum_saved_answer_confidence"],
+            "minimum_question_match_confidence": policy[
+                "minimum_question_match_confidence"],
+            "answer_mode": "USER_ENTERED",
+            "saved_question": None,
+            "match_method": None,
+            "match_score": None,
+        }
+        if recorded != expected_recorded:
+            return False
+        exported.extend((f"Question: {question}", f"Answer: {text}", ""))
+    content = ("\n".join(exported).rstrip() + "\n").encode("utf-8")
+    return hashlib.sha256(content).hexdigest() == document_sha["txt"]
+
+
 def _fact_fingerprint(row: dict) -> str:
     payload = json.dumps(
         [row.get("kind"), row.get("text"), row.get("source"),
@@ -442,15 +529,20 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
         if latest is not None:
             _latest_manifest, latest_invalid = _persisted_manifest_state(
                 connection, latest)
-        if _expected_manifest_version_mismatch(
-                connection, profile_id, application_id,
-                expected_manifest_version, latest):
+        if expected_manifest_version is not None and (
+                isinstance(expected_manifest_version, bool)
+                or not isinstance(expected_manifest_version, int)
+                or expected_manifest_version < 1):
             raise ApplicationKitManifestMismatch(application_id)
         if (latest is not None
                 and not latest_invalid
                 and latest["manifest_id"] == manifest["manifest_id"]
                 and latest["manifest"] == manifest):
             return _present_persisted(latest)
+        if _expected_manifest_version_mismatch(
+                connection, profile_id, application_id,
+                expected_manifest_version, latest):
+            raise ApplicationKitManifestMismatch(application_id)
         manifest_version = 1 if latest is None else latest["manifest_version"] + 1
         created_at = now()
         row = {
@@ -666,9 +758,6 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
             if (expected_profile_version != profile["version"]
                     or expected_profile_version != application["profile_version"]):
                 raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
-        if _expected_manifest_version_mismatch(
-                connection, profile_id, application_id, expected_manifest_version):
-            raise ApplicationKitManifestMismatch(application_id)
         job = _load_job(connection, application_id, application["job_id"])
         fingerprint = _job_fingerprint(store, connection, job, profile_id)
         existing = set(connection.execute(select(m.documents.c.kind).where(
@@ -676,6 +765,35 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
             m.documents.c.version == application["document_version"],
             m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
         )).scalars())
+        if _expected_manifest_version_mismatch(
+                connection, profile_id, application_id, expected_manifest_version):
+            expected_value_valid = (
+                not isinstance(expected_manifest_version, bool)
+                and isinstance(expected_manifest_version, int)
+                and expected_manifest_version >= 1)
+            latest = (_latest_manifest_row(
+                connection, profile_id, application_id)
+                if expected_value_valid else None)
+            idempotent = False
+            if latest is not None:
+                latest_manifest, latest_invalid = _persisted_manifest_state(
+                    connection, latest)
+                if not latest_invalid:
+                    preview = _build_manifest_on_connection(
+                        store, connection, profile_id, application_id,
+                        application=application)
+                    if (preview["manifest_id"] == latest["manifest_id"]
+                            and preview == latest["manifest"]):
+                        missing_documents = _DOCUMENT_KINDS.keys() - existing
+                        if (not missing_documents
+                                and _idempotent_answers_bound(
+                                    connection, store, profile_id, application_id,
+                                    answers, latest_manifest,
+                                    profile_version=profile["version"],
+                                    job_fingerprint=fingerprint)):
+                            idempotent = True
+            if not idempotent:
+                raise ApplicationKitManifestMismatch(application_id)
     require_global_switch(profile, "application_prep_enabled")
     require_global_switch(profile, "document_generation_enabled")
     if not re.fullmatch(r"[0-9a-f]{64}", application_id):

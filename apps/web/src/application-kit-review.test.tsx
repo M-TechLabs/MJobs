@@ -861,6 +861,7 @@ describe('ApplicationKitReview connected', () => {
       manifest_version: 2,
     };
     let latestReads = 0;
+    let postAttempts = 0;
     mockedApi.mockImplementation((path, init) => {
       const value = String(path);
       if (value.endsWith('/application-kit-manifests/latest')) {
@@ -873,6 +874,10 @@ describe('ApplicationKitReview connected', () => {
         }) as never;
       }
       if (init?.method === 'POST') {
+        postAttempts += 1;
+        if (postAttempts > 1) {
+          return Promise.resolve(winning) as never;
+        }
         return Promise.reject(Object.assign(new Error('changed'), {
           status: 409, code: 'APPLICATION_KIT_MANIFEST_CHANGED',
         })) as never;
@@ -943,6 +948,45 @@ describe('ApplicationKitReview connected', () => {
     expect((getByRole(container, 'checkbox', {
       name: 'I reviewed this exact answer for this kit',
     }) as HTMLInputElement).checked).toBe(false);
+    expect((getByRole(container, 'textbox', { name: 'Kit question' }) as HTMLTextAreaElement).value)
+      .toBe('Operator question?');
+    expect((getByRole(container, 'textbox', { name: 'Kit answer' }) as HTMLTextAreaElement).value)
+      .toBe('Operator text retained');
+
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this exact answer for this kit',
+      }));
+    });
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    await waitFor(() => {
+      expect(queryByRole(container, 'alert')).toBeNull();
+    });
+    expect(postAttempts).toBe(2);
+    expect(latestReads).toBe(2);
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      '/profiles/p%201/applications/a%2F2/application-kit-manifest',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          generate: true,
+          expected_profile_version: PROFILE_VERSION,
+          expected_manifest_version: 2,
+          answers: [{
+            question: 'Operator question?', text: 'Operator text retained', reviewed: true,
+          }],
+        }),
+      },
+    );
+    expect(container.textContent).toContain('Saved kit version 2');
+    expect(container.textContent).not.toContain(
+      'Selected artifact failed integrity check');
+    expect(container.textContent).toContain('1 reviewed answer');
+    expect((getByRole(container, 'checkbox', {
+      name: 'I reviewed this exact answer for this kit',
+    }) as HTMLInputElement).checked).toBe(true);
     expect((getByRole(container, 'textbox', { name: 'Kit question' }) as HTMLTextAreaElement).value)
       .toBe('Operator question?');
     expect((getByRole(container, 'textbox', { name: 'Kit answer' }) as HTMLTextAreaElement).value)

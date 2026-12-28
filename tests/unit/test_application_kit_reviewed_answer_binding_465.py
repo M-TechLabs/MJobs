@@ -400,7 +400,7 @@ def test_reopened_concurrent_prepare_race_refuses_and_keeps_operator_export_text
         reopened.engine.dispose()
 
 
-def test_reopened_manifest_version_check_after_competing_append_refuses_without_v3(tmp_path):
+def test_reopened_manifest_version_check_after_competing_append_reuses_identical_version(tmp_path):
     store, app_id, version = _kit_fixture(tmp_path)
     database = tmp_path / "kit.db"
     output = tmp_path / "artifacts"
@@ -430,15 +430,19 @@ def test_reopened_manifest_version_check_after_competing_append_refuses_without_
 
             with patch("services.applications.kit_manifest.prepare_application_kit_manifest_for_application",
                        new=append_competing_version):
-                refused = client.post(url, json={
+                reused = client.post(url, json={
                     "generate": True,
                     "expected_profile_version": version,
                     "expected_manifest_version": 1,
                     "answers": [{"question": question, "text": "Operator fixture",
                                  "reviewed": True}],
                 })
-            assert refused.status_code == 409, refused.text
-            assert refused.json()["detail"]["code"] == "APPLICATION_KIT_MANIFEST_CHANGED"
+            assert reused.status_code == 200, reused.text
+            body = reused.json()
+            assert body["manifest_version"] == 2
+            assert body["manifest_id"] != first.json()["manifest_id"]
+            assert body["artifacts"]["draft_answers"]["version"] == 2
+            assert "generation_failed" not in body["artifacts"]["draft_answers"]["states"]
             with reopened.engine.connect() as connection:
                 versions = connection.execute(select(
                     m.application_kit_manifests.c.manifest_version,
@@ -446,6 +450,8 @@ def test_reopened_manifest_version_check_after_competing_append_refuses_without_
                     m.application_kit_manifests.c.application_id == app_id,
                 ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all()
             assert versions == [1, 2]
+            assert client.get(base + "/application-kit-manifests/latest").json() == body
+            assert client.get(base + "/application-kit-manifests/3").status_code == 404
     finally:
         reopened.engine.dispose()
 
