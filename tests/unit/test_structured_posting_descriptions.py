@@ -228,6 +228,30 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         self.assertNotIn("hidden attr sentinel", result)
         self.assertNotIn("visibility hidden sentinel", result)
 
+    def test_structured_text_preserves_placeholder_like_ordinary_text_across_tags(self):
+        result = structured_text(
+            "<p>Literal \ue000mj173<span>pre0\ue001</span> marker</p>"
+            "<pre>  preformatted  </pre>"
+            "<p><span hidden>hidden content sentinel</span>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Literal \ue000mj173pre0\ue001 marker\n  preformatted  \nVisible tail",
+        )
+        self.assertNotIn("hidden content sentinel", result)
+
+    def test_structured_text_preserves_placeholder_markers_with_multiple_pre_blocks(self):
+        result = structured_text(
+            "<p>\ue000mj173<!--split-->pre0\ue001 and \ue000mj173<span>pre1\ue001</span></p>"
+            "<pre>  first  </pre><pre>  second  </pre>"
+        )
+
+        self.assertEqual(
+            result,
+            "\ue000mj173pre0\ue001 and \ue000mj173pre1\ue001\n  first  \n  second  ",
+        )
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

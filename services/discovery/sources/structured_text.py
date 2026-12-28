@@ -112,6 +112,17 @@ def _is_preformatted(element):
     return _style_declarations(style).get("white-space", "") in _PREFORMATTED_WHITE_SPACE
 
 
+def _placeholder_marker(*texts):
+    used = set()
+    for text in texts:
+        used.update(text)
+    for code_point in range(0xE000, 0xF900):
+        candidate = chr(code_point)
+        if candidate not in used:
+            return candidate
+    return None
+
+
 def structured_text(value):
     """Return safe readable text while preserving headings, paragraphs, and lists."""
     value = str(value or "")[:500_000]
@@ -224,9 +235,12 @@ def structured_text(value):
         element.insert_before(NavigableString("\n"))
         element.insert_after(NavigableString("\n"))
 
-    placeholder_prefix = "\ue000mj173pre"
-    while placeholder_prefix in value:
-        placeholder_prefix += "x"
+    source_text = parsed.get_text("", strip=False)
+    marker = _placeholder_marker(value, source_text)
+    if marker is None:
+        placeholder_prefix = "\ue000mj173pre"
+        while placeholder_prefix in value or placeholder_prefix in source_text:
+            placeholder_prefix += "x"
     placeholders = {}
     for element in list(parsed.find_all(True)):
         if element.parent is None or not _is_preformatted(element):
@@ -236,7 +250,11 @@ def structured_text(value):
             element.decompose()
             continue
         captured = captured.replace("\r\n", "\n").replace("\r", "\n")
-        token = f"{placeholder_prefix}{len(placeholders)}\ue001"
+        index = len(placeholders)
+        if marker is not None:
+            token = f"{marker}{index}{marker}"
+        else:
+            token = f"{placeholder_prefix}{index}\ue001"
         placeholders[token] = captured
         for child in list(element.children):
             if isinstance(child, Tag):
