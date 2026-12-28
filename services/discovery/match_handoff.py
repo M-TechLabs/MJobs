@@ -24,6 +24,7 @@ MATCH_HANDOFF_CONSUMED_ACTION = "PIPELINE_MATCH_HANDOFF_CONSUMED"
 MATCH_HANDOFF_PENDING = "PENDING"
 MATCH_HANDOFF_CONSUMED = "CONSUMED"
 MATCH_HANDOFF_CUTOFF = "MATCH_HANDOFF_CUTOFF"
+_UNSET = object()
 
 _SCHEMA_VERSION = 1
 MAX_HANDOFF_JOB_IDS = 10_000
@@ -84,7 +85,8 @@ def _live_lease(lease_expires_at):
 
 
 def _validate_operation_cutoff(connection, handoff, *, require_running,
-                               expected_attempt, lock=False):
+                               expected_attempt, lock=False,
+                               observed_operation=_UNSET):
     """Cut off expired, cancelled, or superseded operation attempts.
 
     Standalone handoff fixtures without an operation row keep their existing
@@ -105,7 +107,10 @@ def _validate_operation_cutoff(connection, handoff, *, require_running,
         query = query.with_for_update()
     row = connection.execute(query).mappings().one_or_none()
     if row is None:
-        return
+        if (observed_operation is not _UNSET
+                and observed_operation is not None):
+            raise ValueError(MATCH_HANDOFF_CUTOFF)
+        return None
     if row["kind"] != "DISCOVER" or row["entity_id"] != handoff["profile_id"]:
         raise ValueError("MATCH_HANDOFF_SCOPE_MISMATCH")
     if row["state"] == "RUNNING":
@@ -119,6 +124,14 @@ def _validate_operation_cutoff(connection, handoff, *, require_running,
     if (expected_attempt is not None
             and row["attempt_count"] != expected_attempt):
         raise ValueError(MATCH_HANDOFF_CUTOFF)
+    snapshot = (
+        row["state"], row["attempt_count"], bool(row["cancel_requested"]),
+        row["lease_expires_at"],
+    )
+    if (observed_operation is not _UNSET
+            and observed_operation != snapshot):
+        raise ValueError(MATCH_HANDOFF_CUTOFF)
+    return snapshot
 
 
 def _validate_job_ids(job_ids):
@@ -451,7 +464,7 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         raise ValueError("MATCH_HANDOFF_CONFLICT")
     require_running = authority_check is not None or operation_attempt is not None
     with store.engine.connect() as connection:
-        _validate_operation_cutoff(
+        observed_operation = _validate_operation_cutoff(
             connection, handoff, require_running=require_running,
             expected_attempt=operation_attempt,
         )
@@ -490,6 +503,7 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         _validate_operation_cutoff(
             connection, handoff, require_running=require_running,
             expected_attempt=operation_attempt, lock=True,
+            observed_operation=observed_operation,
         )
         inserted = _append_once(
             connection, consumed_id, handoff["operation_id"],

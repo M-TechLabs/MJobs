@@ -901,6 +901,103 @@ def test_cancelled_running_attempt_cutoff_before_restarted_handoff_retry(
     reopened.engine.dispose()
 
 
+def test_replacement_lease_cuts_off_old_attempt_with_atomic_replacement_ack(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="replacement-lease",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    old_attempt = claim(reopened, case["operation_id"])
+    assert old_attempt is not None and old_attempt["state"] == "RUNNING"
+    assert old_attempt["attempt_count"] == 2
+    original_recalculate = tasks_module.recalculate
+    replacement_attempt = {}
+
+    def old_recalculate_after_replacement(store_arg, profile_id, *args, **kwargs):
+        result = original_recalculate(store_arg, profile_id, *args, **kwargs)
+        with store_arg.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == case["operation_id"],
+            ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+        assert recover_expired(store_arg) == 1
+        replacement = claim(store_arg, case["operation_id"])
+        assert replacement is not None and replacement["state"] == "RUNNING"
+        assert replacement["attempt_count"] == 3
+        replacement_attempt["attempt_count"] = replacement["attempt_count"]
+        return result
+
+    with pytest.raises(ValueError) as cutoff:
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            recalculate_fn=old_recalculate_after_replacement,
+        )
+    assert str(cutoff.value) == "MATCH_HANDOFF_CUTOFF"
+    assert replacement_attempt == {"attempt_count": 3}
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert _consumed_events(reopened, case["operation_id"]) == []
+    rows = _match_rows(reopened)
+    candidate_rows = [
+        row for row in rows if row["job_id"] in set(expected_job_ids)
+    ]
+    assert len(candidate_rows) == len(expected_job_ids)
+    for row in candidate_rows:
+        assert row["profile_version"] == staged_version
+        assert row["id"] == identity(
+            row["job_id"], "fixture", staged_version,
+        )
+    assert len(rows) == len({row["id"] for row in rows})
+
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=RuntimeError("synthetic replacement ack failure")), \
+            pytest.raises(RuntimeError):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=replacement_attempt["attempt_count"],
+        )
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert _consumed_events(reopened, case["operation_id"]) == []
+    assert sorted([row["id"] for row in _match_rows(reopened)]) == sorted(
+        [row["id"] for row in rows],
+    )
+
+    replacement_ack = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=replacement_attempt["attempt_count"],
+    )
+    assert replacement_ack["state"] == "CONSUMED"
+    assert replacement_ack["replayed"] is False
+    assert replacement_ack["profile_version"] == staged_version
+    assert replacement_ack["matched_job_ids"] == expected_job_ids
+    assert sorted([row["id"] for row in _match_rows(reopened)]) == sorted(
+        [row["id"] for row in rows],
+    )
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=AssertionError("replay wrote a second event")):
+        replay = consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=replacement_attempt["attempt_count"],
+        )
+    assert replay["replayed"] is True
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
