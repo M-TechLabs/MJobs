@@ -121,3 +121,104 @@ def test_validator_rejects_word_count_without_lines_on_failure_receipt():
     corrupt["word_count"] = 1
     with pytest.raises(ValueError):
         form_ocr.validate_form_ocr_result(corrupt)
+
+
+def _backend_unavailable_receipt():
+    record = form_ocr._result(
+        reason="OCR_BACKEND_UNAVAILABLE",
+        source_precedence=SOURCE_PRECEDENCE,
+        invoked=False,
+        input_sha256=DIGEST,
+    )
+    assert form_ocr.validate_form_ocr_result(record) == record
+    return record
+
+
+def _empty_text_receipt(*, truncated=False):
+    record = form_ocr._result(
+        reason="OCR_TEXT_EMPTY",
+        source_precedence=SOURCE_PRECEDENCE,
+        invoked=True,
+        input_sha256=DIGEST,
+        image_width=320,
+        image_height=180,
+        truncated=truncated,
+    )
+    assert form_ocr.validate_form_ocr_result(record) == record
+    return record
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate"),
+    (
+        (
+            "non_invoked_truncated",
+            lambda record: record.update(truncated=True),
+        ),
+        (
+            "non_invoked_redacted",
+            lambda record: record.update(redacted=True),
+        ),
+        (
+            "non_invoked_dimensions_without_digest",
+            lambda record: record.update(
+                input_sha256=None, image_width=320, image_height=180,
+            ),
+        ),
+        (
+            "precedence_blocked_with_dimensions",
+            lambda record: record.update(
+                reason="OCR_PRECEDENCE_NOT_ELIGIBLE",
+                source_precedence="SOURCE_DATA_AVAILABLE",
+                image_width=320,
+                image_height=180,
+            ),
+        ),
+    ),
+)
+def test_validator_rejects_backend_unavailable_provenance_contradictions(name, mutate):
+    corrupt = copy.deepcopy(_backend_unavailable_receipt())
+    mutate(corrupt)
+    with pytest.raises(ValueError):
+        form_ocr.validate_form_ocr_result(corrupt)
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate"),
+    (
+        (
+            "tool_failure_truncated",
+            lambda record: record.update(truncated=True),
+        ),
+        (
+            "tool_failure_redacted",
+            lambda record: record.update(redacted=True),
+        ),
+        (
+            "empty_text_redacted",
+            lambda record: record.update(redacted=True),
+        ),
+    ),
+)
+def test_validator_rejects_non_text_provenance_flags(name, mutate):
+    record = (
+        copy.deepcopy(_empty_text_receipt())
+        if name == "empty_text_redacted"
+        else copy.deepcopy(_failure_receipt())
+    )
+    mutate(record)
+    with pytest.raises(ValueError):
+        form_ocr.validate_form_ocr_result(record)
+
+
+def test_validator_accepts_truncated_empty_text_and_rejects_unredacted_private_text():
+    _empty_text_receipt(truncated=True)
+    record = copy.deepcopy(_text_receipt())
+    record["lines"] = [{"text": "Synthetic applicant@example.invalid", "confidence": 88}]
+    record["line_count"] = 1
+    record["confidence_min"] = 88
+    record["confidence_mean"] = 88
+    record["word_count"] = 2
+    record["redacted"] = False
+    with pytest.raises(ValueError):
+        form_ocr.validate_form_ocr_result(record)

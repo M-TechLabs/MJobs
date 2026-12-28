@@ -6,6 +6,7 @@ text precedence, and operation stop/refusal without audit persistence.
 """
 from contextlib import ExitStack
 import copy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -34,6 +35,7 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_job_company
 from workers.operations import request_cancel
+from workers.operations import recover_expired
 from workers.tasks import execute_operation
 
 
@@ -150,6 +152,21 @@ class OrdinaryOcrFixtureCallerTests(unittest.TestCase):
                 m.audit.c.entity_id == self.application_id,
                 m.audit.c.action == "APPLICATION_FORM_REVIEW",
             )).mappings())
+
+    def _crash_retained(self, operation_id):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id,
+            ).values(
+                state="RUNNING",
+                completed_at=None,
+                lease_expires_at=(
+                    datetime.now(timezone.utc) - timedelta(minutes=1)
+                ).isoformat(),
+                current_step="RUNNING",
+                progress=0,
+                recovery_metadata={"action": "RESUME"},
+            ))
 
     def test_ocr_confidence_and_contradictory_persisted_readback_fail_closed(self):
         image = custom_rendered_form(width=320, height=180)
@@ -307,6 +324,98 @@ class OrdinaryOcrFixtureCallerTests(unittest.TestCase):
         finally:
             client.close()
             reopened.engine.dispose()
+
+    def test_retained_ocr_receipt_retry_reuses_receipt_when_extractor_unavailable(self):
+        image = custom_rendered_form(width=320, height=180)
+        observer = self._observer(self._absent_observation(image))
+        operation_id = self._queue("fixture-ocr-retry-retained")
+        result = self._execute(operation_id, html=CANVAS_HTML, observer=observer, patches=[
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch("services.applications.form_ocr.shutil.which", return_value=None),
+            patch("services.applications.form_ocr._run_tool",
+                  side_effect=AssertionError("missing backend must not launch")),
+        ])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        retained = self.client.get(f"{self.path}/fixture-ocr-retry-retained").json()
+        self.assertEqual(retained["ocr"]["reason"], "OCR_BACKEND_UNAVAILABLE")
+        self._crash_retained(operation_id)
+        forbidden = AssertionError("retry must reuse the retained OCR receipt")
+        with patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True), patch(
+            "services.applications.form_ocr.shutil.which", side_effect=forbidden,
+        ), patch("services.applications.form_ocr._run_tool", side_effect=forbidden), patch(
+            "services.applications.form_ocr.subprocess.Popen", side_effect=forbidden,
+        ):
+            self.assertEqual(recover_expired(self.store), 1)
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+        self.assertEqual(operation["state"], "COMPLETED")
+        self.assertIsNone(operation["error"])
+        reread = self.client.get(f"{self.path}/fixture-ocr-retry-retained")
+        self.assertEqual(reread.status_code, 200, reread.text)
+        self.assertEqual(reread.json(), retained)
+        self.assertEqual(len(self._application_audit_events(self.store)), 1)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_retained_ocr_receipt_retry_refuses_contradictory_extractor_provenance(self):
+        image = custom_rendered_form(width=320, height=180)
+        observer = self._observer(self._absent_observation(image))
+        operation_id = self._queue("fixture-ocr-retry-contradictory")
+        result = self._execute(operation_id, html=CANVAS_HTML, observer=observer, patches=[
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch("services.applications.form_ocr.shutil.which", return_value=None),
+            patch("services.applications.form_ocr._run_tool",
+                  side_effect=AssertionError("missing backend must not launch")),
+        ])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        with self.store.engine.begin() as connection:
+            event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_FORM_REVIEW",
+            )).mappings().one()
+            payload = copy.deepcopy(dict(event["payload"]))
+            payload["ocr"].update({
+                "truncated": True,
+                "redacted": True,
+                "image_width": 320,
+                "image_height": 180,
+                "input_sha256": None,
+            })
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == event["id"],
+            ).values(payload=payload))
+        self._crash_retained(operation_id)
+        self.assertEqual(recover_expired(self.store), 1)
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+        self.assertEqual(operation["state"], "QUEUED")
+        self.assertEqual(operation["error"], "LEASE_EXPIRED")
+        self.assertEqual(len(self._application_audit_events(self.store)), 1)
+        readback = self.client.get(f"{self.path}/fixture-ocr-retry-contradictory")
+        self.assertEqual(readback.status_code, 409, readback.text)
+        self.assertEqual(
+            readback.json()["detail"]["code"], "FORM_REVIEW_ANALYSIS_INVALID",
+        )
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }), patch(
+            "workers.tasks.PublicCompanyClient",
+            side_effect=AssertionError("corrupt receipt retry must not fetch"),
+        ):
+            retry = execute_operation(operation_id)
+        self.assertEqual(retry["status"], "DEAD_LETTERED", retry)
+        self.assertEqual(retry["error_category"], "FORM_REVIEW_ANALYSIS_INVALID", retry)
+        self.assertEqual(len(self._application_audit_events(self.store)), 1)
+        self.assertEqual(self.store.count("application_attempts"), 0)
 
     def test_rendered_text_precedence_blocks_ocr_through_fixture_caller(self):
         image = custom_rendered_form(width=320, height=180)

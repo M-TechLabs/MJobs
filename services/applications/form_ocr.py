@@ -766,8 +766,14 @@ def validate_form_ocr_result(value):
                 or not 1 <= height <= MAX_IMAGE_DIMENSION
                 or width * height > MAX_IMAGE_PIXELS):
             raise ValueError("invalid OCR image dimensions")
+        if digest is None:
+            raise ValueError("OCR image dimensions without input digest")
     if invoked and width is None:
         raise ValueError("missing OCR image dimensions")
+    if (reason in {REASON_PRECEDENCE_NOT_ELIGIBLE, REASON_IMAGE_INVALID,
+                   REASON_IMAGE_TOO_LARGE}
+            and width is not None):
+        raise ValueError("OCR image dimensions contradict reason")
     lines = value["lines"]
     if type(lines) is not list or len(lines) > MAX_LINES:
         raise ValueError("invalid OCR line list")
@@ -794,6 +800,15 @@ def validate_form_ocr_result(value):
     for key in ("truncated", "redacted"):
         if type(value[key]) is not bool:
             raise ValueError("invalid OCR flag")
+    truncated = value["truncated"]
+    redacted = value["redacted"]
+    if not invoked and (truncated or redacted):
+        raise ValueError("OCR text flags present without invocation")
+    if invoked and reason not in _TEXT_REASONS:
+        if redacted:
+            raise ValueError("OCR redaction flag contradicts non-text outcome")
+        if truncated and reason != REASON_TEXT_EMPTY:
+            raise ValueError("OCR truncation flag contradicts failure outcome")
     word_count = value["word_count"]
     if (type(word_count) is not int or isinstance(word_count, bool)
             or not 0 <= word_count <= MAX_WORDS):
@@ -814,13 +829,17 @@ def validate_form_ocr_result(value):
         if confidence_mean < confidence_min:
             raise ValueError("OCR mean confidence below minimum")
         if (reason == REASON_TEXT_REVIEW_REQUIRED
-                and (value["truncated"]
+                and (truncated
                      or confidence_min < OCR_MIN_CONFIDENCE)):
             raise ValueError("OCR review reason contradicts uncertainty")
         if (reason == REASON_TEXT_UNCERTAIN
-                and not value["truncated"]
+                and not truncated
                 and confidence_min >= OCR_MIN_CONFIDENCE):
             raise ValueError("OCR uncertain reason contradicts confidence")
+        if not redacted:
+            for line in safe_lines:
+                if any(pattern.search(line["text"]) for pattern in _PRIVATE_PATTERNS):
+                    raise ValueError("OCR private text without redaction flag")
     elif confidence_min is not None or confidence_mean is not None:
         raise ValueError("OCR confidence without lines")
     return {
