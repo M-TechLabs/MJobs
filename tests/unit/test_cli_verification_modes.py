@@ -502,6 +502,44 @@ def test_full_cli_refuses_extra_malformed_partial_data(
             assert "[FAIL]" in output.out
 
 
+@pytest.mark.parametrize(("mode_args", "report_mode"), [
+    (["--connected", "--fixture"], "CONNECTED"),
+    (["--dry-run", "--fixture"], "DRY_RUN"),
+])
+@pytest.mark.parametrize(("check_state", "cleanup_state", "expected"), [
+    ("partial", "pass", 2),
+    ("partial", "not_run", 1),
+    ("all_not_run", "not_run", 2),
+    ("all_not_run", "pass", 2),
+])
+def test_standalone_partial_readback_distinguishes_coherent_from_inconsistent_cleanup(
+        monkeypatch, capsys, mode_args, report_mode, check_state, cleanup_state, expected):
+    report = new_report("invocation", REVISION, DIGEST, mode=report_mode)
+    if check_state == "partial":
+        for row in report["checks"].values():
+            row.update(status="PASS", reason="synthetic")
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+    if cleanup_state == "pass":
+        report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    else:
+        report["cleanup"] = {"status": "NOT_RUN", "reason": "synthetic"}
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(report))
+    results = []
+    for extra in ([], ["--json"]):
+        status = cli.main([*mode_args, *extra])
+        results.append((status, capsys.readouterr()))
+    assert results[0][0] == results[1][0] == expected
+    combined = (results[0][1].out + results[0][1].err
+                + results[1][1].out + results[1][1].err)
+    assert "Traceback" not in combined
+    if expected == 1:
+        assert "[FAIL]" in results[0][1].out
+    else:
+        assert "[FAIL]" not in results[0][1].out
+
+
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):
     client = httpx.Client
     requests = []

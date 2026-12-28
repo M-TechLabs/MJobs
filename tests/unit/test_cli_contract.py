@@ -278,7 +278,8 @@ def test_execution_report_invariants_accept_cleanup_evidence_shape(cleanup):
     report = _completed_report()
     report["cleanup"] = cleanup
     if cleanup["status"] == "NOT_RUN":
-        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        for row in report["checks"].values():
+            row["status"] = "NOT_RUN"
     assert contract.validate_execution_report(report) == report
 
 
@@ -320,6 +321,14 @@ def test_execution_report_invariants_reject_malformed_cleanup_evidence(cleanup):
 
 def test_execution_report_invariants_reject_not_run_cleanup_with_all_pass_checks():
     report = _completed_report()
+    report["cleanup"] = {"status": "NOT_RUN", "reason": "synthetic"}
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_execution_report_invariants_reject_not_run_cleanup_with_executed_checks():
+    report = _completed_report()
+    next(iter(report["checks"].values()))["status"] = "NOT_RUN"
     report["cleanup"] = {"status": "NOT_RUN", "reason": "synthetic"}
     with pytest.raises(ValueError):
         contract.validate_execution_report(report)

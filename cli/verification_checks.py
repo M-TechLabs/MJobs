@@ -290,7 +290,7 @@ def exit_status(report):
             return 1
         if status in {"FAIL", "BLOCKED"}:
             return 1
-        if status == "NOT_RUN" and statuses == {"PASS"}:
+        if status == "NOT_RUN" and statuses != {"NOT_RUN"}:
             return 1
     if statuses & {"FAIL", "BLOCKED"}:
         return 1

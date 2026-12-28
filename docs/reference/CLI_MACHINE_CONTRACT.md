@@ -227,7 +227,9 @@ pins the invariants an agent may rely on:
   every check row has a stable `status` from the fixed vocabulary and a
   non-empty, non-whitespace `reason`.
 * when present, `cleanup` is an object with a stable `status` and a non-empty,
-  non-whitespace `reason`; `NOT_RUN` cleanup cannot accompany all-`PASS` checks.
+  non-whitespace `reason`; `NOT_RUN` cleanup is coherent only when every check
+  is also `NOT_RUN`, and cannot accompany executed (`PASS`/`FAIL`/`BLOCKED`)
+  checks.
 * a report with any executed check (`PASS`/`FAIL`/`BLOCKED`) includes valid
   `cleanup` evidence; an all-`NOT_RUN` report without cleanup remains partial.
 * a `FULL` report with `status: PASS` has `exit_code: 0`, every functional check

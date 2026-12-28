@@ -832,6 +832,7 @@ def _validate_execution_body(report):
             raise ValueError("execution report has an unstable cleanup status")
         if not valid_evidence_reason(cleanup.get("reason")):
             raise ValueError("execution report has an unstable cleanup reason")
-        if status == "NOT_RUN" and all(row["status"] == "PASS" for row in checks.values()):
+        if status == "NOT_RUN" and any(
+                row["status"] != "NOT_RUN" for row in checks.values()):
             raise ValueError("execution report has incomplete cleanup evidence")
     return report
