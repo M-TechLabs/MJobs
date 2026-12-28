@@ -13,6 +13,11 @@ from zipfile import BadZipFile, ZipFile
 
 from sqlalchemy import select
 
+from packages.domain.filesystem_bounds import (
+    FilesystemOperationTimeout,
+    bounded_filesystem_call,
+    bounded_filesystem_cleanup,
+)
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.documents.private_storage import (
@@ -30,10 +35,33 @@ MEDIA_TYPES = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "txt": "text/plain",
 }
+FILESYSTEM_TIMEOUT_SECONDS = 5.0
 
 
 class UploadIntegrityError(ValueError):
     """A stored file no longer matches its durable metadata."""
+
+
+class UploadStorageTimeout(UploadIntegrityError):
+    """Uploaded resume storage work exceeded its bounded deadline."""
+
+    def __init__(self, code="UPLOAD_STORAGE_TIMEOUT"):
+        self.code = code
+        super().__init__("Uploaded resume storage operation exceeded its time limit")
+
+
+def _storage_call(fn, *, deadline=None, timeout_code="UPLOAD_STORAGE_TIMEOUT",
+                  on_late=None, timeout=None):
+    try:
+        return bounded_filesystem_call(
+            fn,
+            timeout=FILESYSTEM_TIMEOUT_SECONDS if timeout is None else timeout,
+            deadline=deadline,
+            timeout_code=timeout_code,
+            on_late=on_late,
+        )
+    except FilesystemOperationTimeout as error:
+        raise UploadStorageTimeout(error.code) from None
 
 
 def validate_resume(filename: str, media_type: str, data: bytes) -> str:
@@ -115,7 +143,7 @@ def _directory_flags() -> int:
             getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
-def _uploads_root(output_dir: str | Path, *, create: bool) -> Path:
+def _uploads_root_sync(output_dir: str | Path, *, create: bool) -> Path:
     try:
         root = Path(output_dir).resolve()
         uploads = root / "uploads"
@@ -152,7 +180,17 @@ def _uploads_root(output_dir: str | Path, *, create: bool) -> Path:
         raise UploadIntegrityError("Uploaded resume storage path is unavailable or unsafe") from error
 
 
-def _read_original(uploads: Path, filename: str, expected_size: int, expected_sha256: str) -> bytes:
+def _uploads_root(output_dir: str | Path, *, create: bool, deadline=None,
+                  timeout_code="UPLOAD_STORAGE_TIMEOUT") -> Path:
+    return _storage_call(
+        lambda: _uploads_root_sync(output_dir, create=create),
+        deadline=deadline,
+        timeout_code=timeout_code,
+    )
+
+
+def _read_original_sync(uploads: Path, filename: str, expected_size: int,
+                        expected_sha256: str) -> bytes:
     """Read the exact original through one bounded, privately admitted descriptor."""
     if type(expected_size) is not int or not 1 <= expected_size <= MAX_UPLOAD_BYTES:
         raise UploadIntegrityError("Uploaded resume size changed")
@@ -198,6 +236,16 @@ def _read_original(uploads: Path, filename: str, expected_size: int, expected_sh
     except OSError as error:
         raise UploadIntegrityError("Uploaded resume storage path is unavailable or unsafe") from error
 
+
+def _read_original(uploads: Path, filename: str, expected_size: int, expected_sha256: str,
+                   *, deadline=None, timeout_code="UPLOAD_STORAGE_TIMEOUT") -> bytes:
+    return _storage_call(
+        lambda: _read_original_sync(uploads, filename, expected_size, expected_sha256),
+        deadline=deadline,
+        timeout_code=timeout_code,
+    )
+
+
 def list_resumes(store, profile_id: str, *, document_kind: str | None = 'BASE_RESUME') -> list[dict]:
     store.profile(profile_id)
     with store.engine.connect() as connection:
@@ -230,16 +278,40 @@ def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
     staged_path = None
     completed = False
     try:
-        with tempfile.NamedTemporaryFile(dir=uploads, prefix=".upload-", delete=False) as staged:
-            staged_path = Path(staged.name)
-            if os.name == "nt":
+        def stage_upload():
+            path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                        dir=uploads, prefix=".upload-", delete=False) as staged:
+                    path = Path(staged.name)
+                    if os.name == "nt":
+                        try:
+                            require_private_file_descriptor(staged.fileno())
+                        except PrivateStorageError:
+                            raise UploadIntegrityError(
+                                "Uploaded resume storage is not private") from None
+                    staged.write(data)
+                    staged.flush()
+                    os.fsync(staged.fileno())
+                return path
+            except BaseException:
+                if path is not None:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+
+        def cleanup_late_stage(result, failure):
+            if result is not None:
                 try:
-                    require_private_file_descriptor(staged.fileno())
-                except PrivateStorageError:
-                    raise UploadIntegrityError("Uploaded resume storage is not private") from None
-            staged.write(data)
-            staged.flush()
-            os.fsync(staged.fileno())
+                    Path(result).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        staged_path = _storage_call(
+            stage_upload, on_late=cleanup_late_stage,
+        )
         with store.engine.begin() as connection:
             # Serialize metadata lookup, authoritative format selection, and file
             # creation so mixed-extension repeats cannot create alternate paths.
@@ -259,12 +331,36 @@ def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
             if authoritative_extension not in MEDIA_TYPES:
                 raise UploadIntegrityError("Uploaded resume format metadata is unsafe")
             destination = uploads / f"{identifier}.{authoritative_extension}"
-            try:
-                os.link(staged_path, destination)
-            except FileExistsError:
+            late_link_created = []
+
+            def link_destination():
+                try:
+                    os.link(staged_path, destination)
+                except FileExistsError:
+                    return False
+                try:
+                    os.chmod(destination, 0o600)
+                except BaseException:
+                    try:
+                        destination.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
+                late_link_created.append(True)
+                return True
+
+            def cleanup_late_link(result, failure):
+                if result is True or late_link_created:
+                    try:
+                        destination.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+            created = _storage_call(
+                link_destination, on_late=cleanup_late_link,
+            )
+            if not created:
                 _read_original(uploads, destination.name, len(data), digest)
-            else:
-                os.chmod(destination, 0o600)
             record = dict(existing) if existing else {"id": identifier, "profile_id": profile_id,
                 "filename": filename, "format": extension, "media_type": media_type,
                 "size_bytes": len(data), "sha256": digest, "status": "STORED_UNREVIEWED", "created_at": now()}
@@ -288,14 +384,18 @@ def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
     finally:
         if staged_path is not None:
             try:
-                staged_path.unlink(missing_ok=True)
+                bounded_filesystem_cleanup(
+                    lambda: staged_path.unlink(missing_ok=True),
+                )
             except OSError as error:
                 # Preserve an earlier integrity/permission refusal. A cleanup-only
                 # failure may leave a private temporary; never expose its path.
                 if completed:
                     raise UploadIntegrityError("Uploaded resume storage path is unavailable or unsafe") from error
 
-def read_resume(store, output_dir: str | Path, profile_id: str, identifier: str, *, document_kind: str = 'BASE_RESUME', connection=None) -> tuple[dict, bytes]:
+def read_resume(store, output_dir: str | Path, profile_id: str, identifier: str, *,
+                document_kind: str = 'BASE_RESUME', connection=None,
+                deadline=None, timeout_code="UPLOAD_STORAGE_TIMEOUT") -> tuple[dict, bytes]:
     with (nullcontext(connection) if connection is not None else store.engine.connect()) as connection:
         connection.execute(select(m.resume_revisions.c.id).where(
             m.resume_revisions.c.profile_id == profile_id, m.resume_revisions.c.upload_id == identifier,
@@ -304,6 +404,11 @@ def read_resume(store, output_dir: str | Path, profile_id: str, identifier: str,
             m.uploaded_resumes.c.id == identifier, m.uploaded_resumes.c.profile_id == profile_id)).mappings().one())
     if record["format"] not in MEDIA_TYPES:
         raise UploadIntegrityError("Uploaded resume format metadata is unsafe")
-    uploads = _uploads_root(output_dir, create=False)
+    uploads = _uploads_root(
+        output_dir, create=False, deadline=deadline, timeout_code=timeout_code,
+    )
     filename = f"{record['id']}.{record['format']}"
-    return record, _read_original(uploads, filename, record["size_bytes"], record["sha256"])
+    return record, _read_original(
+        uploads, filename, record["size_bytes"], record["sha256"],
+        deadline=deadline, timeout_code=timeout_code,
+    )
