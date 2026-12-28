@@ -227,8 +227,8 @@ def _merge_ai_history(connection, keep, drop):
                     job_id=keep))
 
 
-def _preferred_route_identities(connection, company_id):
-    """Return currently user-preferred route identities for one company."""
+def _preferred_route_choices(connection, company_id):
+    """Return the latest user-reviewed route choice per profile and route."""
     rows = connection.execute(select(
         m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp, m.audit.c.id,
     ).where(
@@ -243,8 +243,21 @@ def _preferred_route_identities(connection, company_id):
         provider, tenant = payload.get("provider"), payload.get("tenant")
         if not isinstance(provider, str) or not isinstance(tenant, str):
             continue
-        latest[(row["entity_id"], (provider, tenant))] = payload.get("preferred") is True
-    return {identity for (_, identity), preferred in latest.items() if preferred}
+        latest[(row["entity_id"], (provider, tenant))] = {
+            "preferred": payload.get("preferred") is True,
+            "timestamp": row["timestamp"],
+        }
+    return latest
+
+
+def _preferred_route_identities(connection, company_id):
+    """Return currently user-preferred route identities for one company."""
+    return {
+        identity
+        for (_, identity), choice in _preferred_route_choices(
+            connection, company_id).items()
+        if choice["preferred"]
+    }
 
 
 def _preserved_review_route_ids(jobs, routes_by_id):
@@ -441,6 +454,32 @@ def restore_merge_route_review(connection, payload):
     ).limit(1)).first()
     if pinned is None:
         return False
+    # A newer user-reviewed route preference for another route on the survivor
+    # is legitimate explicit authority; replay must not revive the historical
+    # review instruction over it.
+    review = payload.get("review")
+    merged_at = review.get("updated_at") if isinstance(review, dict) else None
+    if isinstance(merged_at, str) and merged_at:
+        preferred = {
+            identity
+            for (_, identity), choice in _preferred_route_choices(
+                connection, company_id).items()
+            if (choice["preferred"]
+                and isinstance(choice["timestamp"], str)
+                and choice["timestamp"] > merged_at)
+        }
+        if preferred:
+            preserved_identity = (route.get("provider"), route.get("tenant"))
+            competing = {
+                (row["provider"], row["tenant"])
+                for row in connection.execute(select(m.routes).where(
+                    m.routes.c.job_id == kept,
+                    m.routes.c.id != route_id,
+                )).mappings()
+                if (row["provider"], row["tenant"]) != preserved_identity
+            }
+            if preferred & competing:
+                return False
     attributes = connection.execute(select(m.jobs.c.attributes).where(
         m.jobs.c.id == kept).with_for_update()).scalar_one_or_none()
     if not isinstance(attributes, dict):

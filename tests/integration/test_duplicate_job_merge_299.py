@@ -605,6 +605,215 @@ class _DuplicateMergeFixture(unittest.TestCase):
                     m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
                 )).scalar_one(), 1)
 
+    def _newer_reviewed_route_choice_replay_proof(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        historical_url = "https://careers.other.example/listing-999"
+        newer_route_id = "route-newer"
+        newer_route_url = "https://employer.example/apply/newer"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == aggregator_job,
+            ).values(url=historical_url))
+            connection.execute(m.routes.insert().values(
+                id=newer_route_id,
+                job_id=employer_job,
+                company_id="company",
+                provider="rss",
+                tenant="newer",
+                requisition="aaa",
+                url=newer_route_url,
+            ))
+        confirmed_application = prepare(
+            self.store, aggregator_job, "fixture", self.root,
+            route_mode="THIS_ROUTE", route_id=aggregator_job,
+        )
+        for expected, state, step in (
+            (["PREPARED"], "FILLING", "NAVIGATE"),
+            (["FILLING"], "READY_TO_SUBMIT", "VALIDATE"),
+            (["READY_TO_SUBMIT"], "SUBMITTING", None),
+            (["SUBMITTING"], "CONFIRMED", None),
+        ):
+            options = {}
+            if state == "CONFIRMED":
+                options["confirmation"] = {
+                    "application_id": confirmed_application,
+                    "reference_number": "MOCK-reviewed-choice",
+                    "receipt": "MOCK-reviewed-choice",
+                }
+            self.store.transition(
+                confirmed_application, expected, state, step, **options,
+            )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == confirmed_application,
+            ).values(submitted_at="2026-12-28T13:00:00Z"))
+        confirmed_before = self.store.application(confirmed_application)
+        with self.store.engine.connect() as connection:
+            choice_rows = [dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()]
+            document_rows = [dict(row) for row in connection.execute(select(
+                m.documents,
+            ).order_by(m.documents.c.id)).mappings()]
+        for status, link in (
+            ("CLOSED", historical_url),
+            ("ACTIVE", "https://indeed.com/redirect/listing-999-v2"),
+        ):
+            import_company_feed_jobs(
+                self.store, company_id="company", source_id=self.aggregator["id"],
+                provider="rss", tenant="aggregator",
+                endpoint=self.aggregator["endpoint"], strategy="RSS",
+                items=[{
+                    "guid": "listing-999",
+                    "title": "Python Developer (Remote)",
+                    "description": "Aggregator copy with extra details about Python systems.",
+                    "location": "Remote - United States",
+                    "link": link,
+                    "status": status,
+                }],
+                profile_id="fixture", fetch_available=True,
+            )
+        review = save_review_candidate(
+            self.store, aggregator_job, employer_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        with TestClient(self._api()) as client:
+            response = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            merge_reply = response.json()
+            self.assertEqual(merge_reply["merged_into_job_id"], aggregator_job)
+        self._reopen()
+        import_company_feed_jobs(
+            self.store, company_id="company", source_id=self.employer["id"],
+            provider="rss", tenant="employer",
+            endpoint=self.employer["endpoint"], strategy="RSS",
+            items=[{
+                "guid": "req-123",
+                "title": "Python Developer",
+                "description": "Build Python services. Salary $120,000 - $140,000 per year.",
+                "location": "Hybrid - Dallas, TX",
+                "link": historical_url,
+                "status": "ACTIVE",
+            }],
+            profile_id="fixture", fetch_available=True,
+        )
+        record_company_domain(
+            self.store, "company", "other.example", "FIRST_PARTY_JOB_LINK",
+            ["Synthetic verified historical route origin"],
+        )
+        withdrawn = self.store.job(aggregator_job, "fixture")[
+            "attributes"
+        ]["source_resolution"]
+        self.assertFalse(withdrawn["route_review_required"])
+        self.assertIsNone(withdrawn["preserved_route_id"])
+        self.assertIsNone(withdrawn["preserved_route_url"])
+        self.assertEqual(withdrawn["selected_application_url"], historical_url)
+        self.assertEqual(withdrawn["authority"], "VERIFIED_EMPLOYER")
+        with self.store.engine.connect() as connection:
+            review_audit_before = [dict(row) for row in connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                ).order_by(m.audit.c.id)
+            ).mappings()]
+        other_profile = deepcopy(PROFILE)
+        other_profile.update({
+            "id": "other-merge-profile",
+            "name": "Jordan Merge",
+            "email": "other-merge@example.test",
+        })
+        self.store.save_profile(other_profile)
+        fixture_preference = set_preferred_application_route(
+            self.store, "fixture", "company", newer_route_id, True,
+            "newer-reviewed-route-choice-fixture",
+        )
+        self.assertEqual(fixture_preference["route_id"], newer_route_id)
+        self.assertTrue(fixture_preference["preferred"])
+        self.assertEqual(
+            fixture_preference["authority_at_review"], "VERIFIED_EMPLOYER",
+        )
+        other_preference = set_preferred_application_route(
+            self.store, other_profile["id"], "company", newer_route_id, True,
+            "newer-reviewed-route-choice-other",
+        )
+        self.assertEqual(other_preference["route_id"], newer_route_id)
+        self.assertTrue(other_preference["preferred"])
+        with TestClient(self._api()) as client:
+            replay = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(replay.status_code, 200, replay.text)
+            self.assertEqual(replay.json(), merge_reply)
+            for profile_id in ("fixture", other_profile["id"]):
+                routes_response = client.get(
+                    f"/jobs/{aggregator_job}/routes",
+                    params={"profile_id": profile_id},
+                )
+                self.assertEqual(routes_response.status_code, 200,
+                                 routes_response.text)
+                aliases = {
+                    route["id"]: route
+                    for option in routes_response.json()["all_options"]
+                    for route in option["aliases"]
+                }
+                self.assertTrue(
+                    aliases[newer_route_id]["preferred_by_profile"],
+                )
+                self.assertFalse(
+                    aliases[employer_job]["preferred_by_profile"],
+                )
+                self.assertFalse(
+                    aliases[aggregator_job]["preferred_by_profile"],
+                )
+        self.assertEqual(
+            self.store.job(aggregator_job, "fixture")["attributes"][
+                "source_resolution"
+            ],
+            withdrawn,
+        )
+        self.assertEqual(self.store.application(confirmed_application), confirmed_before)
+        self.assertEqual(self.store.count("applications"), 1)
+        with self.store.engine.connect() as connection:
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()], choice_rows)
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.documents,
+            ).order_by(m.documents.c.id)).mappings()], document_rows)
+            self.assertEqual([dict(row) for row in connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                ).order_by(m.audit.c.id)
+            ).mappings()], review_audit_before)
+        # The prior immutable receipt must not be silently redirected to the
+        # newer preferred route; the latest explicit authority must drive a
+        # fresh retry rather than the historical preserved route.
+        with self.assertRaises(PreparationError) as locked:
+            prepare(
+                self.store, aggregator_job, "fixture", self.root,
+                route_mode="THIS_ROUTE", route_id=newer_route_id,
+            )
+        self.assertEqual(locked.exception.code, "DOCUMENT_HISTORY_LOCKED")
+        self.assertEqual(self.store.application(confirmed_application), confirmed_before)
+        self.assertEqual(self.store.count("applications"), 1)
+        retry_application = prepare(
+            self.store, aggregator_job, other_profile["id"], self.root,
+            route_mode="THIS_ROUTE", route_id=newer_route_id,
+        )
+        self.assertNotEqual(retry_application, confirmed_application)
+        retry = self.store.application(retry_application)
+        self.assertEqual(retry["job_id"], aggregator_job)
+        self.assertEqual(retry["route_id"], newer_route_id)
+        self.assertEqual(retry["state"], "PREPARED")
+        self.assertEqual(self.store.application(confirmed_application), confirmed_before)
+        self.assertEqual(self.store.count("applications"), 2)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.routes.c.url).where(
+                m.routes.c.id == retry["route_id"],
+            )).scalar_one(), newer_route_url)
+
     def _pinned_historical_route_review_merge_proof(self):
         employer_job, aggregator_job = self._collect_duplicates()
         historical_url = "https://careers.other.example/listing-999"
@@ -1244,6 +1453,9 @@ class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
     def test_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
         self._preferred_route_merge_proof()
 
+    def test_merge_replay_preserves_newer_reviewed_route_choice_and_immutable_receipt(self):
+        self._newer_reviewed_route_choice_replay_proof()
+
     def test_merge_preserves_pinned_target_and_postings_with_donor_committed_conflicting_route(self):
         self._conflicting_route_committed_merge_proof()
 
@@ -1463,6 +1675,9 @@ class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
 
     def test_postgres_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
         self._preferred_route_merge_proof()
+
+    def test_postgres_merge_replay_preserves_newer_reviewed_route_choice_and_immutable_receipt(self):
+        self._newer_reviewed_route_choice_replay_proof()
 
     def test_postgres_merge_preserves_pinned_target_and_postings_with_donor_committed_conflicting_route(self):
         self._conflicting_route_committed_merge_proof()
