@@ -36,6 +36,10 @@ class _ReceiptInterruptedRefusal(MigrationRefused):
     """Retryable refusal after marker creation but before ready replacement."""
 
 
+class _ReceiptFailClosedRefusal(MigrationRefused):
+    """Non-retryable refusal when interrupted marker cleanup is unsafe."""
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -406,26 +410,44 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         # Claim the one-use receipt exclusively before removing ready; concurrent
         # Windows renames can otherwise both succeed. If replacement fails before
         # ready moves, remove only our empty marker so a safe retry can consume it.
-        claimed=False; replaced=False
+        claimed=False; replaced=False; marker_identity=None
         try:
             descriptor=os.open(consumed,os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,'O_BINARY',0),0o600)
             claimed=True
-            os.close(descriptor)
+            try: marker_identity=os.fstat(descriptor)
+            finally: os.close(descriptor)
             os.replace(ready,consumed)
             replaced=True
         except OSError:
             if claimed and not replaced:
-                try: consumed.unlink()
-                except OSError: pass
-                raise _ReceiptInterruptedRefusal(
-                    'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
+                cleaned=False
+                if marker_identity is not None:
+                    try:
+                        info=consumed.lstat()
+                        if (stat.S_ISREG(info.st_mode) and info.st_size==0
+                                and info.st_dev==marker_identity.st_dev
+                                and info.st_ino==marker_identity.st_ino
+                                and info.st_mode==marker_identity.st_mode
+                                and info.st_uid==marker_identity.st_uid
+                                and info.st_nlink==marker_identity.st_nlink
+                                and info.st_mtime_ns==marker_identity.st_mtime_ns
+                                and info.st_ctime_ns==marker_identity.st_ctime_ns):
+                            consumed.unlink()
+                            cleaned=True
+                    except OSError:
+                        cleaned=False
+                if cleaned and ready.exists():
+                    raise _ReceiptInterruptedRefusal(
+                        'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
+                raise _ReceiptFailClosedRefusal(
+                    'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
             raise
         if os.name=='posix':
             descriptor=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
             try: os.fsync(descriptor)
             finally: os.close(descriptor)
         return receipt
-    except _ReceiptInterruptedRefusal:
+    except (_ReceiptInterruptedRefusal, _ReceiptFailClosedRefusal):
         raise
     except (OSError, ValueError, KeyError, TypeError):
         raise MigrationRefused('Migration authorization missing, stale, consumed or invalid') from None

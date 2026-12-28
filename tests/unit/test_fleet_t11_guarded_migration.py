@@ -279,6 +279,47 @@ class MigrationPolicyTests(unittest.TestCase):
                 self.assertTrue((child/'receipt.consumed').exists())
                 self.assertFalse((child/'receipt.ready').exists())
 
+    def test_interrupted_consumption_cleanup_failure_keeps_marker_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            with patch.object(guard,'require_private_run'), \
+                    patch.object(guard.os,'replace',
+                        side_effect=OSError('synthetic replace failure after marker')), \
+                    patch.object(Path,'unlink',
+                        side_effect=OSError('synthetic marker cleanup failure')):
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'marker cleanup or ownership check failed'):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertTrue((child/'receipt.consumed').is_file())
+                self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+                self.assertTrue((child/'receipt.ready').is_file())
+                with self.assertRaises(guard.MigrationRefused):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertTrue((child/'receipt.consumed').is_file())
+                self.assertFalse((child/'receipt.consumed').stat().st_size)
+
+    def test_interrupted_consumption_replaced_marker_is_not_deleted(self):
+        for replacement in ('nonempty','new_identity'):
+            with self.subTest(replacement=replacement), \
+                    tempfile.TemporaryDirectory() as directory:
+                root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+                def replace(source,destination):
+                    held=child/'receipt.consumed'
+                    if replacement=='new_identity':
+                        held.unlink()
+                    held.write_text(json.dumps({'synthetic':'other-attempt'}))
+                    raise OSError('synthetic replace failure after ownership change')
+                with patch.object(guard,'require_private_run'), \
+                        patch.object(guard.os,'replace',side_effect=replace):
+                    with self.assertRaisesRegex(guard.MigrationRefused,
+                            'marker cleanup or ownership check failed'):
+                        guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                    held=child/'receipt.consumed'
+                    self.assertTrue(held.is_file())
+                    self.assertEqual(json.loads(held.read_text(encoding='utf8')),
+                                     {'synthetic':'other-attempt'})
+                    self.assertTrue((child/'receipt.ready').is_file())
+
     def test_parent_permission_check_never_mutates_acl(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(guard,'_check_posix_parent') as posix, patch.object(guard,'_check_windows_parent') as windows:
