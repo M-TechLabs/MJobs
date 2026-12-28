@@ -24,14 +24,17 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2` (tree
-  `6fd7858d7417e07769baaab4950a1fc0568c7280`), followed only by this
-  docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
-  `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
-  `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`,
-  `d10498c74...`, `79739dda5...`, `555efb841...`, `6ee9a565e...`,
-  `5b8a8e60c...`, `e725da9c0...`, and `92c3b2115...` remain preserved in
-  history. The final published head is recorded in the PR description.
+  `bb098f0b7835809ab955caa076858d29582f1f2c` (tree
+  `508fd647486708e3e6fbe9479e3b1aa098ffb61f`), followed only by this
+  docs-only evidence record. This candidate repairs the two blocking
+  `structured_text` defects from the independent non-author NO-GO on exact
+  head `6d68e09efe1d69bc36d403ba00051f269837daa3`. Earlier candidate heads
+  `9763a2a0f...`, `77614746c...`, `9aa6e5f6b...`, `135d305e7...`,
+  `e74772dbf...`, `c9618b774...`, `cc2da4895...`, `c0d08f688...`,
+  `e8fe6ebc9...`, `d10498c74...`, `79739dda5...`, `555efb841...`,
+  `6ee9a565e...`, `5b8a8e60c...`, `e725da9c0...`, `92c3b2115...`,
+  `c24ef77d3...`, and `6d68e09ef...` remain preserved in history. The final
+  published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -616,6 +619,80 @@ free and 90% committed boundaries preserved).
   validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
   clean.
 
+## Review repair: iterative sanitizer walks and bounded placeholder marker (exact code head `bb098f0b7`)
+
+- Independent non-author review of exact head
+  `6d68e09efe1d69bc36d403ba00051f269837daa3` returned a comment-only NO-GO for
+  two blocking `structured_text` defects in the new sanitizer: recursive
+  hidden-visibility, white-space, and source-whitespace walks raised an
+  uncaught `RecursionError` at roughly 1,000 nested tags (about 12 KB, while
+  protected base handled 2,000 nested divs), escaping `Lever.normalize` and
+  `collect.py` per-item `SourceError` handling; and the placeholder fallback
+  grew `placeholder_prefix` with repeated full-input scans when input
+  contained all private-use characters `U+E000..U+F8FF` (9.9s at 106 KB,
+  super-linear toward the 500,000-character cap). All other functional
+  targeted checks passed.
+- `bb098f0b7` — `fix(discovery): bound structured_text recursion and
+  placeholder fallback (Refs #173)`: replaces the hidden-visibility,
+  white-space resolution, and source-whitespace collapse recursive walks with
+  iterative traversals preserving the same hidden/visibility/whitespace
+  behavior and skip exclusion. When every single private-use character is
+  present, `_placeholder_marker` selects a two-character private-use marker
+  absent from both `value` and `source_text` in one linear pass (the
+  practically unreachable `None` fails closed to `""`), and placeholder
+  tokens use that marker instead of a growing prefix. Existing defensive
+  behavior is preserved; no held path (`#2299`, `#2269`, `#2019`, `#2205`,
+  parked `#2249`, `apps/web/src/main.tsx`, `services/applications/mock_adapter.py`)
+  was touched.
+- Three failing-first regressions were added on the owned test paths:
+  `test_structured_text_handles_deeply_nested_markup_without_recursion_error`
+  (2,000 nested divs containing a hidden/visible override),
+  `test_lever_normalize_handles_deeply_nested_description_without_recursion_error`
+  (1,200 nested divs through `Lever.normalize`), and
+  `test_structured_text_bounds_placeholder_fallback_on_private_use_input`
+  (106 KB crafted private-use input with a preformatted block). Before the
+  fix, both nested tests raised `RecursionError` in `prune_hidden_visibility`
+  and the crafted fallback input took 10.878s and failed the 2.0s bound.
+  After the fix, the three regressions passed in 0.95s (0.22s, 0.13s, 0.04s).
+- Exact-head focused checks on code head
+  `bb098f0b7835809ab955caa076858d29582f1f2c`: reviewer nine-file focused set
+  (`tests/unit/test_job_description_active_embeds_173.py`,
+  `tests/unit/test_structured_posting_descriptions.py`,
+  `tests/unit/test_testedrecruits_source.py`,
+  `tests/unit/test_validation_error_privacy.py`,
+  `tests/unit/test_structured_text_web_security_sustain_173.py`,
+  `tests/integration/test_testedrecruits_source.py`,
+  `tests/integration/test_structured_posting_description_preview.py`,
+  `tests/integration/test_web_error_envelope_privacy_173.py`,
+  `tests/integration/test_web_validation_recovery_173.py`) -> `139 passed, 9
+  subtests passed in 10.76s`. A separate affected adapter/description run of
+  17 files (the same structured/TestedRecruits/posting-preview files plus
+  arbeitnow, company source contract, greenhouse adapter, lever source,
+  initial sources, both source adapter contracts, source description
+  collection policy, security boundary contract, usajobs, and yubhub tests)
+  -> `626 passed, 187 subtests passed in 23.01s`. A 300-case synthetic
+  old/new sanitizer comparison corpus produced 0 mismatches.
+- Exact-head lock-matched web and mounted checks on code head `bb098f0b7`:
+  locked `apps/web/package-lock.json` SHA256
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`;
+  targeted Vitest (7 affected files) -> `7 files passed (7)`, `79 tests
+  passed (79)`; `npm --prefix apps/web run build` (`tsc --noEmit` + `vite
+  build`) exit 0; mounted headless Chromium
+  `tests/browser/test_third_party_job_description_rendering_173.py` ->
+  `1 passed in 11.13s` (isolated temp SQLite/loopback, built assets, zero
+  external requests; 10.48 GiB free physical / 81% committed before, 11.36
+  GiB / 80.7% committed after).
+- Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  bb098f0b7835809ab955caa076858d29582f1f2c` exited 0 (`No broken requirements
+  found.`); `git merge-tree --write-tree bb098f0b7
+  fd49c00a234553d2323cedbd53c5517cadf2f7a0` exit 0 (clean tree
+  `847b01cec22d2560fea140308c6e9ebb5dfaac59`); `commit_provenance --commit
+  bb098f0b7835809ab955caa076858d29582f1f2c` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean. Issue #173 remains OPEN/PARTIAL with `Refs #173`; no closing keyword
+  is used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -630,11 +707,12 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `c24ef77d3f9f4bbd8ea0822be613ef25cb81c2c2`) must be confirmed on that exact
-  head; the branch is updated with an ordinary non-force push only. Hosted
-  `CI / required` and all scoped fast jobs passed on the earlier head
-  `fd1ecdc88f57f5516ecacee88646a8982d4a516c`; because code changed after that
-  head, a separate non-author exact GO is required on the new final head. Full
+  `bb098f0b7835809ab955caa076858d29582f1f2c`) must be confirmed on that exact
+  head; the branch is updated with an ordinary non-force push only. The
+  independent non-author review of the prior published head
+  `6d68e09efe1d69bc36d403ba00051f269837daa3` returned NO-GO for the two
+  sanitizer defects repaired here; because code changed after that head, a
+  separate non-author exact GO is required on the new final head. Full
   suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
   requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
 - Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
