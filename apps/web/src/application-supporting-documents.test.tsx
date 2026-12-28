@@ -86,11 +86,11 @@ function findElements(node: ReactNode, type: string): ReactElement<ElementProps>
   });
 }
 
-function render(profileId = 'profile-1', applicationId = 'application-1') {
+function render(profileId = 'profile-1', applicationId = 'application-1', jobId?: string) {
   hooks.stateCursor = 0;
   hooks.refCursor = 0;
   hooks.effectCursor = 0;
-  return ApplicationSupportingDocuments({profileId, applicationId});
+  return ApplicationSupportingDocuments({profileId, applicationId, jobId});
 }
 
 async function runEffects() {
@@ -227,5 +227,49 @@ describe('application supporting documents recovery', () => {
     expect(recoveredB).toContain('aria-busy="false"');
     expect(recoveredB).toContain('Scope B certification');
     expect(recoveredB).not.toContain('Scope A private label');
+  });
+
+  it('rejects loaded selections with a missing or mismatched job_id', async () => {
+    mockedApi.mockResolvedValueOnce({...selection, job_id: ''});
+    render('profile-1', 'application-1', 'job-1');
+    await runEffects();
+    const emptyJobMarkup = renderToStaticMarkup(render('profile-1', 'application-1', 'job-1'));
+    expect(emptyJobMarkup).toContain('role="alert"');
+    expect(emptyJobMarkup).toContain('Supporting document choices could not be loaded.');
+    expect(emptyJobMarkup).not.toContain('Cloud certification');
+
+    mockedApi.mockResolvedValueOnce({...selection, job_id: 'other-job'});
+    const retryButton = findElements(render('profile-1', 'application-1', 'job-1'), 'button')
+      .find(button => button.props.children === 'Retry loading supporting documents');
+    retryButton?.props.onClick?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mismatchMarkup = renderToStaticMarkup(render('profile-1', 'application-1', 'job-1'));
+    expect(mismatchMarkup).toContain('role="alert"');
+    expect(mismatchMarkup).toContain('Supporting document choices could not be loaded.');
+    expect(mismatchMarkup).not.toContain('other-job');
+    expect(mismatchMarkup).not.toContain('Cloud certification');
+  });
+
+  it('rejects a save response whose job_id differs from the loaded job', async () => {
+    mockedApi
+      .mockResolvedValueOnce(selection)
+      .mockResolvedValueOnce({...selection, job_id: 'other-job', replayed: false});
+
+    render('profile-1', 'application-1', 'job-1');
+    await runEffects();
+
+    const saveButton = findElements(render('profile-1', 'application-1', 'job-1'), 'button')
+      .find(button => button.props.children === 'Save supporting document selection');
+    saveButton?.props.onClick?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const failedSaveMarkup = renderToStaticMarkup(render('profile-1', 'application-1', 'job-1'));
+    expect(failedSaveMarkup).toContain('role="alert"');
+    expect(failedSaveMarkup).toContain('Supporting document selection could not be confirmed.');
+    expect(failedSaveMarkup).not.toContain('saved and confirmed');
+    expect(failedSaveMarkup).not.toContain('other-job');
   });
 });
