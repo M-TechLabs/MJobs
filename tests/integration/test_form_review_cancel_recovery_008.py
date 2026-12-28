@@ -35,7 +35,10 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.application_form_review import handle_form_review
 from workers.dispatch import enqueue_operation
-from workers.operations import OperationCancelled, claim, recover_expired
+from workers.operations import (
+    OperationCancelled, claim, recover_expired, request_cancel,
+)
+from workers.tasks import execute_operation
 
 
 SAFE_ANALYSIS = {
@@ -659,6 +662,255 @@ time.sleep(120)
         events_after_replay = self._audit_events(reopened, operation_id)
         self.assertEqual(events_after_replay, events)
         self.assertEqual(len(self._audit_events(reopened, operation_id)), 1)
+
+    def test_worker_paused_before_commit_is_fenced_after_reclaim(self):
+        params = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "route_id": self.route_id,
+            "route_url": self.route_url,
+            "provider": "greenhouse",
+            "request_id": "cancel-008-stale-commit",
+            "input_fingerprint": "f" * 64,
+        }
+        operation_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", self.application_id, params,
+        )
+        marker = self.root / "stale-commit-ready.json"
+        release = self.root / "stale-commit-release"
+        outcome_path = self.root / "stale-commit-outcome.json"
+        token = uuid4().hex
+        child_script = """
+import json, os, sys, time
+from pathlib import Path
+from packages.persistence.store import Store
+from workers import application_form_review as form_review
+from workers.operations import OperationCancelled, claim
+store = Store(sys.argv[1])
+store.bind_workspace_mode('FIXTURE')
+operation = claim(store, sys.argv[2])
+if operation is None:
+    raise SystemExit('claim refused')
+form_review.analyze_application_form = lambda *_args, **_kwargs: {
+    'status': 'REVIEW_REQUIRED',
+    'reason': 'FORM_REQUIRES_HUMAN_REVIEW',
+    'fields': [{
+        'id': 'email', 'name': 'email', 'type': 'email',
+        'required': True, 'review_reason': None,
+    }],
+}
+target = Path(sys.argv[3])
+release = Path(sys.argv[4])
+result_path = Path(sys.argv[5])
+def fetch_html(_url):
+    temporary = target.with_suffix('.tmp')
+    temporary.write_text(json.dumps({
+        'pid': os.getpid(),
+        'owner_pid': os.getppid(),
+        'token': sys.argv[6],
+        'operation_id': operation['id'],
+        'attempt_count': operation['attempt_count'],
+        'state': operation['state'],
+    }), encoding='utf-8')
+    temporary.replace(target)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not release.exists():
+        time.sleep(0.02)
+    if not release.exists():
+        raise SystemExit('release timeout')
+    return "<form><input type='email' name='email'></form>"
+try:
+    form_review.handle_form_review(
+        store, operation, fetch_html=fetch_html, check=lambda: None,
+    )
+except BaseException as error:
+    outcome = {
+        'error': type(error).__name__,
+        'cancelled': isinstance(error, OperationCancelled),
+        'code': str(error),
+    }
+else:
+    outcome = {'error': None, 'cancelled': False}
+temporary = result_path.with_suffix('.tmp')
+temporary.write_text(json.dumps(outcome), encoding='utf-8')
+temporary.replace(result_path)
+store.engine.dispose()
+"""
+        process = self._start_owned_child(
+            child_script, self.database_url, operation_id, str(marker),
+            str(release), str(outcome_path), token,
+        )
+        try:
+            ready = self._owned_child_ready(process, marker, token)
+            self.assertEqual(ready["operation_id"], operation_id)
+            self.assertEqual(ready["attempt_count"], 1)
+            self.assertEqual(ready["state"], "RUNNING")
+
+            self._expire_lease(operation_id)
+            self.assertEqual(recover_expired(self.store), 1)
+            claimed = claim(self.store, operation_id)
+            self.assertIsNotNone(claimed)
+            self.assertEqual(claimed["attempt_count"], 2)
+            self.assertEqual(claimed["state"], "RUNNING")
+
+            release.write_text("release", encoding="utf-8")
+            process.wait(timeout=15)
+            self.assertEqual(process.returncode, 0, process.stderr.read())
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=15)
+
+        child_outcome = json.loads(outcome_path.read_text(encoding="utf-8"))
+        self.assertTrue(child_outcome["cancelled"])
+        self.assertEqual(child_outcome["error"], "OperationCancelled")
+        self.assertEqual(
+            child_outcome["code"], "Form review operation ownership changed",
+        )
+        self.assertEqual(self._audit_events(self.store, operation_id), [])
+        self.assertEqual(self._operation_audit_events(self.store, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+        ])
+
+        parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
+        with patch("workers.application_form_review.analyze_application_form",
+                   parser):
+            completed = handle_form_review(
+                self.store, claimed,
+                fetch_html=lambda _: (
+                    "<form><input type='email' name='email'></form>"
+                ),
+                check=lambda: None,
+            )
+        self.assertEqual(completed["status"], "REVIEW_REQUIRED")
+        self.assertEqual(parser.call_count, 1)
+        events = self._audit_events(self.store, operation_id)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
+
+        self._expire_lease(operation_id)
+        self.assertEqual(recover_expired(self.store), 1)
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(saved["state"], "COMPLETED")
+        self.assertIsNone(saved["error"])
+        self.assertFalse(saved["cancel_requested"])
+        self.assertEqual(saved["progress"], 100)
+        self.assertEqual(saved["current_step"], "COMPLETED")
+        self.assertEqual(saved["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(saved["attempt_count"], 2)
+        self.assertIsNone(saved["lease_expires_at"])
+        self.assertIsNotNone(saved["completed_at"])
+        self.assertIsNone(claim(self.store, operation_id))
+        replay_fetch = Mock(side_effect=AssertionError("receipt must prevent another fetch"))
+        self.assertEqual(handle_form_review(
+            self.store, claimed, fetch_html=replay_fetch, check=lambda: None,
+        ), completed)
+        replay_fetch.assert_not_called()
+        self.assertEqual(self._operation_audit_events(self.store, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 2,
+            }),
+        ])
+
+    def test_worker_finalization_completes_committed_receipt_after_late_cancel(self):
+        params = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "route_id": self.route_id,
+            "route_url": self.route_url,
+            "provider": "greenhouse",
+            "request_id": "cancel-008-late-cancel",
+            "input_fingerprint": "e" * 64,
+        }
+        operation_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", self.application_id, params,
+        )
+        parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
+        real_handle = handle_form_review
+
+        def handle_then_request_cancel(store, operation, **_kwargs):
+            result = real_handle(
+                store, operation,
+                fetch_html=lambda _url: (
+                    "<form><input type='email' name='email'></form>"
+                ),
+                check=lambda: None,
+            )
+            request_cancel(store, operation["id"])
+            return result
+
+        environment = {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }
+        with patch.dict("os.environ", environment), \
+                patch("workers.tasks.handle_form_review",
+                      side_effect=handle_then_request_cancel), \
+                patch("workers.application_form_review.analyze_application_form",
+                      parser):
+            outcome = execute_operation(operation_id)
+
+        self.assertEqual(outcome["status"], "COMPLETED", outcome)
+        self.assertIsNone(outcome["error_category"])
+        self.assertEqual(parser.call_count, 1)
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(saved["state"], "COMPLETED")
+        self.assertIsNone(saved["error"])
+        self.assertFalse(saved["cancel_requested"])
+        self.assertEqual(saved["progress"], 100)
+        self.assertEqual(saved["current_step"], "COMPLETED")
+        self.assertEqual(saved["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(saved["attempt_count"], 1)
+        self.assertIsNone(saved["lease_expires_at"])
+        self.assertIsNotNone(saved["completed_at"])
+        self.assertIsNone(claim(self.store, operation_id))
+        events = self._audit_events(self.store, operation_id)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
+        self.assertEqual(self._operation_audit_events(self.store, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("CANCELLATION_REQUESTED", {}),
+            ("OPERATION_ATTEMPT_FINISHED", {
+                "state": "COMPLETED", "error": None, "attempt_count": 1,
+                "error_category": None,
+            }),
+        ])
 
 
 if __name__ == "__main__":
