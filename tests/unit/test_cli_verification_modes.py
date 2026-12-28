@@ -606,6 +606,38 @@ def test_full_cli_rejects_fail_exit_one_contradicting_coherent_evidence(
     assert document["status"] == "FAIL" and document["exit_code"] == 1
 
 
+@pytest.mark.parametrize("status", [[], {}, ["PASS"], {"value": "PASS"}])
+def test_full_readback_refuses_unhashable_status_without_crashing(
+        monkeypatch, capsys, status):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: functional_report())
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["status"] == "PASS" and valid["exit_code"] == 0
+    damaged = deepcopy(valid)
+    damaged["status"] = status
+    damaged["manifest"] = contract.full_report_manifest(damaged)
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(damaged))
+    text_status = cli.main(["--full", "--fixture"])
+    text_output = capsys.readouterr()
+    json_status = cli.main(["--full", "--fixture", "--json"])
+    json_output = capsys.readouterr()
+    combined = (text_output.out + text_output.err
+                + json_output.out + json_output.err)
+    assert "Traceback" not in combined
+    assert text_status == json_status == 1
+    assert "[FAIL] Completion report:" in text_output.out
+    document = json.loads(json_output.out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 1
+
+
 @pytest.mark.parametrize(("mode_args", "report_mode"), [
     (["--connected", "--fixture"], "CONNECTED"),
     (["--dry-run", "--fixture"], "DRY_RUN"),

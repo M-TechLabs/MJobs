@@ -581,6 +581,29 @@ def test_full_execution_report_accepts_valid_matching_partial_exit_two():
 
 
 @pytest.mark.parametrize("mutate", [
+    lambda r: r["functional"].pop("schema_version"),
+    lambda r: r["functional"].update(schema_version=1),
+    lambda r: r["functional"].update(schema_version=3),
+    lambda r: r["functional"].update(schema_version="2"),
+    lambda r: r["functional"].update(schema_version=True),
+    lambda r: r["functional"].update(schema_version=2.0),
+])
+def test_full_execution_report_requires_version_two_functional_body(mutate):
+    report = _sealed_full_report()
+    mutate(report)
+    report["manifest"] = contract.full_report_manifest(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+@pytest.mark.parametrize("status", [[], {}, ["PASS"], {"value": "PASS"}])
+def test_full_execution_report_rejects_unhashable_status_as_value_error(status):
+    report = _sealed_full_report(status=status)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+@pytest.mark.parametrize("mutate", [
     lambda r: r["runtime_after"]["deployment"].update(commit="c" * 40),
     lambda r: r["revision_identity"].update(functional_inputs_match=False),
 ])

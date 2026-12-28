@@ -199,7 +199,7 @@ def working_tree_clean():
 def _completion_report_error(result):
     try:
         contract.validate_execution_report(result)
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         return str(error)
     return None
 

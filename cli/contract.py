@@ -753,7 +753,8 @@ def validate_execution_report(report):
         finished_at = _evidence_instant(report["finished_at"], "finished_at")
         if finished_at < started_at:
             raise ValueError("full execution report finish precedes start")
-        if report["status"] not in {"PASS", "FAIL"}:
+        if (not isinstance(report["status"], str)
+                or report["status"] not in {"PASS", "FAIL"}):
             raise ValueError("full execution report has an unstable status")
         if (type(report["exit_code"]) is not int
                 or report["exit_code"] not in {EXIT_SUCCESS, EXIT_FAILURE, EXIT_REFUSED}):
@@ -818,6 +819,9 @@ def validate_execution_report(report):
 def _validate_execution_body(report):
     if not isinstance(report, dict):
         raise ValueError("execution report body must be an object")
+    version = report.get("schema_version")
+    if type(version) is not int or version != EXECUTION_REPORT_SCHEMA_VERSION:
+        raise ValueError("execution report body has an unsupported version")
     if set(report) - _EXECUTION_BODY_FIELDS:
         raise ValueError("execution report has unexpected fields")
     mode = report.get("execution_mode")

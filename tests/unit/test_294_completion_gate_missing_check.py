@@ -452,3 +452,66 @@ def test_packaged_cli_text_and_json_refuse_same_corrupt_report(
         assert result.returncode == 1, result.stdout + result.stderr
         assert "Traceback" not in result.stdout + result.stderr
     assert results[0].returncode == results[1].returncode
+
+
+def _valid_packaged_full_report(monkeypatch):
+    from cli import contract
+    from cli import verify_readiness as cli
+
+    revision = "a" * 40
+    digest = "b" * 64
+    functional = new_report("current", revision, digest)
+    for row in functional["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    functional["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    functional["finished_at"] = datetime.now(timezone.utc).isoformat()
+    runtime = {"ready": True,
+               "checks": {"Application worker": "PASS", "Deployment identity": "PASS"},
+               "scope": "observed API runtime readiness", "api_origin": "http://127.0.0.1:18801",
+               "deployment": {"commit": revision, "version": "1.0.0", "operation_mode": "PERSONAL"}}
+
+    def observe(*_args, **_kwargs):
+        observation = dict(runtime)
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (revision, digest))
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(functional))
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["status"] == "PASS" and valid["exit_code"] == 0
+    assert contract.validate_execution_report(valid) == valid
+    return cli, contract, valid
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing_schema_version", "wrong_schema_version",
+    "string_schema_version", "bool_schema_version",
+])
+def test_full_completion_refuses_invalid_embedded_functional_schema_version(
+        monkeypatch, capsys, mutation):
+    cli, contract, damaged = _valid_packaged_full_report(monkeypatch)
+    if mutation == "missing_schema_version":
+        del damaged["functional"]["schema_version"]
+    elif mutation == "wrong_schema_version":
+        damaged["functional"]["schema_version"] = 3
+    elif mutation == "string_schema_version":
+        damaged["functional"]["schema_version"] = "2"
+    else:
+        assert mutation == "bool_schema_version"
+        damaged["functional"]["schema_version"] = True
+    damaged["manifest"] = contract.full_report_manifest(damaged)
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(damaged))
+    text_status = cli.main(["--full", "--fixture"])
+    text_output = capsys.readouterr()
+    json_status = cli.main(["--full", "--fixture", "--json"])
+    json_output = capsys.readouterr()
+    combined = (text_output.out + text_output.err
+                + json_output.out + json_output.err)
+    assert "Traceback" not in combined
+    assert text_status == json_status == 1
+    assert "[FAIL] Completion report:" in text_output.out
+    document = json.loads(json_output.out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 1

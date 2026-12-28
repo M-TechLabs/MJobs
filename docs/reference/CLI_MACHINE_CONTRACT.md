@@ -218,7 +218,10 @@ Modes that execute still emit their own reports; `contract.validate_execution_re
 pins the invariants an agent may rely on:
 
 * `--connected`/`--dry-run` emit `schema_version: 2`; `--full` emits an outer
-  `schema_version: 1` report whose `functional` body is a version-2 report.
+  `schema_version: 1` report whose `functional` body is a version-2 report with
+  an exact integer `schema_version: 2`; a missing or different embedded
+  `schema_version` (including `1`, `3`, `"2"`, booleans, or floats) is refused
+  even when the outer `manifest` matches the mutated body.
 * `execution_mode` is `CONNECTED` or `DRY_RUN`.
 * `external_submission_enabled` is always `false`.
 * `scope`, `invocation_id`, a full 40-hex `revision`, and a full 64-hex
@@ -269,7 +272,9 @@ pins the invariants an agent may rely on:
   a valid partial report whose optional sections are simply absent (for example
   after restart) remains readable with exit `2` in text and `--json`, while
   corrupt, inconsistent, or extra malformed data returns a clear failure with
-  exit `1` in both modes.
+  exit `1` in both modes. Malformed outer `status` values of any JSON shape,
+  including unhashable arrays or objects, are refused as a structured failure
+  with exit `1` in text and `--json` instead of raising an uncaught crash.
 * a partial runtime report may omit optional runtime fields, but any present
   `pid`/`parent_pid` is a positive exact integer, `python`/`platform`/
   `database`/`execution` are non-empty strings, `dependencies` is a string map,
