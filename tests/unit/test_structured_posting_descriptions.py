@@ -621,6 +621,86 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_preserves_visible_labels_around_zero_grid_track_child(self):
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:0px "
+            "minmax(0px, 100%); width:200px'>"
+            "<span style='overflow:hidden'>Hidden zero grid child</span>"
+            "<span style='overflow:hidden'>Visible percentage grid label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%) 0px; "
+            "width:200px'>"
+            "<span style='width:0; overflow:hidden'>Hidden explicit zero child</span>"
+            "<span style='overflow:hidden'>Hidden zero track label</span>"
+            "<span>Visible wrapped label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%) 0px "
+            "minmax(0px, 100%); width:200px'>"
+            "<span>Visible first label</span>"
+            "<span style='width:0; overflow:hidden'>Hidden middle zero child</span>"
+            "<span style='overflow:hidden'>Visible last label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%) 0px; "
+            "width:200px'><span style='display:none'>Hidden no box child</span>"
+            "<span style='overflow:hidden'>Visible label after no box child</span>"
+            "<span>Visible wraps label</span></div>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible percentage grid label\n"
+            "Visible wrapped label\n"
+            "Visible first labelVisible last label\n"
+            "Visible label after no box childVisible wraps label",
+        )
+        for sentinel in (
+            "Hidden zero grid child",
+            "Hidden explicit zero child",
+            "Hidden zero track label",
+            "Hidden middle zero child",
+            "Hidden no box child",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_resolves_percentage_grid_track_minimum_constraints(self):
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%); "
+            "width:calc(0px)'><span style='overflow:hidden'>"
+            "Hidden percentage track child</span>"
+            "<span>Visible percentage neighbor label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(10px, 100%); "
+            "width:calc(0px)'><span style='width:0; overflow:hidden'>"
+            "Hidden explicit zero child</span>"
+            "<span style='width:100%; overflow:hidden'>"
+            "Visible minimum track label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%); "
+            "width:200px'><span style='width:0; overflow:hidden'>"
+            "Hidden percentage container zero child</span>"
+            "<span style='width:100%; overflow:hidden'>"
+            "Visible percentage container label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(10%, 100%); "
+            "width:calc(0px)'><span style='overflow:hidden'>"
+            "Hidden percentage min zero child</span>"
+            "<span>Visible percentage min neighbor</span></div>"
+            "<div style='display:grid; grid-template-columns:"
+            "minmax(calc(0px+0px), 100%); width:200px'>"
+            "<span style='overflow:hidden'>Visible invalid calc track label</span> "
+            "<span>Visible invalid calc neighbor</span></div>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible percentage neighbor label\n"
+            "Visible minimum track label\n"
+            "Visible percentage container label\n"
+            "Visible percentage min neighbor\n"
+            "Visible invalid calc track label Visible invalid calc neighbor",
+        )
+        for sentinel in (
+            "Hidden percentage track child",
+            "Hidden explicit zero child",
+            "Hidden percentage container zero child",
+            "Hidden percentage min zero child",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

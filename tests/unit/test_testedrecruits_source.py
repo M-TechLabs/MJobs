@@ -456,6 +456,28 @@ def test_listing_description_resolves_flex_and_grid_zero_child_visibility():
         assert 'hidden grid zero' not in value
 
 
+def test_listing_description_preserves_grid_labels_after_zero_track_child():
+    description = (
+        '<p>Grid <span style="display:inline-grid; '
+        'grid-template-columns:0px minmax(0px, 100%); width:200px">'
+        '<span style="overflow:hidden">hidden zero grid</span>'
+        '<span style="overflow:hidden">visible percentage label</span>'
+        '</span> label.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Grid visible percentage label label.'
+        assert 'hidden zero grid' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'

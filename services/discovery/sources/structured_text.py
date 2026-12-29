@@ -406,16 +406,24 @@ def _grid_column_tracks(value, depth=0):
     return expanded or None
 
 
-def _grid_track_argument_is_zero(value):
+def _grid_track_argument_is_zero(value, parent_width):
     if not isinstance(value, str):
         return False
     value = value.strip().casefold()
     if not value or value in {"auto", "min-content", "max-content", "content"}:
         return False
-    return _is_zero_size(value)
+    if _is_zero_size(value):
+        return True
+    if not _is_zero_size(parent_width):
+        return False
+    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+        size = _evaluate_css_math(value)
+    else:
+        size = _css_length(value)
+    return size is not None and size[0] > 0 and size[1] == "%"
 
 
-def _grid_track_is_zero(token):
+def _grid_track_is_zero(token, parent_width):
     if not isinstance(token, str):
         return False
     value = token.strip()
@@ -430,14 +438,14 @@ def _grid_track_is_zero(token):
         if minimum == "auto" or maximum == "auto":
             return False
         return (
-            _grid_track_argument_is_zero(minimum)
-            and _grid_track_argument_is_zero(maximum)
+            _grid_track_argument_is_zero(minimum, parent_width)
+            and _grid_track_argument_is_zero(maximum, parent_width)
         )
     if lowered.startswith("fit-content(") and value.endswith(")"):
-        return _grid_track_argument_is_zero(value[len("fit-content("):-1])
+        return _grid_track_argument_is_zero(value[len("fit-content("):-1], None)
     if lowered in {"auto", "min-content", "max-content", "content"}:
         return False
-    return _grid_track_argument_is_zero(lowered)
+    return _grid_track_argument_is_zero(lowered, parent_width)
 
 
 def _cascade_states(style):
@@ -512,7 +520,7 @@ def _cascade_states(style):
     }
 
 
-def _resolved_style(declared, parent_styles, block_level=False):
+def _resolved_style(declared, parent_styles, block_level=False, grid_column_zero=None):
     """Resolve inline styles with parent values for inherited CSS-wide keywords."""
     resolved = {}
     for name, initial in _STYLE_INITIAL.items():
@@ -541,10 +549,13 @@ def _resolved_style(declared, parent_styles, block_level=False):
                 value = raw
             if isinstance(value, str) and value.endswith("%") and parent_styles:
                 if name in {"width", "max-width"}:
-                    containing = parent_styles.get("width")
+                    if grid_column_zero is None:
+                        resolves_to_zero = _is_zero_size(parent_styles.get("width"))
+                    else:
+                        resolves_to_zero = grid_column_zero
                 else:
-                    containing = parent_styles.get("height")
-                if _is_zero_size(containing):
+                    resolves_to_zero = _is_zero_size(parent_styles.get("height"))
+                if resolves_to_zero:
                     value = "0"
         elif name in _INHERITED_STYLE_PROPERTIES:
             if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
@@ -572,26 +583,31 @@ def _resolved_style(declared, parent_styles, block_level=False):
     return resolved
 
 
-def _grid_item_track_is_zero(element, parent_styles):
-    if not parent_styles:
-        return False
-    display = str(parent_styles.get("display", "")).strip().casefold()
-    if display not in {"grid", "inline-grid"}:
-        return False
-    tracks = _grid_column_tracks(parent_styles.get("grid-template-columns", ""))
+def _record_grid_item_tracks(element, styles, item_tracks):
+    if styles["display"] not in {"grid", "inline-grid"}:
+        return
+    tracks = _grid_column_tracks(styles["grid-template-columns"])
     if not tracks:
-        return False
-    parent = element.parent
-    if parent is None:
-        return False
+        return
+    zero_tracks = {}
     index = 0
-    for child in parent.children:
+    # Record placement while clipped and visually hidden items still occupy their tracks.
+    for child in element.children:
         if not isinstance(child, Tag):
             continue
-        if child is element:
-            return _grid_track_is_zero(tracks[index % len(tracks)])
+        style = child.get("style")
+        declared = _cascade_states(style) if isinstance(style, str) else {}
+        if (
+            child.has_attr("hidden")
+            or declared.get("display") == "none"
+            or (child.name == "dialog" and not child.has_attr("open"))
+        ):
+            continue
+        track = tracks[index % len(tracks)]
+        if track not in zero_tracks:
+            zero_tracks[track] = _grid_track_is_zero(track, styles["width"])
+        item_tracks[id(child)] = zero_tracks[track]
         index += 1
-    return False
 
 
 def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):
@@ -658,10 +674,10 @@ def _is_block_level(element, declared):
     return element.name in _BLOCK_FILL_TAGS
 
 
-def _style_effects(style, parent_styles=None, element=None, grid_column_zero=False):
+def _style_effects(style, parent_styles=None, element=None, grid_column_zero=None):
     declared = _cascade_states(style) if isinstance(style, str) else {}
     block_level = _is_block_level(element, declared) if element is not None else False
-    declarations = _resolved_style(declared, parent_styles or {}, block_level)
+    declarations = _resolved_style(declared, parent_styles or {}, block_level, grid_column_zero)
     _apply_layout_sizing(declarations, parent_styles or {}, grid_column_zero)
     if declarations.get("display") == "none":
         return True, None, declarations
@@ -1069,12 +1085,13 @@ def structured_text(value):
             element.decompose()
     computed_styles = {}
     visibility_overrides = {}
+    grid_item_tracks = {}
     for element in list(parsed.find_all(True)):
         if element.parent is None:
             continue
         aria_hidden = element.get("aria-hidden")
         parent_styles = computed_styles.get(id(element.parent), {})
-        grid_column_zero = _grid_item_track_is_zero(element, parent_styles)
+        grid_column_zero = grid_item_tracks.pop(id(element), None)
         style_hidden, visibility, computed = _style_effects(
             element.get("style"), parent_styles, element, grid_column_zero,
         )
@@ -1098,6 +1115,7 @@ def structured_text(value):
                     child.extract()
                 else:
                     child.decompose()
+        _record_grid_item_tracks(element, computed, grid_item_tracks)
 
     def prune_hidden_visibility(root, inherited_visible):
         results = {}
