@@ -116,6 +116,20 @@ class StructuredTextWebSecurityTests(unittest.TestCase):
         self.assertNotIn("style=", normalized["description"].casefold())
         self.assertEqual(raw, original)
 
+    def test_lever_normalize_handles_deeply_nested_description_without_recursion_error(self):
+        posting_id = "00000000-0000-4000-8000-000000000173"
+        raw = {
+            "id": posting_id,
+            "text": "Senior Python Engineer",
+            "hostedUrl": f"https://jobs.lever.co/example/{posting_id}",
+            "categories": {"location": "Remote"},
+            "description": "<div>" * 1_200 + "Deep nested duty" + "</div>" * 1_200,
+        }
+
+        normalized = Lever("global:example").normalize(raw)
+
+        self.assertEqual(normalized["description"], "Deep nested duty")
+
 
 if __name__ == "__main__":
     unittest.main()
