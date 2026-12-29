@@ -53,7 +53,9 @@ def run_public_cli(subcommand, archive, *, environment, project=None, port=None)
 def _require_local_docker():
     # A remote engine's published port does not identify a listener on this host.
     endpoint = os.environ.get("DOCKER_HOST")
-    if not endpoint or os.environ.get("DOCKER_CONTEXT"):
+    if endpoint and os.environ.get("DOCKER_CONTEXT"):
+        raise ValueError("Switchback cannot use DOCKER_HOST and DOCKER_CONTEXT together")
+    if not endpoint:
         endpoint = recovery._run_bounded(
             ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
             timeout=10, action="Inspect switchback Docker endpoint",

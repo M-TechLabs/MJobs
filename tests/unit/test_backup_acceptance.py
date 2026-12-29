@@ -220,11 +220,39 @@ def test_switchback_requires_original_route_and_inventory(fault, tmp_path, monke
 @pytest.mark.parametrize("endpoint", ["tcp://fixture.invalid:2375", "unix:///var/run/docker.sock"])
 def test_switchback_requires_local_engine(endpoint, monkeypatch):
     monkeypatch.setattr(backup_acceptance.os, "environ", {"DOCKER_HOST": endpoint})
-    if endpoint.startswith("tcp:"):
-        with pytest.raises(ValueError, match="local engine endpoint"):
+    with patch.object(backup_acceptance.recovery, "_run_bounded",
+                      side_effect=AssertionError("Explicit host should be validated without Docker")) as run:
+        if endpoint.startswith("tcp:"):
+            with pytest.raises(ValueError, match="local engine endpoint"):
+                backup_acceptance._require_local_docker()
+        else:
             backup_acceptance._require_local_docker()
-    else:
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint", ["tcp://fixture.invalid:2375", "unix:///var/run/docker.sock"])
+def test_switchback_refuses_competing_engine_selectors_before_docker(endpoint, monkeypatch):
+    monkeypatch.setattr(backup_acceptance.os, "environ", {
+        "DOCKER_HOST": endpoint, "DOCKER_CONTEXT": "fixture-local",
+    })
+    with (patch.object(backup_acceptance.recovery, "_run_bounded",
+                       side_effect=AssertionError("Docker inspection reached before selector refusal")) as run,
+          pytest.raises(ValueError, match="DOCKER_HOST and DOCKER_CONTEXT")):
         backup_acceptance._require_local_docker()
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint", ["npipe:////./pipe/docker_engine", "tcp://fixture.invalid:2375"])
+def test_switchback_checks_selected_context_endpoint(endpoint, monkeypatch):
+    monkeypatch.setattr(backup_acceptance.os, "environ", {"DOCKER_CONTEXT": "fixture-local"})
+    with patch.object(backup_acceptance.recovery, "_run_bounded", return_value=endpoint) as inspect:
+        if endpoint.startswith("tcp:"):
+            with pytest.raises(ValueError, match="local engine endpoint"):
+                backup_acceptance._require_local_docker()
+        else:
+            backup_acceptance._require_local_docker()
+    inspect.assert_called_once()
+    assert inspect.call_args.args[0][:3] == ["docker", "context", "inspect"]
 
 
 @pytest.mark.parametrize("existing_evidence", [False, True])
