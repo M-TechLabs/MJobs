@@ -14,7 +14,10 @@ from packages.persistence.store import Store
 from services.applications import mock_adapter
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -26,7 +29,9 @@ def test_mounted_ordinary_mock_dry_run_uses_the_shared_application_context():
         store = Store(f"sqlite:///{(root / 'ordinary.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        store.save_profile(dict(PROFILE))
+        # This flow tests ordinary queue behavior after the owner marked the
+        # exact Country wording ordinary; the default hold is tested elsewhere.
+        profile_with_exact_country_marked_ordinary(store, PROFILE)
         try:
             with fixture_server() as origin:
                 discover(store, origin, "fixture")
@@ -140,7 +145,7 @@ def test_mounted_ordinary_mock_explicit_fixture_submit_uses_context_and_reopens_
         store = Store(f"sqlite:///{(root / 'ordinary-submit.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        store.save_profile(dict(PROFILE))
+        profile_with_exact_country_marked_ordinary(store, PROFILE)
         try:
             with fixture_server() as origin:
                 discover(store, origin, "fixture")

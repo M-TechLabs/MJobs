@@ -307,7 +307,7 @@ class CoverLetterConsumerTests(unittest.TestCase):
 
 
 class FreeFormAnswerConsumerTests(unittest.TestCase):
-    def test_review_required_draft_uses_only_approved_facts_and_citations(self):
+    def test_even_configured_drafting_with_approved_facts_never_calls_generator(self):
         provider = _StructuredProvider({
             "answer": "Yes, I maintain SQL pipelines and Python reporting services.",
             "cited_fact_ids": ["sql"],
@@ -324,16 +324,8 @@ class FreeFormAnswerConsumerTests(unittest.TestCase):
             approved_answers=[],
         )
 
-        self.assertEqual(result, {
-            "status": "READY",
-            "answer": "Yes, I maintain SQL pipelines and Python reporting services.",
-            "cited_fact_ids": ["sql"],
-        })
-        self.assertEqual(provider.calls[0]["task"], "free_form_answers")
-        self.assertEqual(provider.calls[0]["model"], "synthetic-answer")
-        self.assertIn("Which data tools have you used?", provider.calls[0]["prompt"])
-        self.assertEqual(provider.calls[0]["response_schema"]["additionalProperties"],
-                         False)
+        self.assertEqual(result, {"status": "DISABLED", "answer": None, "cited_fact_ids": []})
+        self.assertEqual(provider.calls, [])
 
     def test_disabled_empty_and_fabricated_citations_do_not_produce_a_draft(self):
         provider = _StructuredProvider({
@@ -356,14 +348,16 @@ class FreeFormAnswerConsumerTests(unittest.TestCase):
         self.assertEqual(empty["status"], "EMPTY")
         self.assertEqual(provider.calls, [])
 
+        untrusted = _StructuredProvider({
+            "answer": "Synthetic answer.", "cited_fact_ids": ["invented"],
+        })
         fabricated = draft_free_form_answer(
-            _router("free_form_answers", _StructuredProvider({
-                "answer": "Synthetic answer.", "cited_fact_ids": ["invented"],
-            })),
+            _router("free_form_answers", untrusted),
             question="Any tools?", job={},
             approved_facts=[{"fact_id": "sql", "text": "SQL data pipelines"}],
         )
-        self.assertEqual(fabricated["status"], "UNAVAILABLE")
+        self.assertEqual(fabricated["status"], "DISABLED")
+        self.assertEqual(untrusted.calls, [])
         self.assertIsNone(fabricated["answer"])
 
 

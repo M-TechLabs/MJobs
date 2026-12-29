@@ -3,7 +3,9 @@
 This helper exercises the same preflight, two-stage analyzer, attempt binding,
 and receipt persistence APIs as the fixture adapter without launching a browser.
 Only safe synthetic control metadata is supplied; no audit rows are inserted by
-the helper.
+the helper. Its ordinary-only questionnaire intentionally omits demographic
+questions so these tests can reach downstream admission refusals without
+pretending a saved Country answer is reusable.
 """
 
 from sqlalchemy import select, update
@@ -28,14 +30,12 @@ _QUESTIONS = (
     ("email", "Email", True, {"profile_paths": ["email"]}),
     ("resume", "Resume", True, {"document_kinds": ["resume"]}),
     ("cover-letter", "Cover letter", True, {"document_kinds": ["cover-letter"]}),
-    ("country", "Country", True, {"answer_ids": ["country"]}),
-    ("remote", "Remote work", True, {"answer_ids": ["remote"]}),
-    ("fixture_question", "Fictional test question", True,
+    ("remote", "Are you open to remote work?", True, {"answer_ids": ["remote"]}),
+    ("fixture_question", "Describe your experience managing Azure subscriptions.", True,
      {"answer_ids": ["fixture_question"]}),
     ("application-id", "Application ID", True,
      {"application_context": ["application_id"]}),
     ("optional_note", "Optional note", False, {"answer_ids": ["optional_note"]}),
-    ("region", "Region", False, {"answer_ids": ["state"]}),
 )
 
 _PRE_REVIEW = [
@@ -49,8 +49,6 @@ _PRE_REVIEW = [
      "multiple": False},
     {"name": "supporting", "tag": "input", "input_type": "file", "required": False,
      "multiple": True},
-    {"name": "country", "id": "country", "tag": "select", "input_type": "select-one",
-     "required": True, "multiple": False},
     {"name": "remote", "tag": "input", "input_type": "radio", "required": True,
      "multiple": False},
     {"name": "reviewed", "tag": "input", "input_type": "checkbox", "required": True,
@@ -64,6 +62,27 @@ _CONFIRMATION = [
     {"name": "confirmed", "tag": "input", "input_type": "checkbox", "required": True,
      "multiple": False},
 ]
+
+
+def ordinary_mock_test_profile(profile):
+    """Return a copy with the two mock form answers labeled as ordinary.
+
+    Downstream admission tests exercise limits and route refusal behavior after
+    a successful review. Their synthetic form has no demographic question, so
+    give the matching answer labels explicit ordinary meanings here.
+    """
+    return {
+        **profile,
+        "answers": [
+            ({**answer, "question": "Are you open to remote work?"}
+             if answer["id"] == "remote" else
+             {**answer,
+              "question": "Describe your experience managing Azure subscriptions.",
+              "text": "I managed Azure subscriptions in this synthetic test fixture."}
+             if answer["id"] == "fixture_question" else answer)
+            for answer in profile["answers"]
+        ],
+    }
 
 
 def prepare_mock_admission_review(store, application_id, *, request_id):
@@ -104,7 +123,7 @@ def prepare_mock_admission_review(store, application_id, *, request_id):
         ],
     }
     fingerprint = questionnaire_fingerprint(questionnaire)
-    expected = analyze_visible_questionnaire(questionnaire)
+    expected = analyze_visible_questionnaire(questionnaire, fixture_mode="ordinary-only")
     observed = analyze_rendered_stages(_PRE_REVIEW, _CONFIRMATION)
     if expected.get("status") != "PASS" or observed.get("status") != "PASS":
         raise ValueError("MOCK_ADMISSION_FIXTURE_CLASSIFICATION_UNAVAILABLE")

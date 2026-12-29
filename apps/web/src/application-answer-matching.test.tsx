@@ -33,20 +33,20 @@ function findButtons(node: ReactNode): ReactElement<{
 const scope: ApplicationAnswerMatchScope = {
   profileId: 'profile-1',
   applicationId: 'application-1',
-  question: 'Are you available to work weekends?',
+  question: 'Country',
 };
 
 const candidate: ApplicationAnswerMatchCandidate = {
   answer_id: 'answer-1',
-  question: 'Can you work weekends?',
-  text: 'Yes, with advance notice.',
+  question: 'COUNTRY?',
+  text: 'Canada',
   source: 'Reviewed profile answer',
   confidence: 94,
   verified: true,
   user_approved: true,
-  method: 'CURATED_SEMANTIC',
-  score: 0.95,
-  explanation: 'Question wording matches the curated weekend availability paraphrase.',
+  method: 'EXACT_NORMALIZATION',
+  score: 1,
+  explanation: 'The contact labels match exactly.',
 };
 
 const response: ApplicationAnswerMatchResponse = {
@@ -68,68 +68,28 @@ const baseProps: ApplicationAnswerMatchingProps = {
 };
 
 describe('application answer matching picker', () => {
-  it('renders the client candidate as a suggested answer with confidence, provenance, and review status', () => {
-    const markup = renderToStaticMarkup(
-      <ApplicationAnswerMatching {...baseProps} response={response} />,
-    );
-
-    expect(markup).toContain('aria-label="Answer match 1"');
-    expect(markup).toContain('Rank 1');
-    expect(markup).toContain('Curated semantic match');
-    expect(markup).toContain('95%');
-    expect(markup).toContain(candidate.explanation);
-    expect(markup).toContain(candidate.question);
-    expect(markup).toContain(candidate.text);
-    expect(markup).toContain('<strong>Suggested answer:</strong>');
-    expect(markup).toContain('<strong>Confidence:</strong> 94%');
-    expect(markup).toContain(candidate.source);
-    expect(markup).toContain('Verified and approved for reuse');
-    expect(markup).toContain('Confidence:</strong> 94% (saved Answer Bank confidence)');
-    expect(markup).toContain('Unreviewed draft');
-    expect(markup).not.toContain('Export');
+  it('withholds an exact saved candidate and cannot select it as a draft', () => {
+    const props = { ...baseProps, response };
+    const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
+    for (const value of [candidate.text, candidate.explanation, candidate.source, 'Select answer as draft', 'Export'])
+      expect(markup).not.toContain(value);
+    expect(findButtons(ApplicationAnswerMatching(props))
+      .some(button => button.props['aria-label'] === 'Select answer as draft: Canada')).toBe(false);
     expect(baseProps.onSelectDraft).not.toHaveBeenCalled();
   });
 
-  it('creates a fresh unreviewed draft only after explicit selection', () => {
-    const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
-    const props = { ...baseProps, response, onSelectDraft };
-    const selectButton = findButtons(ApplicationAnswerMatching(props))
-      .find(button => button.props['aria-label'] === 'Select answer as draft: Yes, with advance notice.');
-
-    expect(selectButton).toBeDefined();
-    expect(onSelectDraft).not.toHaveBeenCalled();
-    selectButton?.props.onClick?.();
-
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith({
-      answer_id: candidate.answer_id,
-      text: candidate.text,
-      profile_id: scope.profileId,
-      application_id: scope.applicationId,
-      question: scope.question,
-      reviewed: false,
-      method: candidate.method,
-      score: candidate.score,
-      saved_question: candidate.question,
-      source: candidate.source,
-      confidence: candidate.confidence,
-      verified: true,
-      user_approved: true,
-      explanation: candidate.explanation,
-    });
-  });
-
   it('disables explicit selection below the active profile thresholds and keeps the candidate unreviewed', () => {
-    const stricterThresholds = [{ minimumConfidence: 95 }, { minimumMatchScore: 0.96 }];
+    const stricterThresholds = [{ minimumConfidence: 95 }, { minimumMatchScore: 1.01 }];
     for (const thresholds of stricterThresholds) {
       const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
       const props = { ...baseProps, response, ...thresholds, onSelectDraft };
       const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
       const selectButton = findButtons(ApplicationAnswerMatching(props))
-        .find(button => button.props['aria-label'] === 'Select answer as draft: Yes, with advance notice.');
+        .find(button => button.props['aria-label'] === 'Select answer as draft: Canada');
 
       expect(markup).toContain('Unreviewed draft');
-      expect(markup).toContain('This candidate does not meet the active saved-answer thresholds and cannot be selected.');
-      expect(selectButton?.props.disabled).toBe(true);
+      expect(markup).not.toContain(candidate.text);
+      expect(selectButton).toBeUndefined();
       selectButton?.props.onClick?.();
       expect(onSelectDraft).not.toHaveBeenCalled();
     }
@@ -210,7 +170,7 @@ describe('application answer matching picker', () => {
     'What is your race?',
     'Are you legally authorized to work in the United States?',
     'Do you have a medical condition?',
-  ])('hides sensitive saved prompts without hiding an eligible ordinary candidate: %s', question => {
+  ])('hides sensitive saved prompts and the previously eligible candidate: %s', question => {
     const sensitiveCandidate = {
       ...candidate, answer_id: 'private-answer', question,
       text: 'Private synthetic answer', source: 'Private synthetic source',
@@ -231,23 +191,19 @@ describe('application answer matching picker', () => {
     expect(markup).not.toContain(sensitiveCandidate.text);
     expect(markup).not.toContain(sensitiveCandidate.source);
     expect(markup).not.toContain(sensitiveCandidate.explanation);
-    expect(markup).toContain(candidate.text);
-    expect(markup).toContain('Rank 1');
+    expect(markup).not.toContain(candidate.text);
+    expect(markup).not.toContain('Rank 1');
     expect(markup).not.toContain('Rank 2');
-    expect(selectButtons).toHaveLength(1);
+    expect(selectButtons).toHaveLength(0);
     expect(onSelectDraft).not.toHaveBeenCalled();
     expect(onFindMatches).not.toHaveBeenCalled();
-    selectButtons[0].props.onClick?.();
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      answer_id: candidate.answer_id, saved_question: candidate.question, reviewed: false,
-    }));
   });
 
   it.each([
     'Which clinical software have you used at work?',
     'Which programming languages have you used?',
     'Which color palettes have you used for interface design?',
-  ])('keeps an ordinary professional saved prompt visible and selectable: %s', question => {
+  ])('withholds professional wording outside the contact list: %s', question => {
     const ordinaryCandidate = { ...candidate, question };
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
     const props = {
@@ -259,13 +215,9 @@ describe('application answer matching picker', () => {
     const selectButtons = findButtons(ApplicationAnswerMatching(props))
       .filter(button => button.props['aria-label']?.startsWith('Select answer as draft:'));
 
-    expect(markup).toContain(question);
-    expect(selectButtons).toHaveLength(1);
-    expect(selectButtons[0].props.disabled).toBe(false);
-    selectButtons[0].props.onClick?.();
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      answer_id: candidate.answer_id, saved_question: question, reviewed: false,
-    }));
+    expect(markup).not.toContain(question);
+    expect(selectButtons).toHaveLength(0);
+    expect(onSelectDraft).not.toHaveBeenCalled();
   });
 
 });

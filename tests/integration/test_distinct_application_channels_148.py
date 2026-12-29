@@ -21,14 +21,16 @@ from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.data_export import export_profile_backup
 from services.profile_restore import build_restore_plan
-from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
+from tests.integration.mock_admission_review_fixture import (
+    ordinary_mock_test_profile, prepare_mock_admission_review,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 
 def _profile(policy="SINGLE_APPLICATION", profile_id="fixture"):
-    profile = deepcopy(PROFILE)
+    profile = ordinary_mock_test_profile(deepcopy(PROFILE))
     profile["id"] = profile_id
     profile["email"] = profile_id + "@example.test"
     profile.setdefault("preferences", {})["application_channel_policy"] = policy

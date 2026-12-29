@@ -31,7 +31,10 @@ from services.applications.attempt_history import read_attempt_history
 from services.applications.run_requests import queue_mock_run, read_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.operations import recover_expired
 from workers.tasks import execute_operation
@@ -112,8 +115,9 @@ class ApplicationWorkerCrashTests(unittest.TestCase):
         self.migrate_database()
         self.store.bind_workspace_mode("FIXTURE")
         self.profile_id = "pg-crash-" + uuid4().hex[:16]
-        profile = dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test")
-        self.store.save_profile(profile)
+        profile = profile_with_exact_country_marked_ordinary(
+            self.store,
+            dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test"))
         discover(self.store, self.origin, self.profile_id)
         verify_discovered_jobs(self.store)
         job = self.store.jobs(self.profile_id)[0]

@@ -15,7 +15,7 @@ from services.answers.legal_question_patterns import (
     LEGAL_QUESTION_CLASSES,
     legal_question_classes,
 )
-from services.applications.answer_review_gate import preflight_reviewed_answer_ids
+from services.applications.owner_answer_approval import OneUseOwnerAnswerApproval
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
     validate_answer_confidence_policy,
@@ -114,27 +114,14 @@ def _valid_mapping(question):
     return clean
 
 
-def _approved(rows, minimum_confidence=80):
-    return {
-        row.get("fact_id", row.get("id"))
-        for row in rows
-        if isinstance(row, dict)
-        and row.get("verified") is True
-        and row.get("user_approved") is True
-        and type(row.get("confidence")) in (int, float)
-        and row["confidence"] >= minimum_confidence
-        and isinstance(row.get("source"), str) and row["source"].strip()
-        and isinstance(row.get("text"), str) and row["text"].strip()
-    }
-
-
 def build_preflight_result(profile: dict, route: dict, questionnaire: dict | None,
                            document_kinds: set[str], application_id: str | None = None,
                            expected_answer_review_fingerprints: dict | None = None,
                            answer_confidence_policy: dict | None = None,
                            review_profile_answers=None,
                            reviewed_answers=None,
-                           review_form_fingerprint: str | None = None) -> dict:
+                           review_form_fingerprint: str | None = None,
+                           owner_approved_answers: dict | None = None) -> dict:
     """Evaluate supported structured questions against one immutable profile snapshot."""
     if route.get("provider") != "mock-ats" or route.get("tenant") != "example":
         return _unknown(profile, route, questionnaire, document_kinds, "UNSUPPORTED_ATS")
@@ -163,34 +150,8 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
     except ValueError:
         return _unknown(profile, route, questionnaire, document_kinds,
                         "INVALID_ANSWER_REVIEW_POLICY")
-    fact_ids = _approved(profile.get("facts", []))
-    answer_ids = _approved(
-        profile.get("answers", []),
-        effective_answer_policy["minimum_saved_answer_confidence"],
-    )
-    normalized_answers_by_id = {
-        row.get("fact_id", row.get("id")): row
-        for row in profile.get("answers", [])
-        if isinstance(row, dict)
-        and isinstance(row.get("fact_id", row.get("id")), str)
-    }
-    # The caller can supply the untouched source snapshot when its availability
-    # projection intentionally drops question text.
-    review_source_supplied = review_profile_answers is not None
-    review_answers = (profile.get("answers", []) if review_profile_answers is None
-                      else review_profile_answers)
-    review_input_invalid = (review_source_supplied and (
-        not isinstance(review_answers, (list, tuple))
-        or len(review_answers) > 1000
-        or any(not isinstance(answer, dict) for answer in review_answers)
-    ))
-    review_answers_by_id = {
-        row.get("fact_id", row.get("id")): row
-        for row in review_answers if isinstance(row, dict)
-        and isinstance(row.get("fact_id", row.get("id")), str)
-    } if isinstance(review_answers, (list, tuple)) else {}
     missing = []
-    unreviewed_missing = []
+    held_reason = None
     seen = set()
     for question in questionnaire["questions"]:
         if (not isinstance(question, dict)
@@ -225,185 +186,76 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         if legal_path is not None and control_shape_incompatible:
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
-        mapped_question_answer_ids = set() if mapping is None else {
-            answer_id for answer_id in mapping["answer_ids"]
-            if answer_id in review_answers_by_id
-            and isinstance(review_answers_by_id[answer_id].get("question"), str)
-            and review_answers_by_id[answer_id]["question"].strip()
-        }
-        mapped_profile_ids = (set() if mapping is None else
-                              set(mapping["answer_ids"]) & set(normalized_answers_by_id))
-        incomplete_mapped_review = bool(
-            review_source_supplied and mapped_profile_ids
-            and (review_input_invalid
-                 or mapped_profile_ids - set(review_answers_by_id))
-        )
-        sensitive_question = (
-            question["required"]
-            and legal_path is None
-            and is_review_sensitive_question(question["label"])
-        )
-        expected_review_requested = (
-            expected_answer_review_fingerprints is not None
-            and mapping is not None and bool(mapping["answer_ids"])
-        )
-        mapped_eligible_ids = (set() if mapping is None else
-                               set(mapping["answer_ids"]) & set(answer_ids))
-        form_fp_for_review = (review_form_fingerprint
-                              if isinstance(review_form_fingerprint, str)
-                              else result["metadata_fingerprint"])
-        reviewed_ids = (
-            preflight_reviewed_answer_ids(
-                reviewed_answers,
-                {"answers": review_answers if isinstance(review_answers, (list, tuple)) else []},
-                application_id=application_id,
-                route=route,
-                form_fingerprint=form_fp_for_review,
-                question_id=question["id"],
-                question_label=question["label"],
-                mapping_ids=mapping["answer_ids"],
+        # File uploads and application identifiers carry no answer text.
+        structural_control = bool(
+            mapping and not mapping["answer_ids"] and not mapping["profile_paths"] and not mapping["fact_ids"]
+            and (question["label"], mapping["document_kinds"], mapping["application_context"]) in (
+                ("Resume", ["resume"], []), ("Cover letter", ["cover-letter"], []),
+                ("Application ID", [], ["application_id"]),
             )
-            if mapping is not None and mapping["answer_ids"] else set()
         )
-        unreviewed_mapped_ids = mapped_eligible_ids - reviewed_ids
-        if (mapped_question_answer_ids or sensitive_question or incomplete_mapped_review
-                or expected_review_requested
-                or (question["required"] and unreviewed_mapped_ids)):
-            if expected_answer_review_fingerprints is None:
-                expected = None
-            elif (isinstance(expected_answer_review_fingerprints, dict)
-                  and question["id"] in expected_answer_review_fingerprints):
-                expected = expected_answer_review_fingerprints[question["id"]]
-                if expected is None:
-                    expected = ""
-            else:
-                # A supplied but incomplete/malformed expectation cannot silently
-                # disable the stale-answer check.
-                expected = ""
-            assessment = assess_answer_review(
-                question["label"], review_answers, effective_answer_policy,
-                expected_fingerprint=expected,
+        if not structural_control:
+            # Never use profile paths, facts, saved answers, stories or past
+            # reviews as authority. Optional controls are always left blank.
+            if not question["required"]:
+                if (mapping and legal_path is None and mapping["profile_paths"]
+                        and (is_review_sensitive_question(question["label"])
+                             or any(path in _LEGAL_PROFILE_PATHS for path in mapping["profile_paths"]))):
+                    return _unknown(profile, route, questionnaire, document_kinds,
+                                    "UNMAPPED_REQUIRED_QUESTION")
+                continue
+            qid = question["id"]
+            approval = (owner_approved_answers.get(qid)
+                        if isinstance(owner_approved_answers, dict) else None)
+            approved = isinstance(approval, OneUseOwnerAnswerApproval) and approval.matches(
+                profile_id=profile.get("id"), application_id=application_id,
+                route_id=route.get("id"), profile_version=profile.get("version"),
+                form_fingerprint=result["metadata_fingerprint"],
+                question_id=qid, question=question["label"],
             )
-            legacy_unreviewed = bool(
-                not mapped_question_answer_ids
-                and not sensitive_question
-                and not incomplete_mapped_review
-                and not expected_review_requested
-                and unreviewed_mapped_ids
-            )
-            matched_ids = {match["answer_id"] for match in assessment["matches"]}
-            missing_mapped_match = bool(mapped_question_answer_ids - matched_ids)
-            if incomplete_mapped_review:
-                review_reason = "UNKNOWN_ANSWER"
-            elif assessment["reason"] is not None and not legacy_unreviewed:
-                review_reason = assessment["reason"]
-            elif missing_mapped_match:
-                review_reason = "UNKNOWN_ANSWER"
-            elif unreviewed_mapped_ids:
-                review_reason = "APPLICATION_REVIEW_REQUIRED"
-            else:
-                review_reason = None
-            review_required = review_reason is not None
-            gate = {
-                "question_id": question["id"],
-                "fingerprint": assessment["fingerprint"],
-                "reason": review_reason,
-                "review_required": review_required,
-            }
-            result.setdefault("answer_review", []).append(gate)
-            if review_required and question["required"]:
-                if review_reason == "APPLICATION_REVIEW_REQUIRED":
-                    missing_entry = {
-                        "question_id": question["id"], "question": question["label"],
-                    }
-                    if mapping is not None:
-                        missing_entry.update(mapping)
-                    unreviewed_missing.append(missing_entry)
-                else:
-                    reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
-                              if review_reason == "SENSITIVE_QUESTION"
-                              and _is_unexpected_sensitive_question(question)
-                              else "ANSWER_REVIEW_" + review_reason)
-                    blocked = _unknown(
-                        profile, route, questionnaire, document_kinds, reason,
-                    )
-                    blocked["answer_review"] = result["answer_review"]
-                    blocked["missing"] = [{
-                        "question_id": question["id"], "question": question["label"],
-                    }]
-                    return blocked
-        if (question["required"] and _is_unexpected_sensitive_question(question)
-                and legal_path is None):
-            sensitive = _unknown(profile, route, questionnaire, document_kinds,
-                                 "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
-            sensitive["missing"] = [{
-                "question_id": question["id"], "question": question["label"],
-            }]
-            if result.get("answer_review"):
-                sensitive["answer_review"] = result["answer_review"]
-            return sensitive
-        profile_mapping = mapping is not None and bool(mapping["profile_paths"])
-        if (mapping is not None and legal_path is None
-                and ((profile_mapping and is_review_sensitive_question(question["label"]))
-                     or any(path in _LEGAL_PROFILE_PATHS
-                            for path in mapping["profile_paths"]))):
-            return _unknown(profile, route, questionnaire, document_kinds,
-                            "UNMAPPED_REQUIRED_QUESTION")
-        if mapping is None:
-            if question["required"]:
+            expected = None
+            if expected_answer_review_fingerprints is not None:
+                expected = (expected_answer_review_fingerprints.get(qid)
+                            if isinstance(expected_answer_review_fingerprints, dict) else None) or ""
+            # The audit fingerprint covers metadata only, even on an approved
+            # attempt. No value, answer digest or derived input crosses this line.
+            gate = assess_answer_review(question["label"], [], effective_answer_policy,
+                                        expected_fingerprint=expected)
+            reason = None if approved else gate["reason"]
+            result.setdefault("answer_review", []).append({
+                "question_id": qid, "fingerprint": gate["fingerprint"],
+                "reason": reason, "review_required": not approved,
+            })
+            if not approved:
+                missing.append({"question_id": qid, "question": question["label"]})
+                # A profile-only capability check can still diagnose missing
+                # legal data. It cannot authorize or supply an application answer.
+                if (held_reason is None and application_id is None and legal_path
+                        and not _legal_profile_value(profile, legal_path)):
+                    held_reason = "LEGAL_PROFILE_VALUE_UNAVAILABLE"
+                if held_reason is None:
+                    held_reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
+                                   if reason == "SENSITIVE_QUESTION"
+                                   and _is_unexpected_sensitive_question(question)
+                                   else "ANSWER_REVIEW_" + reason)
+                continue
+            if mapping is None or not any(mapping.values()):
                 return _unknown(profile, route, questionnaire, document_kinds,
                                 "UNMAPPED_REQUIRED_QUESTION")
-            continue
-        mapped_count = sum(map(len, mapping.values()))
-        if question["required"] and not mapped_count:
-            return _unknown(profile, route, questionnaire, document_kinds,
-                            "UNMAPPED_REQUIRED_QUESTION")
-        row = {"question_id": question["id"], "question": question["label"],
-               **mapping}
+        row = {"question_id": question["id"], "question": question["label"], **mapping}
         result["mappings"].append(row)
-        if not question["required"]:
-            continue
-        if legal_path is not None and not _legal_profile_value(profile, legal_path):
-            unavailable = _unknown(profile, route, questionnaire, document_kinds,
-                                   "LEGAL_PROFILE_VALUE_UNAVAILABLE")
-            unavailable["missing"] = [{
-                "question_id": question["id"], "question": question["label"],
-            }]
-            return unavailable
-        absent = {
-            "fact_ids": [value for value in mapping["fact_ids"] if value not in fact_ids],
-            "answer_ids": [value for value in mapping["answer_ids"] if value not in answer_ids],
-            "profile_paths": [value for value in mapping["profile_paths"]
-                              if (value != legal_path and not _profile_value(profile, value))],
-            "document_kinds": [value for value in mapping["document_kinds"]
-                               if value not in document_kinds],
-            "application_context": [value for value in mapping["application_context"]
-                                    if value == "application_id" and not application_id],
-        }
-        if any(absent.values()):
-            missing.append({"question_id": question["id"], "question": question["label"],
-                            **absent})
+        if question["required"] and (
+                any(kind not in document_kinds for kind in mapping["document_kinds"])
+                or (mapping["application_context"] and not application_id)):
+            missing.append(row)
     if missing:
         result["missing"] = missing
-        result["result"] = "FAIL"
+        result["result"] = "UNKNOWN" if held_reason else "FAIL"
+        result["reason"] = held_reason
         return result
-    if unreviewed_missing:
-        blocked = _unknown(
-            profile, route, questionnaire, document_kinds,
-            "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
-        )
-        blocked["answer_review"] = result["answer_review"]
-        blocked["mappings"] = result["mappings"]
-        blocked["missing"] = unreviewed_missing
-        return blocked
     result["missing"] = []
     result["result"] = "PASS"
     return result
-
-
-def _profile_value(profile, path):
-    value = profile.get(path)
-    return isinstance(value, str) and bool(value.strip())
 
 
 def _legal_question_classes(question):
@@ -715,7 +567,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS", "APPLICATION_REVIEW_REQUIRED",
+        "UNKNOWN_QUESTION", "CONFLICTING_ANSWERS", "APPLICATION_REVIEW_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []

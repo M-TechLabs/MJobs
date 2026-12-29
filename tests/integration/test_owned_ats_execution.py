@@ -17,7 +17,10 @@ from packages.persistence.store import Store
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -109,7 +112,7 @@ def _native_application(tmp_path, provider, preferences=None):
             profile["preferences"] = preferences
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
-        store.save_profile(profile)
+        profile = profile_with_exact_country_marked_ordinary(store, profile)
         faults = {"posts": 0}
         server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + provider)
 
@@ -477,7 +480,7 @@ def test_queued_review_rejects_changed_inputs_without_post(native_application, c
         case["faults"]["html_change"] = ("<form ", '<form data-intervention="CAPTCHA" ')
     elif change in {"question", "sensitive"}:
         label = "Another question" if change == "question" else "Social security number"
-        case["faults"]["html_change"] = ("Approved fixture answer", label)
+        case["faults"]["html_change"] = ('aria-label="Email" name="fixture_question"', f'aria-label="{label}" name="fixture_question"')
     elif change == "profile":
         profile = case["store"].profile("fixture")
         profile["answers"][-1]["text"] = "Changed after approval."

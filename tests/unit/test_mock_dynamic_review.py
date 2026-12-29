@@ -96,15 +96,16 @@ class MockDynamicFieldContractTests(unittest.TestCase):
     def test_manual_shape_choice_is_versioned_ordered_unique_and_value_free(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
-            {"id": "state", "question": "State or province", "text": "Oklahoma",
+            {"id": "state", "question": "Name", "text": "Alex Fixture",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-one", "question": "Remote role", "text": "yes",
+            {"id": "role-one", "question": "Phone", "text": "2025550123",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+            {"id": "role-two", "question": "Email", "text": "alex@example.test",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
         ])
         answers = {item["id"]: item for item in profile["answers"]}
         optional = {**self.row, "question_id": "optional-region", "optional": True,
+                    "question": "Name", "options": ["Alex Fixture"],
                     "optional_sections": ["details"]}
         repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
                       "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
@@ -376,9 +377,9 @@ class MockDynamicFieldContractTests(unittest.TestCase):
     def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
-            {"id": "role-one", "question": "Remote role", "text": "yes",
+            {"id": "role-one", "question": "Phone", "text": "2025550123",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+            {"id": "role-two", "question": "Email", "text": "alex@example.test",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
         ])
         answers = {item["id"]: item for item in profile["answers"]}

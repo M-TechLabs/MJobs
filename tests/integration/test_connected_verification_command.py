@@ -37,10 +37,10 @@ def test_connected_command_executes_sources_and_durable_application():
         assert result.returncode == 2
         assert report["checks"]["mock confirmation"]["status"] == "NOT_RUN"
     else:
-        assert result.returncode == 0, report
-        assert all(row["status"] == "PASS" for row in report["checks"].values())
-        assert report["observations"]["submission_count"] == 1
-        assert report["observations"]["persisted_state"] == "CONFIRMED"
+        assert result.returncode == 2, report
+        assert report["checks"]["mock confirmation"]["status"] == "NOT_RUN"
+        assert report["observations"]["submission_count"] == 0
+        assert report["observations"]["persisted_state"] == "REVIEW_REQUIRED"
         assert report["observations"]["dry_run_submission_count"] == 0
     assert report["invocation_id"]
     assert report["revision"]
@@ -50,17 +50,18 @@ def test_connected_command_executes_sources_and_durable_application():
 
 
 @requires_windows_connected
-def test_explicit_dry_run_executes_complete_pipeline_with_zero_submissions():
+def test_explicit_dry_run_stops_at_owner_approval_with_zero_submissions():
     result = command("--dry-run", "--fixture", "--json")
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     report = json.loads(result.stdout)
     assert report["execution_mode"] == "DRY_RUN"
-    assert all(row["status"] == "PASS" for row in report["checks"].values()), report
+    assert report["observations"]["owner_review_required"] is True
+    assert report["checks"]["mock application fill"]["status"] == "NOT_RUN"
     assert report["observations"]["score"] == 100
     assert report["observations"]["scoring_operation_id"]
     assert report["observations"]["company_operation_id"]
     assert report["observations"]["submission_count"] == 0
-    assert report["observations"]["persisted_state"] == "DRY_RUN_COMPLETE"
+    assert report["observations"]["persisted_state"] == "REVIEW_REQUIRED"
     assert "mock confirmation" not in report["checks"]
     assert report["cleanup"]["status"] == "PASS"
     assert not Path(report["workspace"]).exists()
@@ -88,7 +89,7 @@ def test_dry_run_never_enters_submit_path_and_parent_rejects_changed_artifacts(t
     with patch.dict(os.environ), patch.object(mock_adapter, "apply_mock", forbid_submission), \
             patch.object(workers.tasks, "apply_mock", forbid_submission):
         exercise(report, tmp_path, 120)
-    assert exit_status(report) == 0, report
+    assert exit_status(report) == 2, report
     assert calls == [False]
     _corroborate(report, expected)
     database = tmp_path / "fixture.db"
@@ -102,7 +103,7 @@ def test_dry_run_never_enters_submit_path_and_parent_rejects_changed_artifacts(t
     with pytest.raises(ValueError, match="dry-run persistence"):
         _corroborate(report, expected)
     with sqlite3.connect(database) as connection:
-        connection.execute("UPDATE applications SET state = 'DRY_RUN_COMPLETE'")
+        connection.execute("UPDATE applications SET state = 'REVIEW_REQUIRED'")
     counts_path = tmp_path / "request-counts.json"
     counts = json.loads(counts_path.read_text())
     counts["submit"] = 1
@@ -239,6 +240,102 @@ def test_executed_detector_failure_propagates_without_passing_downstream(tmp_pat
     assert exit_status(report) == 1
 
 
+def exercise_reviewed_fixture(report, root, timeout, *, fault_stage=None, unattended=None):
+    """Continue *after* the unattended hold only in isolated fault tests.
+
+    Keep the real local fixture alive for direct, independently confirmed mock
+    attempts. No screen headers, queue authorization or stored answer bindings.
+    """
+    from contextlib import nullcontext
+    import httpx
+    from cli.verification_fixture import require
+    from fixtures.mock_server import fixture_server
+    from packages.persistence.store import Store
+    from services.applications.mock_adapter import apply_mock
+    from services.applications.attempt_history import read_attempt_history
+    from services.applications.preflight import latest_preflight
+    from tests.answer_review_fixtures import confirm_fixture_questions
+
+    def passed(name):
+        report["checks"][name] = {"status": "PASS", "reason": "Verified by isolated mock fault test"}
+
+    with fixture_server(receipt_file=root / "receipts.json", scenario="ordinary-only") as origin:
+        with patch("fixtures.mock_server.fixture_server", return_value=nullcontext(origin)):
+            from cli.verification_fixture import exercise
+            (unattended or exercise)(report, root, timeout)
+        observed = report["observations"]
+        assert observed.pop("owner_review_required") is True
+        assert observed.pop("persisted_state") == "REVIEW_REQUIRED"
+        assert observed.pop("submission_count") == 0
+        db = f"sqlite:///{(root / 'fixture.db').as_posix()}"
+        store = Store(db)
+        app_id, profile_id = observed["application_id"], observed["profile_id"]
+        active = "Dry-run mode functional"
+        try:
+            with httpx.Client(base_url=origin, trust_env=False) as fixture:
+                form = fixture.get("/ats/questions/B").json()
+                route = {"id": latest_preflight(store, app_id)["route_id"]}
+                def attempt(submit):
+                    approvals = confirm_fixture_questions(
+                        store.profile(profile_id), app_id, route, form, submit=submit)
+                    return apply_mock(store, app_id, origin, root, submit=submit,
+                                      request_id="owner-" + approvals[-1].challenge_id[:48],
+                                      owner_approval=approvals)
+                dry = attempt(False)
+                require(dry["state"] == "DRY_RUN_COMPLETE" and
+                        fixture.get("/_test/request-counts").json() == {"review": 1, "submit": 0},
+                        "dry-run evidence missing")
+                passed(active)
+                active = "mock application fill"
+                require(all(step in dry["trace"] for step in ("FILL_CONTACT", "VALIDATE")), "fill missing")
+                passed(active)
+                active = "mock upload"
+                history = read_attempt_history(store, profile_id, app_id)["attempts"]
+                uploads = history[0]["verified_uploads"]
+                require("UPLOAD_RESUME" in dry["trace"] and
+                        {r["kind"] for r in uploads} == {"resume", "cover-letter"}, "upload missing")
+                passed(active)
+                active = "mock confirmation"
+                confirmed = attempt(True)
+                receipt = fixture.get("/ats/receipts/" + app_id).json()
+                require(confirmed["state"] == "CONFIRMED" and receipt["submission_count"] == 1
+                        and confirmed["confirmation"]["receipt"] == receipt["receipt"]
+                        and receipt["confirmation_url"] == origin + "/ats/submit/B", "receipt mismatch")
+                attempt_id = next(row["attempt_id"] for row in
+                                  read_attempt_history(store, profile_id, app_id)["attempts"]
+                                  if row["mode"] == "MOCK_SUBMISSION")
+                observed.update(submission_count=1, confirmation_operation_id=attempt_id)
+                passed(active)
+                active = "duplicate-submission protection"
+                fault = (patch("services.applications.mock_adapter.apply_mock", side_effect=RuntimeError("replay"))
+                         if fault_stage == "duplicate" else nullcontext())
+                with fault:
+                    from services.applications import mock_adapter
+                    replay = mock_adapter.apply_mock(store, app_id, origin, root, submit=True)
+                count = fixture.get("/_test/request-counts").json()["submit"]
+                require(replay["confirmation"] == confirmed["confirmation"] and count == 1, "replay mismatch")
+                observed.update(duplicate_retry_operation_id=attempt_id, duplicate_retry_submission_count=count,
+                                duplicate_retry_confirmation_matches=True)
+                passed(active)
+                active = "durable readback"
+                reopened = Store(db)
+                try:
+                    fault = (patch.object(reopened, "count", side_effect=RuntimeError("readback"))
+                             if fault_stage == "readback" else nullcontext())
+                    with fault:
+                        require(reopened.count("applications") == 1 and
+                                reopened.application(app_id)["confirmation"] == confirmed["confirmation"],
+                                "readback mismatch")
+                finally:
+                    reopened.engine.dispose()
+                observed["persisted_state"] = "CONFIRMED"
+                passed(active)
+        except Exception as error:
+            report["checks"][active] = {"status": "FAIL", "reason": type(error).__name__}
+        finally:
+            store.engine.dispose()
+
+
 @requires_windows_connected
 @pytest.mark.parametrize("stage", ["upload", "confirmation"])
 def test_real_browser_failures_cannot_project_success(stage, tmp_path):
@@ -271,7 +368,7 @@ def test_real_browser_failures_cannot_project_success(stage, tmp_path):
         # the read-back receipt text so it cannot certify confirmation.
         fault = patch.object(MockClient, "get", corrupt_confirmation)
     with patch.dict(os.environ), fault:
-        exercise(report, tmp_path, 120)
+        exercise_reviewed_fixture(report, tmp_path, 120)
     assert report["checks"]["Document engine healthy"]["status"] == "PASS"
     assert report["checks"]["Browser worker healthy"]["status"] == "PASS"
     assert exit_status(report) == 1
@@ -304,23 +401,17 @@ def test_parent_preserves_post_confirmation_failure_stage(stage, monkeypatch):
     from cli.verification_process import OwnedProcess
 
     # Execute the actual child workflow and parent protocol in an owned Job.
-    # Only the selected late boundary fails; worker preparation/submit retain
-    # their real implementation, imported before the replay-only fault.
+    # The unattended worker stops at review before isolated mock attempts exercise the late fault.
     script = '''
 import sys
 from unittest.mock import patch
-import workers.tasks
-from packages.persistence.store import Store
-from services.applications import mock_adapter
-from cli.verification_fixture import main
+from functools import partial
+from cli.verification_fixture import main, exercise
+from tests.integration.test_connected_verification_command import exercise_reviewed_fixture
 stage=sys.argv.pop()
-original_count=Store.count
-def fail_readback(store, table):
- if table=='applications': raise RuntimeError('injected fresh-store readback failure')
- return original_count(store,table)
-fault=(patch.object(mock_adapter,'apply_mock',side_effect=RuntimeError('injected duplicate replay failure'))
-       if stage=='duplicate' else patch.object(Store,'count',fail_readback))
-with fault: sys.exit(main())
+with patch("cli.verification_fixture.exercise", partial(exercise_reviewed_fixture, fault_stage=stage, unattended=exercise)):
+    # The test wrapper first executes the real unattended preflight.
+    sys.exit(main())
 '''
 
     def launch(argv, **kwargs):

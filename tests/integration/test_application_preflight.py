@@ -71,8 +71,8 @@ class ApplicationPreflightTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "country", "label": "Country", "required": True,
-                 "requirements": {"answer_ids": ["country"]}},
+                {"id": "country", "label": "Can you work remotely?", "required": True,
+                 "requirements": {"application_context": ["application_id"]}},
                 {"id": "optional", "label": "Optional note", "required": False,
                  "requirements": {"answer_ids": ["not-saved"]}},
             ],
@@ -116,7 +116,7 @@ class ApplicationPreflightTests(unittest.TestCase):
         result = build_preflight_result(PROFILE, route, first, set())
 
         self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
+        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_QUESTION")
         self.assertNotEqual(questionnaire_fingerprint(first), questionnaire_fingerprint(changed))
 
     def test_required_sensitive_question_is_unknown_even_with_valid_mapping_and_no_answer_values(self):
@@ -129,7 +129,7 @@ class ApplicationPreflightTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "country", "label": "Country", "required": True,
+                {"id": "country", "label": "Can you work remotely?", "required": True,
                  "requirements": {"answer_ids": ["country"]}},
                 {"id": "gender", "label": "What is your gender?", "required": True,
                  "requirements": {"answer_ids": ["gender-answer"]}},

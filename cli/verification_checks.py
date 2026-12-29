@@ -118,7 +118,14 @@ def _corroborate(report, expected):
         raise ValueError("connected observations missing or workspace mismatch")
     checks = report["checks"]
     passed = lambda name: isinstance(checks.get(name), dict) and checks[name].get("status") == "PASS"
-    if passed("Browser worker healthy"):
+    held = observed.get("owner_review_required") is True
+    if held:
+        if (not passed("Browser worker healthy") or not passed("Document engine healthy")
+                or not passed("mock global source")
+                or any(checks[name]["status"] != "NOT_RUN" for name in checks_for(expected["execution_mode"])
+                       if name in CHECKS[7:])):
+            raise ValueError("owner approval hold cannot attest to browser execution")
+    elif passed("Browser worker healthy"):
         dry_run_submissions = observed.get("dry_run_submission_count")
         if (not passed("Dry-run mode functional") or not passed("mock application fill")
                 or type(dry_run_submissions) is not int or dry_run_submissions != 0):
@@ -223,7 +230,25 @@ def _corroborate(report, expected):
                     path = (root / app_id / files[extension]).resolve()
                     if not path.is_relative_to(root.resolve()) or hashlib.sha256(path.read_bytes()).hexdigest() != hashes[extension]:
                         raise ValueError("document evidence mismatch")
-        if expected.get("execution_mode") == "DRY_RUN" and passed("durable readback"):
+        if held:
+            rows = db.execute("SELECT id, state, confirmation FROM applications WHERE profile_id = ?",
+                              (profile_id,)).fetchall()
+            if (len(rows) != 1 or rows[0][1] != "REVIEW_REQUIRED" or rows[0][2] not in (None, "null")
+                    or observed.get("persisted_state") != "REVIEW_REQUIRED"
+                    or observed.get("application_id") != rows[0][0]):
+                raise ValueError("dry-run persistence missing or submission occurred")
+            receipts = root / "receipts.json"
+            if receipts.exists() and json.loads(receipts.read_text(encoding="utf-8")):
+                raise ValueError("dry-run receipt must be absent")
+            counts = json.loads((root / "request-counts.json").read_text(encoding="utf-8"))
+            operations = db.execute("SELECT state, params FROM worker_operations WHERE kind = 'APPLY_MOCK'").fetchall()
+            if (any(type(value) is not int or value != 0 for value in (
+                    counts.get("submit"), counts.get("review"), observed.get("submission_count"),
+                    observed.get("dry_run_submission_count")))
+                    or len(operations) != 1 or operations[0][0] != "BLOCKED"
+                    or json.loads(operations[0][1]).get("submit") is not False):
+                raise ValueError("dry-run zero-submission execution evidence missing")
+        elif expected.get("execution_mode") == "DRY_RUN" and passed("durable readback"):
             rows = db.execute("SELECT id, state, confirmation FROM applications WHERE profile_id = ?",
                               (profile_id,)).fetchall()
             if (len(rows) != 1 or rows[0][1] != "DRY_RUN_COMPLETE"

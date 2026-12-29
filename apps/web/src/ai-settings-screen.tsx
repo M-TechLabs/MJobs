@@ -118,7 +118,7 @@ const TASK_HINTS: Record<AISettingsTaskKey, string> = {
   requirement_extraction: 'Separates required and preferred qualifications.',
   resume_tailoring: 'Orders approved career facts without inventing claims.',
   cover_letters: 'Drafts factual letters from approved profile facts.',
-  free_form_answers: 'Screening answer drafts remain strictly review-gated.',
+  free_form_answers: 'AI drafting is off until an allowed-question policy is approved.',
   company_summarization: 'Company overview synthesis from captured sources.',
 };
 

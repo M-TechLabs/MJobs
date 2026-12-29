@@ -332,7 +332,7 @@ def has_current_native_review(connection, application: Mapping, route: Mapping,
 def _expected_questionnaire(questionnaire: object, fixture_mode: str | None):
     if (not isinstance(questionnaire, dict)
             or not isinstance(questionnaire.get("questions"), list)
-            or fixture_mode not in {None, "known", "unknown"}):
+            or fixture_mode not in {None, "known", "unknown", "ordinary-only"}):
         return None
     questions = questionnaire["questions"]
     by_id = {}
@@ -344,25 +344,38 @@ def _expected_questionnaire(questionnaire: object, fixture_mode: str | None):
             return None
         by_id[question_id] = question
 
-    expected_ids = set(_QUESTION_CONTROLS) | set(_OPTIONAL_QUESTION_ABSENCE) | set(_CONDITIONAL_QUESTION_ABSENCE)
+    if fixture_mode == "ordinary-only":
+        # Only the explicit reduced fixture omits Country and its dependent
+        # region. The adapter selects it from the fingerprinted questionnaire,
+        # never from route input.
+        expected_ids = ((set(_QUESTION_CONTROLS) - {"country"})
+                        | set(_OPTIONAL_QUESTION_ABSENCE))
+    else:
+        expected_ids = (set(_QUESTION_CONTROLS) | set(_OPTIONAL_QUESTION_ABSENCE)
+                        | set(_CONDITIONAL_QUESTION_ABSENCE))
     if set(by_id) != expected_ids:
         return None
 
     # The absence rules are tied to the actual current mock fixture contract,
     # not to a generic optional-question filter.
     optional = by_id["optional_note"]
-    region = by_id["region"]
+    region = by_id.get("region")
     if (optional.get("required") is not False
             or optional.get("requirements") != {"answer_ids": ["optional_note"]}
-            or region.get("required") is not False
-            or region.get("condition") != {"question_id": "country", "equals": "United States"}
-            or region.get("requirements") != {"answer_ids": ["state"]}):
+            or (fixture_mode != "ordinary-only" and (
+                region is None
+                or region.get("required") is not False
+                or region.get("condition") != {"question_id": "country", "equals": "United States"}
+                or region.get("requirements") != {"answer_ids": ["state"]}
+            ))):
         return None
     if fixture_mode == "unknown":
         return None
 
     stages = {"pre_review": [], "confirmation": []}
     for question_id, contract in _QUESTION_CONTROLS.items():
+        if fixture_mode == "ordinary-only" and question_id == "country":
+            continue
         stage, identity_value, tag, input_type, required, category = contract
         question = by_id[question_id]
         if (question.get("required") is not required

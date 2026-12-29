@@ -21,7 +21,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         profile = deepcopy(PROFILE)
         answer = next(row for row in profile["answers"]
                       if row["id"] == "fixture_question")
-        answer["question"] = "Approved fixture answer"
+        answer["question"] = "Email"
         answer["verified"] = False
         answer["user_approved"] = False
         self.store.save_profile(profile)
@@ -138,7 +138,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             "region", name="Application answers", exact=True).get_by_role(
                 "group", name="Question 1")
         question.get_by_role("textbox", name="Answer", exact=True).fill(
-            "Controlled fictional test application.")
+            "alex@example.test")
         question.get_by_label("I reviewed this exact answer for this job", exact=True).check()
         question.get_by_role("button", name="Save to Answer Bank", exact=True).click()
         confirmation = self.page.locator(
@@ -153,7 +153,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.assertEqual(saved.value.status, 200, saved.value.text())
         saved_profile = self.client_profile()
         reviewed = next(item for item in saved_profile["answers"]
-                        if item["text"] == "Controlled fictional test application.")
+                        if item["text"] == "alex@example.test")
         self.assertTrue(reviewed["verified"] and reviewed["user_approved"])
 
         old_app = self.client_application()

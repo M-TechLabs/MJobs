@@ -15,7 +15,10 @@ from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.tracking.applications import set_application_pipeline_status
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -27,7 +30,7 @@ class ApplicationFollowUpDraftTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'follow-up.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.store.save_profile({**PROFILE, "id": "other", "name": "Other Synthetic Applicant",
                                  "email": "other@example.test"})
         with fixture_server() as origin:

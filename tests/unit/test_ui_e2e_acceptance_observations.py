@@ -810,7 +810,7 @@ def test_current_preflight_question_is_selected_by_unique_question_identity():
 
     country = {"question_id": "country", "question": "Country", "answer_ids": ["country"]}
     fixture = {"question_id": "fixture_question",
-               "question": "Approved fixture answer",
+               "question": "Email",
                "answer_ids": ["fixture_question"]}
     preflight = {"is_current": True, "missing": [country, fixture]}
 

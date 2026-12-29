@@ -5,7 +5,7 @@ import { isSensitiveAnswerQuestion } from './answer-matching';
 // These exceptions apply only to saved candidates already admitted by the API;
 // the existing active-question and general-matching policy is unchanged.
 const medicalSoftwareUse = /^(?:(?:which|what) medical software (have you used|did you use|do you use)|(have you used|did you use|do you use) medical software)(?: (.+))?$/;
-const medicalSoftware = /\bmedical[ \t\n\v\f\r]+software\b/gi;
+const medicalSoftware = /\bmedical\s+software\b/i;
 const workContexts = new Set(['at work', 'in clinical practice', 'in a clinical setting', 'in your role']);
 const professionalNouns = new Set(['patients', 'clients', 'registry', 'registries']);
 const clinicalTargets = new Set(['care plans', 'documentation', 'outcomes', 'records', 'workflows']);
@@ -50,7 +50,11 @@ function isProfessionalMedicalSoftwareQuestion(question: string): boolean {
 export function isSensitiveSavedAnswerQuestion(question: string): boolean {
   if (typeof question !== 'string' || !question.trim()) return true;
   if (personalHealthContext.test(question) || personalBloodPressure.test(question)) return true;
+  // Generic present-tense "do you use" wording is ambiguous between work and
+  // personal use. Keep it held even though the broad tool signal recognizes
+  // medical software in clearly professional experience questions.
+  if (medicalSoftware.test(question) && !isProfessionalMedicalSoftwareQuestion(question)) return true;
   if (!isProfessionalMedicalSoftwareQuestion(question)) return isSensitiveAnswerQuestion(question);
   // Exempt only the complete professional phrase; other sensitive cues still apply.
-  return isSensitiveAnswerQuestion(question.replace(medicalSoftware, 'software'));
+  return isSensitiveAnswerQuestion(question.replace(/\bmedical[ \t\n\v\f\r]+software\b/gi, 'software'));
 }

@@ -19,7 +19,12 @@ from services.applications.preflight import build_preflight_result
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    build_preflight_reviews,
+    fixture_approvals,
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -30,20 +35,21 @@ class MockApplicationTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
 
     def tearDown(self):
         self.store.engine.dispose()
         self.directory.cleanup()
 
-    def prepared(self, origin, profile=None):
+    def prepared(self, origin, profile=None, *, legacy_reviews=True):
         if profile is not None:
-            self.store.save_profile(profile)
+            profile_with_exact_country_marked_ordinary(self.store, profile)
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
         application_id = prepare(self.store, job["id"], "fixture", self.root)
-        record_mock_slot_reviews(self.store, application_id, origin)
+        if legacy_reviews:
+            record_mock_slot_reviews(self.store, application_id, origin)
         return application_id
 
     def history(self, profile_id="fixture", store=None):
@@ -248,11 +254,15 @@ class MockApplicationTests(unittest.TestCase):
                 questionnaire = response.json()
                 optional = next(row for row in questionnaire["questions"]
                                 if row["id"] == "optional_note")
-                optional["options"] = {"malformed": True}
-                legal_preflight_results.append(build_preflight_result(
+                # This optional wording is intentionally unfamiliar, so the
+                # answer gate holds it even before malformed options are added.
+                unfamiliar_result = build_preflight_result(
                     profile, route, questionnaire, {"resume", "cover-letter"},
                     application_id=app_id, reviewed_answers=build_preflight_reviews(
-                        profile, app_id, route, questionnaire))["result"])
+                        profile, app_id, route, questionnaire),
+                )
+                legal_preflight_results.append(unfamiliar_result["result"])
+                optional["options"] = {"malformed": True}
                 return httpx.Response(response.status_code, json=questionnaire,
                                       request=response.request)
 
@@ -263,7 +273,7 @@ class MockApplicationTests(unittest.TestCase):
                     result = apply_mock(self.store, app_id, origin, self.root)
                     browser_start.assert_not_called()
 
-            self.assertEqual(legal_preflight_results, ["PASS"])
+            self.assertEqual(legal_preflight_results, ["UNKNOWN"])
             self.assertEqual(result["state"], "REVIEW_REQUIRED")
             with self.store.engine.connect() as connection:
                 attempts = connection.execute(select(m.attempts.c.id).where(
@@ -274,8 +284,14 @@ class MockApplicationTests(unittest.TestCase):
 
     def test_dry_run_fills_two_pages_uploads_and_stops_before_submit(self):
         with fixture_server() as origin:
-            app_id = self.prepared(origin)
-            result = apply_mock(self.store, app_id, origin, self.root)
+            app_id = self.prepared(origin, legacy_reviews=False)
+            held = apply_mock(self.store, app_id, origin, self.root, submit=False)
+            self.assertEqual(held["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+            approvals = fixture_approvals(self.store, app_id, origin, submit=False)
+            result = apply_mock(self.store, app_id, origin, self.root, submit=False,
+                                owner_approval=approvals)
             self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
             self.assertIn("UPLOAD_RESUME", result["trace"])
             self.assertIn("VALIDATE", result["trace"])
@@ -349,8 +365,14 @@ class MockApplicationTests(unittest.TestCase):
         with fixture_server() as origin:
             self.store.save_profile({**PROFILE, "id": "other", "name": "Other Fixture",
                                      "email": "other@example.invalid"})
-            app_id = self.prepared(origin)
-            result = apply_mock(self.store, app_id, origin, self.root, submit=True)
+            app_id = self.prepared(origin, legacy_reviews=False)
+            held = apply_mock(self.store, app_id, origin, self.root, submit=True)
+            self.assertEqual(held["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+            approvals = fixture_approvals(self.store, app_id, origin, submit=True)
+            result = apply_mock(self.store, app_id, origin, self.root, submit=True,
+                                owner_approval=approvals)
             self.assertEqual(result["state"], "CONFIRMED")
             self.assertIn("VERIFY_CONFIRMATION", result["trace"])
             confirmation = result["confirmation"]
@@ -691,7 +713,7 @@ class MockApplicationTests(unittest.TestCase):
             self.assertEqual(observed, {
                 "name": "Alex Fixture",
                 "email": "alex@example.test",
-                "answer": "Controlled fictional test application.",
+                "answer": "alex@example.test",
             })
 
     def test_revoked_answers_stop_before_browser_or_submission(self):

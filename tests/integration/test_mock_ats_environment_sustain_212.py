@@ -57,7 +57,7 @@ class MockAtsEnvironmentPublicFlowTests(unittest.TestCase):
             "name": "Alex Fixture",
             "email": "alex@example.test",
             "country": "United States",
-            "remote": "yes",
+            "remote": "2025550123",
             "reviewed": "on",
         }
 
@@ -119,7 +119,7 @@ class MockAtsEnvironmentPublicFlowTests(unittest.TestCase):
 
             confirmation = client.post("/ats/submit/B", data={
                 "application_id": application_id,
-                "answer": "Controlled fictional test application.",
+                "answer": "alex@example.test",
                 "confirmed": "on",
             })
             self.assertEqual(confirmation.status_code, 200, confirmation.text)

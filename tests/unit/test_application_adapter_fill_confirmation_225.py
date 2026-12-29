@@ -31,8 +31,8 @@ ANSWERS = {
     "name": ("Name", "Alex Fixture"),
     "email": ("Email", "alex@example.test"),
     "country": ("Country", "United States"),
-    "remote": ("Remote role", "yes"),
-    "fixture_question": ("Approved fixture answer", "Controlled fictional test application."),
+    "remote": ("Phone", "2025550123"),
+    "fixture_question": ("Email", "alex@example.test"),
 }
 
 

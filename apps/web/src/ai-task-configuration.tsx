@@ -58,10 +58,10 @@ export const AI_TASK_DEFINITIONS: Record<AITaskId, { title: string; description:
   },
   free_form_answers: {
     title: 'Free-form Answers',
-    description: 'Synthesize custom screening question answers using verified experience.',
+    description: 'Enter and review application answers manually.',
     fallback: {
       mode: 'UNAVAILABLE',
-      description: 'No new answer is generated; review and reuse only explicitly approved saved answers.',
+      description: 'AI drafting is off until an allowed-question policy is approved.',
     },
   },
   company_summarization: {

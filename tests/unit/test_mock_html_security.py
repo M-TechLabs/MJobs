@@ -61,7 +61,7 @@ def test_requisition_is_data_in_markup_and_route(requisition, phase):
 def test_confirmation_is_inert_and_receipt_remains_exact(application_id):
     with TestClient(create_mock_app()) as client:
         response = client.post('/ats/submit/A', data={
-            'application_id': application_id, 'answer': 'Controlled fictional test application.',
+            'application_id': application_id, 'answer': 'alex@example.test',
             'confirmed': 'yes'})
         assert response.status_code == 200
         markup = assert_inert(response.text)
@@ -81,7 +81,7 @@ def test_normal_review_and_confirmation_keep_fixture_contract():
         assert review(client, 'A').status_code == 200
         for _ in range(2):
             response = client.post('/ats/submit/A', data={
-                'application_id': 'fixture-123', 'answer': 'Controlled fictional test application.',
+                'application_id': 'fixture-123', 'answer': 'alex@example.test',
                 'confirmed': 'yes'})
             assert 'Application reference: MOCK-fixture-123' in response.text
         assert client.get('/ats/receipts/fixture-123').json()['submission_count'] == 1
@@ -137,7 +137,7 @@ def test_restored_receipt_reference_is_encoded_at_output(tmp_path):
     receipt_file.write_text(json.dumps({'fixture-123': {'reference_number': reference, 'requisition': 'A'}}))
     with TestClient(create_mock_app(receipt_file)) as client:
         response = client.post('/ats/submit/A', data={
-            'application_id': 'fixture-123', 'answer': 'Controlled fictional test application.',
+            'application_id': 'fixture-123', 'answer': 'alex@example.test',
             'confirmed': 'yes'})
         assert response.status_code == 200
         markup = assert_inert(response.text)

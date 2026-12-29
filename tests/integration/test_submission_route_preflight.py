@@ -21,7 +21,9 @@ from services.dedupe.routes import qualify_route_authority
 from services.discovery.pipeline import discover
 from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
-from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
+from tests.integration.mock_admission_review_fixture import (
+    ordinary_mock_test_profile, prepare_mock_admission_review,
+)
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationCancelled, OperationTimedOut
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -40,13 +42,15 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
         self.store = self._new_store()
         self.addCleanup(self.store.engine.dispose)
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE) | {"preferences": {
+        profile = ordinary_mock_test_profile(PROFILE)
+        profile["preferences"] = {
             "automation_switches": {"auto_submit_enabled": True},
             "source_submission_policy": {
                 "sources": {},
                 "unknown": {"autofill": True, "autosubmit": True},
             },
-        }})
+        }
+        self.store.save_profile(profile)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             verify_discovered_jobs(self.store)

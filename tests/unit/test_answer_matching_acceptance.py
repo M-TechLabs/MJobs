@@ -80,7 +80,7 @@ def test_review_exposes_bounded_match_evidence_without_saved_answer_text(
             "Can you work on weekdays?",
         ),
         (
-            "How many years of education?",
+            "How many years of database experience do you have?",
             "How many years of professional experience do you have?",
         ),
     ],

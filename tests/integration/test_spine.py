@@ -14,8 +14,10 @@ from sqlalchemy import select
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 PROFILE = {"id": "fixture", "name": "Alex Fixture", "email": "alex@example.test", "answers": [
-    {"id": key, "text": value, "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100}
-    for key, value in (("country", "United States"), ("remote", "yes"), ("fixture_question", "Controlled fictional test application."))
+    {"id": key, "question": question, "text": value, "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100}
+    for key, question, value in (("country", "Country", "United States"),
+                                 ("remote", "Phone", "2025550123"),
+                                 ("fixture_question", "Email", "alex@example.test"))
 ], "facts": [
     {"id": "python", "text": "Python", "kind": "skill", "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
     {"id": "sql", "text": "SQL", "kind": "skill", "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},

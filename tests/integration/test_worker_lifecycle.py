@@ -22,7 +22,10 @@ from services.documents.generate import prepare
 from services.documents.errors import PreparationError
 from services.audit_history import list_audit_history
 from fixtures.mock_server import fixture_server
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.operations import claim, request_cancel, recover_expired, check_cancelled, OperationCancelled
@@ -37,7 +40,7 @@ class WorkerLifecycleTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -309,7 +312,7 @@ class WorkerLifecycleTests(unittest.TestCase):
         store = Store(f"sqlite:///{path.as_posix()}")
         store.migrate()
         store.bind_workspace_mode("PERSONAL")
-        store.save_profile(PROFILE)
+        profile_with_exact_country_marked_ordinary(store, PROFILE)
         with store.engine.begin() as connection:
             connection.execute(m.companies.insert().values(
                 id="company-logged-id", name="Private Employer Name", domain="private.example"))
@@ -695,8 +698,9 @@ class PostgreSQLWorkerCrashRecoveryTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="mjobs-pg-worker-recovery-"))
         self.profile_id = "pg-worker-" + os.urandom(8).hex()
         self.operation_ids = []
-        profile = dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test")
-        self.store.save_profile(profile)
+        profile = profile_with_exact_country_marked_ordinary(
+            self.store,
+            dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test"))
 
     def tearDown(self):
         import shutil

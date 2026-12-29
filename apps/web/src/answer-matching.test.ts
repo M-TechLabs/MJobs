@@ -1,11 +1,32 @@
 import {describe,expect,it} from 'vitest';
-import {isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import {classifyAnswerQuestion,isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
 import legalQuestionSensitivity from '../../../tests/fixtures/legal_question_sensitivity.json';
 
 describe('application answer question matching',()=>{
-  it('normalizes punctuation and case without upgrading the match method',()=>{
+  it('holds contact labels and ignores previous marks',()=>{
+    expect(classifyAnswerQuestion('Which programming tools did you use?')).toBe('UNKNOWN');
+    expect(classifyAnswerQuestion('Tell us more about yourself')).toBe('UNKNOWN');
+    expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself')).toBeNull();
+    expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself',['Tell us more about yourself'])).toBeNull();
+    expect(matchAnswerQuestion('Tell us more about yourself?','Tell us more about yourself',['Tell us more about yourself'])).toBeNull();
+    expect(classifyAnswerQuestion('Are you authorized to work?',['Are you authorized to work?'])).toBe('SENSITIVE');
+    expect(classifyAnswerQuestion('Country')).toBe('UNKNOWN');
+    expect(classifyAnswerQuestion('Country',['Country'])).toBe('UNKNOWN');
+    expect(matchAnswerQuestion('Country','Country',['Country'])).toBeNull();
+    expect(classifyAnswerQuestion('Please confirm the information in your profile is current',
+      ['Please confirm the information in your profile is current'])).toBe('SENSITIVE');
+  });
+  it('keeps legal wording held even after an exact ordinary mark',()=>{
+    for(const question of legalQuestionSensitivity.hard_hold_questions){
+      expect(classifyAnswerQuestion(question),question).toBe('SENSITIVE');
+      expect(classifyAnswerQuestion(question,[question]),question).toBe('SENSITIVE');
+      expect(matchAnswerQuestion(question,question,[question]),question).toBeNull();
+    }
+  });
+
+  it('holds experience questions despite case and punctuation changes',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
-      .toEqual({method:'EXACT_NORMALIZATION',score:1});
+      .toBeNull();
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{
@@ -21,10 +42,10 @@ describe('application answer question matching',()=>{
       expect(matchAnswerQuestion(saved,question)).toBeNull();
     }
     expect(matchAnswerQuestion('Do you have experience with C++?','Have you used C++?'))
-      .toEqual({method:'CURATED_SEMANTIC',score:0.95});
+      .toBeNull();
   });
 
-  it('matches fuzzily only when the remaining tokens match after dropping fillers',()=>{
+  it('holds questions differing only by filler words',()=>{
     const cases: [string,string,number][] = [
       [
         'How many years of professional experience have you had?',
@@ -48,11 +69,11 @@ describe('application answer question matching',()=>{
       ],
     ];
     for (const [question,saved,score] of cases) {
-      expect(matchAnswerQuestion(question,saved)).toEqual({method:'FUZZY',score});
+      expect(matchAnswerQuestion(question,saved),String(score)).toBeNull();
     }
   });
 
-  it('uses half-up score rounding at the configured match threshold',()=>{
+  it('keeps near matches held at both rounding thresholds',()=>{
     const question='Please describe the tools and skills that you have used in the modern web production environments.';
     const savedQuestion='Describe tools and skills that you have used in modern web production environments.';
     const bank=[{
@@ -60,10 +81,10 @@ describe('application answer question matching',()=>{
       source:'Synthetic profile',confidence:95,verified:true,user_approved:true,
     }];
     expect(matchAnswerQuestion(question,savedQuestion))
-      .toEqual({method:'FUZZY',score:0.813});
+      .toBeNull();
     expect(suggestAnswers(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.813,
-    }).map(item=>[item.answer.id,item.match.score])).toEqual([['rounded',0.813]]);
+    }).map(item=>[item.answer.id,item.match.score])).toEqual([]);
     expect(suggestAnswers(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.814,
     })).toEqual([]);
@@ -162,12 +183,12 @@ describe('application answer question matching',()=>{
 
   it('preserves exact wording, neutral names, and the original negation guard',()=>{
     const question='Are you unable to administer Linux servers in a production environment?';
-    expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+    expect(matchAnswerQuestion(question,question)).toBeNull();
     expect(matchAnswerQuestion(question,question.replace('unable','not unable'))).toBeNull();
     expect(matchAnswerQuestion(
       'Have you supported clients in Lackawanna County offices?',
       'Have you supported clients in Lackawanna County offices?',
-    )).toEqual({method:'EXACT_NORMALIZATION',score:1});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Have you supported clients in Lackawanna County offices?',
       'Have you supported clients in county offices?',
@@ -198,14 +219,14 @@ describe('application answer question matching',()=>{
     }])).toEqual([]);
   });
 
-  it('labels only the explicit programming-language synonym set as curated semantic',()=>{
+  it('holds programming language synonyms',()=>{
     expect(matchAnswerQuestion(
       'What coding languages have you worked with?',
       'Which programming languages have you used?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
   });
 
-  it('normalizes punctuation before curated semantic rewrites like the backend',()=>{
+  it('holds punctuated paraphrases',()=>{
     const cases: [string,string][] = [
       [
         'Have you completed your bachelor\u2019s degree?',
@@ -233,23 +254,23 @@ describe('application answer question matching',()=>{
       ],
     ];
     for (const [question,saved] of cases) {
-      expect(matchAnswerQuestion(question,saved))
-        .toEqual({method:'CURATED_SEMANTIC',score:0.95});
+      expect(matchAnswerQuestion(question,saved),`${question} vs ${saved}`)
+        .toBeNull();
     }
   });
 
-  it('labels a safe cloud provider/platform paraphrase as curated semantic',()=>{
+  it('holds cloud provider and platform paraphrases',()=>{
     expect(matchAnswerQuestion(
       'What cloud providers have you used?',
       'Which cloud platforms have you worked with?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
   });
 
-  it('labels the ITSM acronym expansion as curated semantic and rejects a service-desk near miss',()=>{
+  it('holds ITSM, service management and service desk questions',()=>{
     expect(matchAnswerQuestion(
       'Which ITSM tools have you used?',
       'Which IT service management tools have you used?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Which ITSM tools have you used?',
       'Which IT service desk tools have you used?',
@@ -258,24 +279,24 @@ describe('application answer question matching',()=>{
       id:'itsm-tools',question:'Which IT service management tools have you used?',
       text:'Synthetic reviewed answer',source:'Synthetic IT operations inventory',
       confidence:93,verified:true,user_approved:true,
-    }])).toMatchObject([{answer:{id:'itsm-tools'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
+    }])).toEqual([]);
   });
 
-  it('labels tech stack shorthand as curated semantic and rejects a different stack topic',()=>{
+  it('holds technology stack shorthand',()=>{
     expect(matchAnswerQuestion(
       'What tech stack have you worked with?',
       'Which technology stack have you used?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'What tech stack have you worked with?',
       'Which software license stack have you used?',
     )).toBeNull();
   });
 
-  it('labels the CRM acronym expansion as curated semantic and rejects a different expansion',()=>{
+  it('holds CRM and its expansions',()=>{
     const query='What CRM systems have you used?';
     const expanded='Which customer relationship management systems have you used?';
-    expect(matchAnswerQuestion(query,expanded)).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    expect(matchAnswerQuestion(query,expanded)).toBeNull();
     expect(matchAnswerQuestion(query,'Which customer response management systems have you used?')).toBeNull();
     expect(suggestAnswers(query,[{
       id:'crm-tools',question:expanded,text:'Synthetic reviewed answer',
@@ -283,41 +304,41 @@ describe('application answer question matching',()=>{
     }],{minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.97})).toEqual([]);
   });
 
-  it('matches held job-title wording with positions but keeps desired roles separate',()=>{
+  it('holds previous job titles and desired roles',()=>{
     expect(matchAnswerQuestion(
       'Which job titles have you held?',
       'Which positions have you held?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'What job title do you currently have?',
       'What position do you currently have?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Which job titles are you targeting?',
       'Which positions have you held?',
     )).toBeNull();
   });
 
-  it('matches completed bachelors-degree phrasing but excludes in-progress study',()=>{
+  it('holds degree and study history',()=>{
     expect(matchAnswerQuestion(
       "Have you completed your bachelor's degree?",
       "Have you earned a bachelor's degree?",
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       "Have you completed your bachelor's degree?",
       "Are you currently pursuing a bachelor's degree?",
     )).toBeNull();
   });
 
-  it('matches skill-use and experience stems only with the same skill and context',()=>{
+  it('holds skill and experience questions',()=>{
     expect(matchAnswerQuestion(
       'Have you used Python in production?',
       'Do you have experience with Python in production?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Have you used Python in production?',
       'Do you have experience using Python in production?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Have you used Python in production?',
       'Do you have experience with Linux in production?',
@@ -332,11 +353,11 @@ describe('application answer question matching',()=>{
     )).toBeNull();
   });
 
-  it('matches direct relocation-preference wording but rejects travel and office questions',()=>{
+  it('holds relocation, travel and office preferences',()=>{
     expect(matchAnswerQuestion(
       'Are you open to relocation?',
       'Are you willing to relocate?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Are you open to relocation?',
       'Are you willing to travel?',
@@ -349,30 +370,30 @@ describe('application answer question matching',()=>{
       id:'relocation',question:'Are you willing to relocate?',
       text:'Synthetic preference answer',source:'Synthetic profile',
       confidence:93,verified:true,user_approved:true,
-    }])).toMatchObject([{answer:{id:'relocation'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
+    }])).toEqual([]);
   });
 
-  it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{
+  it('holds weekend and weekday availability',()=>{
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',
       'Can you work weekends?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',
       'Can you work on weekends?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Are you available on weekends?',
       'Can you work on weekends?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Are you available to work on weekends?',
       'Can you work weekends?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Are you available weekends?',
       'Can you work weekends?',
-    )).toEqual({method:'CURATED_SEMANTIC',score:0.95});
+    )).toBeNull();
     expect(matchAnswerQuestion(
       'Are you available to work weekends?',
       'Are you unavailable to work weekends?',
@@ -438,14 +459,14 @@ describe('application answer question matching',()=>{
       'Do you have over 18 years of experience?',
       'Do you have 18+ years of Python experience?',
       'Do you have 18 years or more of experience?',
-      'Please confirm the information in your profile is current',
+      'How many years of professional work experience do you have?',
       'Do you have 5+ years of Python experience?',
       'Can you work weekends?',
       'Are you able to work weekends?',
       'How many years of professional work experience do you have?',
     ]){
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
-      expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+      expect(matchAnswerQuestion(question,question)).toBeNull();
     }
   });
 
@@ -453,6 +474,7 @@ describe('application answer question matching',()=>{
     const sensitive = [
       ...Object.values(legalQuestionSensitivity.preflight_classes).flat(),
       ...legalQuestionSensitivity.extra_sensitive_questions,
+      ...legalQuestionSensitivity.paraphrase_corpus.sensitive_questions,
     ];
     for(const question of sensitive){
       expect(isSensitiveAnswerQuestion(question),question).toBe(true);
@@ -462,25 +484,48 @@ describe('application answer question matching',()=>{
         confidence:100,verified:true,user_approved:true,
       }]),question).toEqual([]);
     }
-    for(const question of legalQuestionSensitivity.ordinary_questions){
+    for(const question of [...legalQuestionSensitivity.ordinary_questions,
+      ...legalQuestionSensitivity.paraphrase_corpus.ordinary_questions]){
       expect(isSensitiveAnswerQuestion(question),question).toBe(false);
       expect(matchAnswerQuestion(question,question),question)
-        .toEqual({method:'EXACT_NORMALIZATION',score:1});
+        .toBeNull();
     }
   });
 
-  it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
+  it('holds current-profile confirmation wording as an attestation',()=>{
+    const question='Please confirm the information in your profile is current';
+    expect(classifyAnswerQuestion(question)).toBe('SENSITIVE');
+    expect(matchAnswerQuestion(question,question)).toBeNull();
+    expect(suggestAnswers(question,[{
+      id:'attestation',question,text:'Synthetic answer',source:'Synthetic fixture',
+      confidence:100,verified:true,user_approved:true,
+    }])).toEqual([]);
+  });
+
+  it('holds descriptive experience questions',()=>{
+    expect(classifyAnswerQuestion('Describe your experience managing Azure subscriptions.'))
+      .toBe('UNKNOWN');
+  });
+
+  it('keeps application identifiers out of the answer bank',()=>{
+    for(const question of ['Application ID','What is the application ID?','Enter the application ID']){
+      expect(classifyAnswerQuestion(question),question).toBe('UNKNOWN');
+    }
+  });
+
+  it('holds the retired synthetic prompt',()=>{
+    expect(classifyAnswerQuestion('Approved fixture answer')).toBe('UNKNOWN');
+  });
+
+  it('holds eligible answers and rejects near matches',()=>{
     const bank=[
-      {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
-      {id:'exact',question:'How many years of professional experience have you had?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
-      {id:'unverified',question:'How many years of professional experience have you had?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
-      {id:'low-confidence',question:'How many years of professional experience have you had?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
+      {id:'fuzzy',question:'Country, please?',text:'Canada',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
+      {id:'exact',question:'Country',text:'Canada',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
+      {id:'unverified',question:'Country',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
+      {id:'low-confidence',question:'Country',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
     ];
-    const suggestions=suggestAnswers('How many years of professional experience have you had?',bank);
-    expect(suggestions.map(item=>[item.answer.id,item.match.method,item.match.score])).toEqual([
-      ['exact','EXACT_NORMALIZATION',1],
-      ['fuzzy','FUZZY',0.9],
-    ]);
+    const suggestions=suggestAnswers('Country',bank);
+    expect(suggestions).toEqual([]);
     expect(suggestAnswers('Are you authorized to work in the US?',bank)).toEqual([]);
     expect(suggestAnswers('Have you ever been convicted of a crime?',bank)).toEqual([]);
   });

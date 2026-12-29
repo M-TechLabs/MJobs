@@ -7,7 +7,7 @@ import hashlib
 import math
 from pathlib import Path
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 import httpx
 
@@ -39,16 +39,8 @@ from services.applications.form_classification_receipts import (
     analyze_visible_questionnaire,
     record_form_classification_receipt,
 )
-from services.applications.answer_review_gate import (
-    active_application_answer_reviews,
-    unreviewed_answer_slots,
-)
-from services.applications.mock_answer_bindings import (
-    MOCK_ANSWER_SLOTS,
-    bind_mock_answer_slots,
-    preflight_profile_answers,
-    same_mock_question,
-)
+from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
+from services.applications.owner_answer_approval import OneUseOwnerAnswerApproval
 from services.applications.application_adapter import (
     ConfiguredPrivateBrowserProfile,
     CurrentAutomationPolicy,
@@ -177,7 +169,8 @@ def _multipart_fields(request):
     content_type = request.headers.get("content-type", "")
     body = request.post_data_buffer
     if (not isinstance(content_type, str)
-            or content_type.split(";", 1)[0].strip().lower() != "multipart/form-data"
+            or not re.fullmatch(r'multipart/form-data; *boundary=(?:[\w-]+|"[\w-]+")',
+                                content_type, re.ASCII | re.IGNORECASE)
             or not isinstance(body, (bytes, bytearray))
             or not body or len(body) > _MAX_REVIEW_REQUEST_BYTES):
         return None
@@ -187,23 +180,37 @@ def _multipart_fields(request):
         message = BytesParser(policy=email_policy).parsebytes(raw)
     except Exception:
         return None
-    if not message.is_multipart():
+    if not message.is_multipart() or message.defects or message.preamble or message.epilogue:
         return None
     fields = {}
     for part in message.iter_parts():
         name = part.get_param("name", header="content-disposition")
-        if not isinstance(name, str) or not name:
+        if (part.defects or part.is_multipart() or not isinstance(name, str) or not name):
             return None
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
             return None
         filename = part.get_filename()
+        # The email parser and the receiving HTTP parser can disagree on
+        # duplicate parameters or alternate encodings. Require the browser's
+        # unambiguous wire headers, including exactly one literal field name.
+        disposition = f'form-data; name="{name}"'
+        expected_headers = []
         if filename is not None:
-            value = {"filename": filename, "content": payload}
+            disposition += f'; filename="{filename}"'
+            expected_headers.append(("content-type", part.get_content_type()))
+        expected_headers.append(("content-disposition", disposition))
+        headers = [(key.lower(), value.encode("ascii", "surrogateescape"))
+                   for key, value in part.raw_items()]
+        if sorted(headers) != sorted((key, value.encode("utf-8")) for key, value in expected_headers):
+            return None
+        if filename is not None:
+            value = {"filename": filename, "media_type": part.get_content_type(),
+                     "content": payload}
         else:
             try:
-                value = payload.decode(part.get_content_charset() or "utf-8")
-            except (LookupError, UnicodeDecodeError):
+                value = payload.decode("utf-8")
+            except UnicodeDecodeError:
                 return None
         if name in fields:
             existing = fields[name]
@@ -213,33 +220,39 @@ def _multipart_fields(request):
     return fields
 
 
-def _review_payload_matches(request, profile, answer, upload_snapshots):
-    """Verify the actual review-bound payload, including submit-time mutations."""
+def _upload_matches(uploaded, snapshot):
+    return (isinstance(uploaded, dict) and snapshot is not None
+            and uploaded["filename"] == snapshot.filename
+            and uploaded["media_type"] == snapshot.media_type
+            and len(uploaded["content"]) == len(snapshot.content)
+            and hashlib.sha256(uploaded["content"]).hexdigest() == snapshot.sha256)
+
+
+def _review_payload_matches(request, answer, upload_snapshots, supporting_snapshots=()):
+    """Allow exactly the approved first-page answers, controls and verified files."""
     fields = _multipart_fields(request)
     if fields is None:
         return False
-    expected_text = {
-        "name": profile.get("name"),
-        "email": profile.get("email"),
-        "country": answer.get("country"),
-        "remote": answer.get("remote"),
-    }
-    if (any(not isinstance(value, str) or fields.get(key) != value
-            for key, value in expected_text.items())
-            or not isinstance(fields.get("reviewed"), str)
-            or not fields["reviewed"]):
-        return False
-    for field_name, kind in (("resume", "resume"), ("cover", "cover-letter")):
-        uploaded = fields.get(field_name)
-        snapshot = upload_snapshots.get(kind)
-        if (not isinstance(uploaded, dict) or snapshot is None
-                or not isinstance(uploaded.get("content"), bytes)):
-            return False
-        content = uploaded["content"]
-        if (len(content) != len(snapshot.content)
-                or hashlib.sha256(content).hexdigest() != snapshot.sha256):
-            return False
-    return True
+    expected_text = {key: answer.get(key) for key in ("name", "email", "remote")}
+    if "country" in answer:
+        expected_text["country"] = answer["country"]
+    expected_text["reviewed"] = "on"
+    # Chromium sends a single empty file for an unselected multiple file input.
+    # No other part, including an empty or duplicate answer, is implicit.
+    supporting = fields.pop("supporting", [])
+    if not isinstance(supporting, list):
+        supporting = [supporting]
+    if not supporting_snapshots and supporting == [
+            {"filename": "", "media_type": "application/octet-stream", "content": b""}]:
+        supporting = []
+    return (set(fields) == set(expected_text) | {"resume", "cover"}
+            and all(isinstance(value, str) and value and fields[key] == value
+                    for key, value in expected_text.items())
+            and _upload_matches(fields["resume"], upload_snapshots.get("resume"))
+            and _upload_matches(fields["cover"], upload_snapshots.get("cover-letter"))
+            and len(supporting) == len(supporting_snapshots)
+            and all(_upload_matches(uploaded, snapshot)
+                    for uploaded, snapshot in zip(supporting, supporting_snapshots)))
 
 
 _MAX_SUBMIT_REQUEST_BYTES = 64 * 1024
@@ -250,29 +263,25 @@ def _submit_payload_matches(request, application_id, answer):
     content_type = request.headers.get("content-type", "")
     body = request.post_data_buffer
     if (not isinstance(content_type, str)
-            or content_type.split(";", 1)[0].strip().lower()
-            != "application/x-www-form-urlencoded"
+            or content_type.lower() != "application/x-www-form-urlencoded"
             or not isinstance(body, (bytes, bytearray))
             or not body or len(body) > _MAX_SUBMIT_REQUEST_BYTES):
         return False
     try:
         fields = parse_qs(
             body.decode("utf-8"), keep_blank_values=True,
-            strict_parsing=True, max_num_fields=10)
+            strict_parsing=True, errors="strict", max_num_fields=3)
     except (UnicodeDecodeError, ValueError):
         return False
     expected = {
         "application_id": application_id,
         "answer": answer.get("fixture_question"),
+        "confirmed": "on",
     }
-    if (set(fields) != {"application_id", "answer", "confirmed"}
-            or any(not isinstance(value, str) or fields.get(key) != [value]
-                   for key, value in expected.items())
-            or not isinstance(fields.get("confirmed"), list)
-            or len(fields["confirmed"]) != 1
-            or not fields["confirmed"][0]):
-        return False
-    return True
+    return set(fields) == set(expected) and all(
+        isinstance(value, str) and value and fields[key] == [value]
+        for key, value in expected.items()
+    )
 
 
 def _prepared_identity_matches(page, profile, matched_controls):
@@ -640,7 +649,7 @@ def _stop_for_answer_policy(store, application, preflight, reason):
 
 
 def _preflight(store, application, route, profile, document_kinds, client,
-               answer_bindings=None, reviewed_fingerprint=None, request_id=None):
+               reviewed_fingerprint=None, request_id=None, owner_approval=()):
     questionnaire = _read_questionnaire(client, route)
     form_analysis = analyze_questionnaire(questionnaire)
     # Persist only the analyzer's allowlisted, value-free metadata projection.
@@ -653,10 +662,8 @@ def _preflight(store, application, route, profile, document_kinds, client,
                 "request_id": request_id, "route_id": application["route_id"], "profile_version": profile["version"],
                 "document_version": application["document_version"], **observed,
             })
-    bindings = (answer_bindings if isinstance(answer_bindings, dict)
-                else bind_mock_answer_slots(profile.get("answers", [])))
-    preflight_questionnaire = _questionnaire_with_mock_answer_bindings(questionnaire, bindings)
-    preflight_profile = preflight_profile_answers(profile, bindings)
+    # Owner values stay outside the profile, answer bank and audit projections.
+    preflight_profile = {**profile, "answers": []}
     try:
         policy = validate_answer_confidence_policy(
             get_answer_confidence_policy(store, application["profile_id"]))
@@ -668,26 +675,16 @@ def _preflight(store, application, route, profile, document_kinds, client,
             metadata_fingerprint = questionnaire_fingerprint(questionnaire)
         except (TypeError, ValueError):
             metadata_fingerprint = None
-    reviewed_answers = active_application_answer_reviews(
-        store,
-        application["profile_id"],
-        application["id"],
-        profile=profile,
-        application=application,
-        route=route,
-        form_fingerprint=metadata_fingerprint,
-    )
+    owner_approved_answers = {item.scope.question_id: item for item in owner_approval}
     if policy is None:
         result = build_preflight_result(preflight_profile, route, None, document_kinds,
                                         application_id=application["id"])
         result["reason"] = "ANSWER_POLICY_UNAVAILABLE"
     else:
         result = build_preflight_result(
-            preflight_profile, route, preflight_questionnaire, document_kinds,
+            preflight_profile, route, questionnaire, document_kinds,
             application_id=application["id"], answer_confidence_policy=policy,
-            review_profile_answers=profile.get("answers", []),
-            reviewed_answers=reviewed_answers,
-            review_form_fingerprint=metadata_fingerprint,
+            owner_approved_answers=owner_approved_answers,
         )
     if metadata_fingerprint is not None:
         result["metadata_fingerprint"] = metadata_fingerprint
@@ -726,7 +723,8 @@ def _preflight(store, application, route, profile, document_kinds, client,
                          "QUESTION_PREFLIGHT_STALE")
         return stale
     policy_problem = _answer_policy_problem(
-        store, application["profile_id"], policy, profile.get("answers", []),
+        store, application["profile_id"], policy,
+        profile.get("answers", []),
     )
     if policy_problem is not None:
         return _stop_for_answer_policy(store, application, result, policy_problem)
@@ -735,42 +733,19 @@ def _preflight(store, application, route, profile, document_kinds, client,
     result["_answer_confidence_policy"] = policy
     dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
     if not dynamic_modes:
-        fixture_mode = None
+        fixture_mode = ("ordinary-only"
+                        if questionnaire.get("fixture_mode") == "ordinary-only" else None)
     elif len(dynamic_modes) == 1 and dynamic_modes[0] in {"known", "unknown"}:
         fixture_mode = dynamic_modes[0]
     else:
         fixture_mode = "unknown"
     result["_form_analysis"] = analyze_visible_questionnaire(
         questionnaire, fixture_mode=fixture_mode)
+    # The reduced fixture must match the full ordinary-only schema. A missing
+    # Country control in any other questionnaire is still a failure.
+    if fixture_mode == "ordinary-only" and result["_form_analysis"].get("status") == "PASS":
+        result["_ordinary_only"] = True
     return result
-
-
-def _questionnaire_with_mock_answer_bindings(questionnaire, bindings):
-    """Apply exact known slot IDs to preflight without changing the source fingerprint."""
-    if not isinstance(questionnaire, dict) or not isinstance(questionnaire.get("questions"), list):
-        return questionnaire
-    questions = []
-    for question in questionnaire["questions"]:
-        if not isinstance(question, dict):
-            questions.append(question)
-            continue
-        adapted = dict(question)
-        slot_id = question.get("id")
-        expected_label = MOCK_ANSWER_SLOTS.get(slot_id)
-        if expected_label is not None:
-            requirements = (dict(question["requirements"])
-                            if isinstance(question.get("requirements"), dict) else {})
-            label = question.get("label")
-            if (isinstance(label, str)
-                    and same_mock_question(label, expected_label)):
-                fact = bindings.get(slot_id)
-                requirements["answer_ids"] = [fact.id] if fact is not None else [slot_id]
-            else:
-                # A familiar identifier with a different question is unsupported.
-                requirements["answer_ids"] = []
-            adapted["requirements"] = requirements
-        questions.append(adapted)
-    return {**questionnaire, "questions": questions}
 
 
 def _include_question_shape(result, questionnaire, form_analysis=None):
@@ -960,6 +935,8 @@ def _form_match_field_specs(preflight, page_name):
     specs = []
     for entry in plan:
         if "question_id" in entry:
+            if entry["question_id"] == "country" and preflight.get("_ordinary_only"):
+                continue
             label = labels.get(entry["question_id"])
         else:
             label = entry.get("label")
@@ -1040,7 +1017,7 @@ def open_mock_authentication(store, application_id, attempt_id, mock_origin,
 
 def apply_mock(store, application_id, mock_origin, output_dir, submit=False, check=None,
                debug_capture=False, request_id=None, expected_fingerprint=None, *,
-               fixture_browser_session=None):
+               fixture_browser_session=None, owner_approval=None):
     check = check or (lambda: None)
     if type(submit) is not bool:
         raise ValueError("Mock submission selection must be explicit boolean")
@@ -1099,6 +1076,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             return store.application(application_id)
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
+        approvals = (() if owner_approval is None else owner_approval
+                     if isinstance(owner_approval, tuple) else (owner_approval,))
+        if approvals:
+            # Only the immediate local form may consume these values. Persistent
+            # browser diagnostics and native/queued adapters cannot receive them.
+            debug_capture = False
+            if (native is not None or any(
+                    not isinstance(item, OneUseOwnerAnswerApproval)
+                    or not item.answer.strip() or not item.claim_for_attempt(submit)
+                    for item in approvals)
+                    or len({item.scope.question_id for item in approvals}) != len(approvals)):
+                raise ValueError("OWNER_APPROVAL_VOID")
         current_profile = store.profile(application["profile_id"])
         job = store.job(application["job_id"], application["profile_id"])
         if not _source_autofill_allowed(store, application, route, current_profile, native): return store.application(application_id)
@@ -1195,15 +1184,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
             store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
-        answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
         from services.applications.owned_ats_fixture import OwnedATSFixtureError
         try:
             preflight = _preflight(
                 store, application, route, profile,
                 {document["kind"] for document in documents}, client,
-                answer_bindings,
                 reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
                 request_id=request_id,
+                owner_approval=approvals,
             )
         except OwnedATSFixtureError as error:
             if native is None or str(error) not in {
@@ -1234,14 +1222,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             return completed
         if preflight["result"] != "PASS":
             return store.application(application_id)
-        # Question-aware reusable-answer metadata is outside the legacy mock
-        # form's Fact contract; only its original safety fields reach policy.
-        if any(slot_id not in answer_bindings for slot_id in MOCK_ANSWER_SLOTS):
+        # The rendered mock form supports these precise controls only. Match
+        # every binding again in memory at the fill and submission boundaries.
+        expected = {"name": "Name", "email": "Email", **MOCK_ANSWER_SLOTS}
+        if preflight.get("_ordinary_only"):
+            expected.pop("country")
+        by_question = {item.scope.question_id: item for item in approvals}
+        answer = {qid: item.answer for qid, item in by_question.items()}
+
+        def approvals_match():
+            return set(answer) == set(expected) and all(
+                (expected[qid] == item.scope.question
+                 or (qid, item.scope.question) == ("country", "Country of residence"))
+                and item.matches(
+                    profile_id=application["profile_id"], application_id=application_id,
+                    route_id=application["route_id"], profile_version=profile["version"],
+                    form_fingerprint=preflight["metadata_fingerprint"],
+                    question_id=qid, question=item.scope.question, answer=answer[qid],
+                )
+                for qid, item in by_question.items()
+            )
+
+        if not approvals_match():
             store.transition(application_id, [store.application(application_id)["state"]],
                              "REVIEW_REQUIRED", "QUESTION_PREFLIGHT_FAIL")
             return store.application(application_id)
-        answers = [answer_bindings[slot_id] for slot_id in MOCK_ANSWER_SLOTS]
-        answer = {slot_id: answer_bindings[slot_id].text for slot_id in MOCK_ANSWER_SLOTS}
         facts = select_verified_facts([Fact(id=row["fact_id"], **{key: row[key] for key in ("text", "source", "verified", "user_approved", "confidence")})
                                       for row in profile["facts"]], application["fact_ids"])
         from services.applications.upload_integrity import (
@@ -1269,9 +1274,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         browser = None
         browser_profile = None
         profile_use = None
-        review_payload_error = None
-        submit_payload_error = None
-        unexpected_post_error = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -1366,8 +1368,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
                 return store.application(application_id)
-            if unreviewed_answer_slots(
-                    store, application, route, profile, preflight, answer_bindings):
+            if not approvals_match():
                 _stop_for_answer_policy(
                     store, application, preflight, "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
                 )
@@ -1378,7 +1379,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     operation_id=native_operation_id,
                     application_id=application["id"],
                 )
-                if native is not None or ephemeral_fixture_context
+                if native is not None or ephemeral_fixture_context or approvals
                 else ConfiguredPrivateBrowserProfile(
                     operation_id=native_operation_id,
                     application_id=application["id"],
@@ -1391,7 +1392,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 job=job,
                 route=route,
                 documents=documents,
-                answer_bank=answer_bindings,
+                answer_bank={},
                 browser_profile=browser_profile_binding,
                 automation_policy=CurrentAutomationPolicy(
                     submission_requested=submit,
@@ -1402,16 +1403,13 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             profile = application_context.profile
             route = application_context.route
             documents = [application_context.resume, application_context.cover_letter]
-            answer_bindings = application_context.answer_bank
-            answers = [answer_bindings[slot_id] for slot_id in MOCK_ANSWER_SLOTS]
-            answer = {slot_id: answer_bindings[slot_id].text for slot_id in MOCK_ANSWER_SLOTS}
             if native is not None:
                 return execute_native(
                     context=application_context, store=store, application=application, route=route,
                     client=client, root=root,
                     profile=profile, documents=documents, upload_snapshots=upload_snapshots,
                     preflight=preflight, attempt_id=attempt_id, request_id=request_id, submit=submit,
-                    confidence=min(fact.confidence for fact in (*facts, *answers)), check=check,
+                    confidence=min((fact.confidence for fact in facts), default=100), check=check,
                     start_step=start_step, finish_step=finish_step,
                 )
             with sync_playwright() as playwright:
@@ -1450,39 +1448,54 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
 
+                    # Each click opens exactly one outbound POST. A form script
+                    # cannot send an early confirmation, replay, or add query fields.
+                    pending_post = None
+                    payload_blocked = False
+                    parameters = parse_qs(urlsplit(route["url"]).query)
+                    review_params = []
+                    if "dynamic" in parameters:
+                        review_params.append(("dynamic", parameters["dynamic"][0]))
+                    if parameters.get("auth_expire_at") == ["review"]:
+                        review_params.append(("auth_expire_at", "review"))
+                    review_query = urlencode(review_params)
+
                     def guarded_route(browser_route):
-                        nonlocal review_payload_error, submit_payload_error, unexpected_post_error
+                        nonlocal pending_post, payload_blocked
                         request = browser_route.request
-                        if not client.allowed(request.url):
+                        if payload_blocked or not client.allowed(request.url):
+                            payload_blocked = True
                             browser_route.abort()
                             return
-                        if request.method == "POST":
-                            request_path = urlsplit(request.url).path
-                            if request_path == f"/ats/review/{route['requisition']}":
-                                if not _review_payload_matches(
-                                        request, profile, answer, upload_snapshots):
-                                    review_payload_error = (
-                                        "Mock submitted payload validation failed")
-                                    browser_route.fulfill(
-                                        status=400, content_type="text/html",
-                                        body='<p role="alert">Validation failed</p>')
-                                    return
-                            elif request_path == f"/ats/submit/{route['requisition']}":
-                                if not _submit_payload_matches(
-                                        request, application_id, answer):
-                                    submit_payload_error = (
-                                        "Mock submitted payload validation failed")
-                                    browser_route.fulfill(
-                                        status=400, content_type="text/html",
-                                        body='<p role="alert">Validation failed</p>')
-                                    return
-                            else:
-                                unexpected_post_error = "Mock unrecognized POST blocked"
-                                browser_route.fulfill(
-                                    status=400, content_type="text/html",
-                                    body='<p role="alert">Validation failed</p>')
-                                return
+                        if request.method == "GET" and request.url == route["url"]:
+                            browser_route.continue_()
+                            return
+
+                        phase, pending_post = pending_post, None
+                        destination = urlsplit(request.url)
+                        valid = False
+                        if (request.method == "POST" and request.is_navigation_request()
+                                and request.frame == page.main_frame and approvals_match()):
+                            if phase == "review":
+                                valid = (destination.path == f"/ats/review/{route['requisition']}"
+                                         and destination.query == review_query
+                                         and _review_payload_matches(
+                                             request, answer, upload_snapshots, supporting_snapshots))
+                            elif phase == "submit":
+                                valid = (destination.path == f"/ats/submit/{route['requisition']}"
+                                         and not destination.query
+                                         and _submit_payload_matches(request, application_id, answer))
+                        if not valid:
+                            payload_blocked = True
+                            browser_route.fulfill(
+                                status=400, content_type="text/html",
+                                body='<p role="alert">Validation failed</p>')
+                            return
                         browser_route.continue_()
+
+                    def check_outgoing_request():
+                        if payload_blocked or pending_post is not None:
+                            raise ApplicationValidationError("Mock submitted payload validation failed")
 
                     context.route("**/*", guarded_route)
                     page = context.new_page()
@@ -1531,9 +1544,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("FILL_CONTACT")
-                    _matched_locator(page, main_controls, "name").fill(profile["name"])
+                    _matched_locator(page, main_controls, "name").fill(answer["name"])
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    _matched_locator(page, main_controls, "email").fill(profile["email"])
+                    _matched_locator(page, main_controls, "email").fill(answer["email"])
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "FILLING", "FILL_CONTACT")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1544,7 +1557,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             "reason": "DYNAMIC_FORM_STATE_UNAVAILABLE",
                             "question_id": "dynamic-form",
                         })
-                    _matched_locator(page, main_controls, "country").select_option(label=answer["country"])
+                    if answer.get("country") is not None:
+                        _matched_locator(page, main_controls, "country").select_option(
+                            label=answer["country"])
                     dynamic_result = _inspect_dynamic_controls(page, initial_controls, preflight)
                     if dynamic_result is None:
                         return _record_dynamic_review(store, application_id, preflight, {
@@ -1618,8 +1633,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         persist_preflight(store, application_id, updated)
                     finish_step("COMPLETED")
                     start_step("ANSWER_STANDARD")
-                    if answer["remote"] != "yes":
-                        raise ValueError("Unresolved mandatory remote answer")
+                    if answer["remote"] != "2025550123":
+                        raise ValueError("Unresolved mandatory phone answer")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     _matched_locator(page, main_controls, "remote").check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1630,7 +1645,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         "form => form.checkValidity()") is True
                     if not pre_review_form_valid:
                         raise ApplicationValidationError("Mock form validation failed")
-                    if not _prepared_identity_matches(page, profile, main_controls):
+                    if not _prepared_identity_matches(page, answer, main_controls):
                         raise ApplicationValidationError(
                             "Mock identity or contact validation failed")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1650,12 +1665,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     # controls before the review navigation replaces the form.
                     pre_review_controls = _visible_form_controls(page)
                     pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
+                    pending_post = "review"
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
-                    if review_payload_error is not None:
-                        raise ApplicationValidationError(review_payload_error)
-                    if unexpected_post_error is not None:
-                        raise ApplicationValidationError(unexpected_post_error)
+                    check_outgoing_request()
                     barrier = _page_barrier(page)
                     if barrier is not None:
                         return _stop_for_detected_barrier(
@@ -1729,9 +1742,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         observed_analysis=analyze_rendered_stages(
                             pre_review_controls, confirmation_controls),
                     )
+                    if not approvals_match():
+                        raise ApplicationValidationError("OWNER_APPROVAL_VOID")
                     decision = _authorize(
                         store, application_id,
-                        min(fact.confidence for fact in (*facts, *answers)),
+                        min((fact.confidence for fact in facts), default=100),
                         policy=application_context.automation_policy.resolve_for_submission(),
                         check=check, active_attempt_id=attempt_id)
                     if not decision.allowed:
@@ -1745,12 +1760,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     start_step("SUBMIT")
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    pending_post = "submit"
                     page.get_by_role("button", name="Submit mock application", exact=True).click()
                     check()
-                    if submit_payload_error is not None:
-                        raise ApplicationValidationError(submit_payload_error)
-                    if unexpected_post_error is not None:
-                        raise ApplicationValidationError(unexpected_post_error)
+                    check_outgoing_request()
                     record_mock_application_submitted(store, application_id)
                     finish_step("COMPLETED")
                     start_step("VERIFY_CONFIRMATION")

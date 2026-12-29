@@ -7,13 +7,13 @@ from fixtures.mock_server import create_mock_app
 
 
 PDF = b"%PDF-1.4\n% fictional upload fixture\n%%EOF\n"
-ANSWER = "Controlled fictional test application."
+ANSWER = "alex@example.test"
 
 
 def fields(application_id="onepage-fixture", **changes):
     return {
         "name": "Alex Fixture", "email": "alex@example.invalid",
-        "country": "United States", "remote": "yes", "reviewed": "on",
+        "country": "United States", "remote": "2025550123", "reviewed": "on",
         "application_id": application_id, "answer": ANSWER, "confirmed": "on",
         **changes,
     }

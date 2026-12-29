@@ -40,7 +40,11 @@ from services.applications.rehearsal_store import RehearsalStoreError
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    build_preflight_reviews, confirm_fixture_questions,
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.browser import test_mock_run_controls as flow
 
@@ -52,10 +56,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # bytes for the default fictional fixture, including the encrypted-session
 # workflow's default route.
 BASELINE_SHA256 = {
-    "/ats/questions/B": "4ec18a80bf0b4c357833a0e4dc0810bc0f370b1d9c48fecb44840542cd3b5eeb",
-    "/ats/apply/B": "f78e3211729b0d414ed87b437d66a34b0f5e8999fcc86e455f9f618ce3cc8699",
-    "/ats/apply/B?flow=onepage": "ba13b892a945a249369ab3a21a85edeb6ed45e0abb681e4f40bb13a4a7ab8f43",
-    "/ats/questions/A": "0aae7688b86dbc810e2934f3d2b24f95846e896d8900bb39eac17951f605a185",
+    "/ats/questions/B": "86980011f2b1b582b2d899ecd6b9950af4ca414f1fcad8e0ce057ab7d233c901",
+    "/ats/apply/B": "f3485e761cc84a09b1428d5149aacc200c9183abd426e29a75a52b7d6e3875ae",
+    "/ats/apply/B?flow=onepage": "502b16cf0f2771b9fabda11f3a86bf146daaf44490315f66d73bf19a21f603aa",
+    "/ats/questions/A": "a9030d18c99664276d97ecdd40bfa8f8feb8b4c68df19257f4c0c98fadb40965",
 }
 
 
@@ -380,7 +384,21 @@ def _reopen_outer_ui(test):
     test.open_browser_ui()
     test.open_application()
 
+
+def _post_review_profile(store, *, optional_details=False):
+    profile_with_exact_country_marked_ordinary(store, PROFILE)
+    profile = store.profile("fixture")
+    return profile
+
+
 class DynamicForm134FixtureTests(unittest.TestCase):
+    def _profile(self, *, optional_details=False):
+        store = Store("sqlite:///:memory:")
+        self.addCleanup(store.engine.dispose)
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        return _post_review_profile(store, optional_details=optional_details)
+
     def test_default_fixture_bytes_stay_compatible(self):
         with fixture_server() as origin:
             for path, expected in BASELINE_SHA256.items():
@@ -436,9 +454,21 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             questions = httpx.get(origin + "/ats/questions/B").json()
             route = {"provider": "mock-ats", "tenant": "example",
                      "requisition": "B", "url": origin + "/ats/apply/B"}
-            result = build_preflight_result(
-                PROFILE, route, questions, {"resume", "cover-letter"},
+            wording_hold = build_preflight_result(
+                self._profile(), route, questions, {"resume", "cover-letter"},
                 application_id="synthetic-134",
+            )
+            self.assertEqual(wording_hold["reason"], "ANSWER_REVIEW_UNKNOWN_QUESTION")
+            self.assertIn("optional-details", {row["question_id"] for row in wording_hold["missing"]})
+            # Even an approved label must still satisfy the independent mapping guard.
+            unmapped = copy.deepcopy(questions)
+            next(q for q in unmapped["questions"] if q["id"] == "optional-details")["label"] = "Phone"
+            result = build_preflight_result(
+                self._profile(), route, unmapped,
+                {"resume", "cover-letter"}, application_id="synthetic-134",
+                owner_approved_answers={a.scope.question_id: a for a in confirm_fixture_questions(
+                    self._profile(), "synthetic-134", route, unmapped,
+                    values={"optional-details": "synthetic"})},
             )
             self.assertEqual(result["result"], "UNKNOWN")
             self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
@@ -462,11 +492,22 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             self.assertEqual(country["options"], ["United States", "Canada"])
             route = {"provider": "mock-ats", "tenant": "example", "requisition": "B",
                      "url": origin + "/ats/apply/B"}
+            profile = self._profile()
+            approvals = confirm_fixture_questions(profile, "synthetic-134-late", route, questions)
+            reviews = {item.scope.question_id: item for item in approvals}
+            self.assertIn("country", reviews)
+            unmarked = build_preflight_result(
+                PROFILE, route, questions, {"resume", "cover-letter"},
+                application_id="synthetic-134-late",
+                owner_approved_answers={key: r for key, r in reviews.items() if key != "country"},
+            )
+            self.assertEqual(unmarked["result"], "UNKNOWN")
+            self.assertTrue(any(row["question_id"] == "country" and row["review_required"]
+                                for row in unmarked["answer_review"]))
+            self.assertIn("country", {row["question_id"] for row in unmarked["missing"]})
             result = build_preflight_result(
-                PROFILE, route, questions,
-                {"resume", "cover-letter"}, application_id="synthetic-134-late",
-                reviewed_answers=build_preflight_reviews(
-                    PROFILE, "synthetic-134-late", route, questions),
+                profile, route, questions, {"resume", "cover-letter"},
+                application_id="synthetic-134-late", owner_approved_answers=reviews,
             )
             self.assertEqual(result["result"], "PASS")
             html = httpx.get(origin + "/ats/apply/B?dynamic=late").text
@@ -489,13 +530,13 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
 
     def tearDown(self):
         self.store.engine.dispose()
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def _prepared(self, origin):
+    def _prepared(self, origin, *, optional_details=False):
+        _post_review_profile(self.store, optional_details=optional_details)
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
@@ -505,7 +546,7 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
 
     def test_normal_mock_preflight_requires_review_without_browser_or_posts(self):
         with fixture_server(scenario="dynamic-134") as origin:
-            application_id = self._prepared(origin)
+            application_id = self._prepared(origin, optional_details=True)
             with patch("services.applications.mock_adapter.sync_playwright",
                        side_effect=AssertionError("browser must not launch")):
                 result = apply_mock(self.store, application_id, origin, self.root)
@@ -528,7 +569,7 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
 
     def test_mock_dynamic_review_cannot_bind_optional_or_repeatable_yet(self):
         with fixture_server(scenario="dynamic-134") as origin:
-            application_id = self._prepared(origin)
+            application_id = self._prepared(origin, optional_details=True)
             apply_mock(self.store, application_id, origin, self.root)
             preflight = latest_preflight(self.store, application_id)
             controls = [
@@ -588,12 +629,17 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
             result = apply_mock(self.store, application_id, origin, self.root)
             self.assertEqual(result["state"], "REVIEW_REQUIRED")
             preflight = latest_preflight(self.store, application_id)
-            self.assertEqual(preflight["result"], "PASS")
-            self.assertEqual(preflight["dynamic_form_metadata"]["optional_sections"], [
-                {"section_id": "optional-details", "field_ids": ["optional-details"]},
-            ])
-            self.assertEqual(preflight["dynamic_form_metadata"]["repeatable_groups"][0]["group_id"],
-                             "experience")
+            # The initial metadata passes. Selecting Country reveals new
+            # controls, which must supersede that PASS with a durable hold.
+            with self.store.engine.connect() as connection:
+                history = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+                ).order_by(m.audit.c.timestamp, m.audit.c.id)).scalars().all()
+            self.assertEqual([item["result"] for item in history], ["PASS", "UNKNOWN"])
+            self.assertEqual(preflight["result"], "UNKNOWN")
+            self.assertEqual(preflight["reason"], "MOCK_DYNAMIC_SHAPE_REVIEW_REQUIRED")
+            self.assertEqual(history[0]["metadata_fingerprint"], preflight["metadata_fingerprint"])
             reviewed = mock_dynamic_review.read(self.store, "fixture", application_id)
             self.assertIs(reviewed["ready"], False)
             self.assertIs(reviewed["latest_review"], None)
@@ -608,6 +654,14 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
                     m.audit.c.action == mock_dynamic_review.ACTION,
                 ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one()
             self.assertIs(payload["submission_enabled"], False)
+            self.assertEqual(payload["metadata_fingerprint"], preflight["metadata_fingerprint"])
+            self.assertEqual(payload["shapes"], reviewed["observations"])
+            self.assertEqual([(row["optional_section_id"], row["question_id"])
+                              for row in payload["shape_controls"] if row["optional"]],
+                             [("optional-details", "optional-details")])
+            self.assertEqual([(row["repeatable_group"], row["question_id"])
+                              for row in payload["shape_controls"] if row["repeatable"]],
+                             [("experience", "experience-role")])
             self.assertEqual(set(payload), {"version", "context", "metadata_fingerprint",
                                             "fields", "shapes", "shape_controls",
                                             "submission_enabled"})
@@ -924,7 +978,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                              trust_env=False).json()
         self.assertEqual(readback["latest_shape_review"]["choice"], receipt["choice"])
         self.assertNotIn("United States", repr(receipt))
-        self.assertNotIn("yes", repr(receipt))
+        self.assertNotIn("2025550123", repr(receipt))
         self.assertEqual(httpx.get(dynamic + "/_test/known-row-counts", trust_env=False).json(),
                          {"row_fills": 0})
         self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json(),

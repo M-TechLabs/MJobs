@@ -48,7 +48,7 @@ def test_inventory_reads_actual_api_bytes_and_survives_store_reopen(tmp_path):
             with httpx.Client(trust_env=False) as provider:
                 response = provider.post(origin + '/ats/submit/' + route['requisition'], data={
                     'application_id': application_id,
-                    'answer': 'Controlled fictional test application.', 'confirmed': 'yes'})
+                    'answer': 'alex@example.test', 'confirmed': 'yes'})
                 response.raise_for_status()
             store.transition(application_id, ['SUBMITTING'], 'SUBMISSION_UNCONFIRMED')
             finish_attempt(store, attempt['id'], store.application(application_id))

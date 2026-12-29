@@ -1,5 +1,11 @@
 import legalQuestionClassifier from '../../../contracts/legal_question_classifier.v1.json' with { type: 'json' };
 
+export const safeAnswerQuestions = Object.freeze(legalQuestionClassifier.safe_answer_questions);
+// Historical marks and contact labels confer no authority.
+export function safeQuestionKey(_value: string): string {
+  return '';
+}
+
 export type AnswerMatchMethod = 'EXACT_NORMALIZATION' | 'FUZZY' | 'CURATED_SEMANTIC';
 
 export type AnswerQuestionMatch = {method:AnswerMatchMethod;score:number};
@@ -29,19 +35,31 @@ const compileQuestionPattern = (pattern:string) => new RegExp(pattern.replaceAll
 const sharedSensitiveQuestion = compileQuestionPattern(legalQuestionClassifier.patterns.sensitive_terms);
 const sharedLegalQuestionPatterns = [
   ...Object.values(legalQuestionClassifier.legal_classes),
+  ...Object.values(legalQuestionClassifier.fallback_sensitive_signals ?? {}),
   ...Object.entries(legalQuestionClassifier.patterns)
     .filter(([name]) => name !== 'sensitive_terms')
     .map(([, pattern]) => pattern),
 ].map(compileQuestionPattern);
+const alwaysHeldQuestionPatterns = [
+  ...Object.entries(legalQuestionClassifier.patterns)
+    .filter(([name])=>name!=='sensitive_terms')
+    .map(([,pattern])=>pattern),
+  ...Object.values(legalQuestionClassifier.legal_classes),
+  ...Object.entries(legalQuestionClassifier.fallback_sensitive_signals ?? {})
+    .filter(([name])=>!['demographic_country','demographic_faith'].includes(name))
+    .map(([,pattern])=>pattern),
+].map(compileQuestionPattern);
 // Browser active-question gates keep medical wording conservative; the saved
 // prompt policy applies the professional-software exception separately.
-const medicalQuestion = /\b(?:medical\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
+const medicalQuestion = /\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 // Check ability wording independently so "not unable" still differs from "unable".
-const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
-const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
-const fuzzyFillerWords=new Set(['a','an','the','please']);
-export const isSensitiveAnswerQuestion = (value:string) => sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value));
-const isNegatedQuestion = (value:string) => questionNegation.test(value);
+export const isSensitiveAnswerQuestion = (value:string) => !/^ *country[ .?!,:;*]*$/i.test(value) &&
+  (sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value)));
+export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'UNKNOWN';
+export function classifyAnswerQuestion(value:string,_legacyMarks:readonly string[]=[]):AnswerQuestionClassification {
+  if(isSensitiveAnswerQuestion(value)||alwaysHeldQuestionPatterns.some(pattern=>pattern.test(value)))return 'SENSITIVE';
+  return 'UNKNOWN';
+}
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and
 // listed whitespace separate words. A comma, colon, semicolon or bracket does
@@ -87,6 +105,8 @@ export const normalizeAnswerQuestion = (value:string) => {
 };
 
 export const sameAnswerQuestion = (left:string,right:string) => {
+  // Preserve distinct bank labels such as "Country (required)" when editing.
+  if (/\(required\)/i.test(left)!==/\(required\)/i.test(right))return false;
   const key=normalizeAnswerQuestion(left);
   return Boolean(key)&&key===normalizeAnswerQuestion(right);
 };
@@ -95,100 +115,13 @@ export const sameAnswerQuestion = (left:string,right:string) => {
 export const replaceBankAnswer = <T extends {question?:string}>(answers:T[],answer:T) =>
   [...answers.filter(row=>!row.question||!sameAnswerQuestion(row.question,answer.question||'')),answer];
 
-const semanticQuestionKey = (value:string) => {
-  const normalized=normalizeAnswerQuestion(value);
-  // Normalize before curated rewrites to match the backend matcher ordering.
-  return normalizeAnswerQuestion(normalized
-    // Curate only ordinary weekend-availability paraphrases. Weekday, negated,
-    // and sensitive/legal questions stay outside this equivalence.
-    .replace(/(?<![^ ])(?:are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)(?![^ ])/g,'can you work weekends')
-    // Keep relocation willingness distinct from travel and location terms.
-    .replace(/(?<![^ ])(?:are you open to relocation|are you willing to relocate)(?![^ ])/g,'are you willing to relocate')
-    .replace(/(?<![^ ])(coding|software development) +languages?(?![^ ])/g,'programming languages')
-    // A narrow ordinary-question synonym; this is not a general semantic model.
-    .replace(/(?<![^ ])cloud providers(?![^ ])/g,'cloud platforms')
-    // Expand only the standard ITSM acronym, not adjacent service-desk wording.
-    .replace(/(?<![^ ])itsm(?![^ ])/g,'it service management')
-    // Expand this specific business-software acronym, not other CRM meanings.
-    .replace(/(?<![^ ])crm(?![^ ])/g,'customer relationship management')
-    // Keep current, targeted, and desired role wording distinct by normalizing
-    // the job-title synonym only within the role phrase.
-    .replace(/(?<![^ ])job titles(?![^ ])/g,'positions')
-    .replace(/(?<![^ ])job title(?![^ ])/g,'position')
-    // These full question forms ask about a completed bachelor's credential;
-    // studying toward it remains a different answer.
-    .replace(/(?<![^ ])have you (?:earned|completed) (?:a|your) bachelor(?:'| )?s degree(?![^ ])/g,'have you earned a bachelors degree')
-    // Match only when the skill and every contextual word remain identical.
-    .replace(/(?<![^ ])do you have experience (?:with|using)(?![^ ])/g,'have you used')
-    .replace(/(?<![^ ])(what|which)(?![^ ])/g,'which')
-    .replace(/(?<![^ ])worked with(?![^ ])/g,'used')
-    // Whole-phrase shorthand only, matching the backend matcher.
-    .replace(/(?<![^ ])tech stack(?![^ ])/g,'technology stack'));
-};
-
-const tokenEditDistance = (left:string[],right:string[]) => {
-  let previous=Array.from({length:right.length+1},(_,index)=>index);
-  for(let row=1;row<=left.length;row++) {
-    const current=[row];
-    for(let column=1;column<=right.length;column++) {
-      current.push(Math.min(
-        current[current.length-1]+1,
-        previous[column]+1,
-        previous[column-1]+(left[row-1]===right[column-1]?0:1),
-      ));
-    }
-    previous=current;
-  }
-  return previous[previous.length-1];
-};
-
-export function matchAnswerQuestion(question:string,savedQuestion:string):AnswerQuestionMatch|null {
-  if(isSensitiveAnswerQuestion(question)||isSensitiveAnswerQuestion(savedQuestion))return null;
-  const normalized=normalizeAnswerQuestion(question);
-  const saved=normalizeAnswerQuestion(savedQuestion);
-  if(!normalized||!saved)return null;
-  // Edit distance can hide a one-token polarity reversal behind a high score.
-  if(isNegatedQuestion(question)!==isNegatedQuestion(savedQuestion))return null;
-  if(abilityNegation.test(question)!==abilityNegation.test(savedQuestion))return null;
-  if(normalized===saved)return {method:'EXACT_NORMALIZATION',score:1};
-  if(semanticQuestionKey(question)===semanticQuestionKey(savedQuestion))
-    return {method:'CURATED_SEMANTIC',score:0.95};
-
-  const left=normalized.split(' ');
-  const right=saved.split(' ');
-  const leftCore=left.filter(word=>!fuzzyFillerWords.has(word));
-  const rightCore=right.filter(word=>!fuzzyFillerWords.has(word));
-  // Fuzzy matching allows only no-meaning filler word differences; token
-  // substitutions, insertions and deletions of anything else are rejected.
-  if(!leftCore.length||leftCore.length!==rightCore.length||
-     leftCore.some((word,index)=>word!==rightCore[index]))return null;
-  const length=Math.max(left.length,right.length);
-  if(length>40)return null;
-  const distance=tokenEditDistance(left,right);
-  // Round half up at three decimals identically to the Python matcher.
-  const thousandths=Math.floor(((length-distance)*2000+length)/(2*length));
-  const score=thousandths/1000;
-  if(score<0.75)return null;
-  return {method:'FUZZY',score};
+export function matchAnswerQuestion(question:string,savedQuestion:string,
+  _legacyMarks:readonly string[]=[]):AnswerQuestionMatch|null {
+  return null;
 }
 
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={
   minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
-}):SuggestedAnswer[] {
-  if(isSensitiveAnswerQuestion(question))return [];
-  const minimumConfidence=policy.minimum_saved_answer_confidence;
-  const minimumMatch=policy.minimum_question_match_confidence;
-  if(!Number.isInteger(minimumConfidence)||minimumConfidence<80||minimumConfidence>100||
-     !Number.isFinite(minimumMatch)||minimumMatch<0.75||minimumMatch>1)return [];
-  const matches=answers.flatMap(answer=>{
-    if(!answer.question?.trim()||!answer.text.trim()||!answer.source.trim()||
-       answer.verified!==true||answer.user_approved!==true||
-       !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100)return [];
-    const match=matchAnswerQuestion(question,answer.question);
-    return match&&match.score>=minimumMatch?[{answer,match}]:[];
-  });
-  // Different approved values require review even when the conflicting match
-  // would fall outside the three suggestions shown by the legacy picker.
-  if(new Set(matches.map(({answer})=>answer.text.trim().replace(/\s+/g,' '))).size>1)return [];
-  return matches.sort((left,right)=>right.match.score-left.match.score||left.answer.id.localeCompare(right.answer.id)).slice(0,3);
+},reviewedOrdinaryQuestions:readonly string[]=[]):SuggestedAnswer[] {
+  return [];
 }

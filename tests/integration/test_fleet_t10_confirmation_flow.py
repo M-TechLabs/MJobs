@@ -122,7 +122,7 @@ class FleetT10ConfirmationFlowTests(unittest.TestCase):
             route = connection.execute(select(m.routes).where(
                 m.routes.c.id == self.store.application(self.app_id)["route_id"])).mappings().one()
         response = httpx.post(self.origin + "/ats/submit/" + route["requisition"], data={
-            "application_id": self.app_id, "answer": "Controlled fictional test application.",
+            "application_id": self.app_id, "answer": "alex@example.test",
             "confirmed": "yes"}, trust_env=False)
         self.assertEqual(response.status_code, 200)
         original_attempts = self.store.count("application_attempts")

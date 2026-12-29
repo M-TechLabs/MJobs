@@ -591,10 +591,10 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 "revision": 1,
                 "questions": [
                     {
-                        "id": "country",
-                        "label": "Country",
+                        "id": "remote",
+                        "label": "Can you work remotely?",
                         "required": True,
-                        "requirements": {"answer_ids": ["country"]},
+                        "requirements": {"answer_ids": ["remote"]},
                     },
                     {
                         "id": "gender",

@@ -32,7 +32,10 @@ from services.discovery.pipeline import discover
 from services.discovery.search_history import list_search_history
 from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
@@ -110,7 +113,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             })
             next(answer for answer in profile["answers"]
                  if answer["id"] == "fixture_question")["text"] = PRIVATE_SENTINEL
-            self.store.save_profile(profile)
+            profile_with_exact_country_marked_ordinary(self.store, profile)
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -403,7 +406,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             "name": "Alex Submitted",
             "email": "submitted@example.test",
         })
-        self.store.save_profile(profile)
+        profile_with_exact_country_marked_ordinary(self.store, profile)
 
         with fixture_server() as origin:
             discover(self.store, origin, "submitted")

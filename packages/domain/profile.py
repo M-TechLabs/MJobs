@@ -20,6 +20,10 @@ LEGAL_DECLARATION_FIELDS = (
     'legal_certifications',
     'non_compete_obligations',
 )
+# Server-managed provenance marker for exact question wording that was approved
+# through the owner screen action. Clients cannot create this marker through a
+# normal profile save; Store.save_profile only preserves existing trusted marks
+# and stamps new ones from the explicit screen-gated API path.
 AvoidTerm = Annotated[str, Field(min_length=1, max_length=120)]
 SensitiveAnswerCategory = Literal[
     'RACE_ETHNICITY',

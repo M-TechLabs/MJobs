@@ -30,8 +30,8 @@ def post_form(client, *, provider="greenhouse", request_id=REQUEST_ID,
         "name": "Alex Fixture",
         "email": "alex@example.test",
         "country": "United States",
-        "remote": "yes",
-        "fixture_question": "Controlled fictional test application.",
+        "remote": "2025550123",
+        "fixture_question": "alex@example.test",
         "application_id": application_id,
         "request_id": request_id,
         "contract_sha256": contract_sha,
@@ -80,11 +80,11 @@ class NativeMockATSFixtureTests(unittest.TestCase):
             self.assertEqual(page.text.count("<form"), 1)
             self.assertNotIn("<script", page.text.lower())
             self.assertNotIn("<iframe", page.text.lower())
-            for label in ("Name", "Email", "Country", "Remote role", "Resume",
-                          "Cover letter", "Approved fixture answer"):
+            for label in ("Name", "Email", "Country", "Phone", "Resume",
+                          "Cover letter", "Email"):
                 self.assertIn(f'aria-label="{label}"', page.text)
             self.assertIn('aria-label="Country" name="country" type="text" required', page.text)
-            self.assertIn('aria-label="Remote role" name="remote" type="text" required', page.text)
+            self.assertIn('aria-label="Phone" name="remote" type="text" required', page.text)
             self.assertIn('action="/ats/native/greenhouse/B/submit"', page.text)
             self.assertIn("Submit owned fixture", page.text)
 
@@ -134,7 +134,7 @@ class NativeMockATSFixtureTests(unittest.TestCase):
                 self.assertEqual(changed_review.status_code, 409)
                 legacy_replay = client.post("/ats/submit/B", data={
                     "application_id": APP_ID,
-                    "answer": "Controlled fictional test application.",
+                    "answer": "alex@example.test",
                     "confirmed": "on",
                 })
                 self.assertEqual(legacy_replay.status_code, 409)

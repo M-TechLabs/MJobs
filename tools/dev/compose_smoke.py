@@ -215,6 +215,7 @@ def run(args: argparse.Namespace) -> int:
     env.pop("COMPOSE_ENV_FILES", None)
     # Never build or retag the live mjobs-micro image tag.
     env["MJOBS_IMAGE"] = DISPOSABLE_IMAGE
+    env["MJOBS_MOCK_SCENARIO"] = "ordinary-only"
     secret_values = _secret_values(env)
 
     existing = guard.project_resources(project, env=env)

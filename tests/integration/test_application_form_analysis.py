@@ -94,10 +94,10 @@ class ApplicationFormAnalysisIntegrationTests(unittest.TestCase):
                     "value": "PRIVATE_CURRENT_VALUE",
                 })
 
-            result = self.analyze(origin, application, route, profile, add_metadata,
-                                  review_answers=True)
+            result = self.analyze(origin, application, route, profile, add_metadata)
 
-            self.assertEqual(result["result"], "PASS")
+            self.assertEqual(result["result"], "UNKNOWN")
+            self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
             mappings = {row["question_id"]: row for row in result["mappings"]}
             for question_id in ("resume", "cover-letter"):
                 self.assertEqual(mappings[question_id]["sensitivity"], "SENSITIVE")
@@ -145,10 +145,10 @@ class ApplicationFormAnalysisIntegrationTests(unittest.TestCase):
             result = self.analyze(origin, application, route, profile, add_sensitive_metadata)
 
             self.assertEqual(result["result"], "UNKNOWN")
-            self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
+            self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
             from services.applications.preflight import latest_preflight
             preflight = latest_preflight(self.store, application["id"])
-            self.assertEqual(preflight["reason"], "UNMAPPED_REQUIRED_QUESTION")
+            self.assertEqual(preflight["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
             unmapped = next(row for row in preflight["mappings"]
                             if row["question_id"] == "fixture_question")
             self.assertEqual(unmapped["question"], "Additional identifier")

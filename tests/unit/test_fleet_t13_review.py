@@ -19,7 +19,8 @@ def test_approved_paraphrase_is_available_but_unknown_is_review_required():
     result = assess_answer_review("Are you available to work weekends?", [saved()])
     assert result["review_required"] is False
     assert result["matches"] == [{"answer_id": "weekends", "method": "CURATED_SEMANTIC", "score": 0.95}]
-    assert assess_answer_review("What is your favorite editor?", [saved()])["reason"] == "UNKNOWN_ANSWER"
+    assert assess_answer_review("Can you work on weekdays?", [saved()])["reason"] == "UNKNOWN_ANSWER"
+    assert assess_answer_review("What is your favorite editor?", [saved()])["reason"] == "UNKNOWN_QUESTION"
 
 
 def test_conflicting_approved_answers_are_not_selectable():

@@ -23,7 +23,9 @@ from services.applications.submission_admission import ROUTE_CHECKED, authorize_
 from services.applications.attempt_history import (
     FINISHED, STARTED, _event_id, finish_attempt, input_fingerprint, input_snapshot,
 )
-from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
+from tests.integration.mock_admission_review_fixture import (
+    ordinary_mock_test_profile, prepare_mock_admission_review,
+)
 from services.company_discovery.domains import confirm_company_name
 from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
@@ -70,7 +72,8 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         self.store = self._new_store()
         self.addCleanup(self.store.engine.dispose)
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        profile = ordinary_mock_test_profile(PROFILE)
+        self.store.save_profile(profile)
         self._discover_fixture()
         self.applications = []
         self._mock_attempts = {}
@@ -622,7 +625,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         other_profile = {
             **PROFILE, "id": "fixture-route-history-second-profile",
             "email": "route-history-second@example.test",
-            "answers": [dict(row) for row in PROFILE["answers"]],
+            "answers": [dict(row) for row in ordinary_mock_test_profile(PROFILE)["answers"]],
             "facts": [dict(row) for row in PROFILE["facts"]],
         }
         self.store.save_profile(other_profile)
@@ -794,8 +797,10 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
     def test_canonical_job_route_cap_serializes_distinct_profiles(self):
         first_id = self.applications[0]
         first = self.store.application(first_id)
-        second_profile = {**PROFILE, "id": "fixture-route-cap-second",
-                          "email": "route-cap-second@example.test"}
+        second_profile = ordinary_mock_test_profile({
+            **PROFILE, "id": "fixture-route-cap-second",
+            "email": "route-cap-second@example.test",
+        })
         self.store.save_profile(second_profile)
         job = self.store.job(first["job_id"])
         confirm_company_name(self.store, job["company_id"], job["company"],

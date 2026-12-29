@@ -4,8 +4,10 @@ from pathlib import Path
 import unittest
 
 from services.answers.legal_question_patterns import legal_question_classes
-from services.answers.question_sensitivity import is_sensitive_question
-from services.answers.review import is_review_sensitive_question
+from services.answers.question_sensitivity import (
+    classify_question, is_sensitive_question,
+)
+from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.applications.preflight import build_preflight_result
 from services.documents.answers import match_answer_question
 from tests.integration.test_legal_question_preflight import ROUTE, questionnaire
@@ -23,6 +25,7 @@ def sensitive_questions():
     return [
         *[label for labels in FIXTURE["preflight_classes"].values() for label in labels],
         *FIXTURE["extra_sensitive_questions"],
+        *FIXTURE["paraphrase_corpus"]["sensitive_questions"],
     ]
 
 
@@ -38,6 +41,34 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
             dockerfile,
         )
 
+    def test_every_label_requires_one_use_approval(self):
+        from services.answers.legal_question_patterns import SAFE_ANSWER_QUESTIONS
+        self.assertEqual(SAFE_ANSWER_QUESTIONS, set())
+        for label in ("Name", "Email", "Phone", "Country"):
+            for variant in (label.upper(), f" {label}? * ", f"* {label}:", label + "*"):
+                self.assertIsNone(match_answer_question(label, variant))
+            for other in {"Name", "Email", "Phone", "Country"} - {label}:
+                self.assertIsNone(match_answer_question(label, other))
+        for question in ["Name", "Email", "Phone", "Country", *FIXTURE["one_use_questions"], "Approved fixture answer",
+                         "Remote role", "Email address", "E-mail", "Count ry",
+                         "Country (required)", "Country**", "Country\n", "Country/"]:
+            with self.subTest(question=question):
+                row = {"question": question, "id": "held", "text": SECRET, "source": "fixture",
+                       "verified": True, "user_approved": True, "confidence": 100}
+                plain = assess_answer_review(question, [row])
+                marked = assess_answer_review(question, [row], reviewed_ordinary_questions=[question])
+                self.assertEqual(plain, marked)
+                self.assertTrue(marked["review_required"])
+                self.assertEqual(marked["matches"], [])
+                self.assertIsNone(match_answer_question(question, question))
+                result = build_preflight_result(
+                    {**PROFILE, "answers": [row]}, ROUTE, questionnaire({
+                        "id": "held", "label": question, "required": True,
+                        "requirements": {"answer_ids": ["held"]},
+                    }), {"resume", "cover-letter"})
+                self.assertNotEqual(result["result"], "PASS")
+                self.assertEqual(result["mappings"], [])
+
     def test_shared_sensitivity_table_matches_python_answer_gates(self):
         for label in sensitive_questions():
             with self.subTest(label=label):
@@ -45,13 +76,47 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertTrue(is_review_sensitive_question(label))
                 self.assertIsNone(match_answer_question(label, label))
                 self.assertIsNone(match_answer_question(label.upper(), label))
-        for label in FIXTURE["ordinary_questions"]:
+        ordinary_reuse_fixture = [*FIXTURE["ordinary_questions"],
+                                  *FIXTURE["paraphrase_corpus"]["ordinary_questions"]]
+        attestations = FIXTURE["attestation_questions"]
+        held = [label for label in attestations
+                if classify_question(label) != "ORDINARY"]
+        self.assertEqual((len(held), len(ordinary_reuse_fixture) + len(attestations)), (1, 55))
+        for label in ordinary_reuse_fixture:
             with self.subTest(label=label):
                 self.assertFalse(is_sensitive_question(label))
                 self.assertFalse(is_review_sensitive_question(label))
-                self.assertEqual(match_answer_question(label, label), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
+                self.assertIsNone(match_answer_question(label, label))
+        for attestation in attestations:
+            self.assertEqual(classify_question(attestation), "SENSITIVE")
+            self.assertIsNone(match_answer_question(attestation, attestation))
+
+    def test_synthetic_paraphrase_corpus_measures_fail_closed_recall_and_false_holds(self):
+        corpus = FIXTURE["paraphrase_corpus"]
+        sensitive = corpus["sensitive_questions"]
+        ordinary = corpus["ordinary_questions"]
+        held_sensitive = sum(is_review_sensitive_question(label) for label in sensitive)
+        held_ordinary = sum(is_review_sensitive_question(label) for label in ordinary)
+        recall = held_sensitive / len(sensitive)
+        false_hold_rate = held_ordinary / len(ordinary)
+        self.assertEqual((len(sensitive), held_sensitive), (37, 37),
+                         f"sensitive recall {held_sensitive}/{len(sensitive)} ({recall:.1%})")
+        self.assertEqual((len(ordinary), held_ordinary), (30, 0),
+                         f"ordinary false holds {held_ordinary}/{len(ordinary)} ({false_hold_rate:.1%})")
+
+        for index, label in enumerate(sensitive):
+            with self.subTest(corpus="sensitive", label=label):
+                self.assertIsNone(match_answer_question(label, label))
+                result = build_preflight_result(
+                    {**PROFILE, "email": "fixture@example.test"}, ROUTE,
+                    questionnaire({
+                        "id": f"paraphrase-sensitive-{index}", "label": label,
+                        "required": True,
+                        "requirements": {"profile_paths": ["email"]},
+                    }), {"resume", "cover-letter"},
+                )
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
 
     def test_base_main_sensitive_examples_stay_sensitive(self):
         examples = (
@@ -141,6 +206,60 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["result"], "UNKNOWN", result)
                 self.assertEqual(result["mappings"], [])
 
+    def test_retired_review_override_never_matches_and_never_releases_sensitive_question(self):
+        phrase = "Tell us more about your approach"
+        self.assertIsNone(match_answer_question(phrase, phrase))
+        self.assertIsNone(match_answer_question(
+            phrase, phrase, reviewed_ordinary_questions=[phrase],
+        ))
+        self.assertIsNone(match_answer_question(
+            phrase + "?", phrase, reviewed_ordinary_questions=[phrase],
+        ))
+        sensitive = "Are you eligible to work in the United States?"
+        self.assertIsNone(match_answer_question(
+            sensitive, sensitive, reviewed_ordinary_questions=[sensitive],
+        ))
+
+    def test_current_possession_alone_is_not_an_ordinary_topic(self):
+        self.assertEqual(classify_question("Do you currently have a valid credential?"), "UNKNOWN")
+        self.assertEqual(classify_question("What position do you currently have?"), "UNKNOWN")
+        self.assertEqual(classify_question("What is your preferred start date?"), "UNKNOWN")
+
+    def test_legal_holds_precede_ordinary_signals_and_exact_review(self):
+        for question in FIXTURE["hard_hold_questions"]:
+            with self.subTest(question=question):
+                answer = {"id": "synthetic", "question": question, "text": SECRET,
+                          "verified": True, "user_approved": True, "confidence": 100,
+                          "source": "Synthetic fixture"}
+                for marks in ([], [question]):
+                    review = assess_answer_review(
+                        question, [answer], reviewed_ordinary_questions=marks)
+                    self.assertTrue(review["review_required"])
+                    self.assertEqual(review["reason"], "SENSITIVE_QUESTION")
+                    self.assertEqual(review["matches"], [])
+                self.assertEqual(classify_question(question), "SENSITIVE")
+                self.assertEqual(classify_question(question, [question]), "SENSITIVE")
+                self.assertIsNone(match_answer_question(
+                    question, question, reviewed_ordinary_questions=[question]))
+
+    def test_exact_country_is_held_independently_of_marks_and_variations_stay_held(self):
+        country = "Country"
+        self.assertEqual(classify_question(country), "UNKNOWN")
+        self.assertEqual(classify_question(country, [country]), "UNKNOWN")
+        self.assertIsNone(match_answer_question(
+            country, country, reviewed_ordinary_questions=[country],
+        ))
+        for question in (
+            "Are you legally authorized to work?",
+            "Have you ever been convicted of a crime?",
+            "Please confirm the information in your profile is current",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(classify_question(question, [question]), "SENSITIVE")
+                self.assertIsNone(match_answer_question(
+                    question, question, reviewed_ordinary_questions=[question],
+                ))
+
     def test_preflight_legal_and_salary_classes_are_always_sensitive(self):
         for path, labels in FIXTURE["preflight_classes"].items():
             field = path.split(".", 1)[1]
@@ -162,8 +281,9 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                     result = build_preflight_result(
                         profile, ROUTE, questionnaire(item), {"resume", "cover-letter"},
                     )
-                    self.assertEqual(result["result"], "PASS", result)
-                    self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+                    self.assertEqual(result["result"], "UNKNOWN", result)
+                    self.assertEqual(result["mappings"], [])
+                    self.assertTrue(result["answer_review"][0]["review_required"])
                     self.assertNotIn(SECRET, str(result))
 
     def test_optional_sensitive_questions_mapped_to_email_fail_closed(self):
@@ -206,7 +326,7 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["mappings"], [])
                 self.assertNotIn(SECRET, str(result))
 
-    def test_ordinary_minor_current_pay_and_unicode_experience_questions_pass(self):
+    def test_experience_questions_cannot_reuse_an_email_mapping(self):
         labels = (
             "Describe a minor production incident you resolved.",
             "How do you handle minor bugs during a release?",
@@ -229,8 +349,15 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                     {**PROFILE, "email": "fixture@example.test"},
                     ROUTE, questionnaire(item), {"resume", "cover-letter"},
                 )
-                self.assertEqual(result["result"], "PASS", result)
-                self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
+
+    def test_application_ids_are_not_reusable_answers(self):
+        labels = ("Application ID", "What is the application ID?",
+                  "Enter the application ID")
+        for label in labels:
+            with self.subTest(label=label):
+                self.assertEqual(classify_question(label), "UNKNOWN")
 
     def test_salary_expectation_paraphrases_fail_closed(self):
         labels = (

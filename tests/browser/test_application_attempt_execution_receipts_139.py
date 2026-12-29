@@ -15,7 +15,10 @@ from services.documents.generate import prepare
 from packages.persistence.store import Store, identity
 from fixtures.mock_server import fixture_server
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +35,7 @@ class ApplicationAttemptReceiptBrowserTests(unittest.TestCase):
             cleanup.callback(store.engine.dispose)
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(dict(PROFILE))
+            profile_with_exact_country_marked_ordinary(store, PROFILE)
             discover(store, fixture, "fixture")
             verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]

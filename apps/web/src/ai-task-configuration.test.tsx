@@ -70,7 +70,7 @@ describe('AITaskConfigurationView Component', () => {
     expect(html).toContain('DETERMINISTIC');
     expect(html).toContain('UNAVAILABLE');
     expect(html).toContain('Rule-based, explainable match scores and filters remain available.');
-    expect(html).toContain('No new answer is generated; review and reuse only explicitly approved saved answers.');
+    expect(html).toContain('AI drafting is off until an allowed-question policy is approved.');
     expect(html).toContain('No learning plan is generated; the deterministic skill-gap heatmap remains available.');
   });
 

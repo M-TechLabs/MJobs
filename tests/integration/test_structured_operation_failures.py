@@ -24,7 +24,10 @@ from services.discovery.pipeline import discover, MockClient
 from services.discovery.sources.collect import configure_source
 from services.discovery.sources.errors import SourceError
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -47,8 +50,8 @@ class StructuredFailureTests(unittest.TestCase):
         self.url = self.database_url
         self.cleanup.callback(self.store.engine.dispose)
         self.store.bind_workspace_mode('FIXTURE')
-        self.store.save_profile(dict(PROFILE))
-        self.store.save_profile({**PROFILE, 'id': 'other'})
+        profile = profile_with_exact_country_marked_ordinary(self.store, PROFILE)
+        self.store.save_profile({**profile, 'id': 'other'})
         discover(self.store, self.origin, 'fixture')
         verify_discovered_jobs(self.store)
         self.job_id = next(row['id'] for row in self.store.jobs() if row['requisition'] == 'B')

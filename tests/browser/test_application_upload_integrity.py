@@ -20,7 +20,10 @@ from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    fixture_approvals,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -50,12 +53,12 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-upload-integrity-")
         self.root = Path(self.temp.name)
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
-        self.store.migrate(); self.store.bind_workspace_mode("FIXTURE"); self.store.save_profile(dict(PROFILE))
+        self.store.migrate(); self.store.bind_workspace_mode("FIXTURE")
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.fixture = fixture_server(); self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
         verify_discovered_jobs(self.store)
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
-        record_mock_slot_reviews(self.store, self.app_id, self.origin)
         with self.store.engine.connect() as connection:
             self.documents = [dict(row) for row in connection.execute(select(m.documents).where(
                 m.documents.c.application_id == self.app_id)).mappings()]
@@ -82,7 +85,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         selected = client.put(f"/profiles/fixture/applications/{self.app_id}/supporting-documents",
             json={"revision_ids": [revision], "request_id": "selected-files"})
         self.assertEqual(selected.status_code, 200, selected.text)
-        result = apply_mock(self.store, self.app_id, self.origin, self.root, request_id="upload-proof")
+        result = apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin), request_id="upload-proof")
         self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
         manifest = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]["verified_uploads"]
         self.assertEqual(len(manifest), 3)
@@ -106,7 +110,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
             json={"revision_ids": [], "request_id": "clear-selection"})
         self.assertEqual(selected.status_code, 200, selected.text)
         with self.assertRaisesRegex(AttemptConflict, "REQUEST_REUSED"):
-            apply_mock(self.store, self.app_id, self.origin, self.root, request_id="upload-proof")
+            apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin), request_id="upload-proof")
         self.assertEqual(self.counts(), {"review": 1, "submit": 0})
         client.close()
 
@@ -119,7 +124,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         with patch.object(mock_adapter, "_preflight", side_effect=change_after_validation), \
              patch.object(mock_adapter, "sync_playwright", side_effect=AssertionError("No browser allowed")):
             with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "CONTENT_CHANGED"):
-                apply_mock(self.store, self.app_id, self.origin, self.root)
+                apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin))
         self.assertEqual(self.store.count("application_attempts"), 0)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
 
@@ -130,7 +136,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
                 self.resume_path.write_bytes(b"%PDF-replaced after immutable snapshot")
             return original(locator, snapshots, **kwargs)
         with patch.object(upload_integrity, "attach_verified_files", side_effect=mutate_after_snapshot):
-            self.assertEqual(apply_mock(self.store, self.app_id, self.origin, self.root)["state"], "DRY_RUN_COMPLETE")
+            self.assertEqual(apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin))["state"], "DRY_RUN_COMPLETE")
         manifest = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]["verified_uploads"]
         selected = next(row for row in manifest if row["kind"] == "resume")
         self.assertEqual(selected["sha256"], self.resume["sha256"]["pdf"])
@@ -154,7 +161,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
             return original(locator, snapshots, **kwargs)
         with patch.object(upload_integrity, "verify_file_selection", side_effect=tamper_before_final_readback):
             with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
-                apply_mock(self.store, self.app_id, self.origin, self.root)
+                apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin))
         self.assertEqual(resume_checks, 2)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
@@ -171,7 +179,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         with patch.object(mock_adapter, "_preflight", side_effect=change_after_validation), \
              patch.object(mock_adapter, "sync_playwright", side_effect=AssertionError("No browser allowed")):
             with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "CONTENT_CHANGED"):
-                apply_mock(self.store, self.app_id, self.origin, self.root)
+                apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin))
         self.assertEqual(self.store.count("application_attempts"), 0)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
 
@@ -192,7 +201,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
             return original(locator, snapshots, **kwargs)
         with patch.object(upload_integrity, "verify_file_selection", side_effect=tamper_before_final_readback):
             with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
-                apply_mock(self.store, self.app_id, self.origin, self.root)
+                apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin))
         self.assertEqual(cover_checks, 2)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
@@ -231,7 +241,8 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
             return original(locator, snapshots, **kwargs)
         with patch.object(upload_integrity, "verify_file_selection", side_effect=tamper_before_final_readback):
             with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
-                apply_mock(self.store, self.app_id, self.origin, self.root)
+                apply_mock(self.store, self.app_id, self.origin, self.root,
+                           owner_approval=fixture_approvals(self.store, self.app_id, self.origin))
         self.assertEqual(supporting_checks, 2)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]

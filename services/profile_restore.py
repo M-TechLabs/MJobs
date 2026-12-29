@@ -261,7 +261,12 @@ def _source_profile(payload):
         _fail("RESTORE_LINKAGE_INVALID")
     try:
         contact = ContactDetails.model_validate(snapshot.get("contact"), strict=True).model_dump()
-        preferences = JobPreferences.model_validate(snapshot.get("preferences"), strict=True).model_dump()
+        raw_preferences = snapshot.get("preferences")
+        if isinstance(raw_preferences, dict):
+            raw_preferences = dict(raw_preferences)
+            raw_preferences.pop("reviewed_ordinary_question_proofs", None)
+            raw_preferences.pop("reviewed_ordinary_questions", None)
+        preferences = JobPreferences.model_validate(raw_preferences, strict=True).model_dump()
     except (ValidationError, TypeError, ValueError):
         _fail("RESTORE_PROFILE_INVALID")
     return source_id, {"name": name, "email": email}, version, by_version, contact, preferences
@@ -361,7 +366,12 @@ def _version_snapshots(versions, current_version):
         raw = _object(row.get("contact"))
         try:
             contact = ContactDetails.model_validate(raw.get("contact"), strict=True).model_dump()
-            preferences = JobPreferences.model_validate(raw.get("preferences"), strict=True).model_dump()
+            raw_preferences = raw.get("preferences")
+            if isinstance(raw_preferences, dict):
+                raw_preferences = dict(raw_preferences)
+                raw_preferences.pop("reviewed_ordinary_question_proofs", None)
+                raw_preferences.pop("reviewed_ordinary_questions", None)
+            preferences = JobPreferences.model_validate(raw_preferences, strict=True).model_dump()
         except (ValidationError, TypeError, ValueError):
             _fail("RESTORE_PROFILE_INVALID")
         # Imported snapshots are never an activation grant for final
@@ -1456,6 +1466,10 @@ def _validated(payload):
         for category in ("RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
                          "VETERAN_STATUS", "OTHER_VOLUNTARY_DEMOGRAPHIC")
     }
+    # Backup contents never establish local owner approval. Retain the exact
+    # inactive wording for the Review Queue, including any hard holds.
+    preferences.pop("reviewed_ordinary_question_proofs", None)
+    preferences.pop("reviewed_ordinary_questions", None)
     try:
         preferences = JobPreferences.model_validate(preferences, strict=True).model_dump()
     except (ValidationError, TypeError, ValueError):
