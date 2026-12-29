@@ -523,6 +523,11 @@ class Store:
 
     def ai_task_settings(self, profile_id, *, connection=None):
         """Read non-secret selections for an existing profile in the caller's snapshot if supplied."""
+        # Restored legacy backups may replay task rows whose names are no
+        # longer part of the current AI task contract. Keep those rows
+        # archived in persistence, but never surface them as active task
+        # selections or let them block well-formed task configurations.
+        from services.ai.tasks import AI_TASKS
         with (self.engine.connect() if connection is None else nullcontext(connection)) as connection:
             self.profile(profile_id, connection=connection)
             rows = connection.execute(
@@ -532,10 +537,11 @@ class Store:
                 .order_by(m.ai_task_settings.c.task)
             ).mappings()
             return {row["task"]: {"provider": row["provider"], "model": row["model"]}
-                    for row in rows}
+                    for row in rows if row["task"] in AI_TASKS}
 
     def save_ai_task_settings(self, profile_id, selections):
         """Persist a validated task-keyed mapping atomically for one profile."""
+        from services.ai.tasks import AI_TASKS
         self.profile(profile_id)
         if not isinstance(selections, dict):
             raise ValueError("AI_TASK_CONFIG_INVALID")
@@ -561,7 +567,14 @@ class Store:
             }
             changed = False
             for task, selection in selections.items():
-                if (not isinstance(task, str) or not isinstance(selection, dict)
+                if not isinstance(task, str):
+                    raise ValueError("AI_TASK_CONFIG_INVALID")
+                if task not in AI_TASKS:
+                    # Archived legacy rows are retain-only; stale replay of
+                    # their keys must not rewrite stored old settings or
+                    # displace current task selections.
+                    continue
+                if (not isinstance(selection, dict)
                         or set(selection) != {"provider", "model"}):
                     raise ValueError("AI_TASK_CONFIG_INVALID")
                 effective_current = current.get(
