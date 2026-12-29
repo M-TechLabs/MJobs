@@ -25,6 +25,11 @@ verified `ea5fbf9f` rollout. These dated additions update the report without
 relabelling an earlier test or inventory revision. Other concurrent changes and
 canonical acceptance remain governed by their own protected receipts.
 
+**Subsequent observations, 2026-12-27:** the current default source and
+application registries are reconciled in the Sources, Company Discovery and
+Applications sections; earlier dated inventory observations and historical
+receipts remain unchanged.
+
 ## Architecture
 
 MJobs is a self-hosted workspace for discovering jobs, matching them against
@@ -115,14 +120,17 @@ References: [Compose](../compose.yml), [Docker image](../infra/docker/Dockerfile
 
 ## Sources
 
-There are **five built-in collectors in the default registry**; configured extensions
-and disabled entries can change a runtime registry. Each implements search, fetch,
-normalization, request-health reporting and declared capabilities. They expose
-read-only discovery/detail and application redirects, not direct applications
-or application-status lookup. Four declare optional salary support; WWR does
-not. A capability does not guarantee that every listing supplies that field.
+At the 2026-11-03 inventory the default registry contained **five built-in
+collectors**; subsequent registrations listed below bring the current default
+registry to **fifteen registered providers** (thirteen job-source providers plus
+configured browser and accessibility collection stages). Configured extensions
+and disabled entries can change a runtime registry. Each provider implements
+search, fetch, normalization, request-health reporting and declared
+capabilities. No provider exposes direct application or application-status
+lookup, and a capability does not guarantee that every listing supplies that
+field.
 
-| Source | Strategy and implemented working scope | Evidence and limitations |
+| Source | Strategy, working status and scope | Evidence and limitations |
 |---|---|---|
 | Greenhouse | API on `boards-api.greenhouse.io`, scoped to a configured employer board; board inventory, individual details, stable tenant/job IDs and normalized URLs. | Controlled integration and company-source contracts exist. Historical canonical notes record bounded live read-only collection/preparation; no fresh live request here. A board collector does not discover every employer globally. |
 | Lever | Regional public API, with exact `global:site` or `eu:site` identity. Inventory uses 100-item pages, at most 10 pages and a 120-second inventory budget. | Controlled tests cover regional hosts, pagination, duplicates, page/budget limits and hostile identifiers. Full final pages and duplicate identities fail instead of silently publishing incomplete inventory. No live Lever acceptance established by this review. Posting time is unavailable and remains null. |
@@ -130,15 +138,32 @@ not. A capability does not guarantee that every listing supplies that field.
 | We Work Remotely | Fixed public RSS feed; multi-company normalization and client-side filtering. Fetch resolves feed identity; no salary capability. | Controlled contracts cover malformed feeds, redirect refusal, filtering, identity conflicts and rollback. The November 1 UTC capture, retained in the November 2 evidence record, contained 100 rows / 98 identities with two conflicting GUID/link groups; isolated replay refused `SOURCE_DUPLICATE_JOB_ID`. A later observer bookkeeping error prevented that capture from verifying persisted row counts. No new live PASS or arbitrary winning record is claimed. |
 | RemoteOK | Public JSON at `https://remoteok.com/api`; multi-company, salary and remote metadata normalization. | Controlled integration coverage and historical October bounded-live wording exist. This report did not repeat or independently refresh the live observation. Live tests require explicit `MJOBS_ENABLE_LIVE_TESTS=1`. |
 
+Later default-registry registrations, under the same authority:
+
+| Source | Strategy, working status and scope | Evidence and limitations |
+|---|---|---|
+| Recruitee (`recruitee`) | Public tenant API at `https://{tenant}.recruitee.com/api/offers`; configured employer-tenant inventory with JOB_DETAIL, SALARY, REMOTE_METADATA and APPLICATION_REDIRECT where declared; registered collector. | Synthetic contract tests cover tenant/host validation, published offers, bounded paging and unsupported-route refusals. No live employer collection is claimed by this report; read-only discovery only, no submission. |
+| Workable (`workable`) | Public account widget JSON at `https://apply.workable.com/api/v1/widget/accounts/{tenant}`; configured employer-tenant inventory with JOB_DETAIL, SALARY, REMOTE_METADATA and APPLICATION_REDIRECT where declared; registered collector. | Synthetic contract tests cover tenant and shortcode validation, widget inventory, bounds and unsupported-route refusals. No live employer collection is claimed; read-only discovery only, no submission. |
+| SmartRecruiters (`smartrecruiters`) | Public Posting API list and detail GETs at `https://api.smartrecruiters.com/v1/companies/{tenant}/postings`; configured employer-tenant inventory with JOB_DETAIL, SALARY, REMOTE_METADATA and APPLICATION_REDIRECT where declared; registered collector. | Synthetic contract tests cover tenant/posting routes, list/detail paging, caps and validation. No live employer collection is claimed; read-only discovery only, no submission. |
+| TestedRecruits (`testedrecruits`) | Bounded inline HTML listing reader on the configured company-scoped embed host `https://app.testedrecruits.com`; PUBLIC_HTML discovery only. | Synthetic HTML fixtures cover parsing, listing bounds and unsafe-route refusal. It asserts no employer-domain control or application capability; no live read is claimed. |
+| YubHub (`yubhub`) | One fixed public JSON search request plus bounded detail reads at `https://api.yubhub.co`; PUBLIC_JSON discovery only. | Synthetic tests cover response and detail bounds, unsafe URL refusal and untrusted employer labels. Source links stay observations, not verified employer authority; no live request is claimed. |
+| Arbeitnow (`arbeitnow`) | One latest page of the public European JSON feed at `https://www.arbeitnow.com/api/job-board-api`; PUBLIC_JSON discovery, REMOTE_METADATA and APPLICATION_REDIRECT; partial observation. | Synthetic fixtures cover identity, bounds and regional hosts; the product must display the provider-required attribution link. Never an inventory; no live request is claimed. |
+| USAJOBS (`usajobs`) | Bounded recent federal IT series 2210 metadata plus at most one announcement-text GET on documented public endpoints; at most 25 announcements; constructed manual APPLICATION_REDIRECT only. | Two-request, 5 MB, 1,000-row and 25-record bounds; synthetic tests cover native identity and text joins. Never an inventory; no live request is claimed; the shared host is not employer authority. |
+| Remote Rocketship (`remoterocketship`) | Explicit fictional sandbox preview only (`sandbox_preview=true`, MANUAL strategy); live paid API and live scraping are intentionally not implemented. | Default enrollment refuses; synthetic tests cover sandbox preview and fail-closed live boundaries. Not a production source and no live retrieval is claimed. |
+| Browser (`browser`) | Opt-in configured browser collection stage: opaque server-configured tenant/origin allowlist (`MJOBS_BROWSER_COLLECTION_ORIGINS`), bounded page/byte/time limits and JSON-LD extraction only. | Never caller-selected URLs; disabled unless trusted worker configuration exists. No browser run is claimed by this report. |
+| Accessibility (`accessibility`) | Opt-in bounded accessibility/DOM interpretation stage over the guarded browser envelope: explicit article/ARIA cards with labelled employer/description and one same-origin link; one labelled image may use bounded local OCR. | Ambiguous or missing semantics fail closed; shared browser origin, bounds and one-use permit apply. Disabled unless trusted worker configuration exists; no browser or OCR run is claimed by this report. |
+
 The [source registry](../services/discovery/sources/registry.py) is the authority
-for this five-item set. The
-[exact-five contract](../tests/unit/test_source_adapter_contract_223.py) exercises
-search and normalization through `httpx.MockTransport`, including stable IDs,
-company attribution, absent optional fields and GET-only requests; it makes no
-public request. [Company-source contract coverage](../tests/unit/test_company_source_contract_sustain_224.py)
-includes Greenhouse/Lever as employer collectors and the other three as global
-collectors. Some older area prose still says four; the inspected registry
-contains five.
+for this fifteen-provider set. The registry-wide
+[source adapter contract](../tests/unit/test_source_adapter_contract_223.py)
+exercises its HTTP-transport providers through `httpx.MockTransport`, including
+stable IDs, company attribution, absent optional fields and GET-only requests;
+it makes no public request. [Company-source contract coverage](../tests/unit/test_company_source_contract_sustain_224.py)
+includes Greenhouse/Lever as employer collectors and the other global feeds.
+Some older area prose and the 2026-11-03 criteria describe only the original
+five; the inspected current registry contains fifteen. Current provider
+admission evidence is summarized in
+[initial global sources](sources/INITIAL_GLOBAL_SOURCES.md).
 
 Historical source receipts:
 [Remotive](evidence/2026-10-06-remotive-job-source-adapter.json),
@@ -156,19 +181,20 @@ broader source and strategy requirements.
 | Narrow automatic origin acquisition | An eligible source-bound Greenhouse custom job URL can establish an employer domain only through matching JobPosting identity/title/origin and an exact reciprocal native-tenant/requisition link, followed by reauthorization before atomic promotion. General acquisition from company names, aggregator mentions or arbitrary ATS URLs remains incomplete. |
 | Career discovery | Supported native APIs take priority. Same-origin advertised RSS/Atom/JSON Feed discovery provides a bounded fallback where independently corroborated. Ambiguous ATS evidence prevents fallback. Feeds do not create native ATS tenant records. |
 | ATS detectors | Twenty-two signatures produce MATCH, AMBIGUOUS or NO_MATCH with evidence. Detection does not imply job enumeration or application capability. |
-| Native source enrollment | Greenhouse and region-qualified Lever are supported. Enrollment requires verified official-domain evidence or the current explicit identity-confirmation authority, tenant uniqueness, ownership and source-policy checks. Unsupported providers fail `COMPANY_ATS_ENUMERATION_UNSUPPORTED`; ambiguous tenants require review. Existing disablement and ownership are preserved. |
+| Company source enrollment | Greenhouse, region-qualified Lever, Recruitee, SmartRecruiters and Workable are supported. Enrollment requires verified official-domain evidence or the current explicit identity-confirmation authority, tenant uniqueness, ownership and source-policy checks. Unsupported providers fail `COMPANY_ATS_ENUMERATION_UNSUPPORTED`; ambiguous tenants require review. Existing disablement and ownership are preserved. |
 | Strong-match trigger | Durable trigger and priority handling exist. Without verified origin, an existing employer source, or the narrow corroborated link path, intent remains `NEEDS_ORIGIN_REVIEW` and queues no discovery. General origin discovery and running-work preemption remain incomplete. |
 
 Detection signatures are Greenhouse, Lever, Ashby, SmartRecruiters, Workable,
 Workday, Jobvite, BambooHR, Recruitee, Teamtailor, Breezy, iCIMS, Oracle Taleo,
 SuccessFactors, Dayforce, ADP Recruiting, JazzHR, ApplicantPro, UKG, Paycom,
-Paylocity and NeoGov. These twenty-two detectors, five collectors and eleven
-application adapters are different sets.
+Paylocity and NeoGov. These twenty-two detectors, fifteen registered source
+providers and sixteen application adapters are different sets.
 
-Controlled provider evidence covers Greenhouse/Lever employer-source contracts
-and the generic feed paths; the report inventory itself did not run live company
-discovery. Historical Greenhouse read-only evidence is distinct from live
-verification of every detector. MJ-REQ-264 remains PARTIAL.
+Tested providers: controlled provider evidence covers Greenhouse/Lever
+employer-source contracts and the generic feed paths; the report inventory
+itself did not run live company discovery. Historical Greenhouse read-only
+evidence is distinct from live verification of every detector. MJ-REQ-264
+remains PARTIAL.
 
 References: [detectors](../services/ats_detection/detector.py),
 [enrollment](../services/company_discovery/ats_enrollment.py),
@@ -332,7 +358,7 @@ are not established by this scope.
 ## Applications
 
 The [application registry](../services/applications/provider_registry.py) contains
-eleven built-in adapters, with configured extension/disablement support. The following public-action boundary applies individually to
+sixteen built-in adapters, with configured extension/disablement support. The following public-action boundary applies individually to
 every adapter, including those with richer metadata review:
 
 | ATS adapter | Public autofill | Public upload | Public submit | Public confirmation |
@@ -340,16 +366,21 @@ every adapter, including those with richer metadata review:
 | Ashby | Unavailable | Disabled | Disabled | Unavailable |
 | BambooHR | Unavailable | Disabled | Disabled | Unavailable |
 | Breezy | Unavailable | Disabled | Disabled | Unavailable |
+| Dayforce | Unavailable | Disabled | Disabled | Unavailable |
 | Generic HTML | Unavailable | Disabled | Disabled | Unavailable |
 | Greenhouse | Unavailable | Disabled | Disabled | Unavailable |
+| iCIMS | Unavailable | Disabled | Disabled | Unavailable |
+| Jobvite | Unavailable | Disabled | Disabled | Unavailable |
 | Lever | Unavailable | Disabled | Disabled | Unavailable |
+| Oracle Taleo | Unavailable | Disabled | Disabled | Unavailable |
 | Recruitee | Unavailable | Disabled | Disabled | Unavailable |
 | SmartRecruiters | Unavailable | Disabled | Disabled | Unavailable |
+| SuccessFactors | Unavailable | Disabled | Disabled | Unavailable |
 | Teamtailor | Unavailable | Disabled | Disabled | Unavailable |
 | Workable | Unavailable | Disabled | Disabled | Unavailable |
 | Workday | Unavailable | Disabled | Disabled | Unavailable |
 
-All eleven normalize routes; normalization does not prove browser navigation.
+All sixteen normalize routes; normalization does not prove browser navigation.
 Their implemented form/question support differs:
 
 | Adapter | Analysis/question handling | Fixture upload and limitations |
@@ -357,11 +388,16 @@ Their implemented form/question support differs:
 | Ashby | Static HTML analysis; known fields can be reviewed. Unknown, sensitive, challenge and malformed cases require review. | None; no DOM analyzer or native validity method. |
 | BambooHR | Route recognition; form metadata extraction is false and analysis returns unsupported review. | None; all form semantics need human review. |
 | Breezy | Static and DOM analysis with positive visible/editable evidence and safe prompt metadata. Unknown/sensitive/ambiguous controls, selects and textareas require review. | None; missing interactivity evidence fails closed; no native validity method. |
+| Dayforce | Route recognition and static form metadata through the shared value-free analyzer; known contact fields can be reviewed. Custom, challenge, credential, sensitive, ambiguous, malformed or required cases require review. | None; mock fixture upload, document upload, live form interaction, submission and confirmation are unsupported. |
 | Generic HTML | Recognizes supplied bounded control metadata, without claiming HTML extraction. | None; no DOM analyzer; unknown/sensitive/ambiguous/malformed controls require review. |
 | Greenhouse | Static review, shared DOM metadata and native validity reanalysis detect changed form/control state. Metadata review does not answer general questions. | Loopback fixture helper only: verified resume/cover-letter snapshots, unchanged unambiguous form, required-field validity and selected-file byte/hash readback; rejects public origins. |
+| iCIMS | Route recognition and bounded local static form metadata through the shared value-free analyzer; unknown, custom, sensitive, credential, ambiguous, challenge, malformed, multi-form or unsupported controls require review. | None; mock fixture upload, document upload, live form interaction, submission and confirmation are unsupported. |
+| Jobvite | Route recognition and bounded static form metadata through the shared value-free analyzer; custom prompts, challenge markers and required questions require review. | None; mock fixture upload, document upload, live form interaction, submission and confirmation are unsupported. |
 | Lever | Inherited DOM analysis/validity, provider route normalization and a separate static markup policy; unknown custom/sensitive/ambiguous questions require review. | Inherited loopback helper. Dedicated controlled browser metadata tests were inspected; no direct Lever browser test of that inherited upload helper was identified. |
+| Oracle Taleo | Route recognition and bounded static form metadata through the shared value-free analyzer; custom prompts, challenge markers, ambiguous identities and required questions require review. | None; mock fixture upload, document upload, live form interaction, submission and confirmation are unsupported. |
 | Recruitee | Inherited DOM analysis/validity plus challenge checks; static policy uses shared markup review. Unknown/custom/sensitive/ambiguous/challenge fields require review. | Explicitly rejects inherited upload helper. |
 | SmartRecruiters | DOM metadata with exact provider-origin and challenge checks, including DataDome. Static dispatcher returns DOM_INSPECTION_REQUIRED. | None; no native validity method; unknown/sensitive/challenge fields require review. |
+| SuccessFactors | Route recognition and bounded static form metadata through the shared value-free analyzer; custom prompts, challenge markers, ambiguous identities and required questions require review. | None; mock fixture upload, document upload, live form interaction, submission and confirmation are unsupported. |
 | Teamtailor | DOM visibility, editability, paint evidence and challenge checks. Static dispatcher requires DOM inspection. | None; no native validity method; hidden/noninteractive or ambiguous controls remain review-only. |
 | Workable | DOM disabled/readonly/inert, clipping/offscreen, occlusion and challenge evidence. Static dispatcher requires DOM inspection. | None; no native validity method; contact fields without demonstrated interactivity remain review-only. |
 | Workday | Static Workday-specific and bounded dynamic/repeated-field review retain question/option fingerprints and structural validation. Durable static reports are always review-only. DOM analysis/validation return WORKDAY_DOM_INSPECTION_UNAVAILABLE. | The sprint correction sets mock_fixture_upload=false and raises WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE before inspecting browser/analysis/document inputs. Cancellation/deadline callback runs first and preserves exceptions. |
@@ -554,7 +590,7 @@ belongs to the containing protected PR and sprint handoff.
 | 008 — interruption recovery | Process/container/browser and PostgreSQL fencing evidence does not close physical-host restart, actual RQ maintenance redelivery, named Redis interruption opt-in or the complete interruption/journal contract. |
 | 292 / 293 — original E2E and done | Narrow connected fixture journeys do not establish the entire original journey or all live-source criteria. Recorded states remain PARTIAL / NOT_RUN. |
 | 155 / 264 — continuous pipeline and employer origin | Separate stages and narrow reciprocal-domain acquisition work; the complete continuously automated enrichment/application/analytics flow and general origin discovery remain incomplete. |
-| 017 / 018 — sources and strategy | Five implemented collectors do not satisfy all provider/strategy breadth. WWR conflicting identity remains unresolved rather than silently merged. |
+| 017 / 018 — sources and strategy | Fifteen registered source providers do not satisfy all provider/strategy breadth. WWR conflicting identity remains unresolved rather than silently merged. |
 | 171 / 172 — privacy and web security | PII umbrella verification remains unexecuted; web-request repairs are PARTIAL. Native multiuser authentication, complete Access-evaluator authorization and headerless-local legacy behavior are not fully accepted. |
 | 224 — adapter contract | Metadata/review, controlled rehearsals and mock journeys do not establish seven-dimension contracts across every adapter. Workday DOM/fixture upload remain unavailable. |
 | 269 / 095 / 100 — documents | Reviewed CLI AI-resume proposals now preserve original fact references and attribution through accepted history. Broader tailoring and cover-letter scope remains incomplete; web drafting controls and automatic semantic verification are not supplied by this path. MJ-REQ-269's status follows its separate canonical receipt. |

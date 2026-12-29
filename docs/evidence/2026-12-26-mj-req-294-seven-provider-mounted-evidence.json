@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_seven_provider_bounded_mounted_evidence_receipt",
+  "recorded_at_utc": "2026-12-26T14:02:02Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "scope": "Bounded local mounted SPA/API evidence assembling five approved synthetic provider review tests and separately recording the two exact protected-main Greenhouse/Lever read-only inspection nodes. No live network, provider, credential, Docker, hosted, issue/PR, publication or seven-stage acceptance claim is made; external submission remains OFF.",
+  "candidate": {
+    "branch": "MulattoTech/accept-295-seven-provider-mounted-1226",
+    "base_deliverables_candidate_commit": "155f36b740dda3abc4d5edcb2465c23434a64d79",
+    "base_deliverables_candidate_branch_ref": "refs/heads/MulattoTech/accept-295-evidence-link-candidate-1226",
+    "base_tree": "5914575ff85846acd88c2b3af9ef22bb026df7e0",
+    "protected_main_reconciled": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "protected_main_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "assembly_diff_vs_base": "six additions only: five approved browser test files and this one dated standalone evidence JSON",
+    "manifest_or_canonical_edits_vs_base": false,
+    "guard_or_product_or_historical_or_prior_receipt_edits_vs_base": false,
+    "candidate_counts": {
+      "PASS": 26,
+      "PARTIAL": 44,
+      "NOT_RUN": 0
+    },
+    "partial_rows": [
+      61,
+      62,
+      63
+    ],
+    "closed_issue_225_separate_and_unchanged": true,
+    "original_refs_preserved": {
+      "refs/heads/MulattoTech/accept-295-evidence-link-candidate-1226": "155f36b740dda3abc4d5edcb2465c23434a64d79",
+      "refs/heads/MulattoTech/mjobs-295-five-mounted-adapters-1226": "4503c3ac82c991973f02303e19e5b66228dbe469"
+    }
+  },
+  "five_provider_tests": {
+    "source_commit": "4503c3ac82c991973f02303e19e5b66228dbe469",
+    "source_parent": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_tree": "3cd4714e8ee78a3950f28e44acd75518ea9e82f1",
+    "source_ref": "refs/heads/MulattoTech/mjobs-295-five-mounted-adapters-1226",
+    "independent_review_receipt": "ctx_8d0e04efba12",
+    "files": [
+      {
+        "provider": "recruitee",
+        "path": "tests/browser/test_recruitee_review_journey_295.py",
+        "git_blob_sha1": "d649ef3e898fe746860319d1074b613520371811",
+        "sha256": "ec6f2327de0262b4246431f807074dee73940b35c3daaa46f0a5814bcdeb128f",
+        "bytes": 13107,
+        "test_node": "tests/browser/test_recruitee_review_journey_295.py::test_recruitee_required_question_stays_blocked_after_local_review_and_reload",
+        "boundary": "mounted synthetic review, durable receipt readback, direct POST /runs refusal"
+      },
+      {
+        "provider": "breezy",
+        "path": "tests/browser/test_breezy_review_journey_295.py",
+        "git_blob_sha1": "34bb4176f836ed7603229ee60349a44b0b14b7b5",
+        "sha256": "89e0397e66e7549e544d0e301e45357e2d2c5762e9dba7a870a6d23fd583a134",
+        "bytes": 19588,
+        "test_node": "tests/browser/test_breezy_review_journey_295.py::test_breezy_mounted_review_rehearsal_receipt_and_unsupported_controlled_run",
+        "boundary": "mounted synthetic review, local rehearsal receipt readback, direct POST /runs refusal"
+      },
+      {
+        "provider": "ashby",
+        "path": "tests/browser/test_ashby_review_journey_295.py",
+        "git_blob_sha1": "d53ceef04326d58fc5b9529cb15f78a567def210",
+        "sha256": "fcb03bdb7e380aee4cc18c607d140332487fa336a08e10f6c157758b2b1f002f",
+        "bytes": 23142,
+        "test_node": "tests/browser/test_ashby_review_journey_295.py::test_ashby_mounted_form_review_rehearsal_receipt_and_durable_readback",
+        "boundary": "mounted synthetic form review, durable readback, direct POST /runs refusal"
+      },
+      {
+        "provider": "smartrecruiters",
+        "path": "tests/browser/test_smartrecruiters_review_journey_295.py",
+        "git_blob_sha1": "2ab014b1d5334d6ea55044fa93f2784057f1e6ce",
+        "sha256": "9dbffc0f9f06eb06f678abfdbed8ff1a0bc1d0d758caea49a8193e963be70f54",
+        "bytes": 20306,
+        "test_node": "tests/browser/test_smartrecruiters_review_journey_295.py::SmartRecruitersReviewJourney295Tests::test_mounted_smartrecruiters_review_readback_and_unsupported_run_boundary",
+        "boundary": "mounted synthetic review and GET preview-only unsupported-run boundary; direct POST /runs not exercised"
+      },
+      {
+        "provider": "workable",
+        "path": "tests/browser/test_workable_review_journey_295.py",
+        "git_blob_sha1": "dae0139c46206db0010dca153089fff4fb45cd4e",
+        "sha256": "ec9ce0639cec04fc01efafd26f77e934f176569e895501b491d1b13a1395b8a1",
+        "bytes": 22059,
+        "test_node": "tests/browser/test_workable_review_journey_295.py::test_mounted_workable_review_rehearsal_receipt_and_unsupported_dry_run",
+        "boundary": "mounted synthetic review and rehearsal receipt readback, direct POST /runs refusal"
+      }
+    ],
+    "combined_execution": {
+      "author_validation_line": "Node 24.21.0 npm 12.1.0 offline ci/build, Python 3.12.10 pytest 9.0.3 Playwright 1.63.0 five serial browser nodes 5 passed in 36.60s",
+      "execution_mode": "one serial pytest process; no pytest-xdist installed; one collection of five nodes",
+      "result": "5 passed in 36.60s; 0 failed, 0 skipped, 0 errors",
+      "started_at_utc": "2026-12-26T13:49:41.6063085Z",
+      "pytest_cache_nodeids_modified_at_utc": "2026-12-26T13:50:18.5191772Z",
+      "pytest_cache_nodeids_sha256": "f62c28ed23ca817db617994d0b38d8abcca95b6f8f719fc6b4dda2b9bfafba35",
+      "runtime": {
+        "python": "3.12.10",
+        "pytest": "9.0.3",
+        "playwright": "1.63.0",
+        "xdist": "absent"
+      },
+      "author_build": {
+        "outer_build": "offline npm ci and npm run build invoked with Node v24.21.0 and npm CLI 12.1.0",
+        "nested_caveat": "nested npm run typecheck and vite build lifecycle resolved system Node v27.0.0-alpha.0.0.0 from PATH",
+        "caveat_resolution": "emitted assets are byte-identical to the pinned Node 24.24.0 build; no assertion that every nested lifecycle process ran on Node 24",
+        "emitted_assets_modified_at_utc": "2026-12-26T13:49:11.2073319Z",
+        "emitted_assets_byte_identical_to_pinned_node24": true,
+        "emitted_assets": {
+          "apps/web/dist/index.html": {
+            "bytes": 411,
+            "sha256": "1638f32a774d5b286264a10bdce55517c39596adb3ccf36c75d4a7910b1e2ba2"
+          },
+          "apps/web/dist/assets/index-CQcYaQye.css": {
+            "bytes": 266940,
+            "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+          },
+          "apps/web/dist/assets/index-m9WMXJ5T.js": {
+            "bytes": 1835465,
+            "sha256": "86d00b03768c83cb00e32c8703e76eb40d0cad35112d3c82b4027e6e38f30464"
+          }
+        },
+        "pinned_inputs_unchanged": [
+          "requirements.txt",
+          "requirements.lock",
+          ".github/test-requirements.txt",
+          "apps/web/package.json",
+          "apps/web/package-lock.json"
+        ]
+      },
+      "no_combined_junit_artifact_preserved": true,
+      "direct_post_runs_refusal_tests": [
+        "recruitee",
+        "breezy",
+        "ashby",
+        "workable"
+      ],
+      "get_preview_only_test": [
+        "smartrecruiters"
+      ],
+      "all_external_submissions_off": true,
+      "no_seven_stage_or_live_provider_claim": true
+    }
+  },
+  "greenhouse_lever_read_only": {
+    "source_receipt": "ctx_5c73a7310cf1",
+    "source_revision": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "authorized_local_report": {
+      "description": "authorized untracked local report; absolute local path intentionally omitted from tracked docs",
+      "recorded_at_utc": "2026-12-26T13:58:29Z",
+      "bytes": 14693,
+      "sha256": "8a0f4d701b36fb84f02d6ffe21d7462d45eb7552c644292d61b85a3bd90e8fc8",
+      "raw_local_junit_files": [
+        "lever-form-review-junit.xml",
+        "greenhouse-connected-review-junit.xml"
+      ],
+      "raw_local_log_files": [
+        "lever-form-review.log",
+        "greenhouse-connected-review.log"
+      ],
+      "local_report_is_not_hosted_or_protected_ci": true
+    },
+    "runtime": {
+      "node": "v24.24.0",
+      "npm": "11.21.3",
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "playwright": "1.63.0",
+      "chromium_revision": "1243",
+      "chromium_file_version": "153.0.8010.12",
+      "headless": true,
+      "external_submissions": "OFF"
+    },
+    "nodes": [
+      {
+        "provider": "lever",
+        "test_node": "tests/browser/test_lever_form_review.py::LeverFormReviewBrowserTests::test_persisted_lever_route_inspects_safely_and_reads_back_after_reload",
+        "test_file": "tests/browser/test_lever_form_review.py",
+        "test_file_git_blob_sha1": "dd7c31de8befeba15c6dc551e8287051a24a2206",
+        "test_file_sha256": "a591b17f00844ff89d3305ef24540bec47dd002561bfed0a7eb6a2e8d4d85adb",
+        "fixture": "tests/fixtures/lever_application_form.html",
+        "fixture_git_blob_sha1": "b4e50f9979bea0e385ee5b681ae3d997ce90f369",
+        "inspection_only": true,
+        "result": "1 passed in 10.28s",
+        "junit": {
+          "file": "lever-form-review-junit.xml",
+          "bytes": 431,
+          "sha256": "25ddef1617d147d23ee691093e5b60a449a1fffdd83d74d8ae138f544faa2a04",
+          "tests": 1,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "suite_time_seconds": 10.28,
+          "testcase_time_seconds": 7.517,
+          "timestamp_utc": "2026-12-26T13:57:55.033298Z"
+        },
+        "log": {
+          "file": "lever-form-review.log",
+          "bytes": 101,
+          "sha256": "31acbcd4138668850d94f229a0a7b1cb2ee33d2dc6d80f360424e737a74a996d"
+        },
+        "proved_boundary": "production mounted SPA/API/worker read-only Lever static-markup inspection, sensitive-field review flag, no submit control, durable readback across reload, empty external egress",
+        "not_proved": [
+          "form-page ATS detection (route pre-seeded)",
+          "browser adapter navigation to provider page (worker fetch patched fixture)",
+          "field fill",
+          "upload",
+          "adapter validate_page",
+          "confirmation or submission",
+          "live provider behavior"
+        ]
+      },
+      {
+        "provider": "greenhouse",
+        "test_node": "tests/browser/test_form_engine_129.py::FormEngine129BrowserTests::test_connected_review_flow_classifies_via_context_and_suppresses_text",
+        "test_file": "tests/browser/test_form_engine_129.py",
+        "test_file_git_blob_sha1": "f754e5feb0c49a472e709af5f8ed2a87c882bc5a",
+        "test_file_sha256": "3ac6a3382d744aa9a375446c60627f8e2860957f8a3d26d196d09c9b1a3f06ad",
+        "fixture": "inline synthetic form_html in test",
+        "inspection_only": true,
+        "result": "1 passed in 10.16s",
+        "junit": {
+          "file": "greenhouse-connected-review-junit.xml",
+          "bytes": 426,
+          "sha256": "429edc99029d13fda8550c633f5516096c8336b0876ac6a3af09d8a455f3cead",
+          "tests": 1,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "suite_time_seconds": 10.16,
+          "testcase_time_seconds": 7.435,
+          "timestamp_utc": "2026-12-26T13:58:09.005200Z"
+        },
+        "log": {
+          "file": "greenhouse-connected-review.log",
+          "bytes": 101,
+          "sha256": "d0d72416f37d1b2589f514b6ba1e0f9db81d9604d1b733b777a2f5ed2675bc71"
+        },
+        "proved_boundary": "production mounted SPA/API/worker read-only Greenhouse static-form review classification, sensitive-field review flags, suppressed text/values absent, durable readback across reload, empty external egress, no new application attempts",
+        "not_proved": [
+          "form-page ATS detection (route pre-seeded)",
+          "browser adapter navigation to provider page",
+          "field fill",
+          "upload",
+          "adapter validate_page",
+          "confirmation or submission",
+          "live provider behavior"
+        ]
+      }
+    ],
+    "source_blob_bindings": {
+      "tests/browser/test_lever_form_review.py": "dd7c31de8befeba15c6dc551e8287051a24a2206",
+      "tests/browser/test_form_engine_129.py": "f754e5feb0c49a472e709af5f8ed2a87c882bc5a",
+      "tests/fixtures/lever_application_form.html": "b4e50f9979bea0e385ee5b681ae3d997ce90f369",
+      "apps/web/src/main.tsx": "08a3598d4159dc2f63e3a73a85ece4b6d213222c",
+      "apps/web/src/application-form-review-connected.tsx": "27135b5db7317b929c14c00ffd3aca11a822af97",
+      "apps/web/src/application-form-review.tsx": "871b60700d9347d5d88cb099c8ab29c9b5804ddc",
+      "apps/web/package.json": "ffc92958acc72afa276cfb03c5fbc6e62d4c1fb3",
+      "apps/web/package-lock.json": "f2bb5eb404a1f3cca9f47ce1fdb4d4b235ea3e67",
+      "apps/api/application_form_review.py": "d3a2158031c3f0ac2cce483c3d2b4a1a2ba7d42a",
+      "workers/application_form_review.py": "2b54215c0ea9369cd507424f833dd4ee6f6a2f07",
+      "services/applications/form_review.py": "edf799743278f567f987617e09dd4112570edbf6",
+      "services/applications/form_review_providers.py": "6213efacd6295f452afef1c434e9b45c1a160377",
+      "services/applications/adapters/lever.py": "0ef57b40a7cb0c1b3b124f3f37539845a1d6f2f3",
+      "services/applications/adapters/lever_markup.py": "1a311eaae44033d4d3383015aae4934bc2b2ddc5",
+      "services/applications/adapters/greenhouse.py": "897d564ed5bd6b9688d566993342c84a519312eb"
+    },
+    "built_assets": {
+      "apps/web/dist/index.html": {
+        "bytes": 411,
+        "sha256": "1638f32a774d5b286264a10bdce55517c39596adb3ccf36c75d4a7910b1e2ba2"
+      },
+      "apps/web/dist/assets/index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "apps/web/dist/assets/index-m9WMXJ5T.js": {
+        "bytes": 1835465,
+        "sha256": "86d00b03768c83cb00e32c8703e76eb40d0cad35112d3c82b4027e6e38f30464"
+      }
+    }
+  },
+  "safety_and_scope_limits": {
+    "no_real_network_or_live_provider_requests": true,
+    "no_repeat_browser_rerun_during_assembly": true,
+    "reused_exact_author_and_independent_receipts": true,
+    "no_hosted_runs": true,
+    "no_docker": true,
+    "no_issue_or_pr_edits": true,
+    "no_publication": true,
+    "all_external_submissions_off": true,
+    "four_direct_post_refusal_tests": [
+      "recruitee",
+      "breezy",
+      "ashby",
+      "workable"
+    ],
+    "smartrecruiters_get_preview_only": true,
+    "greenhouse_lever_inspection_only": true,
+    "seven_stage_acceptance_claimed": false,
+    "rows_61_62_63_remain_partial": true,
+    "closed_issue_225_separate": true,
+    "private_local_paths_omitted_from_tracked_doc": true
+  },
+  "unresolved_evidence": [
+    "The combined five-provider author run preserves the validation line, start timestamp, single-collection pytest cache and transcript, but no separate combined JUnit file was produced/preserved.",
+    "Author offline build outer command used Node v24.21.0/npm 12.1.0; nested typecheck/vite lifecycle resolved system Node v27.0.0-alpha.0.0.0 via PATH. Emitted assets are byte-identical to the pinned Node 24.24.0 build, but the nested Node 27 alpha caveat remains recorded rather than hidden.",
+    "SmartRecruiters exercises GET /controlled-dry-run preview refusal only; direct POST /runs is not exercised in that node.",
+    "Direct POST /runs refusal tests for Recruitee, Breezy, Ashby and Workable prove the 409 unsupported-route boundary, not field fill, upload, validation, confirmation or submission.",
+    "Greenhouse/Lever evidence is local untracked runtime evidence from ctx_5c73a7310cf1 on exact protected 03f41d965, not hosted CI; both nodes cover read-only inspection only, not form-page ATS detection, adapter browser navigation, fill, upload, validation, confirmation/submission or live providers.",
+    "Rows 62/63 remain PARTIAL; row 61 remains PARTIAL; closed amended #225 remains separate and unchanged."
+  ]
+}

@@ -21,7 +21,7 @@ from cli.company_source_pages import read_company_source_pages, read_company_sou
 from cli import local_persistence_acceptance as persistence
 from cli.compose_recovery import (collect_baseline_job_inventory, validate_public_job_inventory,
     validate_baseline, verify_recovered_application, compare_public_job_inventory,
-    RECOVERY_RESTART_SERVICES, validate_project_name)
+    RECOVERY_RESTART_SERVICES, validate_project_name, _unique_json_object)
 from services.company_discovery.monitoring import source_version
 
 
@@ -54,6 +54,11 @@ def _require(condition, code):
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+
+
+def _decode_json(raw):
+    """Decode monitoring acceptance metadata without accepting duplicate keys."""
+    return json.loads(raw, object_pairs_hook=_unique_json_object)
 
 
 def _instant(value):
@@ -135,7 +140,7 @@ class _Session:
 
     def request(self, method, path, **kwargs):
         self.budget()
-        value = self.api(method, path, **kwargs) if self.api else json.loads(self.raw(method, path, **kwargs))
+        value = self.api(method, path, **kwargs) if self.api else _decode_json(self.raw(method, path, **kwargs))
         self.budget()
         return value
 
@@ -397,7 +402,7 @@ def _validate_recovery_artifact(receipt, baseline, base_url):
             payload = stream.read(8*1024*1024+1)
         _require(len(payload) <= 8*1024*1024 and hashlib.sha256(payload).hexdigest() == receipt.get('recovery_artifact_sha256'),
             'MONITOR_RECOVERY_ARTIFACT_HASH_MISMATCH')
-        raw = json.loads(payload)
+        raw = _decode_json(payload)
         _require(isinstance(raw, dict) and raw.get('result') == 'PASS'
             and raw.get('external_submission_enabled') is False and raw.get('application_id') == baseline['application_id']
             and raw.get('timestamp') == receipt.get('completed_at_utc'), 'MONITOR_RECOVERY_ARTIFACT_RESULT_INVALID')

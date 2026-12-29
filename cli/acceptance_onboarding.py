@@ -68,7 +68,9 @@ def assert_first_run_search_profile_version(operation, search_profile_version,
 def _read(page, origin, path):
     response = page.request.get(origin + path, max_redirects=0)
     _require(response.ok, 'FIRST_RUN_API_READ_FAILED')
-    return response.json()
+    from cli.compose_recovery import _response_json
+
+    return _response_json(response)
 
 
 def _preflight(page, base_url):
@@ -170,7 +172,9 @@ def begin_first_run(page, base_url, *, acceptance_run_id):
             and response.url == origin + '/profiles') as saved:
         page.get_by_role('button', name='Save profile', exact=True).click()
     _require(saved.value.status == 200, 'FIRST_RUN_PROFILE_SAVE_FAILED')
-    profile_id = saved.value.json()['id']
+    from cli.compose_recovery import _response_json
+
+    profile_id = _response_json(saved.value)['id']
     expect(page.get_by_label('Active profile', exact=True)).to_have_value(profile_id)
     expect(page.get_by_role('button', name='Save profile', exact=True)).to_be_enabled()
     for label in CHOICES.values():
