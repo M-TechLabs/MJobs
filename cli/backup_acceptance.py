@@ -54,7 +54,9 @@ def run(baseline_path, evidence_path, source_project, target_project, port, arch
     if source_project == target_project:
         raise ValueError("Fresh restore proof requires distinct fixture projects")
     port = recovery.validate_port(port)
-    baseline = recovery.validate_baseline(json.loads(Path(baseline_path).read_text(encoding="utf-8")))
+    baseline = recovery.validate_baseline(json.loads(
+        Path(baseline_path).read_text(encoding="utf-8"),
+        object_pairs_hook=recovery._unique_json_object))
     config_files = recovery.resolve_compose_files()
     if config_files != (recovery.COMPOSE_FILE.resolve(),):
         raise ValueError("Backup acceptance requires the canonical Compose file without overrides")
@@ -65,9 +67,7 @@ def run(baseline_path, evidence_path, source_project, target_project, port, arch
     local_backup.require_empty_target(target_project, source_project, containers, local_backup._volumes())
     with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=15, trust_env=False) as client:
         def request(method, path, **kwargs):
-            response = client.request(method, path, **kwargs)
-            response.raise_for_status()
-            return response.json()
+            return recovery._request_json(client, method, path, **kwargs)
         recovery.verify_recovered_application(request, baseline)
         persistence.compare_baseline(baseline, persistence.observe_http(client, baseline)
                                      if 'local_persistence' in baseline else None)

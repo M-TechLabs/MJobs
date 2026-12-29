@@ -5,10 +5,11 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from tests.integration.test_spine import PROFILE
 
 
@@ -143,6 +144,102 @@ class ApplicationHistoryPagination232Tests(unittest.TestCase):
         self.assertEqual(self.client.get("/applications",params={
             "view":"history","profile_id":"other-profile","history_application_id":"history-app-000",
         }).status_code,404)
+
+    def test_tied_history_continuation_bounds_attribution_reads_and_keeps_dashboard_exact(self):
+        timestamp=datetime(2026,1,1,tzinfo=timezone.utc).isoformat()
+        audit=[]
+        for index in range(205):
+            application_id=f"history-app-{index:03d}"
+            entity_id=identity("application-tracking","fixture",application_id)
+            audit.append({
+                "id":f"history-status-{index:03d}","entity_id":entity_id,
+                "action":"APPLICATION_PIPELINE_STATUS",
+                "payload":{"status":"INTERVIEW","attribution":"USER_REPORTED","sequence":1},
+                "timestamp":timestamp,
+            })
+        entity_zero=identity("application-tracking","fixture","history-app-000")
+        for index in range(620):
+            audit.append({
+                "id":f"history-note-{index:04d}","entity_id":entity_zero,
+                "action":"APPLICATION_NOTE",
+                "payload":{"note_id":f"history-note-{index:04d}",
+                           "text":"Synthetic note","sequence":index+2},
+                "timestamp":timestamp,
+            })
+        audit.append({
+            "id":"history-external-zero","entity_id":entity_zero,
+            "action":"EXTERNAL_APPLICATION_REPORTED",
+            "payload":{"source":"MANUAL","applied_at":timestamp,
+                       "request_id":"history-external-zero","sequence":1000},
+            "timestamp":timestamp,
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert(),audit)
+        statements=[]
+
+        def capture(_connection,_cursor,statement,parameters,_context,_many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append((statement,parameters))
+
+        event.listen(self.store.engine,"before_cursor_execute",capture)
+        stopped=[False]
+
+        def stop_capture():
+            if not stopped[0]:
+                event.remove(self.store.engine,"before_cursor_execute",capture)
+                stopped[0]=True
+
+        self.addCleanup(stop_capture)
+        cursor=None
+        seen=[]
+        pages=[]
+        while True:
+            params={"view":"history","profile_id":"fixture","limit":17}
+            if cursor:
+                params["cursor"]=cursor
+            response=self.client.get("/applications",params=params)
+            self.assertEqual(response.status_code,200,response.text)
+            payload=response.json()
+            pages.append(payload)
+            for row in payload["applications"]:
+                self.assertEqual(row["pipeline_status"],"INTERVIEW")
+                self.assertEqual(row["pipeline_attribution"],"USER_REPORTED")
+                seen.append(row["id"])
+            if not payload["has_more"]:
+                self.assertIsNone(payload["next_cursor"])
+                break
+            cursor=payload["next_cursor"]
+        app_zero=next(row for page in pages for row in page["applications"]
+                      if row["id"]=="history-app-000")
+        self.assertEqual(app_zero["external_reports"], [{
+            "source":"MANUAL","applied_at":timestamp,
+            "request_id":"history-external-zero","sequence":1000,
+            "timestamp":timestamp,
+        }])
+        expected=sorted(range(205),key=lambda index:(index//5,index),reverse=True)
+        self.assertEqual(seen,[f"history-app-{index:03d}" for index in expected])
+        dashboard=self.client.get("/profiles/fixture/dashboard/metrics")
+        self.assertEqual(dashboard.status_code,200,dashboard.text)
+        self.assertEqual(dashboard.json()["metrics"],{
+            "jobs_discovered_today":0,"unique_jobs":206,"duplicates_merged":0,
+            "new_companies":0,"direct_company_sources_added":0,"strong_matches":0,
+            "applications_prepared":205,"applications_submitted":1,
+            "confirmations_reported_by_you":0,"manual_reviews":0,
+            "interviews":205,"offers":0,
+        })
+        stop_capture()
+        bounded=[]
+        with self.store.engine.connect() as connection:
+            for statement,parameters in statements:
+                params=tuple(parameters) if not isinstance(parameters,dict) else parameters
+                returned=connection.exec_driver_sql(
+                    f"SELECT COUNT(*) FROM ({statement}) AS measured",params
+                ).scalar_one()
+                bounded.append((statement,returned))
+        audit_queries=[(statement,returned) for statement,returned in bounded
+                       if "audit_events" in statement.lower()]
+        self.assertTrue(audit_queries)
+        self.assertLessEqual(max(returned for _,returned in audit_queries),500)
 
 
 if __name__=="__main__":

@@ -17,6 +17,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from cli import protected_config_backup as backup
+from tests.integration.protected_config_fixture import ProtectedConfigTemporaryDirectory
 
 
 DEPENDENCIES = all(importlib.util.find_spec(name) is not None for name in ("sqlalchemy", "alembic"))
@@ -244,7 +245,7 @@ class ProtectedConfigPublicationTests(unittest.TestCase):
 @unittest.skipUnless(DEPENDENCIES, "Private filesystem guards require installed SQLAlchemy and Alembic")
 class ProtectedConfigFilesystemTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+        temporary = ProtectedConfigTemporaryDirectory(prefix="mjobs-protected-config-filesystem-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.source, self.keys, self.archives, self.recovery = [self.root / name for name in
@@ -254,46 +255,6 @@ class ProtectedConfigFilesystemTests(unittest.TestCase):
         self.key = self.keys / "recovery.key"
         self.archive = self.archives / "config.mjpc"
         self.destination = self.recovery / "restored"
-        from cli import migration_precondition
-
-        acl_query_script = next(
-            value for value in migration_precondition._check_windows_parent.__code__.co_consts
-            if isinstance(value, str) and "MJOBS_PRIVATE_PARENT" in value
-            and "DiscretionaryAcl" in value and "Get-Acl" in value)
-        exact_acl_argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", acl_query_script]
-        fixture_root = self.root.resolve(strict=True)
-        self.real_acl_leaf = None
-        real_run = subprocess.run
-
-        def fixture_acl_query(command, *args, **kwargs):
-            if type(command) is not list or command != exact_acl_argv:
-                return real_run(command, *args, **kwargs)
-            environment = kwargs.get("env") or os.environ
-            queried = environment.get("MJOBS_PRIVATE_PARENT")
-            if not queried:
-                return real_run(command, *args, **kwargs)
-            try:
-                queried_path = Path(queried).resolve(strict=True)
-            except (OSError, RuntimeError):
-                return real_run(command, *args, **kwargs)
-            if not queried_path.is_relative_to(fixture_root):
-                return real_run(command, *args, **kwargs)
-
-            # Keep the production PowerShell query and JSON/owner/DACL parser in
-            # the path, but model only inherited ACLs above this test-owned root.
-            # The dedicated NTFS leaf test opts its leaf back into raw ACL data.
-            result = real_run(command, *args, **kwargs)
-            data = json.loads(result.stdout)
-            rows = data["rows"]
-            preserve_leaf = (self.real_acl_leaf is not None and queried_path ==
-                             self.real_acl_leaf.resolve(strict=True))
-            start = 1 if preserve_leaf else 0
-            private = {"owner": data["user"], "rules": []}
-            data["rows"] = rows[:start] + [private for _ in rows[start:]]
-            return SimpleNamespace(stdout=json.dumps(data).encode(), stderr=result.stderr,
-                                   returncode=result.returncode)
-
-        self.enterContext(patch.object(subprocess, "run", side_effect=fixture_acl_query))
         for name, value in FILES.items():
             self.write_private(self.source / name, value)
         backup.generate_key(self.key)
@@ -543,10 +504,10 @@ foreach($sid in @($user,$admin,$system)) {
                        if key.upper() in ("SYSTEMROOT", "WINDIR", "PATH", "PATHEXT")}
         environment["MJOBS_SYNTHETIC_ACL_FILE"] = str(env)
         # Establish that the real production checker accepts the controlled
-        # private leaf before broadening its ACL; ancestors remain fixture-only.
+        # private leaf and its fixture-provided trusted ancestors before
+        # broadening the leaf ACL.
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", private_baseline],
                        env=environment, check=True, capture_output=True, timeout=30)
-        self.real_acl_leaf = env.absolute()
         backup._private_file(env)
         broaden = r'''$ErrorActionPreference='Stop';
 $p=$env:MJOBS_SYNTHETIC_ACL_FILE; $stage='read-access';

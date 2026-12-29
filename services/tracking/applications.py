@@ -2,7 +2,7 @@
 
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 
 from packages.persistence import models as m
@@ -28,6 +28,7 @@ ENTITY_PREFIX = "application-tracking"
 TRACKING_ACTIONS = ("APPLICATION_PIPELINE_STATUS", "APPLICATION_NOTE",
                     "EXTERNAL_APPLICATION_REPORTED")
 _EVIDENCE_HISTORY_BOUND = 1000
+_TRACKING_ROW_BATCH = 500
 
 
 def _entity(profile_id: str, application_id: str) -> str:
@@ -72,12 +73,31 @@ def _rows(store, entities):
     if not entities:
         return grouped
     with store.engine.connect() as connection:
-        rows = connection.execute(select(m.audit).where(
-            m.audit.c.entity_id.in_(entities),
-            m.audit.c.action.in_(TRACKING_ACTIONS),
-        )).mappings()
-        for row in rows:
-            grouped[row["entity_id"]].append(row)
+        last_timestamp = None
+        last_id = None
+        while True:
+            statement = select(m.audit).where(
+                m.audit.c.entity_id.in_(entities),
+                m.audit.c.action.in_(TRACKING_ACTIONS),
+            )
+            if last_id is not None:
+                statement = statement.where(or_(
+                    m.audit.c.timestamp > last_timestamp,
+                    and_(m.audit.c.timestamp == last_timestamp,
+                         m.audit.c.id > last_id),
+                ))
+            rows = connection.execute(
+                statement.order_by(m.audit.c.timestamp, m.audit.c.id)
+                .limit(_TRACKING_ROW_BATCH)
+            ).mappings().all()
+            if not rows:
+                break
+            for row in rows:
+                grouped[row["entity_id"]].append(row)
+            last_timestamp = rows[-1]["timestamp"]
+            last_id = rows[-1]["id"]
+            if len(rows) < _TRACKING_ROW_BATCH:
+                break
     return grouped
 
 

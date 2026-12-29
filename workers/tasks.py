@@ -1034,7 +1034,7 @@ def execute_operation(operation_id, *, registry_module=None,
                     def check():
                         cancellation_check()
                         if source_broken_dispatch:
-                            authorize_source_broken_rediscovery(store, operation)
+                            return authorize_source_broken_rediscovery(store, operation)
                         if params.get("monitoring_source_id"):
                             authorize_rediscovery(store, operation)
                         if params.get("discovery_request_id"):

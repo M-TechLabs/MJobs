@@ -1,0 +1,763 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_row_integration_evidence_receipt",
+  "recorded_at_utc": "2026-12-26T13:05:58Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "deliverable": {
+    "number": 62,
+    "title": "Integration tests",
+    "requirements": [
+      "MJ-REQ-221",
+      "MJ-REQ-222",
+      "MJ-REQ-223",
+      "MJ-REQ-224",
+      "MJ-REQ-225",
+      "MJ-REQ-278"
+    ],
+    "disposition": "PARTIAL",
+    "promotion": "none",
+    "literal_manifest_path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+    "literal_manifest_git_blob": "91c15c615c61daa451d2e0dd2023b351b44edea4",
+    "open_gaps_preserved": "Local mapped tests passed 2 with 6 subtests on e35a5610b, but the Linux/Redis CompanyDiscoveryRealRQTests transport node was skipped (requires Linux and disposable MJOBS_REDIS_URL); hosted CI/PostgreSQL-Redis integration evidence remains pending on the exact candidate.",
+    "owning_issues": [
+      222,
+      223,
+      224,
+      225,
+      226,
+      279
+    ]
+  },
+  "base_and_scope": {
+    "reviewed_parent_commit": "df2455e94237bd4a87e7e4344e13f4517952ed34",
+    "reviewed_parent_tree": "ee43c4ac1154a1c38b500f7d5f71257d93d4aac0",
+    "branch": "MulattoTech/evidence-295-row62-exact-main-1226",
+    "source_revision_for_evidence": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "live_origin_main_at_packaging": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "packaging_commit_scope": "one new dated supplemental docs/evidence JSON only; no manifest, canonical matrix, index, source, test, issue, PR, hosted workflow, provider, Docker, production, or release change",
+    "publication": "unpublished local docs-only commit on fresh isolated branch; not pushed",
+    "test_reruns_during_packaging": false
+  },
+  "exact_main_run": {
+    "run_id": 51942623519,
+    "event": "merge_group",
+    "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "head_branch": "gh-readonly-queue/main/pr-2297-65bfc9c23da0b01493f626bbbf0acc207d07ecfa",
+    "conclusion": "success",
+    "required_check": {
+      "name": "CI / required",
+      "job_id": 160601618821,
+      "conclusion": "success"
+    },
+    "jobs": [
+      {
+        "id": 160601618821,
+        "name": "CI / required",
+        "conclusion": "success",
+        "role": "required check"
+      },
+      {
+        "id": 160596454486,
+        "name": "Python / unit and integrity",
+        "conclusion": "success",
+        "role": "backend checks and unit/integrity inventory"
+      },
+      {
+        "id": 160596454455,
+        "name": "Web / Vitest and production build",
+        "conclusion": "success",
+        "role": "frontend lint/type/test/build boundaries"
+      },
+      {
+        "id": 160601556508,
+        "name": "Integration worker / Integration / PostgreSQL and Redis",
+        "conclusion": "success",
+        "role": "PostgreSQL/Redis integration aggregate"
+      },
+      {
+        "id": 160596524556,
+        "name": "Connected acceptance worker / Disposable Compose / mock end-to-end (run)",
+        "conclusion": "success",
+        "role": "hosted Compose mock E2E"
+      },
+      {
+        "id": 160599525067,
+        "name": "Connected acceptance worker / Disposable Compose / mock end-to-end",
+        "conclusion": "success",
+        "role": "hosted Compose mock E2E gate"
+      }
+    ],
+    "source_test_paths": {
+      "tests/integration/test_company_discovery.py": {
+        "git_blob_sha1": "eb41860f27726c75a9c4ccb9a45baf5d9eda3693",
+        "sha256": "1d1c26e9d143aa1b4a29403e0765075c17328c8fe797d13f98a9ba7a084c5399"
+      },
+      "tests/integration/test_company_discovery_rq_acceptance.py": {
+        "git_blob_sha1": "09ff64333a91d772771dc4297a4995cd88807e61",
+        "sha256": "4daae1b93c49f27203d54d01b87098898ff3afae1116dcb87951d626eabca7a0"
+      },
+      "tests/integration/test_company_feed_quality.py": {
+        "git_blob_sha1": "469b6a48037c63761f763697fd6165dd287e70af",
+        "sha256": "3c6965cb15f66799972b6ab40ded6b803bcb9ad90db5c7d316c272e2e1d21d26"
+      },
+      "tests/integration/test_document_library.py": {
+        "git_blob_sha1": "103d9350eeeb0d65b1d570129b568a16a7d2a594",
+        "sha256": "0a1b6a73b21366689fbcf656e8d65ca5d4e6a8e644c91422ec81e59dc5193643"
+      },
+      "tests/integration/test_route_attempt_concurrency.py": {
+        "git_blob_sha1": "4804c00eb6958d6e634bcb400422970dedb99805",
+        "sha256": "7414d2c62c1f73d41fe33b3fc47cebe59e6eeb1cbc3244c3a0b67beda8c23a74"
+      },
+      "tests/integration/test_route_attempt_concurrency_postgres.py": {
+        "git_blob_sha1": "faa115e00b6692a81c7a134e1ac18eb4d0454fc2",
+        "sha256": "e4dc08f856d0a6f5ed33271cf9622891a80f7a6c8dc2c7635ded5d65305b659d"
+      },
+      "tests/unit/test_ai_structured_output.py": {
+        "git_blob_sha1": "c5ba169e00a6b3b3bfe28f349ba2964b02b2361d",
+        "sha256": "bfda976e2681d437ba3e37d59bcd71dbf86b2a5e7eeb42e1d45045b755045f58"
+      },
+      "tests/unit/test_company_fetch_policy.py": {
+        "git_blob_sha1": "fb7cb95b8c1065206cd8432d3fe90dd4491c88c6",
+        "sha256": "1984554d4dd33678c04579a613271d90807a5aee806377a2558c8acb230d75af"
+      },
+      "tests/unit/test_company_job_endpoints.py": {
+        "git_blob_sha1": "87e2ade540df6414b6ee0c7973e2836b7a98372d",
+        "sha256": "480b58445755a6f2c98d63bde677264e9755b262a7649061b1eaded7808a65d9"
+      },
+      "tests/unit/test_company_source_contract_sustain_224.py": {
+        "git_blob_sha1": "c4179b262c16fc5f80c945f758305967c57f34f8",
+        "sha256": "083ffe8afa8742c47b0a66deff34c8aba5b5e2ebaf5b6b8ccc98375ba84bb112"
+      },
+      "tests/unit/test_mock_html_security.py": {
+        "git_blob_sha1": "3eb160ddd2a6f9a66e18e516a24cac12e9fa0f7e",
+        "sha256": "cd23fbdaba275d7cbac1e4c8a734cc311e9b80c47aa1aeb06b55e44670ea527f"
+      },
+      "tests/unit/test_persistence_input_security_226.py": {
+        "git_blob_sha1": "6493c8120fca737cac45275af8c8bffb320ff7fb",
+        "sha256": "c0b0c8d02344a2733fc2a5c4a5f60752b036e0b51e2200172fd752b4d26fee0d"
+      },
+      "tests/unit/test_public_ci_tools.py": {
+        "git_blob_sha1": "521291ea662cbd23b3665a84dbd9c7965a257bd8",
+        "sha256": "cb287a8c6cece5867d4a4dae1db39f85cbcb00bdef51396694aa46ccc72e7f82"
+      },
+      "tests/unit/test_public_company_client.py": {
+        "git_blob_sha1": "ba8d49e23ec4eea5b7a1bfe4f0a10c98e8ae8714",
+        "sha256": "a80a979488f910997dff96905fde429a0978f55f58ac2842a067cfbe2f4df4f1"
+      },
+      "tests/unit/test_source_adapter_contract_223.py": {
+        "git_blob_sha1": "140fa07dc3b6d8a9c33fbb29dccd559f3306ced0",
+        "sha256": "d4915ea8043923c9ac445ec24601b9faf149e1d49636fe5f140233b164ae75c1"
+      },
+      "tests/unit/test_structured_text_web_security_sustain_173.py": {
+        "git_blob_sha1": "17d6eb8c6fb25f5c826bdca481fff8d084e91fac",
+        "sha256": "05c88c710c7b4f8de58737a00576b8fbe52c80da4e1b1d4ec1609dc4acfcc89f"
+      }
+    },
+    "connected_compose_mock_e2e_artifact": {
+      "id": 17910088962,
+      "name": "synthetic-acceptance-json",
+      "digest": "sha256:d9357edfd6eed44619ac61fc73998505987bf03674a908975c96407c0ec64614",
+      "extracted_json": "synthetic-acceptance-json/ci-mock-e2e.json",
+      "extracted_json_sha256": "9b243e4c95abaa75f8ae0ebb13bc48f4e8c42f542b4245513525e2eb881a59f6",
+      "observed_external_submission_enabled": false
+    }
+  },
+  "artifact_receipts": [
+    {
+      "id": 17909683042,
+      "digest": "sha256:8845b446e62f0268d6ac4b17156bd9f41e5e8c26fbc312a55305381fd3b9d50e",
+      "extracted_xml": "unit-results/unit.xml",
+      "extracted_xml_sha256": "ee4c5bcdb4c8f67887473feba423fb31b94efa8c838fb882437065cfe3626909",
+      "run_id": 51942623519,
+      "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "name": "unit-results"
+    },
+    {
+      "id": 17910127376,
+      "digest": "sha256:6dad81e2fb09c20cdad3faff586f0fd937f63f67ed69e2a47af65bbd48f5e58e",
+      "extracted_xml": "integration-results-2/integration-2.xml",
+      "extracted_xml_sha256": "a87c674359dde8f4ca249047642a074fbfbf03a3e908a2c70f70259d691635f8",
+      "run_id": 51942623519,
+      "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "name": "integration-results-2"
+    },
+    {
+      "id": 17910875527,
+      "digest": "sha256:7e978eb2fb00c2e6cd48c025ece4e3c5db932ea3a2aa6bf150b6fe13273bda6c",
+      "extracted_xml": "integration-results-4/integration-4.xml",
+      "extracted_xml_sha256": "0adf6bc17aa1ee5cd38bfe3a9c840cb6d54d368ffdf58e495fe28cafff888ea6",
+      "run_id": 51942623519,
+      "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "name": "integration-results-4"
+    },
+    {
+      "id": 17910193271,
+      "digest": "sha256:ece86d81b9828469a8a01eea6d1c76d3077ad0afd4ca0e1f5b4e4b5595440c32",
+      "extracted_xml": "integration-results-6/integration-6.xml",
+      "extracted_xml_sha256": "78b9f95349435a8947a94cbdb427e635a257b66b5b83461e1565e2d567734722",
+      "run_id": 51942623519,
+      "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "name": "integration-results-6"
+    }
+  ],
+  "focused_row_62_mapped_test_mj_req_263": {
+    "note": "This is the literal row 62 mapped test file; its docstring identifies MJ-REQ-263, which is not one of row 62 literal requirements, so this records exact-candidate proof for the mapped test without promoting row 62 or claiming a row requirement.",
+    "test_file": "tests/integration/test_company_discovery_rq_acceptance.py",
+    "test_file_git_blob": "09ff64333a91d772771dc4297a4995cd88807e61",
+    "test_file_sha256": "4daae1b93c49f27203d54d01b87098898ff3afae1116dcb87951d626eabca7a0",
+    "artifact_ref": "integration-results-2",
+    "classification": "hosted Linux Redis/RQ transport (one node) plus controlled SQLite/offline admission nodes (two nodes); exact-main XML has all 3 nodes PASS with no row 62 skipped node",
+    "nodes": [
+      {
+        "node": "tests/integration/test_company_discovery_rq_acceptance.py::CompanyDiscoveryRQAdmissionTests::test_redis_target_admission_rejects_non_disposable_urls_before_io",
+        "result": "PASS",
+        "backend_scope": "controlled offline admission test; rejects non-disposable Redis URLs before I/O; no Redis connection",
+        "criteria_covered": [
+          "Redis target admission fails closed for remote/host/port/db/auth/query URLs before any connection"
+        ],
+        "artifact_refs": [
+          "integration-results-2"
+        ],
+        "matched_cases": 1
+      },
+      {
+        "node": "tests/integration/test_company_discovery_rq_acceptance.py::CompanyDiscoveryRQAdmissionTests::test_source_import_finishes_without_company_consumer_or_employer_egress",
+        "result": "PASS",
+        "backend_scope": "controlled private SQLite import probe with mocked employer transport; no Redis connection",
+        "criteria_covered": [
+          "source imports persist NEEDS_ORIGIN_REVIEW requests and canonical jobs without synchronous employer egress or queued company consumer"
+        ],
+        "artifact_refs": [
+          "integration-results-2"
+        ],
+        "matched_cases": 1
+      },
+      {
+        "node": "tests/integration/test_company_discovery_rq_acceptance.py::CompanyDiscoveryRealRQTests::test_real_dispatch_wrong_queue_import_outage_and_fresh_company_worker",
+        "result": "PASS",
+        "backend_scope": "hosted Linux RQ work horse plus disposable loopback Redis (MJOBS_REDIS_URL); exact-main artifact shows PASS, not skipped",
+        "criteria_covered": [
+          "outbox dispatch adds one real RQ job to the company queue with idempotent replay",
+          "source consumer cannot consume the company queue or trigger employer requests while import is observed",
+          "fresh company worker completes the operation once, persists discovered source and canonical jobs, and leaves queues empty"
+        ],
+        "artifact_refs": [
+          "integration-results-2"
+        ],
+        "matched_cases": 1
+      }
+    ]
+  },
+  "application_idempotency_mj_req_221": {
+    "literal_requirement": "Prove that two workers cannot submit the same route concurrently.",
+    "artifact_ref": "integration-results-4",
+    "controlled_sqlite_receipt": {
+      "classification": "controlled SQLite fixture; exact-main integration-results-4 records all 8 nodes PASS",
+      "nodes": [
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_child_control_read_retry_recovers_from_transient_unavailability",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_completed_replay_does_not_reacquire_route_held_by_another_application",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_independent_connections_race_and_restart_cannot_steal_route",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_other_routes_remain_available_and_unknown_legacy_owner_fails_closed",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_receipt_recovery_releases_only_proven_fenced_confirmed_owner",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_two_real_workers_only_one_submits_then_explicit_retry_is_safe",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::TransientControlReadRetryTests::test_peer_exit_stops_retry_without_waiting_for_full_budget",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency.py::TransientControlReadRetryTests::test_retries_first_unavailable_control_read_then_returns_delivered_row",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        }
+      ],
+      "criteria_covered": [
+        "two independent workers/connections race for one route owner; exactly one synthetic submit is admitted while the peer is durably blocked",
+        "restart and replay cannot steal ownership; explicit sequential retry is safe; queued/refused/unknown-owner paths fail closed"
+      ]
+    },
+    "hosted_postgresql_receipt": {
+      "classification": "hosted disposable PostgreSQL schema guarded by MJOBS_TEST_POSTGRES_URL; exact-main integration-results-4 records all 5 nodes PASS, not skipped",
+      "nodes": [
+        {
+          "node": "tests/integration/test_route_attempt_concurrency_postgres.py::RouteAttemptPostgreSQLTests::test_completed_replay_while_other_application_owns_route",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency_postgres.py::RouteAttemptPostgreSQLTests::test_independent_routes_and_unknown_legacy_owner",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency_postgres.py::RouteAttemptPostgreSQLTests::test_parallel_reservation_and_restart",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency_postgres.py::RouteAttemptPostgreSQLTests::test_receipt_recovery_and_ambiguous_owner",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        },
+        {
+          "node": "tests/integration/test_route_attempt_concurrency_postgres.py::RouteAttemptPostgreSQLTests::test_two_real_workers_submit_once_and_reviewed_retry",
+          "result": "PASS",
+          "artifact_refs": [
+            "integration-results-4"
+          ]
+        }
+      ],
+      "criteria_covered": [
+        "real database row locks and restart/replay behavior prove two workers submit one route at most once and reviewed retry remains explicit"
+      ]
+    }
+  },
+  "other_exact_main_criterion_receipts": [
+    {
+      "requirement_id": "MJ-REQ-222",
+      "title": "Source Adapter Contract Tests",
+      "artifact_refs": [
+        "unit-results"
+      ],
+      "classification": "controlled unit/synthetic tests; not PostgreSQL or Redis proof",
+      "criteria_mapping": [
+        {
+          "node": "tests/unit/test_source_adapter_contract_223.py::test_missing_optional_source_fields_preserve_identity_without_inventing_values",
+          "criteria_covered": [
+            "does not crash on missing fields"
+          ],
+          "matched_cases": 12,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_source_adapter_contract_223.py::test_source_search_returns_stable_jobs_and_valid_normalized_fields",
+          "criteria_covered": [
+            "returns jobs",
+            "stable source IDs",
+            "valid URLs",
+            "parses dates",
+            "parses descriptions"
+          ],
+          "matched_cases": 12,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        }
+      ],
+      "summary": "All six literal clauses map to the two source-adapter contract test functions; unit-results records every parameterized case PASS."
+    },
+    {
+      "requirement_id": "MJ-REQ-223",
+      "title": "Company Source Contract Tests",
+      "artifact_refs": [
+        "integration-results-4",
+        "integration-results-6",
+        "unit-results"
+      ],
+      "classification": "controlled SQLite integration and unit tests; not PostgreSQL or Redis proof",
+      "criteria_mapping": [
+        {
+          "node": "tests/integration/test_company_discovery.py::CompanyDiscoveryTests::test_first_party_feed_jobs_enter_the_canonical_job_and_match_pipeline",
+          "criteria_covered": [
+            "company identity",
+            "job enumeration",
+            "stable job IDs",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-4"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/integration/test_company_feed_quality.py::CompanyFeedQualityTests::test_canonical_equivalent_endpoint_preserves_relative_url_resolution",
+          "criteria_covered": [
+            "tenant",
+            "company identity",
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-6"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/integration/test_company_feed_quality.py::CompanyFeedQualityTests::test_different_endpoint_path_or_query_is_rejected",
+          "criteria_covered": [
+            "tenant",
+            "company identity",
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-6"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/integration/test_company_feed_quality.py::CompanyFeedQualityTests::test_failure_is_observed_after_rollback_and_retry_can_reopen",
+          "criteria_covered": [
+            "tenant",
+            "company identity",
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-6"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/integration/test_company_feed_quality.py::CompanyFeedQualityTests::test_partial_rows_record_enumerated_and_accepted_metrics",
+          "criteria_covered": [
+            "tenant",
+            "company identity",
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-6"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/integration/test_company_feed_quality.py::CompanyFeedQualityTests::test_source_identity_mismatch_writes_nothing",
+          "criteria_covered": [
+            "tenant",
+            "company identity",
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-6"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_company_job_endpoints.py::CompanyJobEndpointTests::test_parses_bounded_rss_atom_and_json_feed_jobs",
+          "criteria_covered": [
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_company_job_endpoints.py::CompanyJobEndpointTests::test_rejects_entity_expansion_and_non_job_items",
+          "criteria_covered": [
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_company_job_endpoints.py::CompanyJobEndpointTests::test_rejects_unsafe_invalid_and_unsupported_links_while_deduplicating_stably",
+          "criteria_covered": [
+            "job enumeration",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_company_source_contract_sustain_224.py::CompanySourceContractSustain224Tests::test_each_company_ats_has_canonical_identity_bounded_jobs_and_stable_urls",
+          "criteria_covered": [
+            "tenant",
+            "company identity",
+            "job enumeration",
+            "stable job IDs",
+            "application URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        }
+      ],
+      "summary": "All five literal clauses map to the listed company feed/discovery/endpoint/contract nodes; exact-main integration and unit artifacts record PASS."
+    },
+    {
+      "requirement_id": "MJ-REQ-225",
+      "title": "Security Tests",
+      "artifact_refs": [
+        "integration-results-4",
+        "unit-results"
+      ],
+      "classification": "controlled unit and SQLite integration tests; not PostgreSQL or Redis proof",
+      "criteria_mapping": [
+        {
+          "node": "tests/integration/test_document_library.py::DocumentLibraryTests::test_upload_security_contract_applies_to_every_document_kind",
+          "criteria_covered": [
+            "malicious filename",
+            "path traversal",
+            "oversized upload",
+            "invalid MIME"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "integration-results-4"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_ai_structured_output.py::AIStructuredOutputTests::test_parser_rejects_malformed_ambiguous_and_schema_invalid_json_safely",
+          "criteria_covered": [
+            "AI malformed JSON"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_company_fetch_policy.py::CompanyFetchPolicyTests::test_forbidden_schemes_credentials_private_and_multicast_literals",
+          "criteria_covered": [
+            "SSRF URL"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_mock_html_security.py::test_requisition_is_data_in_markup_and_route",
+          "criteria_covered": [
+            "HTML injection"
+          ],
+          "matched_cases": 16,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_persistence_input_security_226.py::test_sql_looking_profile_values_round_trip_without_changing_schema_or_query_scope",
+          "criteria_covered": [
+            "SQL injection-like strings"
+          ],
+          "matched_cases": 3,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_public_company_client.py::PublicCompanyClientTests::test_unsupported_or_locationless_redirects_fail_closed",
+          "criteria_covered": [
+            "malformed redirect"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_structured_text_web_security_sustain_173.py::StructuredTextWebSecurityTests::test_lever_normalize_sanitizes_untrusted_description_without_mutating_input",
+          "criteria_covered": [
+            "XSS in description"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        }
+      ],
+      "summary": "All ten literal unsafe-input categories map to the listed nodes; exact-main unit-results and integration-results-4 record PASS."
+    },
+    {
+      "requirement_id": "MJ-REQ-278",
+      "title": "Ci",
+      "artifact_refs": [
+        "unit-results"
+      ],
+      "classification": "hosted exact-main required CI run plus controlled unit contract tests; Compose mock E2E is hosted synthetic fixture proof, not PostgreSQL/Redis proof",
+      "criteria_mapping": [
+        {
+          "node": "tests/unit/test_public_ci_tools.py::PublicCITests::test_required_ci_contract_accepts_all_eight_offline_boundaries",
+          "criteria_covered": [
+            "backend lint",
+            "backend type check",
+            "backend tests",
+            "frontend lint",
+            "frontend type check",
+            "frontend tests",
+            "frontend build",
+            "mock E2E"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_public_ci_tools.py::PublicCITests::test_required_ci_contract_rejects_each_missing_boundary",
+          "criteria_covered": [
+            "backend lint",
+            "backend type check",
+            "backend tests",
+            "frontend lint",
+            "frontend type check",
+            "frontend tests",
+            "frontend build",
+            "mock E2E"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_public_ci_tools.py::PublicCITests::test_required_ci_contract_rejects_non_gating_commands",
+          "criteria_covered": [
+            "CI runs without external job websites"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_public_ci_tools.py::PublicCITests::test_required_ci_contract_rejects_skipped_or_non_gating_workflow_paths",
+          "criteria_covered": [
+            "CI runs without external job websites"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        },
+        {
+          "node": "tests/unit/test_public_ci_tools.py::PublicCITests::test_required_ci_contract_rejects_split_mock_and_fixture_jobs",
+          "criteria_covered": [
+            "CI runs without external job websites"
+          ],
+          "matched_cases": 1,
+          "artifact_refs": [
+            "unit-results"
+          ],
+          "result": "PASS"
+        }
+      ],
+      "summary": "All eight required offline CI boundaries and no-external-job-websites contract nodes PASS; required run jobs succeeded on exact head."
+    }
+  ],
+  "existing_224_scope_reference": {
+    "path": "docs/evidence/2026-12-26-mj-req-294-row-63-browser-coverage-supplement.json",
+    "present_at_parent_commit": "df2455e94237bd4a87e7e4344e13f4517952ed34",
+    "git_blob_sha1": "9f19df924cd199ce104f0e44b8e1f884dd753793",
+    "sha256": "224b56d44054e88e1f2bf29f07f02b084055556d6a6d9a788241d15cf1733b30",
+    "section": "hosted_224_unit_integration_receipt",
+    "usage": "direct reference only; contents not copied here",
+    "scope_note": "That receipt records exact-main unit/integration controlled-fixture scope (26 files, 364 tests passed, 0 failed/skipped) and explicitly states no seven-adapter seven-stage mounted SPA browser journey exists; it is not mounted browser coverage and does not close the mounted gap."
+  },
+  "missing_evidence_and_limits": [
+    "Manifest row 62 remains PARTIAL with its existing open_gap; no manifest/canonical/index edit or promotion is made or implied.",
+    "MJ-REQ-224 seven-adapter seven-stage mounted SPA browser journey on the exact candidate is missing; the nine review-handoff adapters also lack a mounted SPA browser journey; live ATS/provider behavior and post-1.0 automatic filling remain NOT_RUN.",
+    "Controlled SQLite/unit/synthetic paths are not PostgreSQL/Redis/Compose proof; hosted PostgreSQL proof in this receipt is MJ-REQ-221 RouteAttemptPostgreSQLTests, hosted Redis/Linux proof is the MJ-REQ-263 mapped-test CompanyDiscoveryRealRQTests node, and hosted Compose mock E2E proof is the MJ-REQ-278 Connected acceptance job pair.",
+    "No broad hosted browser-regression success is claimed, and row 54/row 63 evidence files are neither touched nor duplicated."
+  ],
+  "verification": {
+    "authorized_assets_and_xml_hashes_verified": true,
+    "source_paths_and_blobs_verified_at_parent": true,
+    "json_and_cited_paths_validated": true,
+    "local_tests_not_rerun": true,
+    "commands": [
+      {
+        "command": "python -m tools.ci.check_repository",
+        "result": "PASS: Public repository policy (0 errors)"
+      },
+      {
+        "command": "python -m tools.verification.deliverables",
+        "result": "PASS: MJ-REQ-294 deliverables valid PASS=26 PARTIAL=44 NOT_RUN=0; row 62 PARTIAL"
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "PASS"
+      }
+    ]
+  }
+}

@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-28T13:04:40Z",
+  "result": "PARTIAL",
+  "scope": "Follow-up strict-readback completion for the #295 connected UI acceptance and persistence readback slice after the duplicate-key remediation. The connected UI acceptance harness, its jobs-journey helper and the first-run observer now decode Playwright APIResponse/browser Response bodies and httpx JSON readbacks through the strict duplicate-key decoder instead of accepting last-key-wins metadata before persistence inventories, onboarding/preflight readbacks or recovery acceptance artifacts can be trusted. The preceding #2351 backup/recovery metadata receipts remain historical exact-source records; canonical matrices, donor artifacts, real backups, Docker/PostgreSQL restore, browser runtime, hosted checks, secret scan, independent review and publication remain untouched.",
+  "base_revision": "4a052f9dcad26051583a447f010d2ed7bf0cd36f",
+  "tested_revision": "825ca4b6dbbde36e1e012a1675cf6aea1c37e99d",
+  "changed_files": [
+    {
+      "path": "cli/acceptance_onboarding.py",
+      "change": "modified",
+      "sha256": "48926668925f727709cf25e3514befe0d610f18ad263b330aa59ed1632c2a50d",
+      "change_summary": "Decode first-run API reads and the saved profile response through the strict response decoder."
+    },
+    {
+      "path": "cli/compose_recovery.py",
+      "change": "modified",
+      "sha256": "4a3de6ef94203fabf70b5d5093c9f08990fe3c3ad131cc75e1e8528c602c60c1",
+      "change_summary": "Generalize _response_json to decode raw Playwright body or HTTP content bytes with duplicate-key rejection while retaining the HTTP json hook fallback."
+    },
+    {
+      "path": "cli/ui_e2e.py",
+      "change": "modified",
+      "sha256": "ebc409b02acaed6a803a1b6c4bb6fa249ab0c4dd4f0d8c69e0aa5ad59c1d8be5",
+      "change_summary": "Route onboarding preflight, local JSON retry, browser UI metadata/readback responses and the persistence.collect request source through the strict response decoder."
+    },
+    {
+      "path": "cli/ui_e2e_jobs_journey.py",
+      "change": "modified",
+      "sha256": "684d0d6b74bb6f2e7a3a64db4cfefffe2d44bfaca1b79e1bcdfd5775167a4174",
+      "change_summary": "Decode the refresh operation response with the strict response decoder."
+    },
+    {
+      "path": "tests/browser/test_company_discovery_policy.py",
+      "change": "modified",
+      "sha256": "69def2d8be10ad2384106cbd0bf422a02d82f5e947f88d8f6a8da18d1db8d053",
+      "change_summary": "Use the strict response decoder in the browser harness get_json helper (browser execution NOT_RUN)."
+    },
+    {
+      "path": "tests/unit/test_ui_e2e_acceptance_observations.py",
+      "change": "modified",
+      "sha256": "643c60106f6561fa96a3fccf67d93ecbeba3269c6740ab69c7699ca328ba6d69",
+      "change_summary": "Update two synthetic response doubles to accept the strict decoder keyword arguments."
+    },
+    {
+      "path": "tests/unit/test_ui_e2e_local_read_retry.py",
+      "change": "modified",
+      "sha256": "797394b4a700f1e77800816669b9c96fa71135095c65fbed39d19c5b16577064",
+      "change_summary": "Add duplicate-key regressions for local read retry, Playwright body decoding, onboarding preflight readbacks and first-run observer reads."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "ui-acceptance-response-duplicate-keys",
+      "criterion": "The connected UI acceptance local JSON read retry, Playwright body decoding and onboarding preflight/settings/health/readiness readbacks refuse duplicate JSON keys instead of accepting last-key-wins metadata.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_duplicate_json_keys_are_refused_and_not_retried",
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_playwright_body_duplicate_keys_are_refused",
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_onboarding_preflight_refuses_duplicate_keys[settings]",
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_onboarding_preflight_refuses_duplicate_keys[health]",
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_onboarding_preflight_refuses_duplicate_keys[readiness]",
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_acceptance_onboarding_read_refuses_duplicate_keys"
+      ]
+    },
+    {
+      "id": "persistence-readback-caller-strictness",
+      "criterion": "The connected UI acceptance request helper used as the persistence.collect get_json seam now returns only strict duplicate-key-decoded JSON, so restored/onboarding persistence readback cannot be satisfied by ambiguous response metadata.",
+      "result": "PASS",
+      "evidence": [
+        "cli/ui_e2e.py request_local_json/request -> cli.compose_recovery._response_json -> unique object_pairs_hook",
+        "cli/ui_e2e.py persistence.collect(request, read_bytes, profile_id, identifier) with the strict request helper",
+        "tests/unit/test_ui_e2e_local_read_retry.py::test_duplicate_json_keys_are_refused_and_not_retried",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_restored_persistence_readback_refuses_duplicate_keys"
+      ]
+    },
+    {
+      "id": "focused-guarded-migration-and-metadata-regressions",
+      "criterion": "Focused guarded migration tests and the #295 duplicate-key metadata suites pass on the exact tested head with lock-matched dependencies.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_fleet_t11_guarded_migration.py",
+        "tests/unit/test_ui_e2e_local_read_retry.py",
+        "tests/unit/test_backup_runtime_metadata_295.py",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py"
+      ]
+    },
+    {
+      "id": "affected-ui-acceptance-recovery-regressions",
+      "criterion": "Affected UI acceptance journey/monitoring, persistence acceptance and compose recovery unit/integration regressions pass on the exact tested head.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_acceptance_journey.py",
+        "tests/unit/test_acceptance_monitoring.py",
+        "tests/unit/test_ui_e2e_acceptance_observations.py",
+        "tests/unit/test_ui_e2e_onboarding.py",
+        "tests/unit/test_acceptance_employer_verification_opt_in.py",
+        "tests/unit/test_acceptance_applications.py",
+        "tests/unit/test_acceptance_audit_event_identity.py",
+        "tests/unit/test_local_persistence_acceptance.py",
+        "tests/unit/test_compose_recovery.py",
+        "tests/unit/test_compose_recovery_waits.py",
+        "tests/unit/test_compose_recovery_target.py",
+        "tests/integration/test_acceptance_monitoring_read_consistency.py",
+        "tests/integration/test_compose_recovery_guardrails.py",
+        "tests/integration/test_compose_recovery_target.py",
+        "tests/integration/test_local_persistence_acceptance.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "phase": "locked-setup-exact-head",
+      "command": "H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0445-2351-finish -ExpectedHead 825ca4b6dbbde36e1e012a1675cf6aea1c37e99d",
+      "exit_code": 0,
+      "summary": "Locked Python 3.12.10 workspace verified; lock inputs satisfied by dry-run; pip check clean (No broken requirements found)."
+    },
+    {
+      "phase": "focused-guarded-migration-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_fleet_t11_guarded_migration.py",
+      "exit_code": 0,
+      "summary": "26 passed, 37 subtests passed in 1.47s"
+    },
+    {
+      "phase": "focused-guarded-migration-and-295-metadata-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_fleet_t11_guarded_migration.py tests/unit/test_ui_e2e_local_read_retry.py tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "exit_code": 0,
+      "summary": "96 passed, 37 subtests passed in 19.62s"
+    },
+    {
+      "phase": "new-strict-readback-regressions-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_ui_e2e_local_read_retry.py -k \"duplicate or playwright_body or onboarding_preflight or acceptance_onboarding\"",
+      "exit_code": 0,
+      "summary": "6 passed, 26 deselected in 2.35s"
+    },
+    {
+      "phase": "affected-ui-acceptance-recovery-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_acceptance_journey.py tests/unit/test_acceptance_monitoring.py tests/unit/test_ui_e2e_acceptance_observations.py tests/unit/test_ui_e2e_onboarding.py tests/unit/test_acceptance_employer_verification_opt_in.py tests/unit/test_acceptance_applications.py tests/unit/test_acceptance_audit_event_identity.py tests/unit/test_local_persistence_acceptance.py tests/unit/test_compose_recovery.py tests/unit/test_compose_recovery_waits.py tests/unit/test_compose_recovery_target.py tests/integration/test_acceptance_monitoring_read_consistency.py tests/integration/test_compose_recovery_guardrails.py tests/integration/test_compose_recovery_target.py tests/integration/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "933 passed, 169 subtests passed in 73.56s"
+    },
+    {
+      "phase": "repository-and-provenance-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.ci.check_repository; git diff --check; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "exit_code": 0,
+      "summary": "Catalogue PASS; Progress journal PASS; Progress dashboard CURRENT; Public repository policy PASS (0 errors); git diff --check PASS; provenance PASS for 7 source files"
+    }
+  ],
+  "isolated_postgresql_probe": {
+    "result": "NOT_RUN",
+    "reason": "No admissible named heavy-test lease was available at the sampled times: the slots README requires an idle CPU admission threshold (all samples below 70), more than 12 GiB free RAM and at most 90 percent committed. Slot locks were released but host CPU samples remained 70-100 percent; no slot was claimed and no PostgreSQL fixture container was started.",
+    "samples": [
+      {"at_utc": "2026-12-28T13:00:16Z", "cpu_samples": [99.0, 100.0, 100.0], "free_ram_gib": 20.66, "committed_percent": 82.0},
+      {"at_utc": "2026-12-28T13:01:24Z", "cpu_samples": [95.0, 99.0, 100.0], "free_ram_gib": 20.99, "committed_percent": 80.0},
+      {"at_utc": "2026-12-28T13:03:55Z", "cpu_samples": [98.0, 98.0, 90.0], "free_ram_gib": 15.7, "committed_percent": 83.0},
+      {"at_utc": "2026-12-28T13:04:18Z", "cpu_samples": [95.0, 100.0, 96.0], "free_ram_gib": 20.02, "committed_percent": 77.0},
+      {"at_utc": "2026-12-28T13:04:40Z", "cpu_samples": [95.0, 97.0, 76.0], "free_ram_gib": 20.32, "committed_percent": 77.0}
+    ],
+    "remaining_scope": "Supported isolated PostgreSQL guarded migration/restore precondition and credential-recoverability probe remains NOT_RUN; no PostgreSQL fixture container, backup or restore was launched."
+  },
+  "preserved_donor_scope": "git diff --name-only 4a052f9dcad26051583a447f010d2ed7bf0cd36f..HEAD lists only the seven files in changed_files; no donor artifact from #2316 or #2303 was modified.",
+  "skipped_or_not_run": [
+    "Supported isolated PostgreSQL restore/precondition probe was NOT_RUN because host CPU did not meet the slot admission threshold; no named lease was claimed and no PostgreSQL fixture was started.",
+    "Browser/Playwright connected UI execution, mounted adapter browser tests and ui_e2e browser witness remain NOT_RUN; no browser window or GUI process was launched.",
+    "Full local suites, real backups, full Docker/Compose restore fixtures, PostgreSQL credential-recoverability integration beyond unit/synthetic SQLite loopback copies, and production restore drills remain NOT_RUN.",
+    "Hosted normal PR CI and PR CI secret scan on the new head, fresh independent non-author exact-head GO, and queue/audit admission remain pending for Lead; no manual rerun, audit label, queue action or label change was performed.",
+    "Canonical capability/requirement matrices, MJ-REQ-294 deliverable manifest and issue #295 acceptance were not changed; issue #295 stays OPEN and PARTIAL with Refs #295, never Closes."
+  ],
+  "limitations": [
+    "This follow-up proves duplicate-key refusal at the connected UI acceptance response readback boundaries using synthetic response doubles and unit/integration tests; it does not prove live browser behavior, live HTTP transport or isolated PostgreSQL restore/precondition execution.",
+    "The strict decoder change affects UI acceptance/preflight/persistence readback callers only; other standalone public-source or browser harness scripts outside this slice were not modified.",
+    "The preceding #2351 evidence receipts remain exact-source records for their tested revisions; this receipt supersedes them only for the connected UI acceptance response readbacks listed above and the rerun suites on tested revision 825ca4b6."
+  ]
+}

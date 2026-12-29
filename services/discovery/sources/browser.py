@@ -71,8 +71,19 @@ def _close_without_masking_control(close):
             raise
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("BROWSER_CONFIGURATION_DUPLICATE_KEY")
+        result[key] = value
+    return result
+
+
 def _origin(value: object) -> str:
-    if not isinstance(value, str) or len(value) > 2048:
+    if (not isinstance(value, str) or len(value) > 2048
+            or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f
+                   for ch in value)):
         raise SourceError("BROWSER_ORIGIN_INVALID")
     try:
         parsed = urlsplit(value)
@@ -107,8 +118,8 @@ def _configured_origin(tenant: str) -> str:
     if len(raw.encode("utf-8", errors="replace")) > _MAX_CONFIG_BYTES:
         raise SourceError("BROWSER_CONFIGURATION_INVALID")
     try:
-        configured = json.loads(raw)
-    except (TypeError, ValueError):
+        configured = json.loads(raw, object_pairs_hook=_unique_json_object)
+    except (TypeError, ValueError, RecursionError):
         raise SourceError("BROWSER_CONFIGURATION_INVALID") from None
     if (not isinstance(configured, dict) or len(configured) > 20
             or any(not isinstance(key, str) or not _TENANT.fullmatch(key)
