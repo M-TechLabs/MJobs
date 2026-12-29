@@ -127,3 +127,17 @@ def test_fixture_ddl_commit_skips_durable_fsync_and_restores_connection(tmp_path
         assert len(schema(reopened)[0]) > 100
     finally:
         reopened.engine.dispose()
+
+
+@pytest.mark.parametrize("synchronous", [0, 1, 2, 3])
+def test_migrate_restores_every_supported_synchronous_setting(tmp_path: Path, synchronous: int):
+    store = Store(f"sqlite:///{(tmp_path / f'synchronous-{synchronous}.db').as_posix()}")
+    try:
+        with store.engine.connect() as connection:
+            connection.connection.driver_connection.execute(f"PRAGMA synchronous={synchronous}")
+        store.migrate()
+        with store.engine.connect() as connection:
+            restored = connection.exec_driver_sql("PRAGMA synchronous").scalar_one()
+        assert restored == synchronous
+    finally:
+        store.engine.dispose()

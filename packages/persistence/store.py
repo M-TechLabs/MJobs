@@ -151,6 +151,8 @@ class Store:
                         raw.execute("PRAGMA synchronous=NORMAL")
                     elif int(previous_synchronous) == 2:
                         raw.execute("PRAGMA synchronous=FULL")
+                    elif int(previous_synchronous) == 3:
+                        raw.execute("PRAGMA synchronous=EXTRA")
                     else:
                         raw.execute("PRAGMA synchronous=OFF")
 
