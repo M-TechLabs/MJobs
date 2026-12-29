@@ -40,6 +40,7 @@ APPLICATION_WRITER_PATHS = (
 )
 APPLICATION_WRITE_BOUNDARY_PATHS = (
     *APPLICATION_DIRECT_WRITER_PATHS,
+    "services/dedupe/merge.py",
     "packages/persistence/profile_restore.py",
     "packages/persistence/store.py",
 )
