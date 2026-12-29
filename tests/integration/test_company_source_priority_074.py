@@ -188,7 +188,7 @@ class SourcePriorityRecomputeTests(unittest.TestCase):
     def test_recompute_endpoint_and_view_contract_preserved(self):
         src = self.source()
         for index in range(5):
-            self.job(src, f'e{index}', score=95)
+            self.job(src, f'e{index}', score=95, seen=datetime.now(timezone.utc).isoformat())
         app = create_app(self.store, 'http://127.0.0.1:8090', self.root, operation_mode='FIXTURE')
         with TestClient(app) as client:
             response = client.post('/company-sources/priority/recompute', json={'profile_id': 'fixture'})
