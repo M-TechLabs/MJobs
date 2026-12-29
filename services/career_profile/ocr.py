@@ -10,6 +10,12 @@ import time
 
 from PIL import Image
 
+from packages.domain.filesystem_bounds import (
+    FilesystemOperationTimeout,
+    bounded_filesystem_call,
+    bounded_filesystem_cleanup,
+)
+
 
 MAX_OCR_PAGES = 10
 MAX_DIMENSION = 1800
@@ -17,6 +23,7 @@ MAX_RENDER_BYTES = 15 * 1024 * 1024
 MAX_PAGE_TEXT_BYTES = 64 * 1024
 PROCESS_TIMEOUT = 10
 TOTAL_TIMEOUT = 45
+STORAGE_TIMEOUT_SECONDS = 2.0
 MAX_DIAGNOSTIC_BYTES = 16 * 1024
 RESOURCE_LIMITS_AVAILABLE = sys.platform.startswith('linux')
 _SLOT = threading.BoundedSemaphore(1)
@@ -78,6 +85,20 @@ def reap_owned_process(process, cause=None):
         raise ResumeProcessCleanupUnproved() from cause
 
 
+def _unlink_quietly(path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _cleanup_directory(directory):
+    try:
+        directory.cleanup()
+    except Exception:
+        pass
+
+
 def _run_tool(executable, args, timeout, cancellation_event=None):
     # Tool diagnostics can contain private file paths or document content. Keep
     # them out of memory, API results, and logs; the Linux child file-size limit
@@ -135,10 +156,22 @@ def ocr_pdf_pages(data, page_numbers, cancellation_event=None):
     try:
         if len(pages) > MAX_OCR_PAGES:
             warnings.append(f'OCR page limit reached; only the first {MAX_OCR_PAGES} scanned pages were processed.')
-        with tempfile.TemporaryDirectory(prefix='mjobs-resume-ocr-') as directory:
-            root = Path(directory)
+        try:
+            directory = bounded_filesystem_call(
+                lambda: tempfile.TemporaryDirectory(prefix='mjobs-resume-ocr-'),
+                timeout=STORAGE_TIMEOUT_SECONDS,
+                timeout_code='OCR_STORAGE_TIMEOUT',
+            )
+        except FilesystemOperationTimeout:
+            return texts, warnings + ['Local OCR temporary storage timed out. Native text remains available for review.']
+        try:
+            root = Path(directory.name)
             source = root/'source.pdf'
-            source.write_bytes(data)
+            bounded_filesystem_call(
+                lambda: source.write_bytes(data),
+                timeout=STORAGE_TIMEOUT_SECONDS,
+                timeout_code='OCR_STORAGE_TIMEOUT',
+            )
             for number in pages[:MAX_OCR_PAGES]:
                 if cancellation_event is not None and cancellation_event.is_set():
                     raise OCRCancelled()
@@ -155,14 +188,23 @@ def ocr_pdf_pages(data, page_numbers, cancellation_event=None):
                     else:
                         _run_tool(renderer, tool_args, tool_timeout, cancellation_event)
                     raster = prefix.with_suffix('.png')
-                    if not raster.is_file():
+
+                    def inspect_raster():
+                        if not raster.is_file():
+                            return False
+                        if raster.stat().st_size > MAX_RENDER_BYTES:
+                            raise ValueError('render limit')
+                        with Image.open(raster) as image:
+                            if max(image.size) > MAX_DIMENSION or image.width * image.height > MAX_DIMENSION**2:
+                                raise ValueError('pixel limit')
+                        return True
+
+                    if not bounded_filesystem_call(
+                            inspect_raster,
+                            timeout=STORAGE_TIMEOUT_SECONDS,
+                            timeout_code='OCR_STORAGE_TIMEOUT'):
                         warnings.append(f'OCR renderer did not create an image for page {number}. Native text remains available for review.')
                         continue
-                    if raster.stat().st_size > MAX_RENDER_BYTES:
-                        raise ValueError('render limit')
-                    with Image.open(raster) as image:
-                        if max(image.size) > MAX_DIMENSION or image.width * image.height > MAX_DIMENSION**2:
-                            raise ValueError('pixel limit')
                     if time.monotonic() >= deadline:
                         raise subprocess.TimeoutExpired('ocr', TOTAL_TIMEOUT)
                     tool_args = [str(raster), str(output), '-l', 'eng', '--psm', '3']
@@ -172,11 +214,21 @@ def ocr_pdf_pages(data, page_numbers, cancellation_event=None):
                     else:
                         _run_tool(engine, tool_args, tool_timeout, cancellation_event)
                     text_output = output.with_suffix('.txt')
-                    if not text_output.is_file():
+
+                    def read_text_output():
+                        if not text_output.is_file():
+                            return None
+                        with text_output.open('rb') as stream:
+                            return stream.read(MAX_PAGE_TEXT_BYTES+1)
+
+                    content = bounded_filesystem_call(
+                        read_text_output,
+                        timeout=STORAGE_TIMEOUT_SECONDS,
+                        timeout_code='OCR_STORAGE_TIMEOUT',
+                    )
+                    if content is None:
                         warnings.append(f'OCR recognition did not create text for page {number}. Native text remains available for review.')
                         continue
-                    with text_output.open('rb') as stream:
-                        content = stream.read(MAX_PAGE_TEXT_BYTES+1)
                     if len(content) > MAX_PAGE_TEXT_BYTES:
                         warnings.append(f'OCR text limit reached on page {number}.')
                     text = content[:MAX_PAGE_TEXT_BYTES].decode('utf-8', errors='replace').strip()
@@ -186,6 +238,9 @@ def ocr_pdf_pages(data, page_numbers, cancellation_event=None):
                         warnings.append(f'OCR found no readable text on page {number}.')
                 except OCRCancelled:
                     raise
+                except FilesystemOperationTimeout:
+                    warnings.append(f'OCR temporary storage timed out on page {number}. Native text remains available for review.')
+                    break
                 except subprocess.TimeoutExpired:
                     warnings.append(f'OCR tool timed out on page {number}. Native text remains available for review.')
                 except FileNotFoundError:
@@ -198,9 +253,19 @@ def ocr_pdf_pages(data, page_numbers, cancellation_event=None):
                 except (OSError, subprocess.SubprocessError):
                     warnings.append(f'OCR could not read tool output for page {number}. Native text remains available for review.')
                 finally:
-                    prefix.with_suffix('.png').unlink(missing_ok=True)
-                    output.with_suffix('.txt').unlink(missing_ok=True)
+                    bounded_filesystem_cleanup(
+                        lambda: _unlink_quietly(prefix.with_suffix('.png')),
+                    )
+                    bounded_filesystem_cleanup(
+                        lambda: _unlink_quietly(output.with_suffix('.txt')),
+                    )
+        finally:
+            bounded_filesystem_cleanup(
+                lambda: _cleanup_directory(directory),
+            )
         return texts, warnings
+    except FilesystemOperationTimeout:
+        return texts, warnings + ['Local OCR temporary storage timed out. Native text remains available for review.']
     except OSError:
         return texts, warnings + ['Local OCR temporary storage is unavailable. Native text remains available for review.']
     finally:

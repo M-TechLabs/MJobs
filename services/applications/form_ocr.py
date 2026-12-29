@@ -30,6 +30,11 @@ import time
 
 from PIL import Image, UnidentifiedImageError
 
+from packages.domain.filesystem_bounds import (
+    FilesystemOperationTimeout,
+    bounded_filesystem_call,
+    bounded_filesystem_cleanup,
+)
 from services.applications.controlled_dry_run import ControlledDryRunError
 from services.applications.form_source_precedence import (
     MANUAL_REVIEW_REQUIRED,
@@ -57,6 +62,7 @@ MAX_WORDS = 1000
 OCR_MIN_CONFIDENCE = 70
 PROCESS_TIMEOUT = 10
 TOTAL_TIMEOUT = 20
+STORAGE_TIMEOUT_SECONDS = 2.0
 MAX_DIAGNOSTIC_BYTES = 16 * 1024
 PROCESS_CLEANUP_TIMEOUT = 2
 RESOURCE_LIMITS_AVAILABLE = sys.platform.startswith("linux")
@@ -87,6 +93,7 @@ REASON_TEXT_EMPTY = "OCR_TEXT_EMPTY"
 REASON_TEXT_UNCERTAIN = "OCR_TEXT_UNCERTAIN"
 REASON_TEXT_REVIEW_REQUIRED = "OCR_TEXT_REVIEW_REQUIRED"
 REASON_STORAGE_UNAVAILABLE = "OCR_STORAGE_UNAVAILABLE"
+REASON_STORAGE_TIMEOUT = "OCR_STORAGE_TIMEOUT"
 
 _NEVER_INVOKED_REASONS = frozenset({
     REASON_PRECEDENCE_NOT_ELIGIBLE,
@@ -109,6 +116,7 @@ _INVOKED_ONLY_REASONS = _TEXT_REASONS | frozenset({
 })
 _FLEXIBLE_INVOCATION_REASONS = frozenset({
     REASON_STORAGE_UNAVAILABLE,
+    REASON_STORAGE_TIMEOUT,
 })
 _ALLOWED_REASONS = (
     _NEVER_INVOKED_REASONS | _INVOKED_ONLY_REASONS | _FLEXIBLE_INVOCATION_REASONS
@@ -257,6 +265,13 @@ def _run_tool(executable, args, timeout, check=None):
             min(diagnostic_size, MAX_DIAGNOSTIC_BYTES),
             diagnostic_size > MAX_DIAGNOSTIC_BYTES,
         )
+
+
+def _cleanup_directory(directory):
+    try:
+        directory.cleanup()
+    except Exception:
+        pass
 
 
 def _image_digest(image):
@@ -496,50 +511,69 @@ def _execute_form_ocr(
         )
     try:
         launch_attempted = False
+        directory = None
         try:
             deadline = time.monotonic() + TOTAL_TIMEOUT
-            with tempfile.TemporaryDirectory(prefix="mjobs-form-ocr-") as directory:
-                root = Path(directory)
-                source = root / "form.png"
-                output = root / "form"
-                source.write_bytes(png)
-                engine = shutil.which(ENGINE)
-                if engine is None:
-                    return _result(
-                        reason=REASON_BACKEND_UNAVAILABLE,
-                        source_precedence=source_precedence,
-                        input_sha256=digest,
-                        image_width=width,
-                        image_height=height,
-                    )
-                timeout = max(0.01, min(PROCESS_TIMEOUT, deadline - time.monotonic()))
-                args = [
-                    str(source), str(output),
-                    "-l", LANGUAGE,
-                    "--psm", str(PAGE_SEGMENTATION_MODE),
-                    "tsv",
-                ]
-                launch_attempted = True
-                if check is None:
-                    _run_tool(engine, args, timeout)
-                else:
-                    _run_tool(engine, args, timeout, check)
-                if check is not None:
-                    check()
-                output_path = output.with_suffix(".tsv")
+            directory = bounded_filesystem_call(
+                lambda: tempfile.TemporaryDirectory(prefix="mjobs-form-ocr-"),
+                timeout=STORAGE_TIMEOUT_SECONDS,
+                timeout_code=REASON_STORAGE_TIMEOUT,
+            )
+            root = Path(directory.name)
+            source = root / "form.png"
+            output = root / "form"
+            bounded_filesystem_call(
+                lambda: source.write_bytes(png),
+                timeout=STORAGE_TIMEOUT_SECONDS,
+                timeout_code=REASON_STORAGE_TIMEOUT,
+            )
+            engine = shutil.which(ENGINE)
+            if engine is None:
+                return _result(
+                    reason=REASON_BACKEND_UNAVAILABLE,
+                    source_precedence=source_precedence,
+                    input_sha256=digest,
+                    image_width=width,
+                    image_height=height,
+                )
+            timeout = max(0.01, min(PROCESS_TIMEOUT, deadline - time.monotonic()))
+            args = [
+                str(source), str(output),
+                "-l", LANGUAGE,
+                "--psm", str(PAGE_SEGMENTATION_MODE),
+                "tsv",
+            ]
+            launch_attempted = True
+            if check is None:
+                _run_tool(engine, args, timeout)
+            else:
+                _run_tool(engine, args, timeout, check)
+            if check is not None:
+                check()
+            output_path = output.with_suffix(".tsv")
+
+            def read_output():
                 if not output_path.is_file():
-                    return _failure(
-                        REASON_OUTPUT_MISSING,
-                        source_precedence=source_precedence,
-                        invoked=True,
-                        digest=digest,
-                        width=width,
-                        height=height,
-                    )
+                    return None
                 with output_path.open("rb") as stream:
-                    content = stream.read(MAX_OUTPUT_BYTES + 1)
-                output_truncated = len(content) > MAX_OUTPUT_BYTES
-                content = content[:MAX_OUTPUT_BYTES]
+                    return stream.read(MAX_OUTPUT_BYTES + 1)
+
+            content = bounded_filesystem_call(
+                read_output,
+                timeout=STORAGE_TIMEOUT_SECONDS,
+                timeout_code=REASON_STORAGE_TIMEOUT,
+            )
+            if content is None:
+                return _failure(
+                    REASON_OUTPUT_MISSING,
+                    source_precedence=source_precedence,
+                    invoked=True,
+                    digest=digest,
+                    width=width,
+                    height=height,
+                )
+            output_truncated = len(content) > MAX_OUTPUT_BYTES
+            content = content[:MAX_OUTPUT_BYTES]
             lines, word_count, confidences, truncated, redacted, invalid = _parse_tsv(content)
             if invalid:
                 return _failure(
@@ -621,6 +655,15 @@ def _execute_form_ocr(
                 width=width,
                 height=height,
             )
+        except FilesystemOperationTimeout:
+            return _failure(
+                REASON_STORAGE_TIMEOUT,
+                source_precedence=source_precedence,
+                invoked=launch_attempted,
+                digest=digest,
+                width=width,
+                height=height,
+            )
         except OSError:
             return _failure(
                 REASON_STORAGE_UNAVAILABLE,
@@ -648,6 +691,11 @@ def _execute_form_ocr(
                 width=width,
                 height=height,
             )
+        finally:
+            if directory is not None:
+                bounded_filesystem_cleanup(
+                    lambda: _cleanup_directory(directory),
+                )
     finally:
         _SLOT.release()
 
