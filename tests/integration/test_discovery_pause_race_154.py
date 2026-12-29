@@ -16,7 +16,7 @@ from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
 from services.discovery.sources.errors import SourceError
 from tests.integration.test_spine import PROFILE
-from workers.dispatch import enqueue_operation
+from workers.dispatch import _pending_operations, enqueue_operation
 from workers.operations import claim as real_claim
 from workers.tasks import execute_operation
 
@@ -108,6 +108,56 @@ class DiscoveryPauseRaceTests(DiscoveryPauseRaceBase):
         collect.assert_not_called()
         row = self.row(operation_id)
         self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 0))
+
+    def test_pause_all_between_lane_selection_and_enqueue_stops_source_tick(self):
+        from services.discovery import scheduler
+
+        select_profiles = scheduler._source_profile_ids
+
+        def pause_after_selection(source, profiles):
+            selected = select_profiles(source, profiles)
+            self.assertEqual(selected, ["fixture"])
+            profile = self.store.profile("fixture")
+            profile["preferences"]["automation_switches"]["paused"] = True
+            self.store.save_profile(profile)
+            return selected
+
+        with patch.object(scheduler, "_source_profile_ids", side_effect=pause_after_selection):
+            tick = schedule_due_sources(self.store, AT)
+        self.assertEqual(tick["scheduled"], [])
+        self.assertEqual(tick["skipped"][0]["reason"], "AUTOMATION_DISCOVERY_DISABLED")
+        self.assertEqual(self.store.count(m.operations.name), 0)
+
+    def test_pause_all_after_claim_defers_until_profile_resumes(self):
+        operation_id = self.enqueue()
+
+        def set_paused(paused):
+            profile = self.store.profile("fixture")
+            profile["preferences"]["automation_switches"]["paused"] = paused
+            self.store.save_profile(profile)
+
+        def pause_after_claim(store, requested_id, **kwargs):
+            claimed = real_claim(store, requested_id, **kwargs)
+            self.assertIsNotNone(claimed)
+            set_paused(True)
+            return claimed
+
+        with patch("workers.tasks.claim", side_effect=pause_after_claim):
+            result, collect = self.execute_once(operation_id)
+        self.assertEqual(result["status"], "PAUSED", result)
+        collect.assert_not_called()
+        row = self.row(operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 1))
+        self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
+        self.assertIsNone(real_claim(self.store, operation_id))
+        with self.store.engine.connect() as connection:
+            self.assertNotIn(operation_id, {r["id"] for r in _pending_operations(connection)})
+        set_paused(False)
+        with self.store.engine.connect() as connection:
+            self.assertIn(operation_id, {r["id"] for r in _pending_operations(connection)})
+        result, collect = self.execute_once(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        collect.assert_called_once()
 
     def test_pause_after_claim_requeues_before_any_search_work(self):
         operation_id = self.enqueue()

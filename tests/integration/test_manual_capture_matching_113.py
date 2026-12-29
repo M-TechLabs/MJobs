@@ -1,6 +1,7 @@
 """Connected, in-process API tests for manual capture profile-scoped matching (#113 / MJ-REQ-112)."""
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
 from fastapi.testclient import TestClient
@@ -9,6 +10,7 @@ from sqlalchemy import func, select
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.audit_history import record_company_discovered
 from tests.integration.test_spine import PROFILE
 
 
@@ -122,6 +124,72 @@ class ManualCaptureMatching113Tests(unittest.TestCase):
         )
         self.assertEqual(fetched.status_code, 200, fetched.text)
         self.assertEqual(fetched.json()["match"], job["match"])
+
+    def test_pause_between_capture_and_automatic_rescore_preserves_saved_match(self):
+        profile_id = "skilled-profile"
+        switches_path = f"/profiles/{profile_id}/automation-switches"
+        payload = self._payload("pause-after-capture", profile_id=profile_id)
+        saved = self.client.post("/jobs/manual", json=payload).json()
+        self.assertTrue(saved["automatic_rescore_enabled"])
+        initial = self.client.get(switches_path).json()
+        for change in ({"paused": True}, {"paused": False, "discovery_enabled": False}):
+            current = self.client.get(switches_path).json()
+            changed = self.client.put(switches_path, json={
+                "expected_version": current["version"], "switches": {**initial["switches"], **change},
+            })
+            self.assertEqual(changed.status_code, 200, changed.text)
+            refused = self.client.post("/matches", json={
+                "profile_id": profile_id, "request_id": "capture-rescore", "automatic_after_capture": True,
+            })
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json()["detail"]["code"], "AUTOMATION_DISCOVERY_DISABLED")
+            replay = self.client.post("/jobs/manual", json=payload).json()
+            self.assertFalse(replay["automatic_rescore_enabled"])
+            self.assertEqual(replay["job"]["match"], saved["job"]["match"])
+            self.assertEqual(self.store.count(m.operations.name), 0)
+
+        # The explicit refresh API retains its pre-existing admission semantics.
+        manual = self.client.post("/matches", json={"profile_id": profile_id, "request_id": "explicit"})
+        self.assertEqual(manual.status_code, 202, manual.text)
+        self.assertEqual(self.store.count(m.operations.name), 1)
+
+    def test_company_pause_blocks_automatic_rescore_and_preserves_fast_readback(self):
+        profile_id = "skilled-profile"
+        payload = self._payload("company-pause-capture", profile_id=profile_id)
+        saved = self.client.post("/jobs/manual", json=payload)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        saved_body = saved.json()
+        self.assertTrue(saved_body["automatic_rescore_enabled"])
+        company_id = saved_body["job"]["company_id"]
+        with self.store.engine.begin() as connection:
+            record_company_discovered(connection, profile_id, company_id)
+        pause_path = f"/profiles/{profile_id}/companies/{company_id}/pause"
+        paused = self.client.put(pause_path, json={
+            "paused": True, "reason": "Synthetic company hold", "expected_revision": 0,
+        })
+        self.assertEqual(paused.status_code, 200, paused.text)
+
+        started = time.monotonic()
+        replay = self.client.post("/jobs/manual", json=payload)
+        fetched = self.client.get(
+            f"/jobs/{saved_body['job']['id']}", params={"profile_id": profile_id},
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(replay.status_code, 200, replay.text)
+        replay_body = replay.json()
+        self.assertFalse(replay_body["automatic_rescore_enabled"])
+        self.assertEqual(replay_body["job"]["match"], saved_body["job"]["match"])
+        self.assertEqual(fetched.status_code, 200, fetched.text)
+        self.assertEqual(fetched.json()["match"], saved_body["job"]["match"])
+        self.assertLess(elapsed, 5.0, f"paused capture readback took {elapsed:.3f}s")
+
+        refused = self.client.post("/matches", json={
+            "profile_id": profile_id, "request_id": "company-pause-auto-rescore",
+            "automatic_after_capture": True, "company_id": company_id,
+        })
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "COMPANY_PAUSED")
+        self.assertEqual(self.store.count(m.operations.name), 0)
 
     def test_manual_capture_does_not_score_other_profile(self):
         response = self.client.post(

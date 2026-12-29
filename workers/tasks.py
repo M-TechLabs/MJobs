@@ -68,7 +68,8 @@ from services.discovery.search_profiles import FixtureSearchUnavailable
 from services.operations.progress import record_running_operation_progress
 from services.discovery.pause import (
     COMPANY_PAUSED_CODE, DISCOVERY_PAUSE_CODES, DiscoveryPaused,
-    discovery_pause_reason, is_company_paused, saved_search_pause_reason,
+    application_company_pause_reason, discovery_pause_reason, is_company_paused,
+    saved_search_pause_reason,
 )
 from services.automation.queue_pause import (
     QUEUE_PAUSE_CODES, QUEUE_PAUSE_KINDS, QueuePaused, queue_pause_reason,
@@ -81,7 +82,7 @@ from workers.operations import (
 )
 from workers.structured_logging import log_operation_finished
 from workers.retries import ai_not_sent_retry_plan, discovery_retry_plan
-from workers.application_form_review import FormReviewError, handle_form_review
+from workers.application_form_review import FormReviewError, form_review_saved, handle_form_review
 from services.applications.form_rendered_observer import observe_rendered_form
 from services.applications.provider_registry import (
     ApplicationAdapterRegistry,
@@ -227,9 +228,9 @@ def _paused_application_operation(store, operation_id):
         # the params name a profile; the worker's own lookup still decides that run.
         if not _application_row_exists(connection, operation["entity_id"]):
             return None
-        company_id = _application_company_id(connection, operation["entity_id"])
-        if company_id is not None and is_company_paused(connection, company_id):
-            return COMPANY_PAUSED_CODE
+        company_pause = application_company_pause_reason(connection, operation["entity_id"])
+        if company_pause is not None:
+            return company_pause
         if operation["kind"] == "APPLICATION_DRY_RUN":
             return None
         params = operation["params"] if isinstance(operation["params"], dict) else {}
@@ -640,6 +641,8 @@ def execute_operation(operation_id, *, registry_module=None,
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
+        auto_rescore = (operation["kind"] == "DISCOVER"
+                        and params.get("rescore_only") is True and not params.get("source_id"))
         records_search = (operation["kind"] == "DISCOVER"
                           and params.get("rescore_only") is not True)
         history_posting_activity = None
@@ -669,6 +672,7 @@ def execute_operation(operation_id, *, registry_module=None,
         retry_failure = None
         pause_resume_safe = operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
         pause_rescheduled = False
+        rescore_pause = None
         malformed_campaign_history_suppressed = False
         canonical_error_category = None
         collection_budget = None
@@ -709,6 +713,13 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
+                if operation["kind"] == "COMPANY_DISCOVER":
+                    with store.engine.connect() as connection:
+                        discovery_pause = discovery_pause_reason(
+                            store, connection, operation["kind"],
+                            operation["entity_id"], operation["params"])
+                    if discovery_pause:
+                        raise DiscoveryPaused(discovery_pause)
                 if (operation["kind"] in QUEUE_PAUSE_KINDS
                         and not typed_route_profile_is_stale(store, operation)):
                     with store.engine.connect() as connection:
@@ -718,6 +729,15 @@ def execute_operation(operation_id, *, registry_module=None,
                             operation_id=operation_id)
                     if queue_pause:
                         raise QueuePaused(queue_pause)
+                if operation["kind"] in {
+                        "APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW",
+                }:
+                    with store.engine.connect() as connection:
+                        company_pause = application_company_pause_reason(
+                            connection, operation["entity_id"],
+                        )
+                    if company_pause is not None:
+                        raise ControlledDryRunError(company_pause)
                 if operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}:
                     profile_id = params.get("profile_id")
                     if not isinstance(profile_id, str) or not profile_id:
@@ -922,7 +942,22 @@ def execute_operation(operation_id, *, registry_module=None,
                 elif params.get("rescore_only"):
                     # A queued rescore must use approvals current when the worker runs,
                     # so an intervening edit/revocation cannot publish a stale match.
-                    recalculate(store, operation["entity_id"], check=check)
+                    if auto_rescore:
+                        def check_rescore():
+                            check()
+                            with store.engine.connect() as connection:
+                                pause = discovery_pause_reason(
+                                    store, connection, operation["kind"],
+                                    operation["entity_id"], params)
+                            if pause:
+                                raise DiscoveryPaused(pause)
+
+                        # A profile or company pause must roll back the matches and
+                        # audit together. Once commit succeeds, later pause changes
+                        # govern future work.
+                        recalculate(store, operation["entity_id"], check=check_rescore)
+                    else:
+                        recalculate(store, operation["entity_id"], check=check)
                 else:
                     if params.get("search_profile_id"):
                         from services.discovery.search_profiles import get_fixture_search_profile
@@ -1264,7 +1299,8 @@ def execute_operation(operation_id, *, registry_module=None,
             state, error = "BLOCKED", failure.code
         except ControlledDryRunError as failure:
             error = failure.code
-            if error == "APPLICATION_AUTOMATION_PAUSED" and pause_resume_safe:
+            if (error in {"APPLICATION_AUTOMATION_PAUSED", COMPANY_PAUSED_CODE}
+                    and pause_resume_safe):
                 state, pause_rescheduled = "QUEUED", True
             else:
                 state = "BLOCKED"
@@ -1324,6 +1360,8 @@ def execute_operation(operation_id, *, registry_module=None,
             } if result is not None else None)
         except DiscoveryPaused as failure:
             state, error = "FAILED", failure.code
+            if auto_rescore and error in DISCOVERY_PAUSE_CODES:
+                rescore_pause = error
         except QueuePaused as failure:
             state, error = "FAILED", failure.code
         except Exception as failure:
@@ -1373,7 +1411,9 @@ def execute_operation(operation_id, *, registry_module=None,
             # A receipt transaction already committed its complete result.
             # This follows the state/attempt fence above: a stale worker may
             # never acknowledge a newer owner, even when a receipt exists.
-            result_saved = company_refresh_saved(connection, current) or dry_run_saved(connection, current)
+            result_saved = (company_refresh_saved(connection, current)
+                            or dry_run_saved(connection, current)
+                            or form_review_saved(connection, current))
             if result_saved:
                 state, error, retry_failure = "COMPLETED", None, None
                 pause_rescheduled = False
@@ -1420,7 +1460,9 @@ def execute_operation(operation_id, *, registry_module=None,
                     collection_stop_reason = error
             if (operation["kind"] == "DISCOVER" and state in {"FAILED", "BLOCKED"}
                     and not pause_rescheduled):
-                paused_now = None
+                # The interrupted rescore transaction already rolled back. A switch
+                # turned on since then makes the queued attempt immediately eligible.
+                paused_now = rescore_pause
                 if error == "SOURCE_DISABLED":
                     candidate_pause = discovery_pause_reason(
                         store, connection, operation["kind"], operation["entity_id"], operation["params"])
@@ -1429,26 +1471,31 @@ def execute_operation(operation_id, *, registry_module=None,
                 elif error in {"DISCOVER_SEARCH_PROFILE_DISABLED", "SAVED_SEARCH_PAUSED"}:
                     paused_now = saved_search_pause_reason(connection, operation["params"])
                 if paused_now is not None:
-                    # A source or saved search paused mid-run requeues. The original failure is audited
-                    # first so the evidence survives the resume.
+                    # Preserve the interruption evidence when returning work to the queue.
                     store._audit(connection, operation_id, "DISCOVER_PAUSED_AFTER_FAILURE", {
                         "original_error": error, "pause_reason": paused_now,
                         "attempt_count": int(operation["attempt_count"]),
                     })
                     state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+            # A mid-run company pause or source pause returns company discovery
+            # work to the durable queue with its identity intact.
+            company_discovery_pause = (
+                error == COMPANY_PAUSED_CODE
+                or (operation["kind"] == "COMPANY_DISCOVER" and error == "SOURCE_PAUSED")
+            )
             if (operation["kind"] in {"COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}
                     and state in {"FAILED", "BLOCKED"}
-                    and not pause_rescheduled and error == COMPANY_PAUSED_CODE):
+                    and not pause_rescheduled and company_discovery_pause):
                 audit_action = (
                     "COMPANY_SOURCE_REFRESH_PAUSED"
                     if operation["kind"] == "COMPANY_SOURCE_REFRESH"
                     else "COMPANY_DISCOVER_PAUSED"
                 )
                 store._audit(connection, operation_id, audit_action, {
-                    "original_error": error, "pause_reason": COMPANY_PAUSED_CODE,
+                    "original_error": error, "pause_reason": error,
                     "attempt_count": int(operation["attempt_count"]),
                 })
-                state, error, pause_rescheduled, retry = "QUEUED", COMPANY_PAUSED_CODE, True, None
+                state, pause_rescheduled, retry = "QUEUED", True, None
             if (operation["kind"] in QUEUE_PAUSE_KINDS
                     and state in {"FAILED", "BLOCKED"}
                     and not pause_rescheduled

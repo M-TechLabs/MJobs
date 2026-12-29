@@ -7,7 +7,8 @@ from services.automation.global_switches import (
     GlobalAutomationSwitchDisabled, require_global_switch,
 )
 from services.discovery.pause import (
-    COMPANY_PAUSED_CODE, is_company_paused, paused_company_ids,
+    COMPANY_PAUSED_CODE, discovery_operation_company_ids, is_company_paused,
+    paused_company_ids,
 )
 
 
@@ -28,6 +29,7 @@ QUEUE_PAUSE_CODES = frozenset({
 })
 
 _QUEUE_SWITCHES = {
+    "DISCOVER": ("discovery_enabled",),
     "AI_EVALUATE_QUEUED": ("ai_processing_enabled",),
     "PREPARE": ("application_prep_enabled", "document_generation_enabled"),
     "RESUME_EXTRACT_QUEUED": ("document_generation_enabled",),
@@ -35,7 +37,8 @@ _QUEUE_SWITCHES = {
     "COMPANY_SOURCE_REFRESH": ("company_discovery_enabled",),
     "COMPANY_DISCOVER": ("company_discovery_enabled",),
 }
-QUEUE_PAUSE_KINDS = frozenset(_QUEUE_SWITCHES)
+# Discovery shares the outbox filter but has its own source/search claim lifecycle.
+QUEUE_PAUSE_KINDS = frozenset(_QUEUE_SWITCHES) - {"DISCOVER"}
 RESUME_COLLECTION_CHECKPOINT = "resume_collection_checkpoint"
 RESUME_PREPARE_CHECKPOINT = "resume_prepare_checkpoint"
 INTERNAL_RESUME_CHECKPOINTS = frozenset({
@@ -55,8 +58,8 @@ def _profile_ids(kind, entity_id, params):
         profile_id = params.get("profile_id")
         if isinstance(profile_id, str) and profile_id:
             profile_ids.add(profile_id)
-    elif kind in {"COMPANY_SOURCE_REFRESH", "COMPANY_DISCOVER"}:
-        profile_id = params.get("profile_id")
+    elif kind in {"DISCOVER", "COMPANY_SOURCE_REFRESH", "COMPANY_DISCOVER"}:
+        profile_id = entity_id if kind == "DISCOVER" else params.get("profile_id")
         if isinstance(profile_id, str) and profile_id:
             profile_ids.add(profile_id)
         listed = params.get("profile_ids")
@@ -180,6 +183,13 @@ def _batch_operation_company_ids(connection, rows):
     job_ids = set()
     app_ids = set()
     ai_op_ids = set()
+    discovery_companies = {}
+    for index, row in enumerate(rows):
+        if row["kind"] in {"DISCOVER", "COMPANY_SOURCE_REFRESH", "COMPANY_DISCOVER"}:
+            params = row["params"] if isinstance(row["params"], dict) else {}
+            discovery_companies[index] = discovery_operation_company_ids(
+                connection, row["kind"], row["entity_id"], params,
+            )
     for row in rows:
         params = row["params"] if isinstance(row["params"], dict) else {}
         if isinstance(params.get("company_id"), str) and params["company_id"]:
@@ -220,10 +230,12 @@ def _batch_operation_company_ids(connection, rows):
         ):
             app_companies[app_id] = company_id
     resolved = []
-    for row in rows:
+    for index, row in enumerate(rows):
         params = row["params"] if isinstance(row["params"], dict) else {}
         company_id = params.get("company_id")
-        if isinstance(company_id, str) and company_id:
+        if index in discovery_companies:
+            resolved.append(discovery_companies[index])
+        elif isinstance(company_id, str) and company_id:
             resolved.append({company_id})
         elif isinstance(params.get("job_id"), str) and params["job_id"]:
             cid = job_companies.get(params["job_id"])
@@ -242,7 +254,7 @@ def _batch_operation_company_ids(connection, rows):
 
 def queue_pause_reason(store, connection, kind, entity_id, params, *, operation_id=None):
     """Resolve profile switch and company-wide pause state for a queued operation."""
-    if kind not in _QUEUE_SWITCHES:
+    if kind not in QUEUE_PAUSE_KINDS:
         return None
     for profile_id in _profile_ids(kind, entity_id, params):
         try:
@@ -277,7 +289,7 @@ def _stored_profile_preferences(connection, profile_id):
 
 
 def filter_paused_queue_rows(connection, rows):
-    """Drop queued rows whose preparation/AI queue or company is currently paused."""
+    """Keep paused profile queues and companies out of dispatch."""
     if not rows:
         return rows
     eligible_rows = [row for row in rows if row["kind"] in _QUEUE_SWITCHES]

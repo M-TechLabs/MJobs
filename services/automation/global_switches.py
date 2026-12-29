@@ -5,7 +5,7 @@ from packages.domain.profile import AutomationGlobalSwitches
 from sqlalchemy.orm.exc import NoResultFound
 
 
-_SWITCH_NAMES = frozenset(AutomationGlobalSwitches.model_fields)
+_SWITCH_NAMES = frozenset(AutomationGlobalSwitches.model_fields) - {"paused"}
 _OPERATION_SWITCHES = {
     "AI_EVALUATE_QUEUED": ("ai_processing_enabled",),
     "PREPARE": ("application_prep_enabled", "document_generation_enabled"),
@@ -132,7 +132,8 @@ def require_global_switch(profile: dict, switch_name: str) -> None:
     switches = AutomationGlobalSwitches.model_validate(
         preferences.get("automation_switches") or {},
     )
-    if getattr(switches, switch_name) is not True:
+    # Use each queue's existing deferral code so claimed work remains resumable.
+    if switches.paused or getattr(switches, switch_name) is not True:
         code = switch_name.removesuffix("_enabled").upper()
         raise GlobalAutomationSwitchDisabled(
             f"AUTOMATION_{code}_DISABLED",

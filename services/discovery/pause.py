@@ -113,6 +113,20 @@ def paused_company_ids(connection, company_ids):
     return paused
 
 
+def application_company_pause_reason(connection, application_id):
+    """Return COMPANY_PAUSED while the application's owning company is paused."""
+    if not isinstance(application_id, str) or not application_id:
+        return None
+    company_id = connection.execute(
+        select(m.jobs.c.company_id)
+        .join(m.applications, m.applications.c.job_id == m.jobs.c.id)
+        .where(m.applications.c.id == application_id)
+    ).scalar_one_or_none()
+    if isinstance(company_id, str) and company_id and is_company_paused(connection, company_id):
+        return COMPANY_PAUSED_CODE
+    return None
+
+
 def _next_monotonic_timestamp(previous_timestamp):
     stamp = now()
     if not isinstance(previous_timestamp, str) or not previous_timestamp:
@@ -252,6 +266,118 @@ def _company_discover_company_ids(connection, entity_id, params):
     return company_ids
 
 
+def discovery_operation_company_ids(connection, kind, entity_id, params):
+    """Resolve the company scope of a discovery operation for pause dispatch gates."""
+    params = params if isinstance(params, dict) else {}
+    if kind == "DISCOVER":
+        return _discover_company_ids(connection, params)
+    if kind == "COMPANY_DISCOVER":
+        return _company_discover_company_ids(connection, entity_id, params)
+    if kind == "COMPANY_SOURCE_REFRESH":
+        source_id = (
+            params.get("source_id")
+            if isinstance(params.get("source_id"), str) and params.get("source_id")
+            else entity_id
+        )
+        if isinstance(source_id, str) and source_id:
+            company_id = connection.execute(
+                select(m.company_sources.c.company_id).where(
+                    m.company_sources.c.id == source_id,
+                )
+            ).scalar_one_or_none()
+            if isinstance(company_id, str) and company_id:
+                return {company_id}
+    return set()
+
+
+def discovery_switch_pause_reason(store, connection, entity_id, params):
+    """Return the profile Discovery switch code for a DISCOVER binding, or None."""
+    params = params if isinstance(params, dict) else {}
+    profile_ids = {entity_id}
+    listed = params.get("profile_ids")
+    if isinstance(listed, list):
+        profile_ids.update(pid for pid in listed if isinstance(pid, str) and pid)
+    for profile_id in sorted(pid for pid in profile_ids if isinstance(pid, str) and pid):
+        try:
+            profile = store.profile(profile_id, connection=connection)
+        except NoResultFound:
+            # Unknown profiles keep the existing worker validation outcome.
+            continue
+        if not discovery_profile_enabled(profile):
+            return "AUTOMATION_DISCOVERY_DISABLED"
+    return None
+
+
+def _company_discover_paused_source(connection, params):
+    """Return SOURCE_PAUSED when a source bound to company discovery is paused."""
+    params = params if isinstance(params, dict) else {}
+    source_ids = set()
+    for key in ("monitoring_source_id", "fixture_source_id", "company_source_id"):
+        source_id = params.get(key)
+        if isinstance(source_id, str) and source_id:
+            source_ids.add(source_id)
+    request_id = params.get("discovery_request_id")
+    if isinstance(request_id, str) and request_id:
+        request = connection.execute(select(
+            m.company_discovery_requests.c.company_id,
+            m.company_discovery_requests.c.company_source_id,
+            m.company_discovery_requests.c.domain_evidence,
+        ).where(
+            m.company_discovery_requests.c.id == request_id,
+        )).mappings().one_or_none()
+        if request is not None:
+            company_id = request["company_id"]
+            company_source_id = request["company_source_id"]
+            if isinstance(company_source_id, str) and company_source_id:
+                source_ids.add(company_source_id)
+            evidence = request["domain_evidence"]
+            if isinstance(evidence, list):
+                for item in evidence:
+                    if not isinstance(item, dict):
+                        continue
+                    receipt = item.get("receipt")
+                    native = receipt.get("native") if isinstance(receipt, dict) else None
+                    if not isinstance(native, dict):
+                        continue
+                    provider = native.get("provider")
+                    tenant = native.get("tenant")
+                    if not (isinstance(company_id, str) and company_id
+                            and isinstance(provider, str) and provider
+                            and isinstance(tenant, str) and tenant):
+                        continue
+                    source_ids.update(
+                        source_id for source_id in connection.execute(
+                            select(m.company_sources.c.id).where(
+                                m.company_sources.c.company_id == company_id,
+                                m.company_sources.c.provider == provider,
+                                m.company_sources.c.tenant == tenant,
+                            )
+                        ).scalars()
+                        if isinstance(source_id, str) and source_id
+                    )
+    if not source_ids:
+        return None
+    rows = connection.execute(select(
+        m.company_sources.c.enabled,
+        m.company_sources.c.collector_source_id,
+    ).where(
+        m.company_sources.c.id.in_(sorted(source_ids)),
+    )).mappings().all()
+    for row in rows:
+        if not row["enabled"]:
+            return "SOURCE_PAUSED"
+        collector_id = row["collector_source_id"]
+        if isinstance(collector_id, str) and collector_id:
+            collector_enabled = connection.execute(select(
+                m.job_sources.c.enabled,
+            ).where(
+                m.job_sources.c.id == collector_id,
+            )).scalar_one_or_none()
+            if collector_enabled is False:
+                return "SOURCE_PAUSED"
+    return None
+
+
 def discovery_pause_reason(store, connection, kind, entity_id, params):
     """Return a pause code while a DISCOVER/COMPANY_DISCOVER/COMPANY_SOURCE_REFRESH operation's profile, source, company or search is paused."""
     if kind == "COMPANY_SOURCE_REFRESH":
@@ -275,22 +401,15 @@ def discovery_pause_reason(store, connection, kind, entity_id, params):
         company_ids = _company_discover_company_ids(connection, entity_id, params)
         if company_ids and paused_company_ids(connection, company_ids):
             return COMPANY_PAUSED_CODE
+        if _company_discover_paused_source(connection, params) is not None:
+            return "SOURCE_PAUSED"
         return None
     if kind != "DISCOVER":
         return None
     params = params if isinstance(params, dict) else {}
-    profile_ids = {entity_id}
-    listed = params.get("profile_ids")
-    if isinstance(listed, list):
-        profile_ids.update(pid for pid in listed if isinstance(pid, str) and pid)
-    for profile_id in sorted(pid for pid in profile_ids if isinstance(pid, str) and pid):
-        try:
-            profile = store.profile(profile_id, connection=connection)
-        except NoResultFound:
-            # Unknown profiles keep the existing worker validation outcome.
-            continue
-        if not discovery_profile_enabled(profile):
-            return "AUTOMATION_DISCOVERY_DISABLED"
+    switch_pause = discovery_switch_pause_reason(store, connection, entity_id, params)
+    if switch_pause is not None:
+        return switch_pause
     # A disabled saved search is not a deferral: the run keeps its existing BLOCKED/FAILED contract.
     source_id = params.get("source_id")
     if isinstance(source_id, str) and source_id:

@@ -34,6 +34,7 @@ from services.applications.form_source_precedence import (
 )
 from services.applications.rehearsal_store import require_application_unpaused
 from services.applications.workday_dynamic_review import validate_workday_dynamic_review
+from services.discovery.pause import application_company_pause_reason
 from workers.operations import (
     OperationCancelled,
     OperationControlUnavailable,
@@ -509,6 +510,9 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
         require_application_unpaused(
             connection, params["profile_id"], application_id, lock=True,
         )
+        company_pause = application_company_pause_reason(connection, application_id)
+        if company_pause is not None:
+            raise ControlledDryRunError(company_pause)
         _validate_application(connection, operation, params, registry=registry)
         store._audit(connection, application_id, _AUDIT_ACTION, payload)
     return {"operation_id": operation_id, "status": analysis["status"],

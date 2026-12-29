@@ -33,6 +33,7 @@ from services.applications.automation_mode_gate import (
 )
 from services.documents.errors import PreparationError
 from services.documents.validation import validate_document_job_binding
+from services.discovery.pause import application_company_pause_reason
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -266,7 +267,7 @@ def read_run(store, profile_id, application_id, request_id=None):
                 "CONTROLLED_DRY_RUN_PAUSED", "CONTROLLED_DRY_RUN_DAILY_LIMIT_REACHED",
                 "CONTROLLED_DRY_RUN_ADMISSION_REQUIRED", "SOURCE_AUTOFILL_DISABLED",
                 "SOURCE_SUBMISSION_POLICY_INVALID", "CANCEL_REQUESTED", "OPERATION_TIMEOUT",
-                MANUAL_BLOCKED, ASSISTED_SUBMIT_BLOCKED,
+                MANUAL_BLOCKED, ASSISTED_SUBMIT_BLOCKED, "COMPANY_PAUSED",
             } else None}
 
 
@@ -513,6 +514,9 @@ def execute(store, output_dir, operation, *, check):
             )
         except RehearsalStoreError as error:
             raise _controlled_store_error(error) from None
+        company_pause = application_company_pause_reason(connection, params["application_id"])
+        if company_pause is not None:
+            raise ControlledDryRunError(company_pause)
         _require_mode_allows_fill(connection, params["application_id"])
         row = connection.execute(select(m.operations).where(m.operations.c.id == operation["id"])
                                  .with_for_update()).mappings().one()

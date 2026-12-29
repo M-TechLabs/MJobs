@@ -757,10 +757,17 @@ def schedule_due_sources(store, at=None, global_limits=None):
             if (connection.dialect.name == "sqlite"
                     and not connection.connection.driver_connection.in_transaction):
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
-            profile_version = connection.execute(select(m.profiles.c.version).where(
-                m.profiles.c.id == primary_profile_id).with_for_update()).scalar_one_or_none()
+            # A pause can land after lane selection without changing the profile
+            # version. Recheck every participant under the settings write fence.
+            locked = dict(connection.execute(select(m.profiles.c.id, m.profiles.c.version)
+                          .where(m.profiles.c.id.in_(profile_ids))
+                          .order_by(m.profiles.c.id).with_for_update()).all())
+            profile_version = locked.get(primary_profile_id)
             if profile_version is None:
                 skipped.append({"source_id": source["id"], "reason": "FOREIGN_PRIMARY_PROFILE"})
+                continue
+            if any(not _discovery_profile_on(store, connection, pid) for pid in profile_ids):
+                skipped.append({"source_id": source["id"], "reason": "AUTOMATION_DISCOVERY_DISABLED"})
                 continue
             snapshot_version = connection.execute(select(m.profile_versions.c.version).where(
                 m.profile_versions.c.profile_id == primary_profile_id,

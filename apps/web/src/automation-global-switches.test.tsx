@@ -14,7 +14,7 @@ const defaults = {
   auto_submit_enabled: false,
 };
 const version = (value: string) => value.repeat(64);
-const response = (profile_id: string, switches = defaults, revision = 'a') => ({
+const response = (profile_id: string, switches: typeof defaults & {paused?: boolean} = defaults, revision = 'a') => ({
   profile_id, version: version(revision), switches,
 });
 
@@ -51,6 +51,47 @@ async function render(
 }
 
 describe('global automation switches', () => {
+  it('pauses all automation without changing independent choices and confirms resume', async () => {
+    let switches: typeof defaults & {paused?: boolean} = {...defaults, discovery_enabled: false};
+    let revision = 'a';
+    const request = vi.fn(async (_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        switches = JSON.parse(String(init.body)).switches;
+        revision = switches.paused ? 'b' : 'c';
+      }
+      return response('profile-a', switches.paused ? switches : {...defaults, discovery_enabled: false}, revision);
+    });
+    await render('profile-a', request);
+    const pause = () => getByRole(container, 'checkbox', {name: 'Pause all automation'}) as HTMLInputElement;
+    const save = () => getByRole(container, 'button', {name: 'Save automation switches'});
+    expect(pause().checked).toBe(false);
+    expect(document.getElementById(pause().getAttribute('aria-describedby')!)?.textContent)
+      .toContain('In-app due-date reminders will still appear.');
+    await act(async () => fireEvent.click(pause()));
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => fireEvent.click(save()));
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(switches).toEqual({...defaults, discovery_enabled: false, paused: true});
+    expect(getByText(container, 'Paused')).toBeTruthy();
+    await act(async () => fireEvent.click(pause()));
+    await act(async () => fireEvent.click(save()));
+    expect(switches).toEqual({...defaults, discovery_enabled: false, paused: false});
+    expect(pause().checked).toBe(false);
+    expect(save().hasAttribute('disabled')).toBe(true);
+  });
+
+  it('does not claim a pause when readback lost the pause flag', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(response('profile-a'))
+      .mockResolvedValueOnce(response('profile-a', {...defaults, paused: true}, 'b'))
+      .mockResolvedValueOnce(response('profile-a', defaults, 'b'));
+    await render('profile-a', request);
+    await act(async () => fireEvent.click(getByLabelText(container, 'Pause all automation')));
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Save automation switches'})));
+    expect(getByRole(container, 'alert').textContent).toContain('could not be confirmed');
+    expect(container.textContent).not.toContain('Paused');
+  });
+
   it('shows all current states and saves changes only after explicit confirmation', async () => {
     let savedSwitches = {...defaults};
     let savedVersion = version('a');

@@ -823,3 +823,7 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
         record_discovery_requests(connection, job_ids, profile,
             allow_source_less=allow_source_less_discovery)
         store._audit(connection, profile_id, "MATCHES_RECALCULATED", {"profile_version": profile["version"]})
+        # Recheck pause, cancellation, and ownership fences after the audit
+        # insert so a change after the last candidate rolls back matches and
+        # audit together, including for an empty rescore.
+        check()

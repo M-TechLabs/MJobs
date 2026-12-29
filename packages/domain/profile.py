@@ -112,6 +112,8 @@ class AutomationGlobalSwitches(BaseModel):
     """Profile-scoped global admission controls for automation workflows."""
 
     model_config = ConfigDict(strict=True, extra='forbid')
+    # Preserve the six-switch wire format and version token for unpaused profiles.
+    paused: bool = Field(default=False, exclude_if=lambda value: not value)
     discovery_enabled: bool = True
     company_discovery_enabled: bool = True
     ai_processing_enabled: bool = False

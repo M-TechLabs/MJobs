@@ -109,4 +109,19 @@ describe('web entrypoint characterization', () => {
     expect(mainSource).toContain('onOpenApplication={applicationId=>{void showApp(applicationId)');
   });
 
+  it('opens a saved manual capture before optional automatic rescore without queue polling', () => {
+    const start = mainSource.indexOf('async function saveManualCapture()');
+    const end = mainSource.indexOf('async function showJob(id:string)', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = mainSource.slice(start, end);
+    expect(body.indexOf('await showJob(result.job.id)')).toBeGreaterThan(-1);
+    expect(body.indexOf('await showJob(result.job.id)')).toBeLessThan(
+      body.indexOf('startManualCaptureRescore('),
+    );
+    expect(body).toContain('startManualCaptureRescore(');
+    expect(body).toContain('result.job.company_id');
+    expect(body).not.toContain("queue('/matches'");
+  });
+
 });

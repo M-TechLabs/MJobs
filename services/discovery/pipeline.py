@@ -29,6 +29,7 @@ from services.company_discovery.resolution import resolve_company
 from services.company_discovery.domains import record_company_domain
 from services.discovery.lifecycle import capture_revision, observe_fixture_posting, resolve_lifecycle
 from services.discovery.matching import score_ordinary_match
+from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
 from services.audit_history import record_job_discovered, record_match_scored
 
 MAX_MOCK_RESPONSE_BYTES = 2_000_000
@@ -439,6 +440,12 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
                     "source_capabilities": fixture_source_capabilities().as_dict()})
             if import_receipt is not None:
                 import_receipt(connection)
+            # Recheck the company pause at the end of the import transaction so
+            # a pause that landed after the admission guard rolls back jobs,
+            # monitoring receipts and audits together.
+            if company_source is not None and is_company_paused(
+                    connection, company_source.get("company_id")):
+                raise ValueError(COMPANY_PAUSED_CODE)
             # Keep the final control check inside the transaction: raising after
             # context exit would report a stop while retaining committed jobs.
             client.check()
