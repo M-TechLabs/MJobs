@@ -233,6 +233,102 @@ class MJReq140SubmissionAdmissionTests(unittest.TestCase):
         self.assertEqual(fixture.consumption_count(), 1)
         fixture.route_probe.assert_not_called()
 
+    def test_duplicate_verified_employer_route_aliases_cannot_authorize_second_submission(self):
+        fixture = self.fixture
+        application = fixture.store.application(fixture.application_id)
+        with fixture.store.engine.begin() as connection:
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == application["job_id"])).mappings().one())
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+            match = dict(connection.execute(select(m.matches).where(
+                m.matches.c.job_id == application["job_id"],
+                m.matches.c.profile_id == application["profile_id"],
+                m.matches.c.profile_version == application["profile_version"],
+            )).mappings().one())
+            duplicate_job_id = "mj-req-140-employer-duplicate-job"
+            duplicate_route_id = "mj-req-140-employer-duplicate-route"
+            connection.execute(m.jobs.insert().values({
+                **job, "id": duplicate_job_id,
+            }))
+            connection.execute(m.routes.insert().values({
+                **route,
+                "id": duplicate_route_id,
+                "job_id": duplicate_job_id,
+                # Different stored opaque requisition and tracking spelling
+                # still resolve to the same canonical verified employer URL.
+                "provider": "employer",
+                "tenant": "",
+                "requisition": "opaque-employer-alias-140",
+                "url": route["url"].rstrip("/") + "/?utm_source=duplicate",
+            }))
+            connection.execute(m.matches.insert().values({
+                **match,
+                "id": identity(
+                    "mj-req-140-employer-duplicate-match", duplicate_job_id,
+                ),
+                "job_id": duplicate_job_id,
+            }))
+        duplicate_application_id = prepare(
+            fixture.store, duplicate_job_id, application["profile_id"],
+            fixture.root,
+        )
+        with fixture.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == duplicate_application_id,
+            ).values(target="REAL"))
+            duplicate_application = dict(connection.execute(select(m.applications).where(
+                m.applications.c.id == duplicate_application_id,
+            )).mappings().one())
+            fixture.store._audit(
+                connection, duplicate_application_id, "APPLICATION_QUESTION_PREFLIGHT", {
+                    "result": "PASS",
+                    "reason": None,
+                    "observed_at": "2026-10-29T05:59:00+00:00",
+                    "profile_version": duplicate_application["profile_version"],
+                    "document_version": duplicate_application["document_version"],
+                    "route_id": duplicate_application["route_id"],
+                    "missing": [],
+                    "answer_review": [],
+                })
+        fixture.store.transition(
+            duplicate_application_id, ["PREPARED"], "FILLING",
+        )
+        fixture.store.transition(
+            duplicate_application_id, ["FILLING"], "READY_TO_SUBMIT",
+        )
+
+        policy = Policy(
+            external_submissions_enabled=True, company_limit=100,
+            hourly_limit=100, daily_limit=100,
+        )
+        fixture.grant(receipt_id="mj-req-140-employer-duplicate-first")
+        first = fixture.authorize(
+            receipt_id="mj-req-140-employer-duplicate-first", policy=policy,
+        )
+        self.assertTrue(first.allowed, first.reasons)
+        fixture.grant(
+            receipt_id="mj-req-140-employer-duplicate-second",
+            application_id=duplicate_application_id,
+        )
+        with patch(
+                "services.applications.submission_admission._utc_now",
+                return_value=fixture.now):
+            second = authorize_submission(
+                fixture.store, duplicate_application_id, confidence=100,
+                policy=policy,
+                intent_receipt_id="mj-req-140-employer-duplicate-second",
+            )
+
+        self.assertFalse(second.allowed)
+        self.assertEqual(second.reasons, ("DUPLICATE_APPLICATION",))
+        self.assertEqual(
+            fixture.store.application(duplicate_application_id)["state"],
+            "READY_TO_SUBMIT",
+        )
+        self.assertEqual(fixture.consumption_count(), 1)
+        fixture.route_probe.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

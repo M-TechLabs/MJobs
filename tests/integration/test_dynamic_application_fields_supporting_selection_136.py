@@ -6,15 +6,18 @@ before a selected form revision changed.  Refusals are read-only: earlier
 preflight receipts, user selections/edits and application progress survive
 store reopen.
 """
-from copy import deepcopy
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import nullcontext
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import func, literal, select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
@@ -1343,6 +1346,12 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         self.assertEqual(repaired.json()["fingerprint"], refreshed_fingerprint)
 
     def test_reviewed_same_version_predecessor_superseded_by_new_validated_revision(self):
+        self._reviewed_predecessor_reprepare(legacy_same_version=True)
+
+    def test_reviewed_predecessor_preserved_when_reprepare_advances_revision(self):
+        self._reviewed_predecessor_reprepare(legacy_same_version=False)
+
+    def _reviewed_predecessor_reprepare(self, *, legacy_same_version):
         support = self._upload_support("reviewed-predecessor")
         self.assertEqual(self._select_support(
             [support["revision_id"]], "support-reviewed-predecessor",
@@ -1420,20 +1429,27 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         self.assertNotEqual(new_profile_version, profile["version"])
         self._reopen()
         base = self.store.application(self.application_id)
-        reprepared = self.client.post(
-            f"/profiles/fixture/applications/{self.application_id}/reprepare",
-            json={
-                "expected_document_version": base["document_version"],
-                "expected_application_profile_version": base["profile_version"],
-                "expected_profile_version": new_profile_version,
-                "expected_state": base["state"],
-            },
-        )
+        # Reproduce the old allocator only to create a persisted legacy collision;
+        # all subsequent readback and reopen checks use the current code.
+        allocator = patch(
+            "services.documents.generate.func",
+            SimpleNamespace(max=lambda _column: func.max(literal(None))),
+        ) if legacy_same_version else nullcontext()
+        with allocator:
+            reprepared = self.client.post(
+                f"/profiles/fixture/applications/{self.application_id}/reprepare",
+                json={
+                    "expected_document_version": base["document_version"],
+                    "expected_application_profile_version": base["profile_version"],
+                    "expected_profile_version": new_profile_version,
+                    "expected_state": base["state"],
+                },
+            )
         self.assertEqual(reprepared.status_code, 200, reprepared.text)
         repaired = self.store.application(self.application_id)
         self.assertEqual(repaired["profile_version"], new_profile_version)
         self.assertEqual(
-            repaired["document_version"], application["document_version"] + 1,
+            repaired["document_version"], reviewed["version"] + (not legacy_same_version),
         )
         with self.store.engine.connect() as connection:
             cover_rows = [dict(row) for row in connection.execute(select(m.documents).where(
@@ -1447,10 +1463,10 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         replacement_cover = next(
             row for row in cover_rows if row["id"] == expected_cover_id
         )
-        self.assertEqual(len(cover_rows), 2)
+        self.assertEqual(len(cover_rows), 2 if legacy_same_version else 1)
         self.assertEqual(
             {row["id"] for row in cover_rows},
-            {expected_cover_id, reviewed["document_id"]},
+            {expected_cover_id, reviewed["document_id"]} if legacy_same_version else {expected_cover_id},
         )
         self.assertEqual(
             replacement_cover["id"],
