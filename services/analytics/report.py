@@ -186,20 +186,43 @@ def _application_window_condition(connection, profile_id: str, start: datetime,
     )
 
 
-def _legacy_tracking_status_present(connection) -> bool:
-    """Detect pre-ownership tracking events that need the hash-join fallback."""
+def _legacy_tracking_status_present(
+    connection, profile_id: str, application_window,
+) -> bool:
+    """Probe for legacy events by application identity, avoiding an audit scan."""
     context = m.audit.c.payload["application_context"]
-    return connection.execute(
-        select(literal(1)).select_from(m.audit).where(
-            m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
-            or_(
-                context["profile_id"].as_string().is_(None),
-                context["application_id"].as_string().is_(None),
-                context["target"].as_string().is_(None),
-                context["target"].as_string().notin_(_TRACKING_TARGETS),
-            ),
-        ).limit(1)
-    ).first() is not None
+    last_id = None
+    while True:
+        query = select(m.applications.c.id).where(application_window)
+        if last_id is not None:
+            query = query.where(m.applications.c.id > last_id)
+        application_ids = [
+            row[0] for row in connection.execute(
+                query.order_by(m.applications.c.id).limit(_TRACKING_BATCH_ROWS)
+            )
+        ]
+        if not application_ids:
+            return False
+        entities = [
+            identity("application-tracking", profile_id, application_id)
+            for application_id in application_ids
+        ]
+        if connection.execute(
+            select(m.audit.c.entity_id).where(
+                m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+                m.audit.c.entity_id.in_(entities),
+                or_(
+                    context["profile_id"].as_string().is_(None),
+                    context["application_id"].as_string().is_(None),
+                    context["target"].as_string().is_(None),
+                    context["target"].as_string().notin_(_TRACKING_TARGETS),
+                ),
+            ).limit(1)
+        ).first() is not None:
+            return True
+        if len(application_ids) < _TRACKING_BATCH_ROWS:
+            return False
+        last_id = application_ids[-1]
 
 
 def _tracking_status_counts(connection, profile_id: str, application_window) -> dict:
@@ -537,7 +560,9 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         manual_denominator = int(manual_row["denominator"] or 0)
         manual_count = int(manual_row["manual"] or 0)
         if applications_total:
-            if _legacy_tracking_status_present(connection):
+            if _legacy_tracking_status_present(
+                connection, profile_id, application_window,
+            ):
                 tracking_status_counts = _legacy_tracking_status_counts(
                     connection, profile_id, application_window,
                 )
