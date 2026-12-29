@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-135-SUPERSEDED-REQUIRED-MAPPINGS-READBACK-20261228",
+  "recorded_at_utc": "2026-12-28T16:14:56Z",
+  "requirement_id": "MJ-REQ-135",
+  "github_issue": 136,
+  "issue_title": "[MJ-REQ-135] Application Validation",
+  "repository": "MulattoTech/MJobs",
+  "status": "PARTIAL",
+  "canonical_pr": 2382,
+  "scope": "Complete the supported ordinary dynamic-field validation readback criterion for required stored form mappings superseded after a store reopen while the supporting selection stays current. For persisted dynamic-form snapshots, normal dynamic-field readback now validates the stored mapping rows against the selected snapshot fields and requires PASS required mapping targets to resolve against the current approved profile facts/answers, profile paths, application documents and application context. The canonical required mapping targets are bound into the dynamic-field fingerprint. A valid superseding mapping refuses the earlier expected fingerprint with 409 DYNAMIC_FIELDS_STALE; a required mapping superseded to an unavailable/empty target fails closed to scoped 200 REVIEW_REQUIRED with empty fields and null fingerprint. Refusals stay read-only: application progress, supporting selection, earlier preflight receipts and no attempts/operations survive reopen. Real external submission remains OFF.",
+  "source": {
+    "branch": "MulattoTech/sweep-1447-136-validation",
+    "verified_protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "prior_exact_head": "70f17aa2b627c1fece5c97e2cc697cf48ec55836",
+    "tested_commit": "eeb68f1fbe9d8944f7a0eeb29de01ec790009743",
+    "tested_tree": "0afa1b7a65d3b03a65d7b5743102be7c4cd4bebf",
+    "source_change_paths": [
+      "apps/api/dynamic_application_fields.py",
+      "tests/integration/test_dynamic_application_fields_supporting_selection_136.py"
+    ],
+    "source_sha256": {
+      "apps/api/dynamic_application_fields.py": "c892454e33561d6fb2de95f836a3705b0a28728317e4fd47c2f95d1c84eb7fc3",
+      "tests/integration/test_dynamic_application_fields_supporting_selection_136.py": "1c46d443cf8781d2358794c4c7085f48463c5af491c71ec0b077de33af061606"
+    }
+  },
+  "delivered_behavior": {
+    "required_stored_mapping_validation": "When a persisted preflight includes dynamic_form_metadata, normal readback validates stored mappings as a bijection with the selected snapshot fields (unique question ids, bounded question labels, all five allowlisted target lists with bounded unique typed values). For PASS preflights, every required field's stored mapping must be non-empty and resolve against the current profile snapshot facts/answers/profile paths, current application document rows for the current document version, or the application context.",
+    "superseded_mapping_fingerprint": "The dynamic-field fingerprint now includes the canonical sorted required mapping context (question id, normalized question label, sorted fact_ids/answer_ids/profile_paths/document_kinds/application_context target lists). A persisted superseding preflight that changes required stored mapping targets while the form metadata fingerprint, selected form fields and current supporting selection stay unchanged now changes the fingerprint, so the earlier expected fingerprint returns 409 DYNAMIC_FIELDS_STALE and the refreshed readback returns the new fingerprint.",
+    "unavailable_superseded_mapping_refusal": "A persisted superseding preflight that maps a required question to an unavailable profile path, an unavailable answer/fact identifier, or an empty required mapping fails closed to scoped 200 REVIEW_REQUIRED with empty fields and null fingerprint, including when an old expected fingerprint is supplied; no field rows or profile values are echoed.",
+    "progress_preserved_across_reopen": "All new checks are read-only and survive store dispose/reopen. Synthetic regressions verify application state/trace/documents, attempts (0), operations (0), the original preflight receipt payload and the current supporting selection are unchanged; only the new superseding preflight audit receipt is appended, and the refusal and refreshed fingerprints remain stable after reopening."
+  },
+  "executed_checks": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/sweep-1447-136-validation -ExpectedHead eeb68f1fbe9d8944f7a0eeb29de01ec790009743",
+      "result": "PASS",
+      "details": "Lock-matched workspace Python 3.12.10 verified on exact tested commit; pip check reported 'No broken requirements found.'; exit 0."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py -p no:cacheprovider (baseline 70f17aa2b source before fix, new tests present)",
+      "result": "FAIL_AS_EXPECTED",
+      "details": "Deterministic baseline failure: 2 new regression tests failed with 3 failed subtests and 4 prior tests passed. The valid superseding required mapping readback returned 200 with the old READY fingerprint instead of 409 DYNAMIC_FIELDS_STALE; all three unavailable/empty required mapping supersession subtests returned 200 READY fields instead of fail-closed REVIEW_REQUIRED. All pass after the source fix."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "eeb68f1fbe9d8944f7a0eeb29de01ec790009743",
+      "tests": 6,
+      "subtests": 5,
+      "duration_seconds": 24.14,
+      "details": "Focused supporting-selection and superseded-required-mapping regression file on the exact committed tree, including reopen preservation checks and no attempts/operations."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py tests/integration/test_dynamic_application_fields_preflight_136.py tests/integration/test_dynamic_application_fields_preflight_malformed_136.py tests/integration/test_dynamic_application_fields_preflight_readback_136.py tests/integration/test_dynamic_application_fields_preflight_unavailable_136.py tests/integration/test_dynamic_application_fields_stale_withdrawn_136.py tests/unit/test_application_validation_preflight_metadata_136.py tests/unit/test_preflight_metadata_readback_136.py tests/unit/test_preflight_review_restart_136.py tests/integration/test_dynamic_application_fields_api.py tests/integration/test_dynamic_application_fields_app_mount.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "eeb68f1fbe9d8944f7a0eeb29de01ec790009743",
+      "tests": 45,
+      "subtests": 109,
+      "duration_seconds": 110.13,
+      "details": "All issue-136 validation/readback fixtures plus existing dynamic-fields API/app-mount suites on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_application_supporting_documents.py tests/integration/test_fleet_t04_b_supporting_documents.py tests/integration/test_application_preflight.py tests/unit/test_application_preflight_dynamic_metadata.py tests/integration/test_fleet_t02_workday_dynamic_review.py tests/integration/test_fleet_t02_lead_dynamic_review.py tests/integration/test_application_form_review_flow.py tests/integration/test_mock_dynamic_review.py tests/unit/test_mock_dynamic_review.py tests/integration/test_fleet_t13_a_preflight_review.py tests/integration/test_legal_question_preflight.py tests/unit/test_application_validation_required_identity_136.py tests/integration/test_application_validation_135.py tests/unit/test_application_review_queue.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "eeb68f1fbe9d8944f7a0eeb29de01ec790009743 (same product/test tree 0afa1b7a65d3b03a65d7b5743102be7c4cd4bebf as working tree; only evidence commit follows)",
+      "tests": 120,
+      "subtests": 204,
+      "duration_seconds": 145.93,
+      "details": "Existing affected supporting-document, preflight, dynamic-review, Workday, form-review, legal-question, validation and review-queue unit/integration suites."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m py_compile apps/api/dynamic_application_fields.py tests/integration/test_dynamic_application_fields_supporting_selection_136.py ; .venv\\Scripts\\python.exe -m tools.verification.catalogue ; .venv\\Scripts\\python.exe -m tools.verification.progress validate ; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check ; .venv\\Scripts\\python.exe -m tools.ci.check_repository ; .venv\\Scripts\\python.exe -m tools.ownership_index --check ; git diff --check fd49c00a234553d2323cedbd53c5517cadf2f7a0..HEAD ; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "result": "PASS",
+      "revision": "eeb68f1fbe9d8944f7a0eeb29de01ec790009743",
+      "details": "Compile PASS; catalogue PASS; progress journal PASS; dashboard CURRENT; public repository policy PASS (0 errors); ownership index current; diff whitespace clean; commit provenance PASS for 2 source files."
+    }
+  ],
+  "not_run_or_limited": {
+    "hosted_ci_required": "NOT_RUN until updated branch head is pushed and PR #2382 checks run",
+    "independent_non_author_review": "NOT_RUN; Lead owns fresh exact-head review GO",
+    "one_use_secret_scan_gitleaks": "NOT_RUN; normal CI secret scan or pinned Docker image only under separate exact authority",
+    "postgresql": "NOT_RUN",
+    "redis": "NOT_RUN",
+    "live_native_ats_or_external_network": "NOT_RUN; local loopback synthetic fixtures only",
+    "external_application_submission": "OFF",
+    "full_repository_suites": "NOT_RUN",
+    "mounted_web_ui_build": "NOT_RUN; apps/web unchanged and apps/web/dist absent; browser root-flow requires a built UI and was not run",
+    "canonical_acceptance_matrix_update": "NOT_RUN; canonical planning files single-writer and left for integration owner",
+    "real_adapter_live_validation": "NOT_RUN; unsupported real adapter/live-ATS scope remains owner/integration acceptance decision"
+  },
+  "acceptance_gates_handed_to_lead": [
+    "Push exact head eeb68f1fbe9d8944f7a0eeb29de01ec790009743 to existing canonical ready PR #2382 and observe hosted CI / required plus normal secret scan on the exact pushed head.",
+    "Fresh independent non-author exact-head review GO on the pushed head and resolution of any review threads.",
+    "Owner/integration decision on MJ-REQ-135 acceptance and universal real/live-ATS validation scope; issue #136 remains OPEN/PARTIAL and only Refs #136 is used.",
+    "Canonical CAPABILITY_MATRIX/REQUIREMENT_INDEX/IMPLEMENTATION_STATE/PR_QUEUE updates and issue closure remain with authorized integration owner.",
+    "Pinned Docker Gitleaks or normal CI secret scan only under separate exact authority; no local gitleaks binary used."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_external_network": "NONE; local loopback fixture only",
+    "personal_data": "NOT_USED; explicit fictional synthetic fixtures only",
+    "real_accounts_or_captcha_workarounds": "NONE",
+    "gui_or_desktop_window": "NONE; no browser launched in this slice",
+    "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
+    "settings_or_worktree_changes": "NONE; no production/settings/credentials/fixture-guard changes; existing worktrees preserved",
+    "holds_respected": [
+      "#108 run_requests",
+      "#141 confidence gate",
+      "#465 kits",
+      "#2019",
+      "#2205",
+      "#2299",
+      "#2269",
+      "#2249 parked"
+    ]
+  }
+}
