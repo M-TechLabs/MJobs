@@ -47,6 +47,30 @@ def enqueue_operation(store, kind, entity_id, params, *, connection=None, prepar
         "params": saved_params, "state": "QUEUED", "error": None, "updated_at": now()}
     def persist(conn):
         fence_saved_search_admission(conn, kind, entity_id, params)
+        # A manual campaign request remains the same request after profile or
+        # campaign edits. Preserve its original snapshot on retries instead of
+        # turning a network retry into a second discovery operation.
+        snapshot = params.get("campaign_snapshot")
+        if (kind == "DISCOVER" and isinstance(params.get("request_id"), str)
+                and params["request_id"] and isinstance(params.get("source_id"), str)
+                and isinstance(params.get("search_profile_id"), str) and isinstance(snapshot, dict)
+                and isinstance(snapshot.get("criteria"), dict)
+                and "campaign_configuration" in snapshot["criteria"]):
+            if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            conn.execute(select(m.profiles.c.version).where(
+                m.profiles.c.id == entity_id).with_for_update()).scalar_one()
+            prior = conn.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == kind,
+                m.operations.c.entity_id == entity_id,
+                m.operations.c.params["request_id"].as_string() == params["request_id"],
+                m.operations.c.params["source_id"].as_string() == params["source_id"],
+                m.operations.c.params["search_profile_id"].as_string() == params["search_profile_id"],
+                m.operations.c.params["campaign_snapshot"]["criteria"][
+                    "campaign_configuration"]["configuration_version"].as_string().is_not(None),
+            ).limit(1)).scalar_one_or_none()
+            if prior is not None:
+                return prior
         if kind == "PREPARE" and preparation_priority:
             # Serialize request identity per profile, including across API processes.
             if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
