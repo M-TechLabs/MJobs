@@ -147,7 +147,12 @@ class Store:
                     m.metadata.create_all(connection)
             finally:
                 if not connection.invalidated:
-                    raw.execute(f"PRAGMA synchronous={int(previous_synchronous)}")
+                    if int(previous_synchronous) == 1:
+                        raw.execute("PRAGMA synchronous=NORMAL")
+                    elif int(previous_synchronous) == 2:
+                        raw.execute("PRAGMA synchronous=FULL")
+                    else:
+                        raw.execute("PRAGMA synchronous=OFF")
 
     @staticmethod
     def _business_tables():
