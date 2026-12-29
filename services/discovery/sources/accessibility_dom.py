@@ -14,6 +14,7 @@ DOM/accessibility text is empty; all other cases fail closed.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import urlsplit
 
@@ -60,6 +61,43 @@ _IDENTIFIER_LABELS = frozenset({
 _LOCATION_LABELS = frozenset({
     "location", "job location", "work location",
 })
+_OCR_PROVENANCE_KEYS = frozenset({
+    "engine", "input_sha256", "confidence_min", "confidence_mean", "line_count",
+})
+_OCR_ENGINE = "tesseract"
+_OCR_SHA256 = re.compile(r"[a-f0-9]{64}\Z")
+_OCR_MIN_CONFIDENCE = 70
+_OCR_MAX_LINES = 80
+
+
+def _validated_ocr_provenance(value):
+    """Validate and copy value-free local OCR provenance before exposing it."""
+    if type(value) is not dict or set(value) != _OCR_PROVENANCE_KEYS:
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    engine = value["engine"]
+    digest = value["input_sha256"]
+    confidence_min = value["confidence_min"]
+    confidence_mean = value["confidence_mean"]
+    line_count = value["line_count"]
+    if (engine != _OCR_ENGINE or type(digest) is not str
+            or not _OCR_SHA256.fullmatch(digest)):
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    if (type(confidence_min) is not int or type(confidence_mean) is not int
+            or not 0 <= confidence_min <= 100
+            or not 0 <= confidence_mean <= 100
+            or confidence_min < _OCR_MIN_CONFIDENCE
+            or confidence_mean < confidence_min):
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    if (type(line_count) is not int
+            or not 1 <= line_count <= _OCR_MAX_LINES):
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    return {
+        "engine": engine,
+        "input_sha256": digest,
+        "confidence_min": confidence_min,
+        "confidence_mean": confidence_mean,
+        "line_count": line_count,
+    }
 
 
 def _roles(node) -> frozenset[str]:
@@ -246,6 +284,9 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
             if not description:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             ocr_provenance = (ocr_provenance_by_card or {}).get(card_index)
+            if type(ocr_provenance) is not dict:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            ocr_provenance = _validated_ocr_provenance(ocr_provenance)
         if not description or len(description) > 50_000:
             raise SourceError("SOURCE_PAYLOAD_INVALID")
 
@@ -289,7 +330,7 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
             "description": description, "identifier": identifier,
             "url": job_url, "jobLocation": location, "datePosted": "",
         }
-        if isinstance(ocr_provenance, dict):
+        if ocr_provenance is not None:
             posting["_ocr_provenance"] = ocr_provenance
         postings.append(posting)
     return postings
@@ -334,7 +375,9 @@ class AccessibilityDomCollection(BrowserCollection):
             if page_call(image, "evaluate", verify_image, content) is not True:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             self.check()
-            from services.applications.form_ocr import recognize_source_image
+            from services.applications.form_ocr import (
+                recognize_source_image, validate_form_ocr_result,
+            )
             result = recognize_source_image(
                 screenshot,
                 source_id=self.tenant,
@@ -342,27 +385,36 @@ class AccessibilityDomCollection(BrowserCollection):
                 card_index=fallback.card_index,
                 check=self.check,
             )
-            if (result.get("reason") != "OCR_TEXT_REVIEW_REQUIRED"
-                    or result.get("confidence_min") is None
-                    or result.get("confidence_min") < 70
-                    or result.get("truncated") or result.get("redacted")
-                    or not result.get("invoked")):
+            try:
+                result = validate_form_ocr_result(result)
+            except ValueError:
+                raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+            if (result["reason"] != "OCR_TEXT_REVIEW_REQUIRED"
+                    or result["confidence_min"] is None
+                    or result["confidence_min"] < 70
+                    or result["truncated"] or result["redacted"]
+                    or not result["invoked"]):
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
-            lines = result.get("lines")
-            if not isinstance(lines, list) or not lines:
+            if (type(screenshot) is not bytes or not screenshot
+                    or result["input_sha256"] != hashlib.sha256(
+                        screenshot,
+                    ).hexdigest()):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            lines = result["lines"]
+            if not lines:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             recognized = "\n".join(
-                line["text"] for line in lines
-                if isinstance(line, dict) and isinstance(line.get("text"), str))
+                line["text"] for line in lines)
             if not recognized.strip():
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             provenance = {
-                "engine": result.get("engine"),
-                "input_sha256": result.get("input_sha256"),
-                "confidence_min": result.get("confidence_min"),
-                "confidence_mean": result.get("confidence_mean"),
-                "line_count": result.get("line_count"),
+                "engine": result["engine"],
+                "input_sha256": result["input_sha256"],
+                "confidence_min": result["confidence_min"],
+                "confidence_mean": result["confidence_mean"],
+                "line_count": result["line_count"],
             }
+            provenance = _validated_ocr_provenance(provenance)
             try:
                 return _accessibility_dom_postings(
                     content,
@@ -375,3 +427,12 @@ class AccessibilityDomCollection(BrowserCollection):
                 # One bounded OCR invocation per page; never cascade into a
                 # second image or use the first card's text for another job.
                 raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+
+    def normalize(self, raw: dict) -> dict:
+        """Persist validated value-free OCR provenance with its normalized job."""
+        normalized = super().normalize(raw)
+        if type(raw) is dict and "ocr_provenance" in raw:
+            normalized["attributes"]["ocr_provenance"] = _validated_ocr_provenance(
+                raw["ocr_provenance"]
+            )
+        return normalized
