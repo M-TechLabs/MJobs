@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 import tempfile
 import os
+import stat
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -117,3 +118,50 @@ class DatabaseProvisioningTests(unittest.TestCase):
                     "postgresql+psycopg://mjobs_runtime:secret@postgres/mjobs"):
             with self.subTest(url=url), self.assertRaises(ProvisionError):
                 runtime_url(url)
+
+    def test_runtime_credential_file_is_private_before_publication(self):
+        connection = MagicMock()
+
+        def execute(statement, parameters=None):
+            result = MagicMock()
+            query = str(statement)
+            if "FROM pg_roles" in query:
+                result.mappings.return_value.one_or_none.return_value = None
+            elif "has_database_privilege" in query:
+                result.scalar_one.return_value = False
+            elif "current_database()" in query:
+                result.scalar_one.return_value = "mjobs_test"
+            else:
+                result.scalar_one.return_value = False
+            return result
+
+        connection.execute.side_effect = execute
+        admin = MagicMock()
+        admin.begin.return_value.__enter__.return_value = connection
+        with tempfile.TemporaryDirectory() as root, patch(
+                "cli.provision_database.create_engine", return_value=admin), patch(
+                "cli.provision_database._verify_login"):
+            destination = Path(root) / "runtime-url"
+            provision("postgresql+psycopg://admin:synthetic-admin-secret@localhost/mjobs_test",
+                      destination)
+            content = destination.read_text(encoding="utf-8")
+            self.assertTrue(content.startswith("postgresql+psycopg://mjobs_runtime:"))
+            self.assertNotIn("synthetic-admin-secret", content)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+            else:
+                import msvcrt
+                from services.documents import private_storage
+
+                descriptor = os.open(destination, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+                try:
+                    handle = msvcrt.get_osfhandle(descriptor)
+                    advapi, kernel, wintypes = private_storage._win32()
+                    owner, trustees = private_storage._dacl_sid_sets(handle)
+                    current = private_storage._token_user_sid(advapi, kernel, wintypes)
+                    self.assertEqual(
+                        private_storage.file_handle_acl_verdict(handle), "private")
+                    self.assertEqual(owner, current)
+                    self.assertEqual(trustees, [(0, 0, current)])
+                finally:
+                    os.close(descriptor)

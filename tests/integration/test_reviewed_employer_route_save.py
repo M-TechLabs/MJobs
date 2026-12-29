@@ -324,6 +324,16 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
             updated_profile, expected_version=self.profile_version,
             require_expected_version=True,
         )
+        from services.automation.queue_pause import filter_paused_queue_rows
+        with self.store.engine.connect() as connection:
+            queued = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+            eligible = filter_paused_queue_rows(connection, [queued])
+        self.assertEqual(
+            [row["id"] for row in eligible], [operation_id],
+            "stale typed-route refusals must reach the worker before switch pausing",
+        )
         import rq
         import socket
         import subprocess

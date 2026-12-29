@@ -19,6 +19,7 @@ export type AnalyticsReport = {
   window_end: string;
   jobs: {total: number; timeline: TimelinePoint[]};
   applications: {total: number; timeline: TimelinePoint[]};
+  confirmations_reported_by_you?: number;
   source_effectiveness: SourceMetric[];
   company_source_effectiveness: SourceMetric[];
   source_attribution_coverage: {
@@ -227,6 +228,11 @@ export function AnalyticsDashboard({status, report, error, onRetry}: {
       <RateMetric title="Interview rate" rate={report.interview_rate} basis="user-reported pipeline outcomes"/>
       <RateMetric title="Rejection rate" rate={report.rejection_rate} basis="user-reported pipeline outcomes"/>
       <RateMetric title="ATS success rate" rate={report.ats_success_rate} basis="confirmed or unconfirmed submission outcomes"/>
+      {report.confirmations_reported_by_you !== undefined && <SummaryMetric
+        title="Confirmations reported by you"
+        value={String(report.confirmations_reported_by_you)}
+        description="Active reports for applications created in this window. Reports do not affect ATS success."
+      />}
       <RateMetric title="Manual-intervention rate" rate={report.manual_intervention_rate} basis="applications with recorded attempts"/>
     </div>
 

@@ -35,7 +35,9 @@ class WorkerQueueBindingTests(unittest.TestCase):
                     patch.object(worker_main, "dispatch_pending"):
                 worker_main.main()
                 store_type.return_value.bind_workspace_mode.assert_called_once_with("PERSONAL")
-                worker_type.assert_called_once_with([queue], connection=redis_from_url.return_value)
+                worker_type.assert_called_once_with(
+                    [queue], connection=redis_from_url.return_value, log_job_description=False
+                )
                 redis_from_url.return_value.close.assert_called_once_with()
                 store_type.return_value.engine.dispose.assert_called_once_with()
 

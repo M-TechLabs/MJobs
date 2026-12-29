@@ -13,6 +13,7 @@ from services.discovery.pipeline import discover
 from services.documents.answers import export_answers
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationPreviewIntegrationTests(unittest.TestCase):
@@ -31,6 +32,7 @@ class ApplicationPreviewIntegrationTests(unittest.TestCase):
     def test_review_inputs_are_durable_and_read_only_when_missing_preflight_is_unknown(self):
         with fixture_server() as fixture:
             discover(self.store, fixture, "fixture")
+            verify_discovered_jobs(self.store)
             job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
             application_id = prepare(self.store, job["id"], "fixture", self.root)
         export_answers(self.store, application_id, self.root, [ApplicationAnswerItem(**{

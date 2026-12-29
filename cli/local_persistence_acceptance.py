@@ -13,6 +13,9 @@ import re
 import shutil
 import tempfile
 import time
+from urllib.parse import urlencode
+
+from cli.company_source_pages import read_company_source_registry_pages
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,7 +153,13 @@ def collect(get_json, get_bytes, profile_id, application_id, *, root=ROOT):
                                    'profile_version': row['profile_version'], 'sha256': hashes})
     values['application_history'] = [{key: application[key] for key in
         ('id', 'profile_id', 'job_id', 'state', 'target', 'confirmation', 'attempts')}]
-    sources = get_json('/company-sources')['company_sources']
+    def _fail_company_sources(code):
+        raise ValueError(f'Invalid company sources response: {code}')
+    sources = read_company_source_registry_pages(
+        lambda params: get_json('/company-sources?' + urlencode(params)),
+        fail=_fail_company_sources,
+        error_code='COMPANY_SOURCE_CATALOG_INVALID',
+    )
     values['company_source_catalog'] = [
         {key: row[key] for key in SOURCE_FIELDS} for row in sorted(sources, key=lambda item: item['id'])]
     # Hash the actual local configuration, never ship its bytes or arbitrary keys.

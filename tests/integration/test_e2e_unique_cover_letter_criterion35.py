@@ -15,6 +15,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class UniqueCoverLetterCriterion35Tests(unittest.TestCase):
@@ -48,6 +49,7 @@ class UniqueCoverLetterCriterion35Tests(unittest.TestCase):
         )) as client:
             client.put("/profiles", json=self.profile).raise_for_status()
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {row["requisition"]: row for row in self.store.jobs("fixture")}
             self.assertEqual(set(jobs), set(expected_titles))
             self.assertEqual({row["title"] for row in jobs.values()}, set(expected_titles.values()))

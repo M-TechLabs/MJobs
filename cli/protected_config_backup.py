@@ -6,7 +6,6 @@ new private files. The independent recovery key is never part of the archive.
 """
 from __future__ import annotations
 
-import argparse
 import base64
 import functools
 import json
@@ -19,6 +18,8 @@ import sys
 import tempfile
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from cli.private_arguments import PrivateArgumentParser
 
 
 MAGIC = b"MJPC1\x00"
@@ -383,7 +384,7 @@ def restore_config(archive: str | Path, key_file: str | Path, destination: str |
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Encrypted backup of explicitly selected private configuration")
+    parser = PrivateArgumentParser(description="Encrypted backup of explicitly selected private configuration")
     commands = parser.add_subparsers(dest="command", required=True)
     keygen = commands.add_parser("keygen", help="Create an independent private 32-byte binary recovery key")
     keygen.add_argument("--key-file", required=True)

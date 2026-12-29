@@ -135,7 +135,7 @@ class WorkerConnectionLifecycleTests(unittest.TestCase):
         self.assert_released()
         self.redis.close.assert_called_once_with()
         self.worker_factory.assert_called_once_with(
-            ["mjobs-discovery"], connection=self.redis)
+            ["mjobs-discovery"], connection=self.redis, log_job_description=False)
 
 
 if __name__ == "__main__":

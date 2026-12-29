@@ -15,7 +15,9 @@ from sqlalchemy import func, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
-from services.company_discovery.domains import VERIFIED_METHODS, normalize_domain
+from services.company_discovery.domains import (
+    VERIFIED_METHODS, exact_company_name_key, normalize_domain,
+)
 
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
@@ -248,6 +250,37 @@ def _connection(store_or_connection):
     if isinstance(store_or_connection, Store):
         return store_or_connection.engine.connect()
     return nullcontext(store_or_connection)
+
+
+def company_identity_verified(connection, job_id, company_id, profile_id=None,
+                              company_name=None):
+    """True only when this profile confirmed the exact current name of the job's company.
+
+    The confirmation is bound to the active profile, the company identity currently
+    attached to the job, and its exact displayed name. A changed company name or a
+    job reassigned to another employer invalidates it. Other profiles' confirmations
+    and global company aliases are never used. Letter writers pass the
+    ``company_name`` they are about to print so a name read before a concurrent
+    rename cannot be written under the new confirmation.
+    """
+    if (not job_id or not company_id or not isinstance(profile_id, str)
+            or not profile_id):
+        return False
+    job_company_id = connection.execute(select(m.jobs.c.company_id).where(
+        m.jobs.c.id == job_id)).scalar_one_or_none()
+    if job_company_id != company_id:
+        return False
+    current_name = connection.execute(select(m.companies.c.name).where(
+        m.companies.c.id == company_id)).scalar_one_or_none()
+    current_key = exact_company_name_key(current_name)
+    if not current_key or (company_name is not None and company_name != current_key):
+        return False
+    confirmed_name = connection.execute(select(
+        m.company_name_confirmations.c.company_name).where(
+        m.company_name_confirmations.c.profile_id == profile_id,
+        m.company_name_confirmations.c.company_id == company_id,
+    )).scalar_one_or_none()
+    return isinstance(confirmed_name, str) and confirmed_name == current_key
 
 
 def approved_company_context_for_job(store_or_connection, job_id, company_id,

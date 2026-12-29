@@ -1,7 +1,9 @@
 """Synthetic API and SQLite proof for scoped application mode selections."""
 from copy import deepcopy
+import os
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -10,9 +12,12 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.applications.automation_mode_gate import automation_mode_blocker, dry_run_retry_blocker
+from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from workers.tasks import execute_operation
 
 def test_profile_scoped_mode_selection_cas_replay_and_reopen_are_side_effect_free():
     with tempfile.TemporaryDirectory(prefix="mjobs-automation-mode-124-") as temporary:
@@ -104,18 +109,60 @@ def test_profile_scoped_mode_selection_cas_replay_and_reopen_are_side_effect_fre
                     assert current.json()["mode"] == "ASSISTED"
                     assert current.json()["revision"] == 2
 
+                    review = client.put(path, json={
+                        "mode": "REVIEW_BEFORE_SUBMIT", "expected_revision": 2,
+                        "request_id": "mode-review-rehearsal",
+                    })
+                    assert review.status_code == 200, review.text
+                    with store.engine.connect() as connection:
+                        assert automation_mode_blocker(
+                            connection, application_id, submit=True,
+                        ) is None
+                        assert dry_run_retry_blocker(
+                            connection, {"entity_id": application_id}, lock=False,
+                        ) is None
+
+                    active = queue_mock_run(
+                        store, "fixture", application_id, submit=False,
+                        request_id="mode-change-during-run",
+                    )
+
+                    def change_mode_and_checkpoint(*args, **kwargs):
+                        changed = client.put(path, json={
+                            "mode": "MANUAL", "expected_revision": 3,
+                            "request_id": "mode-manual-while-running",
+                        })
+                        assert changed.status_code == 200, changed.text
+                        kwargs["check"]()
+                        raise AssertionError("MANUAL must stop the active run")
+
+                    with patch.dict(os.environ, {
+                        "MJOBS_OPERATION_MODE": "FIXTURE",
+                        "MJOBS_DATABASE_URL": database_url,
+                        "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                        "MJOBS_MOCK_ORIGIN": origin,
+                        "MJOBS_OUTPUT_DIR": str(root),
+                    }), patch("workers.tasks.apply_mock",
+                              side_effect=change_mode_and_checkpoint):
+                        execute_operation(active["operation_id"])
+                    with store.engine.connect() as connection:
+                        stopped = connection.execute(select(m.operations).where(
+                            m.operations.c.id == active["operation_id"])).mappings().one()
+                    assert (stopped["state"], stopped["error"]) == (
+                        "BLOCKED", "APPLICATION_AUTOMATION_MODE_MANUAL")
+
                     assert store.application(application_id) == before
                     with store.engine.connect() as connection:
                         assert connection.execute(select(func.count()).select_from(
-                            m.operations)).scalar_one() == operations_before
+                            m.operations)).scalar_one() == operations_before + 1
                         assert connection.execute(select(func.count()).select_from(
                             m.attempts)).scalar_one() == attempts_before
                         assert connection.execute(select(func.count()).select_from(
-                            m.audit).where(m.audit.c.entity_id == application_id)).scalar_one() == audit_before
+                            m.audit).where(m.audit.c.entity_id == application_id)).scalar_one() == audit_before + 1
                         assert connection.execute(select(func.count()).select_from(
                             m.application_automation_mode_changes).where(
                                 m.application_automation_mode_changes.c.application_id
-                                == application_id)).scalar_one() == 2
+                                == application_id)).scalar_one() == 4
 
             database_url = store.url
             store.engine.dispose()
@@ -126,8 +173,8 @@ def test_profile_scoped_mode_selection_cas_replay_and_reopen_are_side_effect_fre
                 with TestClient(api) as client:
                     readback = client.get(path)
                 assert readback.status_code == 200, readback.text
-                assert readback.json()["mode"] == "ASSISTED"
-                assert readback.json()["revision"] == 2
+                assert readback.json()["mode"] == "MANUAL"
+                assert readback.json()["revision"] == 4
                 assert readback.json()["external_submission_enabled"] is False
             finally:
                 reopened.engine.dispose()

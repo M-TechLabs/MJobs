@@ -68,7 +68,7 @@ UPLOAD_REJECTIONS = {
 REVIEW_REASONS = frozenset({
     None, "CREDENTIAL_FIELD", "SENSITIVE_FIELD", "AMBIGUOUS_FIELD",
     "UNSAFE_IDENTIFIER", "UNIDENTIFIABLE_FIELD", "UNSUPPORTED_FIELD_TYPE",
-    "UNKNOWN_QUESTION", "REQUIRED_FIELD_REVIEW",
+    "UNKNOWN_QUESTION", "REQUIRED_FIELD_REVIEW", "UNLABELED_REQUIRED_FIELD",
 })
 
 PRIVATE_MARKERS = (
@@ -812,6 +812,40 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
         assert adapter.validate_page(changed, previous) == {
             "status": "UNKNOWN", "reason": "FORM_CHANGED",
         }
+
+        # A control-count mismatch between analysis and validity check fails closed.
+        for validity_entries in (
+            [],
+            [{"validates": True, "valid": True}, {"validates": True, "valid": True}],
+        ):
+            mismatched = _SyntheticFormPage(
+                _contact_controls(), validity_entries,
+                url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+            )
+            mismatched_analysis = adapter.analyze_page(mismatched)
+            assert adapter.validate_page(mismatched, mismatched_analysis) == {
+                "status": "UNKNOWN", "reason": "FORM_CONTROL_COUNT_CHANGED",
+            }, (provider, validity_entries)
+
+        # Malformed per-control validity entries fail closed as REVIEW_REQUIRED.
+        bad_entries = (
+            None,
+            {"valid": True},
+            {"validates": "yes", "valid": True},
+            {"validates": True},
+            {"validates": False, "valid": "yes"},
+            {"validates": 1, "valid": 1},
+            {"validates": True, "valid": True, "extra": True},
+        )
+        for bad_entry in bad_entries:
+            malformed = _SyntheticFormPage(
+                _contact_controls(), [bad_entry],
+                url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+            )
+            malformed_analysis = adapter.analyze_page(malformed)
+            assert adapter.validate_page(malformed, malformed_analysis) == {
+                "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
+            }, (provider, bad_entry)
 
         # Unknown custom questions and file controls retain each provider's
         # established review policy; Greenhouse's metadata-only acceptance is

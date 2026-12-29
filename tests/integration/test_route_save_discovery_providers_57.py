@@ -29,7 +29,7 @@ NEW_PROVIDERS = (
     "ashby", "workable", "smartrecruiters", "jobvite", "workday", "recruitee",
 )
 COLLECTORLESS_PROVIDERS = (
-    "ashby", "smartrecruiters", "jobvite", "workday", "recruitee",
+    "ashby", "jobvite", "workday",
 )
 ROUTE_FIELDS = ("id", "job_id", "company_id", "provider", "tenant", "requisition", "url")
 
@@ -186,7 +186,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             )
 
     def test_verified_route_providers_persist_exact_reviewed_intent_provenance(self):
-        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever", "workable"})
+        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever", "recruitee", "smartrecruiters", "workable"})
         self.assertEqual(DISCOVERY_PROVIDERS, {
             "greenhouse", "lever", "ashby", "workable",
             "smartrecruiters", "jobvite", "workday", "recruitee",
@@ -569,12 +569,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
         self.assertEqual(self.operation_count(), 0)
 
     def test_collectorless_tenants_are_review_only_and_do_not_count_as_queued(self):
-        # MJ-REQ-056 trigger text says queue discovery on an ATS redirect without
-        # qualifying provider support. Without a bounded collector there is no
-        # safe executable queue entry, so these tenants stay NEEDS_ORIGIN_REVIEW
-        # with no operation and cannot approve; this is an unmet gap, not a queue.
-        # Workable has a bounded collector and is covered by the collector-backed
-        # queue test below; Recruitee is discovery-only here and remains in this set.
+        # A verified route cannot authorize collection without a bounded adapter.
         self.assertEqual(
             set(COLLECTORLESS_PROVIDERS),
             DISCOVERY_PROVIDERS - COLLECTOR_PROVIDERS,

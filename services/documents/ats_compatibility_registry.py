@@ -30,18 +30,29 @@ from services.documents.ats_resume_compatibility import (
     _profile_valid,
     evaluate_ats_resume_compatibility,
 )
+from services.documents.ats_applicability import (
+    ApplicationEmployerTenantApplicability,
+    AtsApplicabilityError,
+    resolve_application_employer_tenant_applicability,
+)
 from services.documents.library import read_library_document
 from services.documents.uploads import UploadIntegrityError, read_resume
 
 
 PROFILE_APPLICABILITY_GENERIC = "GENERIC_LOCAL_ONLY"
 PROFILE_APPLICABILITY_PROVIDER = "PROVIDER_SCOPED_UNVERIFIED"
+PROFILE_APPLICABILITY_INVALID = "UNVERIFIED_INVALID_PROFILE"
+PROFILE_INTEGRITY_VERIFIED = "VERIFIED"
+PROFILE_INTEGRITY_EVIDENCE_MISMATCH = "EVIDENCE_MISMATCH"
+PROFILE_INTEGRITY_INVALID = "INVALID_PROFILE"
 
 LIMITATIONS = (
-    "These are local format and text-parser observations for the selected bytes, "
-    "not an employer hiring score, ranking, or prediction of hiring outcomes.",
-    "Provider-specific applicability and rules remain UNKNOWN unless verified "
-    "provider applicability and source evidence exist.",
+    "This score measures compatibility with MJobs' own parser only and does not "
+    "predict how any employer or vendor system reads a resume. It is not an "
+    "employer hiring score, ranking, or prediction of hiring outcomes.",
+    "Vendor-specific resume profiles are moved to after 1.0; provider-specific "
+    "applicability and rules remain UNKNOWN unless verified provider applicability "
+    "and source evidence exist.",
     "The original document was read only; no resume bytes, facts, or profile "
     "versions were modified.",
 )
@@ -57,8 +68,8 @@ _BUILTIN_EVIDENCE = (
     b"MJobs local resume parser contract, version 1.\n"
     b"Accepted input: PDF, DOCX and UTF-8 TXT files of at most 10 MiB.\n"
     b"Observation: whether readable text was extracted from the selected bytes.\n"
-    b"Scope: MJobs's own local parser only. This is not evidence about how any "
-    b"applicant tracking system reads, ranks or rejects a document.\n"
+    b"Scope: Compatibility with MJobs' own parser only. This does not predict "
+    b"how any employer or vendor system reads a resume, ranks it, or rejects it.\n"
 )
 
 
@@ -171,6 +182,58 @@ def _evidence_metadata(rows: list) -> list[dict]:
     ]
 
 
+def _materialize_profile(row, evidence_rows: list) -> tuple[dict, dict[str, bytes]]:
+    record = dict(row)
+    profile = {
+        "schema_version": 1,
+        "provider": record.get("provider"),
+        "version": record.get("version"),
+        "effective_from": record.get("effective_from"),
+        "expires_on": record.get("expires_on"),
+        "evidence": _evidence_metadata(evidence_rows),
+        "rules": deepcopy(record.get("rules")),
+    }
+    content: dict[str, bytes] = {}
+    for item in evidence_rows:
+        evidence_id = item.get("evidence_id")
+        raw_content = item.get("content")
+        if type(evidence_id) is str and type(raw_content) is bytes:
+            content[evidence_id] = raw_content
+    return profile, content
+
+
+def _readback_integrity(row, evidence_rows: list) -> str:
+    """Verify stored profile metadata and canonical evidence for readback."""
+    record = dict(row)
+    profile, content = _materialize_profile(record, evidence_rows)
+    structure_valid = (
+        _valid_text(record.get("id"), max_chars=MAX_PROFILE_ID_CHARS)
+        and len(content) <= MAX_PROFILE_EVIDENCE
+        and sum(len(value) for value in content.values())
+        <= MAX_EVIDENCE_TOTAL_BYTES
+        and _profile_valid(profile, content, verify_evidence_digests=False)
+    )
+    if structure_valid:
+        scope_key = record.get("scope_key")
+        if scope_key is not None and scope_key != _scope_key(profile):
+            structure_valid = False
+    if not structure_valid:
+        return PROFILE_INTEGRITY_INVALID
+    if not _profile_valid(profile, content, verify_evidence_digests=True):
+        return PROFILE_INTEGRITY_EVIDENCE_MISMATCH
+    return PROFILE_INTEGRITY_VERIFIED
+
+
+def _safe_date(value: object) -> str:
+    if type(value) is not str or len(value) != 10:
+        return "unknown"
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return "unknown"
+    return value
+
+
 def _validity(row, as_of: str | None) -> str:
     if as_of is None:
         return "UNSPECIFIED"
@@ -181,17 +244,64 @@ def _validity(row, as_of: str | None) -> str:
     return "EFFECTIVE"
 
 
-def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
+def _summary(
+    row,
+    evidence_rows: list,
+    *,
+    as_of: str | None,
+    integrity: str | None = None,
+) -> dict:
+    if integrity is None:
+        integrity = _readback_integrity(row, evidence_rows)
+    if integrity == PROFILE_INTEGRITY_INVALID:
+        record = dict(row)
+        safe_id = (
+            record.get("id")
+            if _valid_text(record.get("id"), max_chars=MAX_PROFILE_ID_CHARS)
+            else "invalid-profile"
+        )
+        provider = record.get("provider")
+        if type(provider) is not str or provider not in _PROVIDERS:
+            provider = None
+        version = (
+            record.get("version")
+            if _valid_text(record.get("version"), max_chars=64)
+            else "unknown"
+        )
+        return {
+            "ats_profile_id": safe_id,
+            "provider": provider,
+            "applicability": PROFILE_APPLICABILITY_INVALID,
+            "version": version,
+            "effective_from": _safe_date(record.get("effective_from")),
+            "expires_on": _safe_date(record.get("expires_on")),
+            "validity": "INVALID_PROFILE",
+            "rules": [],
+            "evidence": [],
+            "limitations": [
+                "Stored compatibility profile failed readback validation and is "
+                "not presented as applicable; evaluation remains UNKNOWN until "
+                "the stored metadata and canonical evidence are restored.",
+            ],
+            "integrity": PROFILE_INTEGRITY_INVALID,
+        }
     provider = row["provider"]
     rules = deepcopy(row["rules"]) if type(row["rules"]) is list else []
     limitations = [
         "Profile applicability is limited to the recorded rule scope and source "
-        "evidence; provider-specific applicability is unverified.",
+        "evidence; vendor-specific resume profiles are moved to after 1.0 and "
+        "provider-specific applicability is unverified.",
     ]
     if any(rule.get("evaluator") == "PROVIDER_RULE_UNAVAILABLE" for rule in rules):
         limitations.append(
             "Provider-scoped rules without verified evidence remain UNKNOWN and "
             "are not converted into compatibility claims."
+        )
+    if integrity == PROFILE_INTEGRITY_EVIDENCE_MISMATCH:
+        limitations.append(
+            "Stored profile evidence bytes no longer match their recorded "
+            "SHA-256; evaluation fails closed to UNKNOWN until the evidence is "
+            "restored."
         )
     return {
         "ats_profile_id": row["id"],
@@ -207,6 +317,7 @@ def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
         "rules": rules,
         "evidence": _evidence_metadata(evidence_rows),
         "limitations": limitations,
+        "integrity": integrity,
     }
 
 
@@ -252,8 +363,8 @@ def _builtin_record() -> tuple[dict, list[dict]]:
             "scope": "GENERIC",
             "evaluator": "LOCAL_FORMAT_SUPPORTED",
             "confidence": 1.0,
-            "explanation": "MJobs's local parser accepts this file format. This says "
-                           "nothing about which formats an employer's ATS accepts.",
+            "explanation": "MJobs' own parser accepts this file format. This does not "
+                           "predict how any employer or vendor system reads a resume.",
             "evidence_refs": [_BUILTIN_EVIDENCE_ID],
         },
         {
@@ -261,8 +372,9 @@ def _builtin_record() -> tuple[dict, list[dict]]:
             "scope": "GENERIC",
             "evaluator": "LOCAL_PARSER_TEXT_AVAILABLE",
             "confidence": 1.0,
-            "explanation": "MJobs's local parser extracted readable text from these "
-                           "bytes. An employer's ATS may parse them differently.",
+            "explanation": "MJobs' own parser extracted readable text from these bytes. "
+                           "This does not predict how any employer or vendor system "
+                           "reads a resume.",
             "evidence_refs": [_BUILTIN_EVIDENCE_ID],
         },
     ]
@@ -537,6 +649,7 @@ def _unknown_result(
         "signals": [],
         "score": None,
         "score_kind": None,
+        "score_label": None,
         "scoring_explanation": None,
         "limitations": list(LIMITATIONS) + list(extra_limitations),
     }
@@ -591,6 +704,7 @@ def evaluate_document_compatibility(
     ats_provider: object = None,
     ats_profile_id: object = None,
     as_of: object = None,
+    application_id: object = None,
 ) -> dict:
     """Read one profile-owned resume and evaluate it without mutating state."""
 
@@ -626,6 +740,8 @@ def evaluate_document_compatibility(
     selected_profile_id: str | None = None
     profile_scope: str | None = None
     extra_limitations: tuple[str, ...] = ()
+    provider_applicability = None
+    applicability_authority = None
     if type(as_of) is not str or len(as_of) != 10:
         return _unknown_result(
             "EVALUATION_DATE_INVALID",
@@ -698,9 +814,44 @@ def evaluate_document_compatibility(
                     _choose_profile(generic_rows, checked_as_of) or BUILTIN_PROFILE_ID
                 )
                 extra_limitations = (
-                    "No provider-scoped compatibility profile is registered for "
-                    "this ATS provider; only generic local observations are shown.",
+                    "Vendor-specific resume profiles are moved to after 1.0. No "
+                    "provider-scoped compatibility profile is registered for this "
+                    "ATS provider; only generic compatibility with MJobs' own parser "
+                    "is shown, and it does not predict how any employer or vendor "
+                    "system reads a resume.",
                 )
+
+    if application_id is not None:
+        try:
+            resolution = resolve_application_employer_tenant_applicability(
+                store,
+                owner_profile_id,
+                application_id,
+            )
+        except AtsApplicabilityError as error:
+            _fail(error.code, str(error), error.status_code)
+        provider_applicability = {
+            "status": resolution["status"],
+            "basis": resolution["basis"],
+            "application_id": resolution["application_id"],
+            "route_id": resolution["route_id"],
+            "provider": resolution["provider"],
+            "tenant_sha256": resolution["tenant_sha256"],
+        }
+        applicability_authority = ApplicationEmployerTenantApplicability(resolution)
+        if resolution["status"] == "VERIFIED":
+            extra_limitations += (
+                "Provider applicability is limited to the verified persisted "
+                "employer/tenant ATS route evidence for the selected application; "
+                "provider-scoped rules remain UNKNOWN without verified provider "
+                "rule evidence.",
+            )
+        else:
+            extra_limitations += (
+                "No verified employer/tenant ATS route evidence exists for the "
+                "selected application; provider-specific applicability remains "
+                "UNKNOWN and provider-scoped rules remain UNKNOWN.",
+            )
 
     evaluation = evaluate_ats_resume_compatibility(
         document_bytes,
@@ -709,8 +860,17 @@ def evaluate_document_compatibility(
         registry_authority=AtsCompatibilityRegistry(store),
         selected_document_sha256=record.get("sha256"),
         as_of=checked_as_of,
+        applicability_authority=applicability_authority,
     )
     result = dict(evaluation)
+    if provider_applicability is not None:
+        if result.get("reason") == "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH":
+            extra_limitations += (
+                "The verified employer/tenant ATS provider for the selected "
+                "application does not match the selected compatibility profile; "
+                "no provider-specific compatibility signals are reported.",
+            )
+        result["provider_applicability"] = provider_applicability
     input_sha256_after = result.get("input_sha256_after")
     document_unchanged = (
         result.get("document_sha256") == document_sha256

@@ -22,6 +22,7 @@ from services.company_discovery.monitoring import source_version
 from services.discovery.pipeline import discover, MockClient
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
+from workers.dispatch import _pending_operations
 from workers.operations import claim
 from workers.tasks import execute_operation
 
@@ -71,6 +72,26 @@ class FixtureCompanyMonitoringTests(unittest.TestCase):
     def configure(self, **values):
         return monitor.configure_fixture_monitoring(self.store, self.origin, 'fixture', self.source['id'],
             source_version(self.source), 0, 300, **values)
+
+    def set_company_discovery_switch(self, store, enabled):
+        from apps.api.main import create_app
+        with TestClient(create_app(store, self.origin, Path(self.directory.name),
+                                   operation_mode='FIXTURE')) as api:
+            current = api.get('/profiles/fixture/automation-switches')
+            self.assertEqual(current.status_code, 200, current.text)
+            body = current.json()
+            saved = api.put('/profiles/fixture/automation-switches', json={
+                'expected_version': body['version'],
+                'switches': {
+                    **body['switches'],
+                    'company_discovery_enabled': enabled,
+                },
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+
+    def pending_operation_ids(self, store):
+        with store.engine.connect() as connection:
+            return {row['id'] for row in _pending_operations(connection)}
 
     def queued(self):
         configured = self.configure()
@@ -183,19 +204,12 @@ class FixtureCompanyMonitoringTests(unittest.TestCase):
         )
         self.assertEqual(self.store.count("worker_operations"), 0)
 
-    def test_queued_fixture_refresh_blocks_when_company_discovery_switch_turns_off(self):
+    def test_queued_fixture_refresh_pauses_when_company_discovery_switch_turns_off(self):
         configured = self.configure()
         due = datetime.fromisoformat(configured['next_due'])
         scheduled = monitor.schedule_fixture_sources(self.store, self.origin, at=due)['scheduled']
         self.assertEqual(len(scheduled), 1)
-        self.store.save_profile({
-            **PROFILE,
-            "preferences": {
-                "automation_switches": {
-                    **SWITCHES, "company_discovery_enabled": False,
-                },
-            },
-        })
+        self.set_company_discovery_switch(self.store, False)
         environment = {
             "MJOBS_DATABASE_URL": self.store.url,
             "MJOBS_OPERATION_MODE": "FIXTURE",
@@ -209,24 +223,25 @@ class FixtureCompanyMonitoringTests(unittest.TestCase):
         ):
             result = execute_operation(scheduled[0]["operation_id"])
 
-        self.assertEqual(result["status"], "BLOCKED", result)
-        self.assertEqual(result["error_category"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
+        with self.store.engine.connect() as connection:
+            row = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == scheduled[0]['operation_id'],
+            )).mappings().one())
+            self.assertFalse(monitor.fixture_refresh_saved(connection, row))
+        self.assertEqual((row['state'], row['attempt_count']), ('QUEUED', 0))
+        self.assertIsNone(monitor.read_fixture_monitoring(
+            self.store, self.origin, 'fixture', self.source['id'],
+        )['completed_operation_id'])
 
-    def test_switch_blocked_refresh_releases_monitor_and_resumes_cleanly(self):
+    def test_switch_paused_refresh_survives_restart_and_resumes_same_operation_once(self):
         configured = self.configure()
         due = datetime.fromisoformat(configured['next_due'])
         scheduled = monitor.schedule_fixture_sources(self.store, self.origin, at=due)['scheduled']
         self.assertEqual(len(scheduled), 1)
-        blocked_id = scheduled[0]["operation_id"]
-        disabled = {
-            **PROFILE,
-            "preferences": {
-                "automation_switches": {
-                    **SWITCHES, "company_discovery_enabled": False,
-                },
-            },
-        }
-        self.store.save_profile(disabled)
+        operation_id = scheduled[0]["operation_id"]
+        self.set_company_discovery_switch(self.store, False)
         environment = {
             "MJOBS_DATABASE_URL": self.store.url,
             "MJOBS_OPERATION_MODE": "FIXTURE",
@@ -237,54 +252,74 @@ class FixtureCompanyMonitoringTests(unittest.TestCase):
             MockClient, "get",
             side_effect=AssertionError("fixture monitoring must not fetch after switch OFF"),
         ):
-            blocked = execute_operation(blocked_id)
-        self.assertEqual(blocked["status"], "BLOCKED", blocked)
-        self.assertEqual(blocked["error_category"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
-        state = monitor.read_fixture_monitoring(self.store, self.origin, 'fixture', self.source['id'])
-        self.assertEqual(state["status"], "SCHEDULED")
-        self.assertEqual(state["operation_id"], blocked_id)
-        self.assertEqual(state["failure_count"], 0)
+            paused = execute_operation(operation_id)
+        self.assertEqual(paused["status"], "PAUSED", paused)
+        self.assertEqual(paused["error"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
+        self.assertNotIn(operation_id, self.pending_operation_ids(self.store))
 
-        skipped = monitor.schedule_fixture_sources(self.store, self.origin, at=due)
-        self.assertEqual(skipped["scheduled"], [])
-        self.assertIn(
-            {"source_id": self.source["id"], "reason": "AUTOMATION_COMPANY_DISCOVERY_DISABLED"},
-            skipped["skipped"],
-        )
+        reopened = Store(self.store.url)
+        try:
+            with reopened.engine.connect() as connection:
+                operation = dict(connection.execute(select(m.operations).where(
+                    m.operations.c.id == operation_id,
+                )).mappings().one())
+            self.assertEqual((operation['state'], operation['attempt_count']), ('QUEUED', 0))
+            state = monitor.read_fixture_monitoring(
+                reopened, self.origin, 'fixture', self.source['id'],
+            )
+            self.assertEqual(state['status'], 'SCHEDULED')
+            self.assertEqual(state['operation_id'], operation_id)
+            self.assertEqual(state['failure_count'], 0)
+            self.assertIsNone(state['last_error'])
+            self.assertNotIn(operation_id, self.pending_operation_ids(reopened))
 
-        self.store.save_profile({
-            **PROFILE,
-            "preferences": {
-                "automation_switches": {
-                    **SWITCHES, "company_discovery_enabled": True,
-                },
-            },
-        })
-        resumed = monitor.schedule_fixture_sources(self.store, self.origin, at=due)
-        self.assertEqual(len(resumed["scheduled"]), 1, resumed)
-        resumed_id = resumed["scheduled"][0]["operation_id"]
-        self.assertNotEqual(resumed_id, blocked_id)
-        state = monitor.read_fixture_monitoring(self.store, self.origin, 'fixture', self.source['id'])
-        self.assertEqual(state["status"], "SCHEDULED")
-        self.assertEqual(state["operation_id"], resumed_id)
-        self.assertEqual(state["failure_count"], 0)
-        self.assertIsNone(state["last_error"])
-        with self.store.engine.connect() as connection:
-            operation = dict(connection.execute(select(m.operations).where(
-                m.operations.c.id == resumed_id,
-            )).mappings().one())
-        self.assertEqual(operation["state"], "QUEUED")
-        self.assertEqual(operation["params"]["scheduled_for"], due.isoformat())
-        self.assertEqual(operation["params"]["predecessor_operation_id"], blocked_id)
+            skipped = monitor.schedule_fixture_sources(reopened, self.origin, at=due)
+            self.assertEqual(skipped['scheduled'], [])
+            self.assertIn(
+                {'source_id': self.source['id'],
+                 'reason': 'AUTOMATION_COMPANY_DISCOVERY_DISABLED'},
+                skipped['skipped'],
+            )
+            self.set_company_discovery_switch(reopened, True)
 
-        with patch.dict(os.environ, environment):
-            completed = execute_operation(resumed_id)
-        self.assertEqual(completed["status"], "COMPLETED", completed)
-        state = monitor.read_fixture_monitoring(self.store, self.origin, 'fixture', self.source['id'])
-        self.assertEqual(state["status"], "HEALTHY")
-        self.assertEqual(state["failure_count"], 0)
-        self.assertIsNone(state["last_error"])
-        self.assertEqual(state["completed_operation_id"], resumed_id)
+            tick = monitor.schedule_fixture_sources(reopened, self.origin, at=due)
+            self.assertEqual(tick['scheduled'], [], tick)
+            pending = self.pending_operation_ids(reopened)
+            self.assertIn(operation_id, pending)
+            state = monitor.read_fixture_monitoring(
+                reopened, self.origin, 'fixture', self.source['id'],
+            )
+            self.assertEqual(state['operation_id'], operation_id)
+
+            with patch.dict(os.environ, environment):
+                completed = execute_operation(operation_id)
+            self.assertEqual(completed['status'], 'COMPLETED', completed)
+            with reopened.engine.connect() as connection:
+                operation = dict(connection.execute(select(m.operations).where(
+                    m.operations.c.id == operation_id,
+                )).mappings().one())
+                receipts = [dict(row) for row in connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == self.source['id'],
+                    m.audit.c.action == 'FIXTURE_COMPANY_SOURCE_REFRESHED',
+                )).mappings()]
+                self.assertTrue(monitor.fixture_refresh_saved(connection, operation))
+            self.assertEqual((operation['state'], operation['attempt_count']), ('COMPLETED', 1))
+            self.assertEqual(len(receipts), 1)
+            state = monitor.read_fixture_monitoring(
+                reopened, self.origin, 'fixture', self.source['id'],
+            )
+            self.assertEqual(state['completed_operation_id'], operation_id)
+            with patch.dict(os.environ, environment):
+                replay = execute_operation(operation_id)
+            self.assertEqual(replay['status'], 'ALREADY_CLAIMED_OR_CAPACITY')
+            with reopened.engine.connect() as connection:
+                receipt_count = len(connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == self.source['id'],
+                    m.audit.c.action == 'FIXTURE_COMPANY_SOURCE_REFRESHED',
+                )).all())
+            self.assertEqual(receipt_count, 1)
+        finally:
+            reopened.engine.dispose()
 
     def test_overflow_or_foreign_payload_commits_no_receipt(self):
         operation = self.queued()

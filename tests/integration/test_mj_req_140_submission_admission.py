@@ -8,13 +8,61 @@ from sqlalchemy import func, select, update
 
 from packages.domain.safety import Policy
 from packages.persistence import models as m
+from packages.persistence.application_automation_modes import set_application_automation_mode
 from packages.persistence.store import identity
+from services.applications.adapter_confidence import REASON_VERIFIED
+from services.applications.auto_submit_facts import build_auto_submit_facts, record_captcha_observation
 from services.applications.submission_admission import (
     authorize_submission,
     grant_live_submission_intent,
 )
 from services.documents.generate import prepare
 from tests.integration import test_live_submission_intent_admission as fixture_support
+from tests.integration.test_source_policy_gate_consumers_126 import _RealAdmissionFixture
+
+
+class SavedAutoSubmitConfidenceTests(unittest.TestCase):
+    def test_provider_permission_cannot_override_the_verified_adapter_ceiling(self):
+        # Synthetic admission only. The fixture rejects every route probe and
+        # has no transport for submitting an application.
+        for permitted in (False, True):
+            with self.subTest(source_permitted=permitted):
+                fixture = _RealAdmissionFixture(self, {
+                    "automation_switches": {"auto_submit_enabled": True},
+                    "source_submission_policy": {
+                        "sources": {"greenhouse": {"autofill": True, "autosubmit": permitted}},
+                        "unknown": {"autofill": False, "autosubmit": False},
+                    },
+                }, provider="greenhouse")
+                store, app_id = fixture.store, fixture.application_id
+                with patch("packages.persistence.application_automation_modes.configured_submission_policy",
+                           return_value=fixture.policy):
+                    set_application_automation_mode(
+                        store, "fixture", app_id, mode="AUTO_SUBMIT", expected_revision=0,
+                        request_id="saved-auto-submit")
+                record_captcha_observation(store, "fixture", app_id, detected=False)
+                with store.engine.begin() as connection:
+                    connection.execute(update(m.matches).where(
+                        m.matches.c.job_id == fixture.application["job_id"],
+                    ).values(score=92))
+                    facts, basis = build_auto_submit_facts(
+                        connection, fixture.application, external_submissions_enabled=True)
+                self.assertEqual(basis["application_adapter_confidence"], REASON_VERIFIED)
+                self.assertEqual(facts["application_adapter_confidence"], 80)
+                self.assertIs(facts["source_autosubmit_enabled"], permitted)
+                with patch("services.applications.submission_admission._utc_now",
+                           return_value=fixture.now):
+                    decision = authorize_submission(
+                        store, app_id, facts["application_adapter_confidence"], fixture.policy,
+                        intent_receipt_id=fixture.receipt_id)
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reasons, (
+                    "AUTO_SUBMIT_RULE_DENIED",
+                    "AUTO_SUBMIT_RULE_application_adapter_confidence_RULE_FAILED",
+                ) if permitted else ("SOURCE_AUTOSUBMIT_DISABLED",))
+                self.assertEqual(fixture.consumption_count(), 0)
+                self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+                fixture.route_probe.assert_not_called()
 
 
 class MJReq140SubmissionAdmissionTests(unittest.TestCase):

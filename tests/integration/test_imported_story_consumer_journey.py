@@ -19,6 +19,7 @@ from services.documents.history import (
     validated_resume_preview,
 )
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 class ImportedStoryConsumerJourneyTests(unittest.TestCase):
@@ -68,6 +69,7 @@ class ImportedStoryConsumerJourneyTests(unittest.TestCase):
                 "requisition": "imported-story-journey",
                 "url": "https://jobs.example.test/imported-story-journey",
             })
+        verify_job_company(self.store, self.store.job(self.job_id))
         self.original_profile = deepcopy(self.store.profile("fixture"))
         self.original_facts = self._rows(m.facts)
         self._open_client()

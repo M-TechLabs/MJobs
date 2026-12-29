@@ -126,7 +126,11 @@ class ApplicationAutomationModePreferenceBrowserTests(unittest.TestCase):
                 automatic = mode.locator("option[value='AUTO_SUBMIT']")
                 expect(automatic).to_be_disabled()
                 expect(preference).to_contain_text(
-                    "Automatic submission is unavailable: EXTERNAL_SUBMISSION_DISABLED")
+                    "Auto-submit is unavailable in MJobs 1.0.")
+                expect(preference).to_contain_text("Greenhouse, Lever and Ashby")
+                expect(preference).to_contain_text("80/100")
+                expect(preference).to_contain_text("96/100")
+                expect(preference).to_contain_text("submit it yourself")
                 expect(preference).to_contain_text("This setting saves your preference.")
 
                 mode.select_option("ASSISTED")
@@ -167,7 +171,7 @@ class ApplicationAutomationModePreferenceBrowserTests(unittest.TestCase):
                 persisted = page.get_by_role("region", name="Application automation preference", exact=True)
                 expect(persisted.get_by_label("Preferred application mode", exact=True)).to_have_value("ASSISTED")
                 expect(persisted).to_contain_text(
-                    "Automatic submission is unavailable: EXTERNAL_SUBMISSION_DISABLED")
+                    "Auto-submit is unavailable in MJobs 1.0.")
                 expect(page.get_by_role("region", name="Application pipeline", exact=True)).to_be_visible()
                 self.assertEqual(external_requests, [])
                 self.assertEqual(unexpected_writes, [])

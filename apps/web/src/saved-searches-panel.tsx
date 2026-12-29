@@ -101,10 +101,16 @@ function formatIntervalSummary(scheduler?: SavedSearchSchedulerPayload): string 
 }
 
 function formatCriteriaSummary(search: SavedSearchItem): string {
-  const titles = search.criteria.include_titles.length
-    ? search.criteria.include_titles.join(', ')
+  const includeTitles = Array.isArray(search.criteria?.include_titles)
+    ? search.criteria.include_titles
+    : [];
+  const employmentTypes = Array.isArray(search.criteria?.employment_types)
+    ? search.criteria.employment_types
+    : [];
+  const titles = includeTitles.length
+    ? includeTitles.join(', ')
     : 'Any title';
-  return `${titles} — ${formatRemoteLabel(search.criteria.remote)}, ${formatEmploymentLabel(search.criteria.employment_types)}`;
+  return `${titles} — ${formatRemoteLabel(search.criteria?.remote)}, ${formatEmploymentLabel(employmentTypes)}`;
 }
 
 function formatLocationMeta(search: SavedSearchItem): string | null {

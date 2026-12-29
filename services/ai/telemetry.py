@@ -245,15 +245,15 @@ class AggregateTelemetryReport(TypedDict):
 
 class ProviderInvoiceReconciliationReport(TypedDict):
     status: Literal[
-        "RECONCILED", "VARIANCE", "NO_RECORDED_USAGE", "USAGE_UNAVAILABLE",
-        "UNMATCHED_REQUEST_IDS", "CURRENCY_CONVERSION_REQUIRED",
-        "INVALID_INVOICE", "DUPLICATE_INVOICE",
+        "RECONCILED", "VARIANCE", "NOT_CONVERTED", "NO_RECORDED_USAGE",
+        "USAGE_UNAVAILABLE", "UNMATCHED_REQUEST_IDS", "INVALID_INVOICE",
+        "DUPLICATE_INVOICE",
     ]
     reason_code: str | None
     invoice_id: str | None
     provider: str | None
     currency: str | None
-    currency_provenance: Literal["USD_NATIVE", "EXPLICIT_EXCHANGE_RATE", "UNAVAILABLE"]
+    currency_provenance: Literal["USD_NATIVE", "NOT_CONVERTED", "UNAVAILABLE"]
     exchange_rate_to_usd: float | None
     subtotal_usd: float | None
     tax_usd: float | None
@@ -272,6 +272,7 @@ class ProviderInvoiceReconciliationSummary(TypedDict):
     status: Literal["NO_INVOICES", "RECONCILED", "VARIANCE", "INCOMPLETE"]
     reason_code: str | None
     invoice_count: int
+    not_converted_invoice_count: int
     actual_cost_usd: float | None
     actual_cost_provenance: Literal[
         "PROVIDER_INVOICE_TOTAL", "UNAVAILABLE", "NO_RECORDED_PROVIDER_INVOICE"
@@ -966,9 +967,11 @@ class LLMTelemetryEngine:
     ) -> ProviderInvoiceReconciliationSummary:
         """Reconcile synthetic/provider invoices against recorded attempt usage.
 
-        Does not mutate attempt costs or budget spend: invoice totals remain
-        invoice-scope provenance, and unresolved currency or usage comparisons
-        fail closed instead of guessing exchange or allocation rules.
+        Reports US dollars only and does not mutate attempt costs or budget
+        spend: USD invoice totals remain invoice-scope provenance, charges billed
+        in another currency (including tax and credits) are marked NOT_CONVERTED
+        and excluded from USD totals, and unresolved usage comparisons fail closed
+        instead of guessing exchange or allocation rules.
         """
         with self._lock:
             attempts = list(self._attempts)

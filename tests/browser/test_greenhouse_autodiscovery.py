@@ -125,7 +125,8 @@ class GreenhouseAutodiscoveryBrowserTests(unittest.TestCase):
                     page.get_by_role('button', name='Sources', exact=True).click()
                     card = page.get_by_role('article', name=company_name + ' source', exact=True)
                     if reviewed:
-                        card = card.filter(has_text='Automatic collection')
+                        card = card.filter(has=page.get_by_role(
+                            'region', name=f'Automatic collection for {company_name}', exact=True))
                     expect(card).to_have_count(1)
                     expect(card).to_contain_text('Automatic collection')
                     expect(card).to_contain_text('Active')

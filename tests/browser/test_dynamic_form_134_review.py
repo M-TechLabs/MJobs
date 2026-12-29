@@ -39,6 +39,8 @@ from services.applications.preflight import (
 from services.applications.rehearsal_store import RehearsalStoreError
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.browser import test_mock_run_controls as flow
 
@@ -465,10 +467,13 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             country = next(row for row in questions["questions"] if row["id"] == "country")
             self.assertEqual(country["tag"], "select")
             self.assertEqual(country["options"], ["United States", "Canada"])
-            result = approved_preflight(
-                PROFILE, {"provider": "mock-ats", "tenant": "example", "requisition": "B",
-                          "url": origin + "/ats/apply/B"}, questions,
+            route = {"provider": "mock-ats", "tenant": "example", "requisition": "B",
+                     "url": origin + "/ats/apply/B"}
+            result = build_preflight_result(
+                PROFILE, route, questions,
                 {"resume", "cover-letter"}, application_id="synthetic-134-late",
+                reviewed_answers=build_preflight_reviews(
+                    PROFILE, "synthetic-134-late", route, questions),
             )
             self.assertEqual(result["result"], "PASS")
             html = httpx.get(origin + "/ats/apply/B?dynamic=late").text
@@ -499,8 +504,11 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
 
     def _prepared(self, origin):
         discover(self.store, origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        application_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, application_id, origin)
+        return application_id
 
     def test_normal_mock_preflight_requires_review_without_browser_or_posts(self):
         with fixture_server(scenario="dynamic-134") as origin:
@@ -638,6 +646,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
         # The user reviews the saved answers again on the form this route now opens.
         record_approvals(self.store, "fixture", self.app_id)
+        record_mock_slot_reviews(self.store, self.app_id, dynamic)
 
         fixture_html = httpx.get(
             f"{dynamic}/ats/apply/{self.job['requisition']}", trust_env=False)
@@ -767,6 +776,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
         # The user reviews the saved answers again on the form this route now opens.
         record_approvals(self.store, "fixture", self.app_id)
+        record_mock_slot_reviews(self.store, self.app_id, dynamic)
         fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
 
         @contextmanager

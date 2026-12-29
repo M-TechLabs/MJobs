@@ -4,6 +4,7 @@ import unittest
 from services.company_discovery.endpoints import (
     machine_readable_job_endpoints,
     parse_public_job_feed,
+    verify_documented_feed,
 )
 
 
@@ -18,8 +19,58 @@ class CompanyJobEndpointTests(unittest.TestCase):
                     include_provenance=True)
                 self.assertEqual(result[0]["declaration"], {
                     "page_url": "https://employer.example/careers", "media_type": media_type,
-                    "basis": basis, "endpoint_documentation_verified": False,
+                    "basis": basis, "external_documentation_url": None,
+                    "endpoint_documentation_verified": False,
                 })
+
+    def test_external_documentation_must_be_linked_and_name_exact_feed_endpoint(self):
+        origin = "https://employer.example"
+        documentation_url = "https://developers.greenhouse.io/job-board.html"
+        feed_url = origin + "/jobs.json"
+        feed = machine_readable_job_endpoints(
+            origin + "/careers",
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            f'<link rel="documentation" href="{documentation_url}">',
+            include_provenance=True,
+        )[0]
+        body = '{"version":"https://jsonfeed.org/version/1.1","items":[]}'
+        response = verify_documented_feed(
+            feed,
+            body=body,
+            response_media_type="application/feed+json",
+            final_url=feed_url,
+            external_documentation_body=(
+                f'<html><a href="{feed_url}">Public JSON Feed endpoint</a></html>'),
+            external_documentation_url=documentation_url,
+        )
+        self.assertTrue(response["verified"])
+        self.assertTrue(response["declaration"]["external_documentation_verified"])
+        self.assertEqual(response["declaration"]["verification"]["external_documentation_basis"],
+                         "EXACT_ENDPOINT_REFERENCE")
+
+        unverified = verify_documented_feed(
+            feed, body=body, response_media_type="application/feed+json",
+            final_url=feed_url,
+            external_documentation_body="<html>Public company information</html>",
+            external_documentation_url=documentation_url,
+        )
+        self.assertFalse(unverified["verified"])
+        self.assertTrue(unverified["declaration"]["same_origin_declaration_verified"])
+        self.assertFalse(unverified["declaration"]["external_documentation_verified"])
+        self.assertEqual(
+            unverified["declaration"]["verification"]["status"],
+            "COMPANY_DECLARED",
+        )
+
+    def test_same_origin_documentation_link_cannot_establish_external_verification(self):
+        origin = "https://employer.example"
+        feed = machine_readable_job_endpoints(
+            origin + "/careers",
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="/feed-docs">',
+            include_provenance=True,
+        )[0]
+        self.assertIsNone(feed["declaration"]["external_documentation_url"])
 
     def test_same_endpoint_uses_stronger_json_declaration_regardless_of_dom_order(self):
         declarations = (
@@ -48,8 +99,8 @@ class CompanyJobEndpointTests(unittest.TestCase):
             '<link rel="alternate" type="application/json" href="https://[invalid">',
         )
         expected = [
-            {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/z.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
         ]
 
         for html in ("\n".join(declarations), "\n".join(reversed(declarations))):
@@ -69,9 +120,23 @@ class CompanyJobEndpointTests(unittest.TestCase):
         self.assertEqual(machine_readable_job_endpoints(
             "https://careers.employer.example/careers", html
         ), [
-            {"url": "https://careers.employer.example/careers/feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/jobs.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/careers/feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
+        ])
+
+    def test_reviewed_documentation_declaration_restores_explicit_json_precedence(self):
+        origin = "https://careers.employer.example"
+        html = (
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
+        )
+        self.assertEqual(machine_readable_job_endpoints(origin + "/careers", html), [
+            {"url": origin + "/jobs.json", "strategy": "PUBLIC_JSON"},
+            {"url": origin + "/jobs.atom", "strategy": "RSS"},
+            {"url": origin + "/jobs.xml", "strategy": "RSS"},
         ])
 
     def test_generic_json_stays_below_rss_atom_and_explicit_json_feed(self):
@@ -82,9 +147,9 @@ class CompanyJobEndpointTests(unittest.TestCase):
             '<link rel="alternate" type="application/rss+xml" href="/b-rss.xml">',
         )
         expected = [
-            {"url": "https://careers.employer.example/m-feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/b-rss.xml", "strategy": "RSS"},
             {"url": "https://careers.employer.example/z-atom.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/m-feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/a-generic.json", "strategy": "PUBLIC_JSON"},
         ]
         for ordered in (declarations, tuple(reversed(declarations))):
@@ -101,9 +166,9 @@ class CompanyJobEndpointTests(unittest.TestCase):
             '<link rel="alternate" type="application/feed+json" href="/explicit.json">',
         )
         expected = [
-            {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/jobs.atom", "strategy": "RSS"},
             {"url": "https://careers.employer.example/jobs.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
         ]
         for ordered in (declarations, tuple(reversed(declarations))):

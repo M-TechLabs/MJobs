@@ -105,7 +105,7 @@ class SearchProfileSeedBrowserTests(unittest.TestCase):
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Sources", exact=True).click()
                     expect(remote_schedule).to_be_visible()
-                    page.get_by_role("button", name="Jobs 0", exact=True).click()
+                    page.get_by_role("button", name="Jobs", exact=True).click()
                     # The onboarding wizard has its own saved-search selector above the Jobs controls.
                     saved_search = page.get_by_label("Saved search profile", exact=True).last
                     with page.expect_response(lambda response:
@@ -193,7 +193,7 @@ class SearchProfileSeedBrowserTests(unittest.TestCase):
                     expect(local_card.get_by_role("button", name="Collect for this search")).to_be_disabled()
                     self.assertEqual(page_errors, [])
 
-                    page.get_by_role("button", name="Jobs 0", exact=True).click()
+                    page.get_by_role("button", name="Jobs", exact=True).click()
                     saved_search = page.get_by_label("Saved search profile", exact=True).last
                     saved_search.select_option("")
                     page.get_by_label("Saved search name", exact=True).fill("Any title filters")

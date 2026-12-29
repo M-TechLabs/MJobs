@@ -187,7 +187,12 @@ class AtsCompatibilityBuiltInProfileTests(unittest.TestCase):
         self.assertEqual(_FORMATS, {"pdf", "docx", "txt"})
         self.assertEqual(MAX_DOCUMENT_BYTES, 10 * 1024 * 1024)
         self.assertIn(b"PDF, DOCX and UTF-8 TXT files of at most 10 MiB", contract)
-        self.assertIn(b"not evidence about how any applicant tracking system", contract)
+        self.assertIn(
+            b"does not predict how any employer or vendor system reads a resume",
+            contract,
+        )
+        for vendor in _PROVIDERS:
+            self.assertNotIn(vendor.encode("ascii"), contract.lower())
         self.assertEqual(self.store.workspace_status(), before)
 
     def test_synthetic_documents_are_scored_and_left_unchanged(self):
@@ -207,7 +212,14 @@ class AtsCompatibilityBuiltInProfileTests(unittest.TestCase):
                     "evaluation", resume_id=stored["id"],
                     ats_profile_id=BUILTIN_PROFILE_ID, as_of="2026-12-23")
                 self.assertEqual(result["score"], score, result["signals"])
+                self.assertEqual(result["score_label"], "Compatibility with MJobs' own parser")
                 self.assertIsNone(result["provider"])
+                self.assertEqual(result["profile"]["evidence"][0]["id"],
+                                 "mjobs-local-parser-contract")
+                self.assertEqual(result["profile"]["evidence"][0]["source"],
+                                 "mjobs://built-in/local-parser-contract/1")
+                self.assertRegex(result["profile"]["evidence"][0]["sha256"],
+                                 r"^[0-9a-f]{64}$")
                 self.assertEqual(result["document_sha256"], hashlib.sha256(content).hexdigest())
                 self.assertTrue(result["document_unchanged"])
                 _, after = read_resume(self.store, self.root, "fixture", stored["id"])
@@ -240,6 +252,7 @@ class AtsCompatibilityBuiltInProfileTests(unittest.TestCase):
                              "LOCAL_PARSER_OBSERVATION_UNKNOWN")
             self.assertIsNone(result["score"])
             self.assertIsNone(result["score_kind"])
+            self.assertIsNone(result["score_label"])
             self.assertIsNone(result["scoring_explanation"])
             self.assertEqual(result["document_sha256"], stored["sha256"])
             self.assertEqual(result["input_sha256_after"], stored["sha256"])
@@ -357,6 +370,32 @@ class AtsCompatibilityApiTests(unittest.TestCase):
     def evaluate(self, **params):
         return self.client.get(self.evaluation_url(), params=params)
 
+    def test_provider_scoped_local_checks_cannot_establish_ats_observations(self):
+        profile, content = compatibility_profile(provider="greenhouse", version="2.0.0")
+        profile["rules"] = [
+            {**rule, "scope": "PROVIDER"} for rule in profile["rules"] if rule["scope"] == "GENERIC"
+        ]
+        register_ats_compatibility_profile(
+            self.store, profile_id="greenhouse-v2", profile=profile, evidence_content=content
+        )
+        for resume in (self.txt_resume, self.empty_resume):
+            with self.subTest(resume_id=resume["id"]):
+                response = self.evaluate(
+                    resume_id=resume["id"], ats_provider="greenhouse", as_of="2026-12-18"
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual(result["ats_profile_id"], "greenhouse-v2")
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["reason"], "NO_EVALUABLE_SIGNALS")
+                self.assertIsNone(result["score"])
+                self.assertEqual([signal["id"] for signal in result["signals"]], ["format", "text"])
+                for signal in result["signals"]:
+                    self.assertEqual(signal["status"], "UNKNOWN")
+                    self.assertEqual(signal["reason"], "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE")
+                    self.assertEqual(signal["applicability"], "UNKNOWN_PROVIDER_APPLICABILITY")
+                self.assertEqual(result["input_sha256_after"], resume["sha256"])
+
     def test_registered_profile_readback_and_versions_are_durable(self):
         v2_profile, v2_content = compatibility_profile(
             provider="ashby", version="1.1.0", effective_from="2026-06-01"
@@ -439,6 +478,7 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertIsNone(result["provider"])
         self.assertEqual(result["score"], 100)
         self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+        self.assertEqual(result["score_label"], "Compatibility with MJobs' own parser")
         self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
         self.assertEqual(result["document_sha256"], self.txt_resume["sha256"])
         self.assertEqual(result["input_sha256_after"], self.txt_resume["sha256"])
@@ -452,9 +492,15 @@ class AtsCompatibilityApiTests(unittest.TestCase):
             self.assertEqual(signal["applicability"], "APPLICABLE")
             self.assertEqual(signal["confidence"], 1.0)
         self.assertTrue(result["limitations"])
+        self.assertIn("compatibility with MJobs' own parser", result["limitations"][0])
+        self.assertIn(
+            "does not predict how any employer or vendor system reads a resume",
+            result["limitations"][0],
+        )
         self.assertIn("not an employer hiring score", result["limitations"][0])
         self.assertNotIn("hiring_score", result)
         self.assertNotIn("employer_score", result)
+        self.assertNotIn("vendor_score", result)
         self.assertNotIn("content", str(result))
         # Read-only checks: workspace, audit, profile and stored document bytes unchanged.
         self.assertEqual(self.store.workspace_status(), before)
@@ -499,7 +545,11 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(body["ats_profile_id"], "generic-v1")
         self.assertEqual(body["profile_scope"], "GENERIC_FALLBACK")
         self.assertEqual(body["requested_ats_provider"], "lever")
-        self.assertIn("No provider-scoped compatibility profile", body["limitations"][-1])
+        self.assertIn("Vendor-specific resume profiles are moved to after 1.0", body["limitations"][-1])
+        self.assertIn(
+            "does not predict how any employer or vendor system reads a resume",
+            body["limitations"][-1],
+        )
         self.assertEqual([item["scope"] for item in body["signals"]],
                          ["GENERIC", "GENERIC"])
 
@@ -515,7 +565,7 @@ class AtsCompatibilityApiTests(unittest.TestCase):
         self.assertEqual(builtin.json()["ats_profile_id"], BUILTIN_PROFILE_ID)
         self.assertEqual(builtin.json()["profile_scope"], "GENERIC_FALLBACK")
         self.assertIsNone(builtin.json()["provider"])
-        self.assertIn("No provider-scoped compatibility profile",
+        self.assertIn("Vendor-specific resume profiles are moved to after 1.0",
                       builtin.json()["limitations"][-1])
         self.assertEqual(builtin.json()["document_sha256"], self.txt_resume["sha256"])
 

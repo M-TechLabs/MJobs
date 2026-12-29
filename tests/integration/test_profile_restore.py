@@ -37,6 +37,7 @@ BACKUP_SECTION_ACCOUNTING = {
     'source_candidate_reviews': 'recovered remapped immutable review history',
     'company_discovery_requests': 'converted to inert, profile-owned archive snapshots',
     'company_discovery_history': 'preserved safe history with remapped references and authorization required',
+    'confirmed_company_names': 'restored for recovered companies with the exact confirmed name, new profile only',
     'jobs': 'recovered remapped profile-associated jobs',
     'job_matches': 'recovered remapped profile matches',
     'applications': 'recovered inert profile applications',

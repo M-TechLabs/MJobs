@@ -15,6 +15,12 @@ Campaign attribution uses only explicit, durable lineage records:
 * Responses, interviews and outcomes are explicit user-reported application
   pipeline statuses (including reviewed email-status records) or observed
   resume-outcome events on an attributed application.
+* Historical target labels are read only from the durable
+  ``application_context.target`` recorded in each audit event at write time.
+  Observed resume-outcome rows carry no event-time target, and records without
+  a valid stored target remain explicitly ``UNKNOWN`` and excluded from
+  local-only counts; the mutable application row is never used to relabel
+  history.
 
 Source lineage is resolved only when every posting-candidate observation for
 a job resolves to the same unique configured source (or, when no candidate
@@ -69,6 +75,17 @@ _OUTCOME_STAGES = {
     "REJECTED": "rejection",
     "WITHDRAWN": "withdrawal",
 }
+_UNKNOWN_TARGET = "UNKNOWN"
+_DURABLE_TARGETS = {"MOCK", "REAL", "EXTERNAL_REPORTED"}
+_TARGET_CONTEXT_ACTIONS = (
+    "APPLICATION_SUBMITTED", "APPLICATION_QUEUED", "QUEUED", "STARTED",
+    "FAILED", "CONFIRMED", "APPLICATION_PIPELINE_STATUS", "APPLICATION_NOTE",
+    "EXTERNAL_APPLICATION_REPORTED", "APPLICATION_ANSWERS_EXPORTED",
+    "APPLICATION_CONFIRMATION_CHECKED_V1",
+    "RESUME_OUTCOME_BINDING_CORRECTED", "RESUME_OUTCOME_BINDING_RETRACTED",
+    "RESUME_OUTCOME_EVENT_CORRECTED", "RESUME_OUTCOME_EVENT_RETRACTED",
+    "DOCUMENTS_PREPARED",
+)
 _LIMITATIONS = [
     "These observational summaries do not establish causal effectiveness.",
     "Qualified matches, applications, responses, interviews, and outcomes are "
@@ -78,6 +95,8 @@ _LIMITATIONS = [
     "Duplicate match captures and duplicate application events are deduplicated "
     "per campaign, job, or application; counts are observed lower bounds when "
     "outcomes are missing or run counts are absent.",
+    "Mock-target applications are local-only synthetic records included in the "
+    "totals and labelled separately; they are not real employer outcomes.",
 ]
 
 
@@ -129,6 +148,13 @@ def _in_window(moment, start, end):
     return (start is None or moment >= start) and (end is None or moment <= end)
 
 
+def _configuration_version(snapshot):
+    criteria = snapshot.get("criteria") if snapshot else None
+    config = criteria.get("campaign_configuration") if isinstance(criteria, dict) else None
+    value = config.get("configuration_version") if isinstance(config, dict) else None
+    return value if isinstance(value, str) and _CONFIGURATION_VERSION.fullmatch(value) else None
+
+
 def _history_rows(connection, profile_id):
     rows = connection.execute(
         select(m.audit.c.timestamp, m.audit.c.payload).where(
@@ -149,6 +175,16 @@ def _history_rows(connection, profile_id):
             snapshot = None
         source = run.get("source")
         source = source if isinstance(source, str) and source.strip() else "UNKNOWN"
+        source_label = None
+        if snapshot is not None and isinstance(snapshot.get("source_ids"), list):
+            # The worker stores provider:tenant in history. Only join that label
+            # to a configured source when its identity is in the captured scope.
+            provider, separator, tenant = source.partition(":")
+            if separator and provider and tenant and source not in snapshot["source_ids"]:
+                configured_id = identity(provider, tenant)
+                if configured_id in snapshot["source_ids"]:
+                    source_label = source
+                    source = configured_id
         events.append({
             "timestamp": row["timestamp"],
             "moment": _parse_utc(row["timestamp"]),
@@ -156,6 +192,7 @@ def _history_rows(connection, profile_id):
             "campaign_id": campaign_id,
             "snapshot": snapshot,
             "source": source,
+            "source_label": source_label,
         })
     return events
 
@@ -179,7 +216,7 @@ def _job_source_resolution(connection, job_ids):
                 m.postings.join(
                     m.posting_value_candidates,
                     m.posting_value_candidates.c.posting_id == m.postings.c.id,
-                ).join(
+                ).outerjoin(
                     m.source_quality_observations,
                     m.source_quality_observations.c.id
                     == m.posting_value_candidates.c.quality_observation_id,
@@ -317,6 +354,7 @@ def _application_lineage(connection, profile_id, application_ids):
             receipts[row["entity_id"]].append(row)
     for application_id in application_ids:
         candidates = []
+        timestamp_invalid = False
         for row in receipts.get(application_id, ()):
             payload = row["payload"]
             if not isinstance(payload, dict):
@@ -327,9 +365,19 @@ def _application_lineage(connection, profile_id, application_ids):
             raw_campaign = config.get("campaign_id")
             if raw_campaign is None:
                 continue
-            document_version = payload.get("document_version")
-            if type(document_version) is not int or document_version < 0:
+            moment = _parse_utc(row["timestamp"])
+            if moment is None:
+                timestamp_invalid = True
+                continue
+            raw_document_version = payload.get("document_version")
+            if ("document_version" not in payload
+                    or type(raw_document_version) is not int
+                    or raw_document_version < 0):
                 document_version = 0
+                version_invalid = True
+            else:
+                document_version = raw_document_version
+                version_invalid = False
             version = config.get("campaign_configuration_version")
             version = (version if isinstance(version, str)
                        and _CONFIGURATION_VERSION.fullmatch(version) else None)
@@ -337,20 +385,41 @@ def _application_lineage(connection, profile_id, application_ids):
                 "campaign_id": raw_campaign if _valid_id(raw_campaign) else None,
                 "valid": _valid_id(raw_campaign),
                 "version": version,
-                "key": (_parse_utc(row["timestamp"]) or datetime.min.replace(tzinfo=timezone.utc),
-                        document_version),
+                "moment": moment,
                 "document_version": document_version,
+                "version_invalid": version_invalid,
                 "timestamp": _canonical(row["timestamp"]),
                 "row_id": row["id"],
             })
-        if not candidates:
+        if timestamp_invalid:
+            lineage[application_id] = {
+                "campaign_id": None, "status": "INVALID",
+                "configuration_version": None,
+            }
+        elif not candidates:
             lineage[application_id] = {
                 "campaign_id": None, "status": "MISSING",
                 "configuration_version": None,
             }
         else:
-            newest = max(candidate["key"] for candidate in candidates)
-            winning = [candidate for candidate in candidates if candidate["key"] == newest]
+            newest_moment = max(candidate["moment"] for candidate in candidates)
+            at_newest_moment = [
+                candidate for candidate in candidates
+                if candidate["moment"] == newest_moment
+            ]
+            if any(candidate["version_invalid"] for candidate in at_newest_moment):
+                lineage[application_id] = {
+                    "campaign_id": None, "status": "INVALID",
+                    "configuration_version": None,
+                }
+                continue
+            newest_version = max(
+                candidate["document_version"] for candidate in at_newest_moment
+            )
+            winning = [
+                candidate for candidate in at_newest_moment
+                if candidate["document_version"] == newest_version
+            ]
             if any(not candidate["valid"] for candidate in winning):
                 lineage[application_id] = {
                     "campaign_id": None, "status": "INVALID",
@@ -364,16 +433,87 @@ def _application_lineage(connection, profile_id, application_ids):
                     "configuration_version": None,
                 }
             else:
-                winner = max(
-                    winning,
-                    key=lambda item: (item["document_version"], item["row_id"]),
-                )
+                versions = {candidate["version"] for candidate in winning}
                 lineage[application_id] = {
-                    "campaign_id": winner["campaign_id"],
+                    "campaign_id": next(iter(campaign_ids)),
                     "status": "ATTRIBUTED",
-                    "configuration_version": winner["version"],
+                    "configuration_version": (
+                        next(iter(versions)) if len(versions) == 1 else None
+                    ),
                 }
     return lineage
+
+
+def _durable_target(payload, *, profile_id, application_id, entity_id):
+    """Validate one event-time target recorded by the audit snapshot writer."""
+    if not isinstance(payload, dict):
+        return None
+    context = payload.get("application_context")
+    if (not isinstance(context, dict)
+            or set(context) != {"profile_id", "application_id", "target"}
+            or any(not isinstance(value, str) or not value or len(value) > 128
+                   for value in context.values())
+            or context["profile_id"] != profile_id
+            or context["application_id"] != application_id
+            or context["target"] not in _DURABLE_TARGETS):
+        return None
+    if entity_id not in {
+            application_id,
+            identity("application-tracking", profile_id, application_id),
+    }:
+        return None
+    return context["target"]
+
+
+def _application_targets(connection, profile_id, application_ids):
+    """Resolve each application target from its newest durable event context."""
+    if not application_ids:
+        return {}
+    entities = {}
+    for application_id in application_ids:
+        entities[application_id] = application_id
+        entities[identity(
+            "application-tracking", profile_id, application_id,
+        )] = application_id
+    entity_ids = list(entities)
+    contexts = defaultdict(list)
+    for offset in range(0, len(entity_ids), _QUERY_CHUNK):
+        chunk = entity_ids[offset:offset + _QUERY_CHUNK]
+        for row in connection.execute(
+            select(
+                m.audit.c.id,
+                m.audit.c.entity_id,
+                m.audit.c.payload,
+                m.audit.c.timestamp,
+            ).where(
+                m.audit.c.entity_id.in_(chunk),
+                m.audit.c.action.in_(_TARGET_CONTEXT_ACTIONS),
+            )
+        ).mappings():
+            application_id = entities[row["entity_id"]]
+            moment = _parse_utc(row["timestamp"])
+            if moment is None:
+                continue
+            target = _durable_target(
+                row["payload"], profile_id=profile_id,
+                application_id=application_id, entity_id=row["entity_id"],
+            )
+            if target is not None:
+                contexts[application_id].append((moment, target))
+    targets = {}
+    for application_id in application_ids:
+        candidates = contexts.get(application_id)
+        if not candidates:
+            targets[application_id] = _UNKNOWN_TARGET
+            continue
+        newest = max(moment for moment, _ in candidates)
+        at_newest = {
+            target for moment, target in candidates if moment == newest
+        }
+        targets[application_id] = (
+            next(iter(at_newest)) if len(at_newest) == 1 else _UNKNOWN_TARGET
+        )
+    return targets
 
 
 def _application_events(connection, profile_id, apps_by_id, start, end):
@@ -403,21 +543,27 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
             if not isinstance(payload, dict):
                 continue
             status = payload.get("status")
-            attribution = payload.get("attribution", "USER_REPORTED")
+            attribution = payload.get("attribution")
             stage = _STATUS_STAGES.get(status)
             if stage is None or attribution not in _USER_ATTRIBUTIONS:
                 continue
             moment = _parse_utc(row["timestamp"])
             if not _in_window(moment, start, end):
                 continue
+            application_id = entities[row["entity_id"]]
+            durable_target = _durable_target(
+                payload, profile_id=profile_id,
+                application_id=application_id, entity_id=row["entity_id"],
+            )
             raw_events.append({
-                "application_id": entities[row["entity_id"]],
+                "application_id": application_id,
                 "record_kind": "PIPELINE_STATUS",
                 "kind": status,
                 "stage": stage,
                 "moment": moment,
                 "occurred_at": moment.isoformat(timespec="microseconds"),
                 "attribution": attribution,
+                "target": durable_target or _UNKNOWN_TARGET,
                 "raw_id": row["id"],
             })
     bindings = connection.execute(
@@ -429,7 +575,6 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
     binding_to_application = {
         row["id"]: row["application_id"] for row in bindings
         if row["application_id"] in apps_by_id
-        and apps_by_id[row["application_id"]].get("target") == "REAL"
     }
     binding_ids = list(binding_to_application)
     for offset in range(0, len(binding_ids), _QUERY_CHUNK):
@@ -457,18 +602,34 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
                 "moment": moment,
                 "occurred_at": moment.isoformat(timespec="microseconds"),
                 "attribution": "USER_REPORTED",
+                # Resume-outcome rows have no durable event-time target field;
+                # retain the observation without guessing from the current row.
+                "target": _UNKNOWN_TARGET,
                 "raw_id": row["id"],
             })
     return raw_events
 
 
-def _public_event(event):
+def _public_event(event, configuration_version):
     return {
+        "event_id": event["raw_id"],
         "application_id": event["application_id"],
         "record_kind": event["record_kind"],
         "kind": event["kind"],
         "occurred_at": event["occurred_at"],
         "attribution": event["attribution"],
+        "target": event["target"],
+        "campaign_configuration_version": configuration_version,
+    }
+
+
+def _public_run(event):
+    run = event["run"]
+    return {
+        **{field: run.get(field) for field in (
+            "run_id", "finished_at", "status", "results", "new_jobs", "duplicates",
+        )},
+        "campaign_configuration_version": _configuration_version(event["snapshot"]),
     }
 
 
@@ -493,7 +654,6 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 m.applications.c.id,
                 m.applications.c.job_id,
                 m.applications.c.state,
-                m.applications.c.target,
                 m.applications.c.created_at,
                 m.applications.c.profile_version,
                 m.applications.c.document_version,
@@ -505,6 +665,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             row["created_iso"] = _canonical(row["created_at"])
         application_ids = sorted(apps_by_id)
         lineage = _application_lineage(connection, profile_id, application_ids)
+        application_targets = _application_targets(
+            connection, profile_id, application_ids,
+        )
         job_ids = {row["job_id"] for row in application_rows if _valid_id(row["job_id"])}
         match_lineage = _match_lineage(connection, profile_id, start, end)
         for campaign_results in (match_lineage["captured"], match_lineage["qualified"]):
@@ -525,6 +688,8 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
     configurations = defaultdict(dict)
     group_configurations = defaultdict(dict)
     window_group_configurations = defaultdict(dict)
+    version_configurations = defaultdict(dict)
+    group_source_labels = {}
     campaign_names = {}
     all_time_names = {}
     group_names = {}
@@ -538,6 +703,10 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
         configurations[campaign_id][encoded] = snapshot
         group = (campaign_id, event["source"])
         group_configurations[group][encoded] = snapshot
+        if version := _configuration_version(snapshot):
+            version_configurations[(campaign_id, version)][encoded] = snapshot
+        if event["source_label"]:
+            group_source_labels[group] = event["source_label"]
         if _in_window(event["moment"], start, end):
             window_group_configurations[group][encoded] = snapshot
         if snapshot.get("name"):
@@ -567,6 +736,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 "rejections": [],
                 "withdrawals": [],
                 "raw_events": 0,
+                "application_versions": set(),
                 "outcome_app_ids": set(),
                 "window_app_ids": set(),
             }
@@ -606,13 +776,14 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             "job_id": job_id,
             "created_at": row["created_iso"],
             "state": row["state"],
-            "target": row["target"],
+            "target": application_targets[row["id"]],
             "lineage_status": lineage[row["id"]]["status"],
             "campaign_configuration_version":
                 lineage[row["id"]]["configuration_version"],
             "_sort": (row["created_moment"], row["id"]),
         })
         entry["window_app_ids"].add(row["id"])
+        entry["application_versions"].add(lineage[row["id"]]["configuration_version"])
 
     deduplicated = defaultdict(dict)
     for event in stage_events:
@@ -642,7 +813,11 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
     }
     for key, entry in buckets.items():
         for (application_id, stage), (_, event) in deduplicated.get(key, {}).items():
-            entry[stage_fields[stage]].append(_public_event(event))
+            version = lineage[application_id]["configuration_version"]
+            entry[stage_fields[stage]].append(_public_event(
+                event, version,
+            ))
+            entry["application_versions"].add(version)
 
     reports = []
     for (campaign_id, source), entry in sorted(
@@ -680,6 +855,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             report_configurations = group_configurations[group]
         else:
             report_configurations = configurations.get(campaign_id, {}) if campaign_id else {}
+        report_configurations = dict(report_configurations)
+        for version in sorted(entry["application_versions"] - {None}):
+            report_configurations.update(version_configurations.get((campaign_id, version), {}))
         report_name = (
             window_group_names.get(group)
             or group_names.get(group)
@@ -706,19 +884,52 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
         withdrawals = sorted(entry["withdrawals"],
                              key=lambda item: (item["occurred_at"], item["application_id"],
                                                item["record_kind"], item["kind"]))
-        outcome_app_ids = {record["application_id"] for records in
-                           (offers, rejections, withdrawals) for record in records}
-        outcome_unknown = len(entry["window_app_ids"] - outcome_app_ids)
-        drilldown_matches, truncated_matches = _bounded(matches)
-        drilldown_applications, truncated_apps = _bounded([
+        public_applications = [
             {key: value for key, value in item.items() if not key.startswith("_")}
             for item in applications
-        ])
+        ]
+        outcome_app_ids = {record["application_id"] for records in
+                           (offers, rejections, withdrawals) for record in records}
+        unknown_outcomes = [
+            item for item in public_applications
+            if item["application_id"] not in outcome_app_ids
+        ]
+        outcome_unknown = len(unknown_outcomes)
+        local_only = {
+            "applications": sum(
+                1 for item in public_applications if item.get("target") == "MOCK"
+            ),
+            "responses": sum(
+                1 for item in responses if item.get("target") == "MOCK"
+            ),
+            "interviews": sum(
+                1 for item in interviews if item.get("target") == "MOCK"
+            ),
+            "outcomes": {
+                "offers": sum(1 for item in offers if item.get("target") == "MOCK"),
+                "rejections": sum(
+                    1 for item in rejections if item.get("target") == "MOCK"
+                ),
+                "withdrawals": sum(
+                    1 for item in withdrawals if item.get("target") == "MOCK"
+                ),
+                "unknown": sum(
+                    1 for item in unknown_outcomes
+                    if item.get("target") == "MOCK"
+                ),
+            },
+        }
+        drilldown_runs, truncated_runs = _bounded(events)
+        drilldown_matches, truncated_matches = _bounded(matches)
+        drilldown_applications, truncated_apps = _bounded(public_applications)
         drilldown_responses, truncated_responses = _bounded(responses)
         drilldown_interviews, truncated_interviews = _bounded(interviews)
         drilldown_offers, truncated_offers = _bounded(offers)
         drilldown_rejections, truncated_rejections = _bounded(rejections)
         drilldown_withdrawals, truncated_withdrawals = _bounded(withdrawals)
+        drilldown_unknown_outcomes, truncated_unknown_outcomes = _bounded(
+            unknown_outcomes,
+        )
         has_funnel = bool(batches or applications or responses or interviews
                           or offers or rejections or withdrawals)
         if sample_size == 0 and not has_funnel:
@@ -735,6 +946,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             "campaign_id": campaign_id,
             "campaign_name": report_name,
             "source": source,
+            **({"source_label": group_source_labels[group]} if group in group_source_labels else {}),
             "sample_sizes": {
                 "search_runs": sample_size,
                 "runs_with_new_job_counts": len(known_counts),
@@ -763,13 +975,16 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 "withdrawals": len(withdrawals),
                 "unknown": outcome_unknown,
             },
+            "local_only": local_only,
             "configurations": sorted(
                 report_configurations.values(),
-                key=lambda item: (item.get("updated_at", ""), item["name"]),
+                key=lambda item: (item.get("updated_at", ""), item.get("name", "")),
             ) if campaign_id else [],
             "time_series": time_series,
             "attribution_coverage": coverage,
             "drilldown": {
+                "search_runs": [_public_run(event) for event in drilldown_runs],
+                "search_runs_truncated": truncated_runs,
                 "qualified_matches": drilldown_matches,
                 "applications": drilldown_applications,
                 "responses": drilldown_responses,
@@ -778,11 +993,12 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                     "offers": drilldown_offers,
                     "rejections": drilldown_rejections,
                     "withdrawals": drilldown_withdrawals,
+                    "unknown": drilldown_unknown_outcomes,
                 },
                 "truncated": any((
                     truncated_matches, truncated_apps, truncated_responses,
                     truncated_interviews, truncated_offers, truncated_rejections,
-                    truncated_withdrawals,
+                    truncated_withdrawals, truncated_unknown_outcomes,
                 )),
             },
         })

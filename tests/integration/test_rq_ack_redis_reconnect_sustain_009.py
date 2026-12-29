@@ -31,6 +31,7 @@ from redis.exceptions import RedisError
 from rq import Queue, Retry
 from rq.executions import Execution
 from rq.job import Job
+from rq.utils import current_timestamp
 from rq.registry import (
     DeferredJobRegistry,
     FailedJobRegistry,
@@ -75,6 +76,7 @@ def _expiry_observation(redis, job, execution) -> dict:
     return {
         "job_id": job.id, "execution_id": execution.id,
         "redis_seconds": server_time[0] + server_time[1] / 1_000_000,
+        "rq_seconds": current_timestamp(),
         "started_score": score, "execution_pttl": execution_ttl,
         "execution_registry_pttl": registry_ttl, "maintenance_lock_pttl": maintenance_ttl,
         "job_status": status.decode() if isinstance(status, bytes) else status,
@@ -92,9 +94,11 @@ def _natural_expiry_ready(observation: dict) -> bool:
             raise AssertionError(f"Unexpected captured execution TTL: {key}")
     if observation["maintenance_lock_pttl"] < -2 or observation["maintenance_lock_pttl"] == -1:
         raise AssertionError("Unbounded registry maintenance lock")
-    # RQ compares an integer server timestamp with this exact composite's score.
-    # Waiting beyond it and the reference grace avoids missing startup cleanup.
+    # RQ 2.12 StartedJobRegistry.cleanup defaults to the worker's integer UTC
+    # timestamp. Redis expiry alone cannot guarantee startup cleanup sees the
+    # composite as expired. Both workers and this observer share the same host.
     return (math.floor(now) > score
+            and observation["rq_seconds"] > score
             and observation["execution_pttl"] == -2
             and observation["execution_registry_pttl"] == -2
             and observation["maintenance_lock_pttl"] == -2)
@@ -122,6 +126,27 @@ def _wait_observed(predicate, observe, phase, trace, *, seconds,
     trace.append({"phase": phase, "elapsed_seconds": clock() - started,
                   "satisfied": False, "deadline_exhausted": True, "observation": observation})
     raise AssertionError(f"{phase} exceeded {seconds}s: {json.dumps(observation, default=str, sort_keys=True)}")
+
+
+def _wait_for_reclaim(read_operation, observe, trace, *, clock=time.monotonic, sleep=time.sleep):
+    """Keep short SQL transitions between the five-second registry snapshots."""
+    started = clock()
+    previous = None
+
+    def completed():
+        nonlocal previous
+        operation = read_operation()
+        if operation != previous:
+            trace.append({"phase": "reclaim-transition", "elapsed_seconds": clock() - started,
+                          "operation": operation})
+            previous = operation
+        # The outbox may dispatch execute_operation directly without our task
+        # wrapper. Neither a marker nor an RQ status proves durable completion.
+        return (operation["state"] == "COMPLETED" and operation["attempt_count"] == 2
+                and operation["retry_count"] == 1 and operation["error"] is None)
+
+    _wait_observed(completed, observe, "recovered operation did not complete its second attempt",
+                   trace, seconds=90, clock=clock, sleep=sleep)
 
 
 def _admitted_target(url: str | None) -> tuple[str, int] | None:
@@ -587,16 +612,17 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         # edited by the test.
         second_worker = self._start_worker("redis-disconnect-reclaim", proxy.url)
 
-        def second_attempt_completed():
-            operation, _audit = _operation_and_audit(self.database_url, self.operation_id)
-            return (operation["state"] == "COMPLETED" and operation["attempt_count"] == 2
-                    and operation["error"] is None)
+        # Avoid constructing a Store and loading the entire audit on every
+        # 250ms poll. Release the read transaction before sleeping.
+        columns = m.operations.c
+        reclaim_query = select(columns.state, columns.attempt_count, columns.retry_count,
+                               columns.error).where(columns.id == self.operation_id)
 
-        # The production outbox may re-dispatch a fresh execute_operation job
-        # after SQL lease recovery instead of retrying the original test task,
-        # so observe the durable operation outcome rather than a test marker.
-        _wait_observed(second_attempt_completed, observe,
-                       "recovered operation did not complete its second attempt", trace, seconds=90)
+        def read_operation():
+            with self.store.engine.connect() as connection:
+                return dict(connection.execute(reclaim_query).mappings().one())
+
+        _wait_for_reclaim(read_operation, observe, trace)
         second_operation, second_audit = _operation_and_audit(self.database_url, self.operation_id)
         self.assertEqual(
             (second_operation["state"], second_operation["attempt_count"], second_operation["error"]),

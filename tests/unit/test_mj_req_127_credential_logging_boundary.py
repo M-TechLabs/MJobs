@@ -42,8 +42,14 @@ def credential_api():
 
 
 def test_successful_credential_save_is_persisted_and_absent_from_all_logs(caplog, credential_api):
+    from apps.api import main as api_main
+
     caplog.set_level(logging.DEBUG)
     caplog.clear()
+    assert any(
+        isinstance(existing, api_main._SuppressHttpAccessLog)
+        for existing in logging.getLogger("uvicorn.access").filters
+    )
     saved = credential_api.client.put(
         "/profiles/fixture/provider-credentials/openai", json={"secret": CANARY},
     )
@@ -145,3 +151,50 @@ def test_failed_rotation_or_delete_preserves_saved_value_without_logging(
     assert api.store.provider_credentials("fixture")[0]["rotation_count"] == 0
     _assert_request_log(caplog, method.upper(), path, "503 Service Unavailable")
     assert api.key not in _formatted_records(caplog)
+
+
+def test_failed_provider_diagnostic_keeps_upstream_error_out_of_response_and_logs(
+        caplog, credential_api):
+    api = credential_api
+    path = "/profiles/fixture/provider-credentials/openai"
+    caplog.set_level(logging.DEBUG)
+    assert api.client.put(path, json={"secret": CANARY}).status_code == 200
+
+    # The connection probe maps transport/provider failures to fixed codes. The
+    # API must preserve that boundary and never surface an exception message.
+    with patch("services.credentials.connection.test_provider_connection",
+               return_value={"status": "FAILED", "code": "CREDENTIAL_PROVIDER_UNAVAILABLE"}) as probe:
+        response = api.client.post(path + "/test")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "FAILED"
+    assert response.json()["code"] == "CREDENTIAL_PROVIDER_UNAVAILABLE"
+    assert probe.call_count == 1
+    assert probe.call_args.args == ("openai", CANARY)
+    assert CANARY not in response.text
+    assert CANARY not in _formatted_records(caplog)
+    _assert_request_log(caplog, "POST", path + "/test", "200 OK")
+
+
+def test_provider_probe_http_logs_contain_no_synthetic_credential(caplog):
+    import httpx
+
+    from services.credentials.connection import test_provider_connection
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"data": []})
+
+    def client_factory(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handler), **kwargs)
+
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    result = test_provider_connection("openai", CANARY, client_factory=client_factory)
+
+    assert result == {"status": "CONNECTED", "code": None}
+    assert seen == ["Bearer " + CANARY]
+    assert any(record.name == "httpx" for record in caplog.records)
+    assert CANARY not in _formatted_records(caplog)

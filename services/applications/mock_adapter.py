@@ -24,6 +24,7 @@ from services.applications.preflight import (
     persist_preflight,
     questionnaire_fingerprint,
 )
+from services.applications.auto_submit_facts import record_captcha_observation
 from services.applications.submission_admission import authorize_submission
 from services.applications.form_analysis import analyze_questionnaire
 from services.applications.form_matching_wiring import (
@@ -38,9 +39,14 @@ from services.applications.form_classification_receipts import (
     analyze_visible_questionnaire,
     record_form_classification_receipt,
 )
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews,
+    unreviewed_answer_slots,
+)
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
+    normalize_mock_question,
     preflight_profile_answers,
     same_mock_question,
     slot_candidate_ids,
@@ -158,7 +164,15 @@ def _stop_for_detected_barrier(store, application_id, barrier, *, current_state=
         if barrier == "CAPTCHA":
             store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
                              "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
-    return store.application(application_id)
+    completed = store.application(application_id)
+    if barrier == "CAPTCHA":
+        try:
+            record_captcha_observation(
+                store, completed["profile_id"], application_id, detected=True)
+        except ValueError as error:
+            if str(error) != "CAPTCHA_OBSERVATION_APPLICATION_STALE":
+                raise
+    return completed
 
 
 _MAX_REVIEW_REQUEST_BYTES = 32 * 1024 * 1024
@@ -588,6 +602,7 @@ def _read_questionnaire(client, route):
     requisition = route.get("requisition")
     if not isinstance(requisition, str) or not requisition.isalnum() or len(requisition) > 80:
         return None
+    from services.applications.owned_ats_fixture import OwnedATSFixtureError
     try:
         from services.applications.owned_ats_execution import (
             native_route,
@@ -599,6 +614,13 @@ def _read_questionnaire(client, route):
         if response.status_code != 200:
             return None
         return response.json()
+    except OwnedATSFixtureError as error:
+        if str(error) in {
+            "OWNED_ATS_AUTH_REQUIRED",
+            "OWNED_ATS_INTERVENTION_REQUIRED",
+        }:
+            raise
+        return None
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -614,7 +636,7 @@ def _answer_policy_problem(store, profile_id, expected, expected_answers,
         snapshot_profile = store.profile(profile_id, application["profile_version"])
         current_reviews = active_application_answer_reviews(
             store, profile_id, application["id"], profile=snapshot_profile,
-            application=application, metadata_fingerprint=metadata_fingerprint,
+            application=application, form_fingerprint=metadata_fingerprint,
             route=route,
         )
     except Exception:
@@ -656,10 +678,15 @@ def _preflight(store, application, route, profile, document_kinds, client,
     approvals = active_answer_approvals(store, profile)
     reviews = (active_application_answer_reviews(
         store, application["profile_id"], application["id"], profile=profile,
-        application=application, metadata_fingerprint=metadata_fingerprint,
+        application=application, form_fingerprint=metadata_fingerprint,
         route=route,
     ) if isinstance(metadata_fingerprint, str) else [])
-    bindings = bind_mock_answer_slots(profile.get("answers", []), reviews)
+    bindings = bind_mock_answer_slots(
+        profile.get("answers", []), reviews,
+        reviewed_answer_ids={(row.get("answer_id"), normalize_mock_question(row.get("question", "")))
+                             for row in reviews if isinstance(row, dict)
+                             and isinstance(row.get("question"), str)},
+    )
     preflight_questionnaire = _questionnaire_with_mock_answer_bindings(
         questionnaire, bindings, profile.get("answers", []),
     )
@@ -669,6 +696,21 @@ def _preflight(store, application, route, profile, document_kinds, client,
             get_answer_confidence_policy(store, application["profile_id"]))
     except Exception:
         policy = None
+    metadata_fingerprint = None
+    if isinstance(questionnaire, dict):
+        try:
+            metadata_fingerprint = questionnaire_fingerprint(questionnaire)
+        except (TypeError, ValueError):
+            metadata_fingerprint = None
+    reviewed_answers = active_application_answer_reviews(
+        store,
+        application["profile_id"],
+        application["id"],
+        profile=profile,
+        application=application,
+        route=route,
+        form_fingerprint=metadata_fingerprint,
+    )
     if policy is None:
         result = build_preflight_result(preflight_profile, route, None, document_kinds,
                                         application_id=application["id"])
@@ -679,13 +721,12 @@ def _preflight(store, application, route, profile, document_kinds, client,
             application_id=application["id"], answer_confidence_policy=policy,
             review_profile_answers=profile.get("answers", []),
             answer_approvals=approvals,
-            application_answer_reviews=reviews,
+            application_answer_reviews=reviewed_answers,
+            reviewed_answers=reviewed_answers,
+            review_form_fingerprint=metadata_fingerprint,
         )
-    if isinstance(questionnaire, dict):
-        try:
-            result["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
-        except (TypeError, ValueError):
-            pass
+    if metadata_fingerprint is not None:
+        result["metadata_fingerprint"] = metadata_fingerprint
     _include_question_shape(result, questionnaire, form_analysis)
     result["_answer_bindings"] = bindings
     result["_application_answer_reviews"] = reviews
@@ -1130,7 +1171,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 if not path.is_relative_to(root) or hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"][extension]:
                     raise ValueError("Prepared document integrity failed")
                 files[(document["kind"], extension)] = path
-        if {document["kind"] for document in documents} != {"resume", "cover-letter"}:
+        document_kinds = {document["kind"] for document in documents}
+        if document_kinds == {"resume"}:
+            from services.documents.generate import COVER_LETTER_COMPANY_UNVERIFIED_CODE
+            from services.documents.history import application_omitted_documents
+            omitted = application_omitted_documents(store, application_id)
+            code = next((item["code"] for item in omitted
+                         if item.get("kind") == "cover-letter"
+                         and item.get("code") == COVER_LETTER_COMPANY_UNVERIFIED_CODE), None)
+            store.transition(application_id, [application["state"]], "REVIEW_REQUIRED",
+                             code or "PREPARED_DOCUMENT_SET_INCOMPLETE")
+            return store.application(application_id)
+        if document_kinds != {"resume", "cover-letter"}:
             raise ValueError("Prepared document set incomplete")
         try:
             for document in documents:
@@ -1192,11 +1244,43 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
             store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
-        preflight = _preflight(store, application, route, profile,
-                               {document["kind"] for document in documents}, client,
-                               None,
-                               reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
-                               request_id=request_id)
+        answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
+        from services.applications.owned_ats_fixture import OwnedATSFixtureError
+        try:
+            preflight = _preflight(
+                store, application, route, profile,
+                {document["kind"] for document in documents}, client,
+                answer_bindings,
+                reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
+                request_id=request_id,
+            )
+        except OwnedATSFixtureError as error:
+            if native is None or str(error) not in {
+                "OWNED_ATS_AUTH_REQUIRED",
+                "OWNED_ATS_INTERVENTION_REQUIRED",
+            }:
+                raise
+            from services.applications.attempt_history import finish_attempt, start_attempt
+            reservation = start_attempt(
+                store, application, route, documents,
+                submit=submit, request_id=request_id,
+                supporting_documents=supporting_documents,
+                expected_fingerprint=expected_fingerprint,
+            )
+            if reservation["replayed"]:
+                return store.application(application_id)
+            attempt_id = reservation["id"]
+            with store.engine.begin() as connection:
+                connection.execute(update(m.attempts).where(
+                    m.attempts.c.id == attempt_id
+                ).values(steps=["NAVIGATE:COMPLETED", "DETECT_FORM:FAILED"]))
+            barrier = "AUTH" if str(error) == "OWNED_ATS_AUTH_REQUIRED" else "INTERVENTION"
+            current_state = store.application(application_id)["state"]
+            completed = _stop_for_detected_barrier(
+                store, application_id, barrier, current_state=current_state,
+            )
+            finish_attempt(store, attempt_id, completed, error=None)
+            return completed
         if preflight["result"] != "PASS":
             return store.application(application_id)
         answer_bindings = preflight.get("_answer_bindings", {})
@@ -1334,6 +1418,12 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             )
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
+                return store.application(application_id)
+            if unreviewed_answer_slots(
+                    store, application, route, profile, preflight, answer_bindings):
+                _stop_for_answer_policy(
+                    store, application, preflight, "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
+                )
                 return store.application(application_id)
             native_operation_id = request_id or attempt_id
             browser_profile_binding = (

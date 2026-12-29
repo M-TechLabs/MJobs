@@ -6,12 +6,13 @@ from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from sqlalchemy import select, text
 
 from packages.persistence import models as m
-from packages.persistence.store import identity, upsert
+from packages.persistence.store import identity, now, upsert
 
 
 AGGREGATOR_HOSTS = {
@@ -69,6 +70,21 @@ METHOD_PRIORITY = {
         "CANDIDATE_DOMAIN_UNVERIFIED",
     ))
 }
+
+
+def exact_company_name_key(value):
+    """Return the exact displayed company name a user must confirm.
+
+    No Unicode compatibility folding, case folding, punctuation removal or legal
+    suffix stripping is applied. A confirmation covers only the spelling the
+    user restated, so a renamed company must be confirmed again instead of
+    silently reusing an earlier confirmation.
+    """
+    if not isinstance(value, str) or len(value) > 200:
+        return ""
+    if not any(unicodedata.category(char)[0] in {"L", "N"} for char in value):
+        return ""
+    return value
 
 
 def normalize_domain(value):
@@ -218,13 +234,11 @@ def resolve_official_domain(candidates):
             **winner}
 
 
-def resolve_verified_company_domain(store, company_id):
-    """Select only persisted, evidenced official domains for an existing company."""
-    with store.engine.connect() as connection:
-        rows = connection.execute(select(m.company_domains).where(
-            m.company_domains.c.company_id == company_id,
-            m.company_domains.c.verified.is_(True),
-        )).mappings().all()
+def _verified_domain_proof(connection, company_id):
+    rows = connection.execute(select(m.company_domains).where(
+        m.company_domains.c.company_id == company_id,
+        m.company_domains.c.verified.is_(True),
+    )).mappings().all()
     candidates = [
         {"domain": row["domain"], "method": row["verification_method"],
          "evidence": row["evidence"] or []}
@@ -234,6 +248,97 @@ def resolve_verified_company_domain(store, company_id):
     if not candidates:
         return {"status": "NOT_FOUND", "domain": "", "confidence": 0.0, "evidence": []}
     return resolve_official_domain(candidates)
+
+
+def resolve_verified_company_domain(store, company_id):
+    """Select only persisted, evidenced official domains for an existing company."""
+    with store.engine.connect() as connection:
+        return _verified_domain_proof(connection, company_id)
+
+
+def record_company_name_confirmation(connection, profile_id, company_id,
+                                     company_name, job_id, timestamp=None):
+    """Persist one exact profile/company confirmation derived from the current name.
+
+    This writes only the profile's own confirmation row: no alias, domain or
+    other record that would change behavior for another profile or company.
+    The row is overwritten when the same profile confirms the same company again,
+    so a changed company name invalidates the previous confirmation.
+    """
+    if (not isinstance(profile_id, str) or not profile_id or len(profile_id) > 128):
+        raise ValueError("COMPANY_NAME_CONFIRMATION_PROFILE_NOT_FOUND")
+    if (not isinstance(job_id, str) or not job_id or len(job_id) > 128):
+        raise ValueError("COMPANY_NAME_CONFIRMATION_JOB_INVALID")
+    if connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id)).scalar_one_or_none() is None:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_PROFILE_NOT_FOUND")
+    row = connection.execute(select(m.companies.c.id, m.companies.c.name).where(
+        m.companies.c.id == company_id).with_for_update()).mappings().one_or_none()
+    if row is None:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_COMPANY_NOT_FOUND")
+    current_name = row["name"]
+    key = exact_company_name_key(current_name)
+    if not key:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_NAME_INVALID")
+    if not isinstance(company_name, str) or company_name != current_name:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_REQUIRED")
+    job_company = connection.execute(select(m.jobs.c.company_id).where(
+        m.jobs.c.id == job_id)).scalar_one_or_none()
+    if job_company is None or job_company != company_id:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_JOB_INVALID")
+    timestamp = timestamp or now()
+    upsert(connection, m.company_name_confirmations, {
+        "id": identity("company-name-confirmation", profile_id, company_id),
+        "profile_id": profile_id,
+        "company_id": company_id,
+        "company_name": key,
+        "job_id": job_id,
+        "created_at": timestamp,
+    }, replace=True)
+    return {
+        "company_id": company_id,
+        "company_name": current_name,
+        "confirmed_company_name": company_name,
+        "verified": True,
+    }
+
+
+def confirm_company_name(store, company_id, confirmed_company_name, *,
+                         profile_id, job_id, connection=None):
+    """Record the user's exact-name confirmation for a profile and company.
+
+    This works for every job source, including manual jobs without domain
+    evidence. It never accepts a near match or a punctuation/emoji-only name,
+    and it verifies the cover-letter identity gate inside the same transaction
+    before reporting success.
+    """
+    if not isinstance(confirmed_company_name, str) or not confirmed_company_name.strip():
+        raise ValueError("COMPANY_NAME_CONFIRMATION_REQUIRED")
+    if len(confirmed_company_name) > 200:
+        raise ValueError("COMPANY_NAME_CONFIRMATION_INVALID")
+    if connection is not None:
+        return _confirm_company_name(
+            connection, company_id, confirmed_company_name,
+            profile_id=profile_id, job_id=job_id,
+        )
+    with store.engine.begin() as owned:
+        if owned.dialect.name == "sqlite":
+            owned.exec_driver_sql("BEGIN IMMEDIATE")
+        return _confirm_company_name(
+            owned, company_id, confirmed_company_name,
+            profile_id=profile_id, job_id=job_id,
+        )
+
+
+def _confirm_company_name(connection, company_id, confirmed_company_name, *,
+                          profile_id, job_id):
+    result = record_company_name_confirmation(
+        connection, profile_id, company_id, confirmed_company_name, job_id,
+    )
+    from services.company_discovery.company_context import company_identity_verified
+    if not company_identity_verified(connection, job_id, company_id, profile_id):
+        raise ValueError("COMPANY_NAME_CONFIRMATION_NOT_VERIFIED")
+    return result
 
 
 def resolve_persisted_company_domain(store, company_id, *, connection=None):

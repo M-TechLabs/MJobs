@@ -220,6 +220,45 @@ class SourceSubmissionPolicyResolutionTests(unittest.TestCase):
         )
         self.assertIs(invalid_env["autosubmit_authorized"], False)
 
+    def test_non_mapping_profile_or_preferences_fail_closed(self):
+        for bad_profile in (None, [], "profile", 123):
+            with self.subTest(profile=repr(bad_profile)):
+                resolved = resolve_source_submission_policy(
+                    bad_profile, "greenhouse", external_submissions_enabled=True,
+                )
+                self.assertEqual(resolved["matched"], "INVALID_POLICY")
+                self.assertIs(resolved["autofill"], False)
+                self.assertIs(resolved["autosubmit"], False)
+                self.assertIs(resolved["autosubmit_authorized"], False)
+                self.assertIn("SOURCE_SUBMISSION_POLICY_INVALID", resolved["reasons"])
+                self.assertFalse(source_autofill_allowed(bad_profile, "greenhouse"))
+                self.assertFalse(source_autosubmit_authorized(
+                    bad_profile, "greenhouse", external_submissions_enabled=True,
+                ))
+
+        for bad_prefs in ([], "", False, 0, "corrupt"):
+            with self.subTest(preferences=repr(bad_prefs)):
+                profile = {"id": "fixture-profile", "preferences": bad_prefs}
+                resolved = resolve_source_submission_policy(
+                    profile, "greenhouse", external_submissions_enabled=True,
+                )
+                self.assertEqual(resolved["matched"], "INVALID_POLICY")
+                self.assertIs(resolved["autofill"], False)
+                self.assertIs(resolved["autosubmit"], False)
+                self.assertIs(resolved["autosubmit_authorized"], False)
+                self.assertIn("SOURCE_SUBMISSION_POLICY_INVALID", resolved["reasons"])
+                self.assertFalse(source_autofill_allowed(profile, "greenhouse"))
+
+    def test_non_boolean_external_submission_override_fails_closed(self):
+        profile = profile_with(switches={"auto_submit_enabled": True})
+        for value in ("yes", 1, [], {}):
+            with self.subTest(external_submissions_enabled=repr(value)):
+                resolved = resolve_source_submission_policy(
+                    profile, "greenhouse", external_submissions_enabled=value,
+                )
+                self.assertIs(resolved["autosubmit_authorized"], False)
+                self.assertIn("EXTERNAL_SUBMISSION_DISABLED", resolved["reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

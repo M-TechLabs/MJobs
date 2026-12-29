@@ -33,6 +33,7 @@ from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 def persist_aggregator_origin_fixture(store, profile_id="fixture"):
     """Seed the durable read-side lineage used by integration and browser tests."""
     collector_id = configure_source(store, "default", provider="remotive")
@@ -376,7 +377,7 @@ class EmployerDiscoveryProvenanceTests(unittest.TestCase):
             request["id"],
             "https://employer.example/",
             request["revision"],
-            confirm_company_identity=True,
+            confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request),
         )
         with patch.dict(os.environ, self.env), \
                 patch.object(PublicCompanyClient, "_request_once", fetch_page), \

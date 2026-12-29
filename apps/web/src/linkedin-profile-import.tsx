@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
 import { Button, EmptyState, ErrorState, Field, StatusChip } from './ui/components';
+import { useLocale } from './i18n/locale-context';
 
 type ImportRow = {
   id: string;
@@ -34,6 +35,8 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   saved: boolean;
   busy?: boolean;
 }) {
+  const { t } = useLocale();
+  const copy = t.linkedinImport;
   const [file, setFile] = useState<File | null>(null);
   const [fileProfileId, setFileProfileId] = useState<string | null>(null);
   const [imports, setImports] = useState<ImportRow[]>([]);
@@ -118,7 +121,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   async function upload() {
     const selectedFile = fileProfileId === profileId ? file : null;
     if (!selectedFile || selectedFile.size < 1 || selectedFile.size > 10 * 1024 * 1024 || !selectedFile.name.toLowerCase().endsWith('.zip')) {
-      setError('Choose a nonempty ZIP export no larger than 10 MiB.');
+      setError(copy.invalidZipError);
       return;
     }
     const request = ++sequence.current;
@@ -143,7 +146,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
       if (input.current) input.current.value = '';
       await reload();
       if (request !== sequence.current || activeProfile.current !== profileId) return;
-      setNotice('Export saved locally. Every extracted claim is pending until you review it.');
+      setNotice(copy.savedNotice);
     } catch (failure) {
       if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -215,8 +218,8 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
       setDetail(result);
       setDrafts(Object.fromEntries(result.claims.map(row => [row.id, row.reviewed_text ?? row.original_text])));
       setRetryVersions({});
-      setNotice(decision === 'EDIT' ? 'Edit saved. This claim is still pending approval.' :
-        decision === 'APPROVE' ? 'Claim approved and saved to the career profile.' : 'Claim rejected and retained in import history.');
+      setNotice(decision === 'EDIT' ? copy.editSavedNotice :
+        decision === 'APPROVE' ? copy.approvedNotice : copy.rejectedNotice);
     } catch (failure) {
       if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -226,40 +229,40 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
 
   if (!saved) return <section className="ledger-section documents-tool-section">
     <div className="ledger-section-heading">
-      <div><h2>LinkedIn profile export</h2></div>
+      <div><h2>{copy.title}</h2></div>
     </div>
     <EmptyState
-      title="Save your profile first"
-      reason="Save this career profile before importing a user supplied ZIP export."
+      title={t.common.saveProfileTitle}
+      reason={copy.saveProfileReason}
     />
   </section>;
 
-  return <section className="ledger-section documents-tool-section" aria-label="LinkedIn profile export review">
+  return <section className="ledger-section documents-tool-section" aria-label={copy.ariaLabel}>
     <div className="ledger-section-heading">
       <div>
-        <h2>LinkedIn profile export</h2>
-        <p>Import a ZIP export you saved from LinkedIn. Files stay local; extracted claims remain unverified until you review them.</p>
+        <h2>{copy.title}</h2>
+        <p>{copy.description}</p>
       </div>
     </div>
     <div className="documents-upload-submit">
-      <Field id={`${fieldPrefix}-zip`} label="Profile export ZIP (up to 10 MiB)">
+      <Field id={`${fieldPrefix}-zip`} label={copy.zipFieldLabel}>
         <input key={profileId} ref={input} type="file" accept=".zip,application/zip" disabled={working || busy}
           onChange={event => { setFile(event.target.files?.[0] || null); setFileProfileId(profileId); setError(''); }} />
       </Field>
       <div className="documents-upload-actions">
-        <Button type="button" variant="secondary" disabled={fileProfileId !== profileId || !file || working || busy} onClick={() => void upload()}>Import export</Button>
+        <Button type="button" variant="secondary" disabled={fileProfileId !== profileId || !file || working || busy} onClick={() => void upload()}>{copy.importAction}</Button>
       </div>
     </div>
-    {loading && <p role="status" className="muted">Loading saved imports…</p>}
+    {loading && <p role="status" className="muted">{copy.loadingSaved}</p>}
     {error && <div className="documents-error-slot">
       <ErrorState
-        title="Profile export error"
+        title={copy.errorTitle}
         problem={error}
-        recovery="Check that the file is a valid ZIP export under 10 MiB and try again."
+        recovery={copy.errorRecovery}
       />
     </div>}
     {notice && <p role="status" className="documents-notice">{notice}</p>}
-    <div className="documents-subhead"><h3>Saved exports</h3></div>
+    <div className="documents-subhead"><h3>{copy.savedExports}</h3></div>
     <div className="documents-rows">
       {imports.filter(item => item.profile_id === profileId).map(item => <div className="document documents-row" key={item.id} data-import-profile={item.profile_id}>
         <div className="documents-row-main">
@@ -268,15 +271,15 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
             <p className="documents-row-meta">{item.size_bytes} bytes · saved <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
           </div>
           <div className="documents-row-actions">
-            <Button type="button" variant="secondary" size="small" disabled={working || busy} onClick={() => void openImport(item.id)}>Review claims</Button>
+            <Button type="button" variant="secondary" size="small" disabled={working || busy} onClick={() => void openImport(item.id)}>{copy.reviewClaims}</Button>
           </div>
         </div>
       </div>)}
     </div>
-    {!loading && imports.every(item => item.profile_id !== profileId) && <p className="muted">No saved profile exports.</p>}
-    {detail && detail.profile_id === profileId && <div className="documents-claim-review" role="region" aria-label="Imported claim review">
-      <h3>Review {detail.filename}</h3>
-      <p>Original SHA-256: <code className="documents-hash">{detail.sha256}</code></p>
+    {!loading && imports.every(item => item.profile_id !== profileId) && <p className="muted">{copy.noSavedExports}</p>}
+    {detail && detail.profile_id === profileId && <div className="documents-claim-review" role="region" aria-label={copy.claimReviewAria}>
+      <h3>{copy.reviewPrefix} {detail.filename}</h3>
+      <p>{copy.originalSha256}: <code className="documents-hash">{detail.sha256}</code></p>
       {detail.claims.map(claim => <article className="documents-claim-row" key={claim.id} data-claim-state={claim.state}>
         <div className="documents-claim-head">
           <p><strong>{claim.kind}</strong> · {claim.source_file}, row {claim.source_row}, field {claim.source_field}</p>
@@ -289,32 +292,32 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
         {claim.state === 'PENDING' || claim.state === 'APPROVING' ? <>
           <Field id={`${fieldPrefix}-claim-${claim.id}`} label={`${claim.source_field} claim`}
             hint={claim.state === 'APPROVING'
-              ? 'Approval is saved as an intent. Finish it normally if the saved profile version is current, or check the current version and explicitly confirm a retry.'
-              : 'Unverified claim. Saving an edit keeps it pending; approval is a separate action.'}>
+              ? copy.approvingHint
+              : copy.pendingHint}>
             <textarea maxLength={4000} value={drafts[claim.id] ?? claim.original_text}
               disabled={working || busy || claim.state === 'APPROVING'}
               onChange={event => setDrafts(current => ({ ...current, [claim.id]: event.target.value }))} />
           </Field>
           <div className="documents-claim-actions">
-            {claim.state === 'PENDING' && <Button type="button" variant="secondary" disabled={working || busy} onClick={() => void review(claim, 'EDIT')}>Save edit</Button>}
+            {claim.state === 'PENDING' && <Button type="button" variant="secondary" disabled={working || busy} onClick={() => void review(claim, 'EDIT')}>{copy.saveEdit}</Button>}
             <Button type="button" variant="primary" disabled={working || busy}
-              onClick={() => void review(claim, 'APPROVE')}>{claim.state === 'APPROVING' ? 'Finish approval' : 'Approve claim'}</Button>
+              onClick={() => void review(claim, 'APPROVE')}>{claim.state === 'APPROVING' ? copy.finishApproval : copy.approveClaim}</Button>
             {claim.state === 'APPROVING' && <Button type="button" variant="secondary" disabled={working || busy || !claim.decision_token}
-              onClick={() => void prepareApprovalRetry(claim)}>Check current profile version</Button>}
-            {claim.state === 'PENDING' && <Button type="button" variant="quiet" disabled={working || busy} onClick={() => void review(claim, 'REJECT')}>Reject claim</Button>}
+              onClick={() => void prepareApprovalRetry(claim)}>{copy.checkCurrentVersion}</Button>}
+            {claim.state === 'PENDING' && <Button type="button" variant="quiet" disabled={working || busy} onClick={() => void review(claim, 'REJECT')}>{copy.rejectClaim}</Button>}
           </div>
-          {claim.state === 'APPROVING' && retryVersions[claim.id] && <div className="documents-claim-retry" aria-label="Confirm approval retry">
+          {claim.state === 'APPROVING' && retryVersions[claim.id] && <div className="documents-claim-retry" aria-label={copy.confirmRetryAria}>
             <p>This retry preserves the reviewed claim and its saved approval. Current profile version: <code className="documents-hash">{retryVersions[claim.id]}</code>.</p>
             <div className="documents-claim-actions">
               <Button type="button" variant="primary" disabled={working || busy}
-                onClick={() => void review(claim, 'APPROVE', retryVersions[claim.id])}>Confirm retry on this version</Button>
+                onClick={() => void review(claim, 'APPROVE', retryVersions[claim.id])}>{copy.confirmRetryAction}</Button>
               <Button type="button" variant="quiet" disabled={working || busy}
-                onClick={() => setRetryVersions(values => { const next = { ...values }; delete next[claim.id]; return next; })}>Cancel retry</Button>
+                onClick={() => setRetryVersions(values => { const next = { ...values }; delete next[claim.id]; return next; })}>{copy.cancelRetry}</Button>
             </div>
           </div>}
-        </> : <p role="status">{claim.state === 'APPROVED' ? 'Approved and linked to a career fact.' : 'Rejected; original claim retained.'}</p>}
+        </> : <p role="status">{claim.state === 'APPROVED' ? copy.approvedStatus : copy.rejectedStatus}</p>}
       </article>)}
-      {detail.claims.length === 0 && <p>No supported claims were extracted.</p>}
+      {detail.claims.length === 0 && <p>{copy.noSupportedClaims}</p>}
     </div>}
   </section>;
 }

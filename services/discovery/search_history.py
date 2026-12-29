@@ -24,12 +24,13 @@ _RECORD_FIELDS = {
     "run_id", "profile_id", "source", "query", "filters", "started_at",
     "finished_at", "status", "results", "new_jobs", "duplicates", "errors",
 }
-_OPTIONAL_RECORD_FIELDS = {"search_profile_id", "posting_activity"}
+_OPTIONAL_RECORD_FIELDS = {"search_profile_id", "posting_activity", "profile_version"}
 _CAMPAIGN_FIELDS = {"campaign_id", "campaign_snapshot"}
 _MAX_PAGE_SIZE = 100
 _MAX_COUNTER = 1_000_000_000
 MAX_SEARCH_HISTORY_CURSOR_LENGTH = 512
 _CURSOR_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _INVALID_ID_CHAR = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]")
 _INVALID_PROFILE_ID_CHAR = re.compile(r"[\x00-\x1f\ud800-\udfff]")
 _SENSITIVE_FILTER_KEY = re.compile(r"authorization|cookie|password|secret|token|credential", re.I)
@@ -215,6 +216,12 @@ def _normalize_run(value: Any) -> dict:
         if status != "COMPLETED":
             raise ValueError("SEARCH_HISTORY_POSTING_ACTIVITY_INVALID")
         run["posting_activity"] = activity
+    if "profile_version" in value:
+        profile_version = value["profile_version"]
+        if (not isinstance(profile_version, str)
+                or not _PROFILE_VERSION_PATTERN.fullmatch(profile_version)):
+            raise ValueError("SEARCH_HISTORY_PROFILE_VERSION_INVALID")
+        run["profile_version"] = profile_version
     if _CAMPAIGN_FIELDS <= set(value):
         campaign_id = value.get("campaign_id")
         if not is_search_history_id(campaign_id):

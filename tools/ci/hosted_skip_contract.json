@@ -324,7 +324,9 @@
           "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes0]",
           "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes1]",
           "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes2]",
-          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes3]"
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes3]",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_directories_and_artifacts_have_private_acls",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_migrates_existing_broad_tree_without_removing_data"
         ]
       },
       {

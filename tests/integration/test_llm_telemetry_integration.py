@@ -84,7 +84,7 @@ class LLMTelemetryIntegrationTests(unittest.TestCase):
         self.assertNotIn("input_content", att)
         self.assertNotIn("pii", att)
 
-    def test_multi_provider_invoice_reconciliation_aggregates_tax_credits_and_fx(self):
+    def test_multi_provider_invoice_reconciliation_reports_usd_only(self):
         engine = LLMTelemetryEngine(
             global_concurrency_limit=2,
             budget_ceiling_usd=None,
@@ -124,29 +124,35 @@ class LLMTelemetryIntegrationTests(unittest.TestCase):
                 "exchange_rate_to_usd": 1.1,
                 "lines": None,
                 "subtotal": 1.8,
-                "tax": 0.10,
-                "credits": 0.0,
+                "tax": 0.20,
+                "credits": 0.10,
                 "total": 1.90,
             },
         ])
 
-        self.assertEqual(summary["status"], "RECONCILED")
+        self.assertEqual(summary["status"], "INCOMPLETE")
+        self.assertEqual(summary["reason_code"], "NON_USD_NOT_CONVERTED")
         self.assertEqual(summary["invoice_count"], 2)
-        self.assertEqual(summary["actual_cost_usd"], 4.19)
+        self.assertEqual(summary["not_converted_invoice_count"], 1)
+        self.assertEqual(summary["actual_cost_usd"], 2.10)
         self.assertEqual(summary["actual_cost_provenance"], "PROVIDER_INVOICE_TOTAL")
-        self.assertEqual(summary["subtotal_usd"], 3.98)
-        self.assertEqual(summary["tax_usd"], 0.31)
+        self.assertEqual(summary["subtotal_usd"], 2.0)
+        self.assertEqual(summary["tax_usd"], 0.20)
         self.assertEqual(summary["credits_usd"], 0.10)
-        self.assertEqual(summary["reported_usage_cost_usd"], 3.98)
+        self.assertEqual(summary["total_usd"], 2.10)
+        self.assertEqual(summary["reported_usage_cost_usd"], 2.0)
         self.assertEqual(summary["reconciliation_variance_usd"], 0.0)
         self.assertEqual(
             [row["status"] for row in summary["invoices"]],
-            ["RECONCILED", "RECONCILED"],
+            ["RECONCILED", "NOT_CONVERTED"],
         )
         self.assertEqual(
-            summary["invoices"][1]["currency_provenance"], "EXPLICIT_EXCHANGE_RATE"
+            summary["invoices"][1]["currency_provenance"], "NOT_CONVERTED"
         )
-        self.assertEqual(summary["invoices"][1]["exchange_rate_to_usd"], 1.1)
+        self.assertIsNone(summary["invoices"][1]["exchange_rate_to_usd"])
+        for key in ("subtotal_usd", "tax_usd", "credits_usd", "total_usd",
+                    "actual_cost_usd"):
+            self.assertIsNone(summary["invoices"][1][key])
         self.assertNotIn("synthetic private line", repr(summary))
         self.assertEqual(engine.get_summary()["actual_billed_cost_usd"], 3.98)
         self.assertEqual(engine.get_summary()["successful_calls"], 3)

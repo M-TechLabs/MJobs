@@ -10,7 +10,7 @@ import tempfile
 from threading import Lock
 import unicodedata
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
@@ -26,6 +26,8 @@ from services.documents.answer_confidence import (
     unknown_confidence,
     validate_tier_thresholds,
 )
+from services.answers.legal_question_patterns import SENSITIVE_TERMS
+from services.answers.question_sensitivity import is_sensitive_question
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -33,13 +35,7 @@ from services.documents.private_storage import (
 )
 
 
-_SENSITIVE_TERMS = re.compile(
-    r"\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
-    r"date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|"
-    r"eligible to work|work eligibility|right to work|"
-    r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
-    r"salary expectation\w*|salary range|desired compensation|compensation expectation\w*|"
-    r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
+_SENSITIVE_TERMS = SENSITIVE_TERMS
 # Keep the existing guard independent so "not unable" still differs from "unable".
 _ABILITY_NEGATION = re.compile(r"\b(?:unable|incapable|lack(?:s|ed|ing)?)\b", re.IGNORECASE)
 _QUESTION_NEGATION = re.compile(
@@ -349,11 +345,7 @@ def _token_edit_distance(left, right):
 
 
 def _requires_individual_answer_review(question):
-    # Review imports this module for matching and confidence policy. Defer the
-    # import so both reuse boundaries share its classifier without an import cycle.
-    from services.answers.review import is_review_sensitive_question
-
-    return is_review_sensitive_question(question)
+    return is_sensitive_question(question)
 
 
 def match_answer_question(question, saved_question, minimum_confidence=0.75):
@@ -459,7 +451,8 @@ def _application_reviews(store, connection, profile, application):
         store, profile, application, connection=connection)
 
 
-def export_answers(store, application_id, output_dir, items, *, require_profile_gate=None):
+def export_answers(store, application_id, output_dir, items, *, require_profile_gate=None,
+                   kit_input_snapshot=None):
     _root, application_root = _answer_export_application_root(output_dir, application_id)
     _create_private_export_directory(application_root, parents=True)
     with _export_lock(application_id):
@@ -491,6 +484,10 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
             if require_profile_gate is not None:
                 # Evaluated under the profile-row lock so a concurrent switch edit cannot race it.
                 require_profile_gate(profile)
+            kit_job_fingerprint = (
+                kit_input_snapshot(connection, profile, application)
+                if kit_input_snapshot is not None else None
+            )
             policy = get_answer_confidence_policy(store, profile_id, connection=connection)
             bank = {row["id"]: row for row in profile.get("answers", [])}
             application_reviews = None
@@ -567,12 +564,23 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
             provenance = capture_document('screening_answers', 'reviewed-application-answers-v1',
                                           'manual-reviewed-answers-v1')
             content = ("\n".join(exported).rstrip() + "\n").encode("utf-8")
-            latest = connection.execute(select(func.max(m.documents.c.version)).where(
+            latest = connection.execute(select(m.documents).where(
                 m.documents.c.application_id == application_id,
-                m.documents.c.kind == "application-answer-export")).scalar_one_or_none()
-            version = (latest or 0) + 1
-            document_id = identity(application_id, "application-answer-export", version)
+                m.documents.c.kind == "application-answer-export",
+            ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one_or_none()
             digest = hashlib.sha256(content).hexdigest()
+            if kit_job_fingerprint is not None and latest is not None:
+                context = latest["generation_context"] or {}
+                if (latest["profile_version"] == profile["version"]
+                        and latest["sha256"].get("txt") == digest
+                        and context.get("items") == manifest
+                        and context.get("job_fingerprint") == kit_job_fingerprint):
+                    file_name = f"{latest['id']}-{digest}.txt"
+                    path = _answer_export_path(application_root, latest["version"], file_name)
+                    _recover_private_answer_export(path, content, digest)
+                    return dict(latest)
+            version = (latest["version"] if latest is not None else 0) + 1
+            document_id = identity(application_id, "application-answer-export", version)
             file_name = f"{document_id}-{digest}.txt"
             relative = f"answers/{version}/{file_name}"
             path = _answer_export_path(application_root, version, file_name)
@@ -620,7 +628,8 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                       "generation_context": {"mode": "REVIEWED_APPLICATION_ANSWERS",
                           "prompt_provenance": provenance,
                           "application_id": application_id, "profile_id": application["profile_id"],
-                          "profile_version": profile["version"], "items": manifest}}
+                          "profile_version": profile["version"], "items": manifest,
+                          **({"job_fingerprint": kit_job_fingerprint} if kit_job_fingerprint else {})}}
             try:
                 upsert(connection, m.documents, record)
                 store._audit(connection, application_id, "APPLICATION_ANSWERS_EXPORTED",

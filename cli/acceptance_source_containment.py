@@ -30,6 +30,7 @@ from cli.acceptance_containment import (
     _require,
 )
 from cli.acceptance_public_source import FINGERPRINT_FIELDS
+from cli.company_source_pages import read_company_source_registry_pages
 
 CHILD_FIELDS = (
     "request_id", "revision", "company_id", "company_source_id", "profile_id",
@@ -516,9 +517,16 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
             if row.get("id") not in baseline and row.get("id") not in owned_ids:
                 raise ContainmentError("UNOWNED_COMPANY_DISCOVERY_EXISTS")
 
+    def _read_company_source_registry_rows(self):
+        return read_company_source_registry_pages(
+            lambda params: self.request("GET", "/company-sources", params=params),
+            fail=lambda code: _require(False, code),
+            error_code="COMPANY_SOURCE_RESPONSE_INVALID",
+        )
+
     def _capture_initial_child_resources(self):
         source_rows = self._rows(self._api_get("/sources"), "sources", "SOURCE_RESPONSE_INVALID")
-        company_rows = self._rows(self._api_get("/company-sources"), "company_sources", "COMPANY_SOURCE_RESPONSE_INVALID")
+        company_rows = self._read_company_source_registry_rows()
         source_map = {}
         for row in source_rows:
             _require(isinstance(row.get("id"), str) and row["id"] not in source_map,
@@ -546,7 +554,7 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
             result[row["id"]] = row
         return result
     def _read_current_company_sources(self):
-        rows = self._rows(self._api_get("/company-sources"), "company_sources", "COMPANY_SOURCE_RESPONSE_INVALID")
+        rows = self._read_company_source_registry_rows()
         result = {}
         for row in rows:
             _require(isinstance(row.get("id"), str) and row["id"] not in result,
@@ -717,18 +725,25 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
                        and row.get("id") not in prior_ids for row in operations):
                 return None
             binding = self._read_stripe_child_binding()
-            _require(set(binding) == {"state", "operation_id", "params_sha256"}
+            _require(set(binding) == {"state", "operation_id", "public_params"}
                      and binding.get("state") == "BOUND"
                      and SHA256.fullmatch(str(binding.get("operation_id")))
-                     and SHA256.fullmatch(str(binding.get("params_sha256"))),
+                     and isinstance(binding.get("public_params"), dict),
                      "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED")
         child_id = binding["operation_id"]
         rows = [row for row in operations if row.get("id") == child_id]
         _require(child_id not in prior_ids and len(rows) == 1, "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED")
         row = rows[0]
+        params = row.get("params")
+        projection_digest = row.get("public_params_sha256")
+        # Expected minimized public fields come from the authorized persisted
+        # binding readback, never from a response self-reported hash.
         _require(row.get("kind") == "COMPANY_DISCOVER" and row.get("entity_id") == COMPANY_ID
-                 and isinstance(row.get("params"), dict)
-                 and _canonical_digest(row["params"]) == binding["params_sha256"]
+                 and isinstance(params, dict)
+                 and params == binding["public_params"]
+                 and isinstance(projection_digest, str)
+                 and SHA256.fullmatch(projection_digest) is not None
+                 and projection_digest == _canonical_digest(params)
                  and type(row.get("attempt_count")) is int and 0 <= row["attempt_count"] <= 1
                  and row.get("retry_count") == 0 and row.get("cancel_requested") is False
                  and row.get("state") in ACTIVE_COLLECTION_STATES | CHILD_TERMINAL,

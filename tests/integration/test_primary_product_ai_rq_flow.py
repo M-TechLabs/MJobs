@@ -39,6 +39,7 @@ from services.ai.consumer import AIJobEvaluation
 from services.ai.providers.local_endpoint import LocalEndpointProvider
 from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 ROOT = Path(__file__).resolve().parents[2]
 QUEUES = ('mjobs-ai', 'mjobs-document')
@@ -247,6 +248,7 @@ class PrimaryProductAIRealRQTests(unittest.TestCase):
             'application_url': 'https://apply.example.test/ai-rq', 'source_details': {},
         })
         self.job_id = job['job']['id']
+        verify_job_company(self.store, self.store.job(self.job_id))
         self.ai_path = self.profile_path + '/ai-cost-plan'
         self._call('PUT', self.profile_path + '/ai-task-settings', json={
             'tasks': {'job_scoring': {'provider': 'local', 'model': 'synthetic-model'}}})
@@ -457,6 +459,7 @@ class AIFlowFixtureContractTests(unittest.TestCase):
                 case = PrimaryProductAIRealRQTests()
                 case.base = 'http://testserver'
                 case.owned_operations = set()
+                case.store = store
                 with patch.dict(os.environ, {'MJOBS_LOCAL_AI_BASE_URL': model_url,
                         'MJOBS_LOCAL_AI_API_KEY': SYNTHETIC_KEY}), TestClient(
                         create_app(store, 'http://127.0.0.1:1', root, operation_mode='PERSONAL')) as client:

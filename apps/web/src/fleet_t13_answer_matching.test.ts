@@ -49,9 +49,18 @@ describe('Team 13 legacy answer review gates', () => {
 
   it.each(['What is your social security number?', 'What is your national origin?',
     'Have you been arrested?', 'Are you 18 years or older?', 'What is your expected salary?',
-    'Are you over 18?', 'Are you 18+?',
+    'Are you over 18?', 'Are you 18+?', 'Do you have a medical condition?',
+    'Have you ever been convicted of a misdemeanor?', 'Are you eligible for employment?',
     'Do you certify that the information provided is true and complete?',
-    'Do you have a medical condition?'])('withholds known sensitive or legal wording: %s', label => {
-    expect(approved(label, [{...saved('private', 'Synthetic private response'), question: label}])).toEqual([]);
+    'I certify that all information provided is true and complete.',
+    'Can you legally work in the United States?', 'Are you older than 18?',
+    'Have you ever been found guilty of a crime?', 'Will you need immigration support?',
+    'Are you currently subject to any non-competition agreement?',
+    'Can you work in the United States?', 'What is your salary?',
+    'What is your desired salary?', 'What compensation are you targeting?'])(
+    'withholds known sensitive or legal wording: %s', label => {
+    const candidates = [{...saved('private', 'Synthetic private response'), question: label}];
+    expect(approved(label, candidates)).toEqual([]);
+    expect(suggestAnswers(label, candidates)).toEqual([]);
   });
 });

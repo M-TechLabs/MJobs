@@ -19,6 +19,7 @@ from services.documents.history import application_documents
 from services.applications.mock_adapter import apply_mock
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class DocumentValidationTests(unittest.TestCase):
@@ -54,6 +55,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_materials_prepared_for_another_job_never_reach_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
@@ -73,6 +75,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_cover_letter_content_tampering_fails_before_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             app = generate.prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             row = next(document for document in application_documents(self.store, app)
                        if document["kind"] == "cover-letter")
@@ -100,6 +103,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_swapped_legacy_job_specific_cover_letter_is_flagged_and_rejected(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
@@ -136,6 +140,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_swapped_tailored_resume_with_rewritten_job_ids_is_rejected_by_fingerprint(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root,
@@ -172,6 +177,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_swapped_tailored_resume_with_stripped_job_ids_is_rejected(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root,
@@ -203,6 +209,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_rewritten_job_id_on_wrong_job_cover_letter_is_rejected_by_snapshot(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
@@ -232,6 +239,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_legacy_generic_cover_letter_without_job_identity_is_rejected_before_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             app = generate.prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.documents).where(
@@ -260,6 +268,7 @@ class DocumentValidationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, facts=[dict(PROFILE['facts'][0], text='Δοκιμή Python Система résumé')]))
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             app = generate.prepare(self.store, self.store.jobs()[0]['id'], 'fixture', self.root)
         for row in application_documents(self.store, app):
             paths = {ext: self.root/app/file for ext,file in row['files'].items()}
@@ -293,6 +302,7 @@ class DocumentValidationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, facts=facts))
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             application_id = generate.prepare(self.store, job['id'], 'fixture', self.root)
         resume = next(row for row in application_documents(self.store, application_id)
@@ -339,6 +349,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_avoid_list_blocks_generated_resume_before_new_revision_and_keeps_history(self):
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             app = generate.prepare(self.store, job['id'], 'fixture', self.root)
             before = application_documents(self.store, app)
@@ -366,6 +377,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_avoid_terms_are_profile_scoped_and_not_copied_into_document_context(self):
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             self.store.save_profile(dict(PROFILE, preferences={'avoid_terms': ['Python']}))
             other_facts = [dict(fact, id=f"other-{fact['id']}") for fact in PROFILE['facts']]
@@ -383,6 +395,7 @@ class DocumentValidationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, preferences={'avoid_terms': ['Application for']}))
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
             with self.assertRaises(generate.PreparationError) as error:
                 generate.prepare(self.store, self.store.jobs()[0]['id'], 'fixture', self.root)
         self.assertEqual(error.exception.code, 'AVOID_LIST_BLOCKED')
@@ -392,7 +405,7 @@ class DocumentValidationTests(unittest.TestCase):
 
     def test_unsupported_claim_or_glyph_preserves_prior_documents(self):
         with fixture_server() as origin:
-            discover(self.store, origin, 'fixture'); job=self.store.jobs()[0]
+            discover(self.store, origin, 'fixture'); verify_discovered_jobs(self.store); job=self.store.jobs()[0]
             app=generate.prepare(self.store, job['id'], 'fixture', self.root)
             before=application_documents(self.store,app); old_app=self.store.application(app)
             files={str(p):p.read_bytes() for p in (self.root/app).rglob('*') if p.is_file()}
@@ -420,6 +433,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_legacy_hash_valid_unsupported_resume_never_reaches_browser(self):
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
             app=generate.prepare(self.store,self.store.jobs()[0]['id'],'fixture',self.root)
             row=next(r for r in application_documents(self.store,app) if r['kind']=='resume')
             path=self.root/app/row['files']['docx']

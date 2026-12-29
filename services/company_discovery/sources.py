@@ -7,7 +7,7 @@ import math
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import String, and_, cast, func, or_, select, update
+from sqlalchemy import String, and_, cast, func, literal, or_, select, union_all, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
@@ -25,6 +25,14 @@ _COLLECTION_STRATEGIES = {
 }
 _UNSET = object()
 _ORIGIN_CONTEXT_BATCH_SIZE = 64
+_COMPANY_SOURCE_HISTORY_ACTIONS = (
+    "COMPANY_SOURCE_DISCOVERED",
+    "COMPANY_FEED_IMPORT_COMPLETE",
+    "COMPANY_SOURCE_REFRESHED",
+    "COMPANY_SOURCE_REFRESH_FAILED",
+    "COMPANY_SOURCE_MIGRATION_REVIEW",
+    "COMPANY_SOURCE_MONITORING_REVIEWED",
+)
 
 _RELEVANT_MATCH_MINIMUM_SCORE = next(
     threshold for threshold, category, _label in CATEGORY_THRESHOLDS
@@ -303,6 +311,30 @@ def list_company_job_sources(store, company_id=None):
         return [dict(row) for row in connection.execute(query).mappings()]
 
 
+def list_company_job_sources_page(store, company_id=None, *, limit=40, offset=0):
+    """Return a bounded page of durable employer sources with exact total_count."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("COMPANY_SOURCE_PAGE_LIMIT_INVALID")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("COMPANY_SOURCE_PAGE_OFFSET_INVALID")
+    normalized_company_id = _token(company_id, "COMPANY_ID", 128) if company_id else None
+    context = store.engine.connect() if isinstance(store, Store) else nullcontext(store)
+    with context as connection:
+        count_query = select(func.count()).select_from(m.company_sources)
+        query = select(m.company_sources).order_by(
+            m.company_sources.c.company_id,
+            m.company_sources.c.provider,
+            m.company_sources.c.tenant,
+            m.company_sources.c.id,
+        )
+        if normalized_company_id is not None:
+            count_query = count_query.where(m.company_sources.c.company_id == normalized_company_id)
+            query = query.where(m.company_sources.c.company_id == normalized_company_id)
+        total_count = int(connection.execute(count_query).scalar_one())
+        rows = [dict(row) for row in connection.execute(query.limit(limit).offset(offset)).mappings()]
+        return {"company_sources": rows, "total_count": total_count}
+
+
 def list_company_catalog(store, *, query="", limit=100, offset=0):
     """List persisted companies independently of whether they have a source."""
     context = store.engine.connect() if isinstance(store, Store) else nullcontext(store)
@@ -486,7 +518,78 @@ def _view_event(row):
     for key in ("endpoint", "careers_url", "homepage_url"):
         if value := _view_url(payload.get(key)):
             details[key] = value
+    if "feed_declaration" in payload:
+        declaration = _view_feed_declaration(payload.get("feed_declaration"))
+        if declaration is not None:
+            details["feed_declaration"] = declaration
     return {"id": row["id"], "action": row["action"], "timestamp": row["timestamp"], "details": details}
+
+
+def _view_feed_declaration(value):
+    """Project one validated documented-feed receipt without raw payloads."""
+    if type(value) is not dict:
+        return None
+    from services.company_discovery.endpoints import (
+        _external_documentation_url_reason,
+    )
+    from services.company_discovery.monitoring import (
+        _valid_feed_declaration_receipt,
+    )
+    if not _valid_feed_declaration_receipt(value):
+        return None
+    # Legacy receipts predate independent external documentation provenance
+    # and use a different key set. Keep them in the audit ledger and omit them
+    # from this readback projection so every serialized receipt validates under
+    # the current external-documentation contract.
+    if "external_documentation_verified" not in value:
+        return None
+    verification = value.get("verification")
+    if type(verification) is not dict:
+        return None
+
+    def documentation_url(item):
+        if (not isinstance(item, str)
+                or _external_documentation_url_reason(item) is not None):
+            return None
+        return _view_url(item)
+
+    declaration = {
+        "page_url": _view_url(value.get("page_url")),
+        "media_type": value.get("media_type"),
+        "basis": value.get("basis"),
+        "endpoint_documentation_verified": value.get(
+            "endpoint_documentation_verified"),
+        "same_origin_declaration_verified": value.get(
+            "same_origin_declaration_verified",
+            value.get("endpoint_documentation_verified")),
+        "external_documentation_verified": bool(
+            value.get("external_documentation_verified", False)),
+        "external_documentation_url": documentation_url(
+            value.get("external_documentation_url")),
+        "verification": {
+            "status": verification.get("status"),
+            "basis": verification.get("basis"),
+            "precedence_tier": verification.get("precedence_tier"),
+            "precedence_order": verification.get("precedence_order"),
+            "observed_media_type": verification.get("observed_media_type"),
+            "reasons": list(verification.get("reasons") or ()),
+        },
+    }
+    if "observed_format" in verification:
+        declaration["verification"]["observed_format"] = verification.get(
+            "observed_format")
+    if declaration["external_documentation_verified"]:
+        declaration["verification"]["external_documentation_url"] = (
+            documentation_url(verification.get("external_documentation_url")))
+        declaration["verification"]["external_documentation_basis"] = (
+            verification.get("external_documentation_basis"))
+        chain = verification.get("external_documentation_redirect_chain")
+        if isinstance(chain, list):
+            declaration["verification"][
+                "external_documentation_redirect_chain"] = [
+                    documentation_url(item) for item in chain
+                ]
+    return declaration
 
 
 def _project_discovered_origins(connection, event_contexts, profile_id):
@@ -855,6 +958,27 @@ def list_company_source_view_page(store, profile_id=None, *, company_id=None, co
     )
 
 
+def _company_source_history_page_query(ids, source_entity_ids):
+    """Latest-20 history page query using the composite audit action/entity index."""
+    source_key = m.audit.c.payload["company_source_id"].as_string()
+    action_values = union_all(*[
+        select(literal(action, String(64)).label("action"))
+        for action in _COMPANY_SOURCE_HISTORY_ACTIONS
+    ]).subquery("company_source_history_actions")
+    ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
+        partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
+    # Equality against the small action-values relation lets SQLite plan the
+    # existing (action, entity_id, timestamp) index for the page's entity ids.
+    ranked = ranked.join(
+        action_values, m.audit.c.action == action_values.c.action
+    ).where(
+        m.audit.c.entity_id.in_(source_entity_ids),
+        source_key.in_(ids),
+    ).subquery()
+    return select(ranked).where(ranked.c.rank <= 20).order_by(
+        ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)
+
+
 def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, connection=None, at=None,
                                    limit=None, offset=0):
     from services.company_discovery.quality import company_source_quality
@@ -935,25 +1059,16 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
             if company_id is not None:
                 matched_query = matched_query.where(m.company_sources.c.company_id == company_id)
             relevant = dict(c.execute(matched_query).all())
-        source_key = m.audit.c.payload["company_source_id"].as_string()
         # History actions store either the company id (discovery/feed import)
         # or the source id (monitoring/refresh/migration) as entity_id. Bounding
         # this lookup to the page's companies and sources keeps the audit scan
         # proportional to the page instead of the stored source history.
         source_entity_ids = sorted(set(ids) | company_ids)
-        ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
-            partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
-        # Action comes first: SQLite then skips JSON parsing for every other audit row.
-        ranked = ranked.where(m.audit.c.action.in_([
-            "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
-            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"]),
-            m.audit.c.entity_id.in_(source_entity_ids),
-            source_key.in_(ids)).subquery()
         events = {}
         projected_event_rows = []
         origin_contexts = []
-        for event in c.execute(select(ranked).where(ranked.c.rank <= 20).order_by(
-                ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)).mappings():
+        for event in c.execute(_company_source_history_page_query(
+                ids, source_entity_ids)).mappings():
             projected = _view_event(event)
             source_row = rows_by_id.get(event["source_id"])
             if source_row is not None:

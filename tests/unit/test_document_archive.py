@@ -16,6 +16,7 @@ from services.documents.archive import (
 from services.documents.generate import prepare
 from fixtures.mock_server import fixture_server
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 class DocumentArchiveTests(unittest.TestCase):
@@ -32,6 +33,8 @@ class DocumentArchiveTests(unittest.TestCase):
             from services.discovery.pipeline import discover
             discover(self.store, origin, "fixture")
         job = self.store.jobs("fixture")[0]
+        # Cover letters are generated only for a verified company identity.
+        verify_job_company(self.store, job)
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
         with self.store.engine.connect() as connection:
             self.generated = dict(connection.execute(select(m.documents).where(

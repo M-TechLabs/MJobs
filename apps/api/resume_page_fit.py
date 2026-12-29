@@ -27,6 +27,14 @@ class PageFitPreviewInput(BaseModel):
     resume_story_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
     expected_profile_version: str | None = Field(default=None, min_length=64, max_length=64)
     expected_job_fingerprint: str | None = Field(default=None, min_length=64, max_length=64)
+    source_language: str | None = Field(
+        default=None, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
+    document_language: str | None = Field(
+        default=None, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
 
     @model_validator(mode="after")
     def selected_resume_stories_require_snapshots(self):
@@ -45,7 +53,8 @@ class PageFitReviewInput(BaseModel):
 
 def _default_preview_runner(store, profile_id, job_id, output_dir, target_pdf_pages,
                             resume_story_ids=None, expected_profile_version=None,
-                            expected_job_fingerprint=None):
+                            expected_job_fingerprint=None, source_language=None,
+                            document_language=None):
     from services.documents.generate import preview_resume_page_fit
 
     return preview_resume_page_fit(
@@ -53,6 +62,8 @@ def _default_preview_runner(store, profile_id, job_id, output_dir, target_pdf_pa
         resume_story_ids=resume_story_ids,
         expected_profile_version=expected_profile_version,
         resume_story_job_fingerprint=expected_job_fingerprint,
+        source_language=source_language,
+        document_language=document_language,
     )
 
 
@@ -109,6 +120,63 @@ def _page_fit_payload(result) -> dict:
     if not payload["target_met"] and omitted:
         raise ValueError("unmet page targets cannot apply omissions")
     return payload
+
+
+def _preview_language_metadata(result) -> dict[str, str]:
+    """Read explicit valid preview language tags from current or legacy shapes."""
+    if not isinstance(result, dict):
+        return {}
+    from services.documents.language import stored_language_tag
+    sources = [result]
+    nested = result.get("generation_context")
+    if isinstance(nested, dict):
+        sources.append(nested)
+    metadata = {}
+    for key in ("source_language", "document_language"):
+        for source in sources:
+            value = stored_language_tag(source.get(key))
+            if value is not None:
+                metadata[key] = value
+                break
+    return metadata
+
+
+def _requested_preview_language(value: PageFitPreviewInput) -> dict[str, str]:
+    """Normalize only the language tags explicitly selected on the preview request."""
+    from services.documents.language import stored_language_tag
+    requested = {}
+    for key in ("source_language", "document_language"):
+        raw = getattr(value, key)
+        if raw is None:
+            continue
+        tag = stored_language_tag(raw)
+        if tag is not None:
+            requested[key] = tag
+    return requested
+
+
+def _pinned_preview_language(store, profile_id, job_id, requested, metadata):
+    """Keep explicit or legacy-explicit tags; let inferred tags follow current profile locale."""
+    from services.documents.language import resolve_language_metadata
+    if not metadata:
+        return {}
+    if not requested:
+        return dict(metadata)
+    try:
+        resolved = resolve_language_metadata(
+            store, profile_id, job_id,
+            requested.get("source_language"),
+            requested.get("document_language"),
+        )
+    except (TypeError, ValueError):
+        resolved = {}
+    pinned = {}
+    for key in ("source_language", "document_language"):
+        if key in requested:
+            pinned[key] = metadata.get(key, requested[key])
+        elif key in metadata and metadata.get(key) != resolved.get(key):
+            pinned[key] = metadata[key]
+    return pinned
 
 
 def _load_profile(store, profile_id):
@@ -210,14 +278,21 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 or value.expected_job_fingerprint != target_fingerprint(job)):
             raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_STALE"})
         result = None
+        preview_options = {}
+        if value.source_language is not None:
+            preview_options["source_language"] = value.source_language
+        if value.document_language is not None:
+            preview_options["document_language"] = value.document_language
         try:
             if value.resume_story_ids is None:
                 result = preview_runner(
                     store, profile_id, job_id, output_dir, value.target_pdf_pages,
+                    **preview_options,
                 )
             else:
                 result = preview_runner(
                     store, profile_id, job_id, output_dir, value.target_pdf_pages,
+                    **preview_options,
                     resume_story_ids=value.resume_story_ids,
                     expected_profile_version=value.expected_profile_version,
                     expected_job_fingerprint=value.expected_job_fingerprint,
@@ -260,6 +335,11 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_STALE"})
 
         preview_id = secrets.token_urlsafe(32)
+        language_metadata = _preview_language_metadata(result)
+        requested_language = _requested_preview_language(value)
+        pinned_language = _pinned_preview_language(
+            store, profile_id, job_id, requested_language, language_metadata,
+        )
         record = {
             "profile_id": profile_id,
             "job_id": job_id,
@@ -269,6 +349,8 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             "state": "READY",
             "page_fit": page_fit,
             "runner_result": result,
+            "language_metadata": language_metadata,
+            "pinned_language_metadata": pinned_language,
         }
         with lock:
             now = clock()
@@ -289,6 +371,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         measured_unmet = (page_fit["measurement_available"] and
                           page_fit["page_count"] is not None and
                           page_fit["page_count"] > page_fit["page_target"])
+        generation_context = {"page_fit": page_fit, **language_metadata}
         return {
             "profile_id": profile_id,
             "job_id": job_id,
@@ -300,7 +383,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 f"/profiles/{profile_id}/jobs/{job_id}/resume-page-fit-previews/"
                 f"{preview_id}/resume.pdf"
             ),
-            "generation_context": {"page_fit": page_fit},
+            "generation_context": generation_context,
         }
 
     @router.get("/profiles/{profile_id}/jobs/{job_id}/resume-page-fit-previews/{preview_id}/resume.pdf")
@@ -311,7 +394,18 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         path = _contained_preview_pdf(output_dir, raw_path)
         if path is None or not path.is_file():
             raise HTTPException(404, {"code": "RESUME_PAGE_FIT_PREVIEW_FILE_NOT_FOUND"})
-        return FileResponse(path, media_type="application/pdf", filename="resume-preview.pdf")
+        from services.documents.language import stored_generation_document_language
+        language_metadata = record.get("language_metadata")
+        if not isinstance(language_metadata, dict):
+            language_metadata = _preview_language_metadata(record.get("runner_result"))
+        language = stored_generation_document_language(
+            language_metadata,
+        )
+        headers = {"Content-Language": language} if language is not None else {}
+        return FileResponse(
+            path, media_type="application/pdf", filename="resume-preview.pdf",
+            headers=headers,
+        )
 
     @router.post("/profiles/{profile_id}/jobs/{job_id}/resume-page-fit-previews/{preview_id}/generate")
     def generate_page_fit_preview(profile_id: str, job_id: str, preview_id: str,
@@ -335,12 +429,26 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_ALREADY_CONSUMED"})
             current["state"] = "GENERATING"
         try:
+            pinned_language = record.get("pinned_language_metadata")
+            preview_payload = {
+                **record["runner_result"],
+                "page_fit": record["page_fit"],
+                "profile_version": record["profile_version"],
+                "job_fingerprint": record["job_fingerprint"],
+            }
+            if isinstance(pinned_language, dict):
+                # Only explicitly selected or stored legacy tags stay pinned;
+                # omitted/inferred tags resolve from the current profile locale.
+                preview_payload.pop("source_language", None)
+                preview_payload.pop("document_language", None)
+                preview_payload.update(pinned_language)
+            else:
+                language_metadata = record.get("language_metadata")
+                if not isinstance(language_metadata, dict):
+                    language_metadata = _preview_language_metadata(record.get("runner_result"))
+                preview_payload.update(language_metadata)
             generated = generate_runner(
-                store, profile_id, job_id, output_dir,
-                {**record["runner_result"],
-                 "page_fit": record["page_fit"],
-                 "profile_version": record["profile_version"],
-                 "job_fingerprint": record["job_fingerprint"]},
+                store, profile_id, job_id, output_dir, preview_payload,
             )
         except LookupError:
             discard_record(preview_id, record)
@@ -354,6 +462,11 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         if not isinstance(generated, dict) or not isinstance(generated.get("application_id"), str):
             discard_record(preview_id, record)
             raise HTTPException(503, {"code": "RESUME_PAGE_FIT_GENERATION_UNAVAILABLE"})
+        from services.documents.language import declared_application_language_metadata
+        language_metadata = declared_application_language_metadata(
+            store, profile_id, job_id,
+            application_id=generated["application_id"],
+        ) or {}
         discard_record(preview_id, record)
         return {
             "profile_id": profile_id,
@@ -362,6 +475,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             "application_id": generated["application_id"],
             "submit": False,
             "status": "PREPARED",
+            **language_metadata,
         }
 
     return router

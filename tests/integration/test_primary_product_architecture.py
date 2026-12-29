@@ -27,10 +27,11 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from workers.dispatch import enqueue_operation, dispatch_pending
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 TEST_PROFILE = {
@@ -131,6 +132,7 @@ class PrimaryProductArchitectureTests(unittest.TestCase):
         """Profile/Document Engine generates truthful resume & cover letter without hallucinated facts."""
         with fixture_server() as origin:
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
             job_b = next(j for j in self.store.jobs() if j["requisition"] == "B")
 
             # Document preparation: tailored resume and cover letter
@@ -162,6 +164,7 @@ class PrimaryProductArchitectureTests(unittest.TestCase):
         """Application service selects authoritative route and survives store restart without data loss."""
         with fixture_server() as origin:
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
             job_b = next(j for j in self.store.jobs() if j["requisition"] == "B")
             app_id = prepare(self.store, job_b["id"], "arch_profile_01", self.root)
 
@@ -172,7 +175,10 @@ class PrimaryProductArchitectureTests(unittest.TestCase):
             # Verify jobs, sources, companies, documents, applications survive
             self.assertEqual(reopened.count("canonical_jobs"), 2)
             self.assertEqual(reopened.count("job_postings"), 4)
-            self.assertEqual(reopened.count("company_job_sources"), 1)
+            with reopened.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(func.count()).select_from(
+                    m.company_sources).where(
+                    m.company_sources.c.provider == "mock-ats")).scalar_one(), 1)
             self.assertEqual(reopened.count("documents"), 2)
 
             recovered_app = reopened.application(app_id)
@@ -230,9 +236,13 @@ class PrimaryProductArchitecturePostgreSQLTests(unittest.TestCase):
             # 1. Global & Company Sources -> Normalization -> Company Resolution -> Deduplication -> Scoring
             discover(self.store, origin, "arch_profile_01")
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
 
             self.assertGreaterEqual(self.store.count("companies"), 1)
-            self.assertEqual(self.store.count("company_job_sources"), 1)
+            with self.store.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(func.count()).select_from(
+                    m.company_sources).where(
+                    m.company_sources.c.provider == "mock-ats")).scalar_one(), 1)
             self.assertEqual(self.store.count("canonical_jobs"), 2)
             self.assertEqual(self.store.count("job_postings"), 4)
 
@@ -286,6 +296,7 @@ class PrimaryProductArchitectureRedisRQTests(unittest.TestCase):
         """Background operations are durably tracked in store and dispatched to Redis."""
         with fixture_server() as origin:
             discover(self.store, origin, "arch_profile_01")
+            verify_discovered_jobs(self.store)
             job_b = next(j for j in self.store.jobs() if j["requisition"] == "B")
 
             # 1. Enqueue durable operation to database outbox

@@ -247,6 +247,49 @@ class AIUsageAggregateTests(unittest.TestCase):
         self.assertEqual(gates["provider_ceilings"], [])
         self.assertNotIn("azure", json.dumps(gates))
 
+    def _set_billed_cost(self, operation_id, billed_cost_usd, provenance="PROVIDER_REPORTED_USAGE_COST"):
+        with self.h.store.engine.begin() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            )).scalar_one()
+            for state in states.values():
+                for attempt in state["usage_receipt"]:
+                    if attempt["request_sent"]:
+                        attempt["actual_billed_cost_usd"] = billed_cost_usd
+                        attempt["actual_billed_cost_provenance"] = provenance
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            ).values(candidate_states=states))
+
+    def test_aggregate_combines_provider_reported_billed_costs_and_isolates_profile(self):
+        first = self._complete_run("aggregate-billed-0001")
+        second = self._complete_run("aggregate-billed-0002")
+        self._set_billed_cost(first, 0.0042)
+        self._set_billed_cost(second, 0.0018)
+
+        result = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+        self.assertEqual(result["run_count"], 2)
+        self.assertEqual(result["actual_billed_cost_usd"], 0.006)
+        self.assertEqual(result["actual_billed_cost_provenance"], "PROVIDER_REPORTED_USAGE_COST")
+        self.assertNotIn("Synthetic result", json.dumps(result))
+
+        other = self.h.client.get("/profiles/other/ai-cost-plan/usage").json()
+        self.assertEqual(other["run_count"], 0)
+        self.assertIsNone(other["actual_billed_cost_usd"])
+        self.assertEqual(other["actual_billed_cost_provenance"], "NO_RECORDED_PROVIDER_ATTEMPT")
+
+    def test_partial_billed_cost_across_runs_fails_closed_as_unavailable(self):
+        billed = self._complete_run("aggregate-billed-partial-0001")
+        self._complete_run("aggregate-billed-partial-0002")
+        self._set_billed_cost(billed, 0.0042)
+
+        result = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+        self.assertEqual(result["run_count"], 2)
+        self.assertIsNone(result["actual_billed_cost_usd"])
+        self.assertEqual(result["actual_billed_cost_provenance"], "UNAVAILABLE")
+
     def test_invalid_telemetry_budget_config_degrades_gates_safely(self):
         import services.ai.telemetry as ai_telemetry
 

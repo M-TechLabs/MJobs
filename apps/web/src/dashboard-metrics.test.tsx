@@ -19,6 +19,7 @@ const response: DashboardMetricsResponse = {
     strong_matches: 6,
     applications_prepared: 7,
     applications_submitted: 8,
+    confirmations_reported_by_you: 12,
     manual_reviews: 9,
     interviews: 10,
     offers: 11,
@@ -63,7 +64,7 @@ describe('dashboard metrics client', () => {
 });
 
 describe('dashboard metrics view', () => {
-  it('renders all eleven requested metrics with their counts and evidence definitions', () => {
+  it('renders all requested metrics with their counts and evidence definitions', () => {
     const state: DashboardMetricsState = { status: 'ready', response };
     const html = renderToStaticMarkup(
       <DashboardMetricsPanelView profileId="profile one" state={state} onRetry={() => {}} />,
@@ -80,6 +81,8 @@ describe('dashboard metrics view', () => {
     expect(html).not.toContain('posting collected today');
     expect(html).toContain('75 or higher');
     expect(html).toContain('user-reported APPLIED status');
+    expect(html).toContain('Confirmations reported by you: 12');
+    expect(html).toContain('Applications submitted: 8');
     expect(html).toContain('local MOCK confirmations are excluded');
     expect(html).not.toContain('type="submit"');
   });

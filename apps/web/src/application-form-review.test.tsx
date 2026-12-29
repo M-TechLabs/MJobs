@@ -107,4 +107,69 @@ describe('application form read-only review', () => {
     expect(html).not.toContain('raw provider detail');
     expect(html).not.toContain('Email address');
   });
+
+  it('shows review-only source precedence and uncertain OCR provenance without exposing raw text', () => {
+    const tree = render({
+      status: 'completed',
+      fields: [],
+      sourcePrecedence: 'OCR_FALLBACK_ELIGIBLE',
+      ocr: {
+        reason: 'OCR_TEXT_UNCERTAIN',
+        invoked: true,
+        sourcePrecedence: 'OCR_FALLBACK_ELIGIBLE',
+        engine: 'tesseract',
+        language: 'eng',
+        inputSha256Prefix: 'abcdef012345',
+        lineCount: 2,
+        wordCount: 7,
+        confidenceMin: 48,
+        confidenceMean: 62,
+        uncertain: true,
+        truncated: true,
+        redacted: true,
+      },
+    });
+    const html = renderToStaticMarkup(tree);
+
+    expect(html).toContain('OCR review provenance');
+    expect(html).toContain('OCR fallback eligible');
+    expect(html).toContain('OCR text uncertain (low confidence); review manually');
+    expect(html).toContain('tesseract (eng)');
+    expect(html).toContain('2 lines · 7 words');
+    expect(html).toContain('min 48% · mean 62%');
+    expect(html).toContain('uncertain — review manually');
+    expect(html).toContain('abcdef012345');
+    expect(html).toContain('Sensitive patterns redacted');
+    expect(html).toContain('Output truncated');
+    expect(html).toContain('Review-only provenance');
+    expect(html).not.toMatch(/<button[^>]*>[^<]*(submit|upload|autofill)[^<]*<\/button>/i);
+  });
+
+  it('shows skipped OCR provenance when structured source data is available', () => {
+    const html = renderToStaticMarkup(render({
+      status: 'completed',
+      fields,
+      sourcePrecedence: 'SOURCE_DATA_AVAILABLE',
+      ocr: {
+        reason: 'OCR_PRECEDENCE_NOT_ELIGIBLE',
+        invoked: false,
+        sourcePrecedence: 'SOURCE_DATA_AVAILABLE',
+        engine: null,
+        language: null,
+        inputSha256Prefix: null,
+        lineCount: 0,
+        wordCount: 0,
+        confidenceMin: null,
+        confidenceMean: null,
+        uncertain: false,
+        truncated: false,
+        redacted: false,
+      },
+    }));
+
+    expect(html).toContain('Source data available');
+    expect(html).toContain('OCR skipped: structured source data or manual review applies');
+    expect(html).toContain('<dt>OCR invoked</dt><dd>No</dd>');
+    expect(html).not.toContain('tesseract');
+  });
 });

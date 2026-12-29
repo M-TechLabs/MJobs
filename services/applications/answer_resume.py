@@ -10,10 +10,10 @@ from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity
+from services.applications.answer_review_gate import record_application_answer_review
 from services.applications.attempt_history import AttemptConflict
 from services.applications.answer_review_gate import (
     active_application_answer_reviews, record_application_answer_review,
-    review_approves_question,
 )
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.applications.preflight import latest_preflight
@@ -145,14 +145,18 @@ def _binding(store, profile_id, application_id, value):
 
 def admit_resume(store, profile_id, application_id, value):
     binding = _binding(store, profile_id, application_id, value)
-    profile = store.profile(profile_id)
-    answer = _answer(profile, binding["answer_id"], binding["question"],
-                     field_type=binding["question_id"])
-    record_application_answer_review(
-        store, profile_id, application_id,
-        question_id=binding["question_id"], question=binding["question"],
-        answer_id=answer["id"], metadata_fingerprint=binding["form_fingerprint"],
-    )
+    # Continuing with this exact answer is the user's review of it for this
+    # application, route, form and question. Record that before the run is queued.
+    try:
+        record_application_answer_review(
+            store, profile_id, application_id,
+            question_id=binding["question_id"], question=binding["question"],
+            answer_id=binding["answer_id"], form_fingerprint=binding["form_fingerprint"],
+        )
+    except ValueError:
+        # Sensitive or unverified answers cannot be reviewed for filling. The run
+        # keeps its existing admission rules and stops at the fill gate instead.
+        pass
     return queue_mock_run(
         store, profile_id, application_id, submit=False,
         request_id=value["request_id"], resume_binding=binding,
@@ -172,15 +176,23 @@ def validate_resume_binding(store, operation):
     })
     if current != binding:
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+    profile = store.profile(binding["profile_id"])
+    application = store.application(binding["application_id"])
+    if application.get("profile_id") != binding["profile_id"]:
+        raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+    with store.engine.connect() as connection:
+        route_row = connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"],
+        )).mappings().one_or_none()
+    route = dict(route_row) if route_row is not None else None
     reviews = active_application_answer_reviews(
         store, binding["profile_id"], binding["application_id"],
-        metadata_fingerprint=binding["form_fingerprint"],
+        profile=profile, application=application, route=route,
+        form_fingerprint=binding["form_fingerprint"],
     )
-    if not review_approves_question(
-            next((row for row in reviews
-                  if row.get("question_id") == binding["question_id"]), None),
-            store.profile(binding["profile_id"]), binding["question_id"],
-            binding["question"], {binding["answer_id"]}):
+    if not any(row.get("question_id") == binding["question_id"]
+               and row.get("question") == binding["question"]
+               and row.get("answer_id") == binding["answer_id"] for row in reviews):
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_REQUIRED")
 
 

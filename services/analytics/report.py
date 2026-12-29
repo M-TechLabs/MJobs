@@ -8,6 +8,7 @@ import math
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.applications.user_confirmation import active_report_ids
 from services.tracking.applications import list_application_tracking
 
 
@@ -168,6 +169,7 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
                 applications.append(row)
                 application_times.append(occurred)
         application_ids = [row["id"] for row in applications]
+        reported = active_report_ids(connection, profile_id, application_ids)
         application_job_ids = {row["job_id"] for row in applications}
 
         job_rows = [dict(row) for row in connection.execute(select(
@@ -252,6 +254,7 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         "window_end": end.isoformat(),
         "jobs": {"total": len(job_ids), "timeline": _daily_counts(job_times, first_day, days)},
         "applications": {"total": len(applications), "timeline": _daily_counts(application_times, first_day, days)},
+        "confirmations_reported_by_you": len(reported),
         "source_effectiveness": _source_metrics(source_job_ids, application_job_ids, source_labels),
         "company_source_effectiveness": _source_metrics(
             company_source_job_ids, application_job_ids, company_source_labels,

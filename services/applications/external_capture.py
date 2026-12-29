@@ -101,8 +101,9 @@ def _resolve(store, data: dict):
         if len(job_ids) > 1:
             raise ExternalCaptureConflict("Application URL matches multiple canonical jobs")
         if matches:
-            chosen = sorted(matches, key=lambda row: row["route_id"])[0]
-            return chosen["job_id"], chosen["route_id"], "APPLICATION_URL"
+            return (matches[0]["job_id"],
+                    sorted({row["route_id"] for row in matches}),
+                    "APPLICATION_URL")
 
     company, title = _normalize(data["company"]), _normalize(data["title"])
     matches = [row for row in routes
@@ -115,8 +116,8 @@ def _resolve(store, data: dict):
         raise ExternalCaptureConflict("Company and title match multiple canonical jobs")
     if by_job:
         job_id, rows = next(iter(by_job.items()))
-        route = sorted(rows, key=lambda row: row["route_id"])[0]
-        return job_id, route["route_id"], "COMPANY_TITLE_EXACT"
+        return (job_id, sorted({row["route_id"] for row in rows}),
+                "COMPANY_TITLE_EXACT")
     return None
 
 
@@ -224,21 +225,41 @@ def capture_external_application(store, submitted: dict) -> dict:
         except ManualCaptureConflict as error:
             raise ExternalCaptureConflict(str(error)) from error
         job_id = captured["job"]["id"]
-        route_id = load_job_routes(store, job_id)[0]["id"]
+        route_ids = [load_job_routes(store, job_id)[0]["id"]]
         reconciliation = "CREATED_MINIMAL_JOB"
     else:
-        job_id, route_id, reconciliation = resolved
+        job_id, route_ids, reconciliation = resolved
 
-    application_id = identity(job_id, data["profile_id"])
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         current_profile = connection.execute(select(m.profiles).where(
             m.profiles.c.id == data["profile_id"]).with_for_update()).mappings().one()
-        application = connection.execute(select(m.applications).where(
+        applications = [dict(row) for row in connection.execute(select(m.applications).where(
             m.applications.c.job_id == job_id,
             m.applications.c.profile_id == data["profile_id"],
-        ).with_for_update()).mappings().one_or_none()
+        ).order_by(m.applications.c.created_at, m.applications.c.id)
+            .with_for_update()).mappings()]
+        if len(applications) > 1 and (
+            reconciliation != "APPLICATION_URL" or len(route_ids) != 1
+        ):
+            raise ExternalCaptureConflict(
+                "External application could not be matched to one saved channel"
+            )
+        route_id = route_ids[0] if len(route_ids) == 1 else sorted(route_ids)[0]
+        application = next(
+            (row for row in applications if row["route_id"] == route_id), None,
+        )
+        if application is None and len(applications) == 1:
+            application = applications[0]
+        if application is None and len(applications) > 1:
+            raise ExternalCaptureConflict(
+                "External application could not be matched to one saved channel"
+            )
+        application_id = (
+            application["id"] if application is not None
+            else identity(job_id, data["profile_id"])
+        )
         if application is None:
             connection.execute(m.applications.insert().values(
                 id=application_id, job_id=job_id, route_id=route_id,

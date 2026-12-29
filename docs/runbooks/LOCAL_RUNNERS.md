@@ -1,9 +1,10 @@
 # Local CI runners (mtl-local)
 
 Owner decisions 2026-12-23: the CI Python, web and repository-policy jobs may run on M-TechLabs
-organization runners on MulattoTechBox for pull request runs, and the integration shards for pull
-request, manual and merge-group runs. Privileged Docker-capable ephemeral runners are approved. Fork
-pull requests never use them. A merge group uses the local Docker runners only when the merge queue
+organization runners on MulattoTechBox for pull request runs, and the integration shards for manual
+and merge-group runs. Pull-request CI is light and does not run integration or Compose. Privileged
+Docker-capable ephemeral runners are approved. Fork pull requests never use them. A merge group uses
+the local Docker runners only when the merge queue
 is readable, the queue entry for the group's own pull request has this run's merge commit as its
 `headCommit`, every pull request in that commit range is same-repository, the base commit is on
 `main`, the queue contains no fork pull request, and no older active merge-group integration run
@@ -27,8 +28,8 @@ A job takes local labels only when all of these hold; anything else is GitHub-ho
   paginated listing (rejecting incomplete, duplicate or malformed snapshots, and treating every
   non-completed status including `action_required` as active), confirmed no older active
   merge-group integration run both holds a live merge queue entry and routed shards to a local
-  runner, and the shard is one of the first two (`matrix.shard` 0 or 1). Older completed, dead or
-  GitHub-hosted runs do not block; an undecided or unreadable older run keeps every shard hosted.
+  runner. Older completed, dead or GitHub-hosted runs do not block; an undecided or unreadable
+  older run keeps every shard hosted.
   Integration shards are called by `ci.yml`, so their check names are caller-prefixed
   (`Integration worker / Integration / shard N`); the routing check matches that prefix.
   Any lookup, permission, pagination or shape failure keeps every shard hosted.
@@ -57,18 +58,19 @@ A queued job is treated as stuck only when its pool has no runner online.
 
 A manual integration run is local only when dispatched from `main`; other branches and tags are hosted.
 
-Only the two local integration shards per merge group take `mtl-local-large`; the other shards are
-GitHub-hosted in the same run. The setup step and the aggregate still run hosted, so the single
-`CI / required` gate keeps its exact name, now reading the called workers' needed results
+When the existing Docker heartbeat and fork-free queue checks certify availability, all eight
+integration shards of a merge group take `mtl-local-large`; otherwise every shard remains
+GitHub-hosted as an honest fallback. The setup step and the aggregate still run hosted, so the
+single `CI / required` gate keeps its exact name, now reading the called workers' needed results
 explicitly instead of polling check runs from a runner. Sibling checks appear as
 `<caller> / <called>` names.
 
 Only a merge group with no older active merge-group integration run that still holds a live merge
-queue entry after routing local shards may route local shards; later merge groups route fully hosted
-while such a run remains in the queue. A live queue entry whose older run is dead or ran hosted
-does not block later groups. Together with the two-shard cap, at most one two-shard local wave can
-run at a time (worst case about 35 minutes against the 120-minute merge-queue timeout), instead of
-three concurrent groups piling up three waves (105 minutes).
+queue entry after routing local shards may route all eight shards locally; later merge groups route
+fully hosted while such a run remains in the queue. A live queue entry whose older run is dead or
+ran hosted does not block later groups. At most one live local merge-group wave runs at a time, and
+the existing Docker-pool heartbeat still has to certify capacity before any shard takes local
+labels.
 
 ## Runners
 
@@ -105,9 +107,8 @@ change, and the Zoomies pool cache stays off.
 
 ## Start after a reboot
 
-Docker Desktop must be running. Run `pwsh -File ops/local-runners/watchdog.ps1 -Install` once from
-a checkout that stays in place. It sets both switches to `mtl-local`, and the scheduled
-task then starts at each logon.
+Use the [local runner operations checklist](LOCAL_RUNNER_OPS.md) to verify Docker,
+the scheduled tasks and routing after logon.
 
 ## Turn local runners off
 

@@ -2,6 +2,8 @@ import React from 'react';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {ResumeComparison} from './resume-comparison';
+import {SavedLetterClaimSources} from './company-claim-sources';
+import {useLocale} from './i18n/locale-context';
 
 export type SavedResumeQualityAudit = {
   schema_version:1;
@@ -35,6 +37,7 @@ export type SavedResumeRegenerationAudit = {
 };
 
 export type GeneratedDocument = {
+  company_claims?:unknown;
   id:string;application_id?:string;job_id?:string;profile_id:string;kind:string;version:number;profile_version:string;fact_ids:string[];
   files:Record<string,string>;sha256:Record<string,string>;template:string;
   preview_text?:string|null;preview_error?:string|null;avoid_list_error?:string|null;
@@ -46,7 +49,7 @@ export type GeneratedDocument = {
   created_at:string|null;generation_model:string|null;
   facts_used:{fact_id:string;kind:string;text:string;source:string;confidence:number;verified:boolean;user_approved:boolean}[];
   missing_fact_ids:string[];
-  generation_context?:{mode:string;ai_proposal?:{provider:string;model:string;draft_id:string;source_profile_version:string;source_fact_ids:string[];review_policy:string};profile_version?:string;job_id?:string;job_title?:string;job_skills?:string[];target_fingerprint?:string;matched_skills?:Record<string,string[]>;original_fact_ids?:string[];ordered_fact_ids?:string[];selection_mode?:string;selected_fact_ids?:string[];omitted_fact_ids?:string[];emphasized_fact_ids?:string[];contact_header?:string[];fact_rephrases?:{fact_id:string;text:string;reviewed:boolean;review_policy:string}[];bullet_adjustment?:{mode?:string;matched_responsibilities?:Record<string,string[]>;selected_reasons?:Record<string,string[]>};role_lens?:{id:string;version:number;display_name:string;selection_reason:'EXPLICIT'|'ROLE_MATCH'|'GENERAL_FALLBACK';fact_ids:string[];emphasized_fact_ids:string[];story_ids:string[];emphasized_story_ids:string[];document_fact_ids?:string[];document_emphasized_fact_ids?:string[]};story_refs?:{story_id:string;revision:number;title:string;profile_version:string;fact_ids:string[];fact_fingerprints:{fact_id:string;fingerprint:string}[];text_sha256:string}[];review_required?:boolean;style?:string;length?:string;skills?:string[];skill_strengths?:Record<string,string>;responsibilities?:string[];company_identity?:string;items?:{question:string;answer_id?:string|null;source:string;confidence:number|null;answer_mode:string}[]}|null;
+  generation_context?:{mode:string;ai_proposal?:{provider:string;model:string;draft_id:string;source_profile_version:string;source_fact_ids:string[];review_policy:string};profile_version?:string;job_id?:string;job_title?:string;job_skills?:string[];target_fingerprint?:string;matched_skills?:Record<string,string[]>;original_fact_ids?:string[];ordered_fact_ids?:string[];selection_mode?:string;selected_fact_ids?:string[];omitted_fact_ids?:string[];emphasized_fact_ids?:string[];contact_header?:string[];fact_rephrases?:{fact_id:string;text:string;reviewed:boolean;review_policy:string}[];bullet_adjustment?:{mode?:string;matched_responsibilities?:Record<string,string[]>;selected_reasons?:Record<string,string[]>};role_lens?:{id:string;version:number;display_name:string;selection_reason:'EXPLICIT'|'ROLE_MATCH'|'GENERAL_FALLBACK';fact_ids:string[];emphasized_fact_ids:string[];story_ids:string[];emphasized_story_ids:string[];document_fact_ids?:string[];document_emphasized_fact_ids?:string[]};story_refs?:{story_id:string;revision:number;title:string;profile_version:string;fact_ids:string[];fact_fingerprints:{fact_id:string;fingerprint:string}[];text_sha256:string}[];review_required?:boolean;style?:string;length?:string;skills?:string[];skill_strengths?:Record<string,string>;responsibilities?:string[];company_identity?:string;company_identity_origin?:string;items?:{question:string;answer_id?:string|null;source:string;confidence:number|null;answer_mode:string}[]}|null;
 };
 
 function normalizedAuditTerm(value:string):string {
@@ -127,21 +130,23 @@ function unavailableSavedResumeAudit(document:GeneratedDocument):string {
 }
 
 function SavedResumeKeywordCheck({document}:{document:GeneratedDocument}) {
+  const {t} = useLocale();
+  const copy = t.documentHistory;
   const audit=availableSavedResumeAudit(document);
-  return <section aria-label="Saved résumé keyword check">
-    <h4>Saved résumé keyword check</h4>
+  return <section aria-label={copy.keywordCheckHeading}>
+    <h4>{copy.keywordCheckHeading}</h4>
     {audit?<>
-      <p>Compared with this revision’s recorded target snapshot using case-insensitive literal term appearance in the saved text.</p>
+      <p>{copy.keywordCheckCompared}</p>
       <div className="two-col">
-        <section aria-label="Terms found in this saved revision"><h5>Terms found in this saved revision</h5>
-          {audit.present_terms.length?<ul>{audit.present_terms.map(term=><li key={term} style={{overflowWrap:'anywhere'}}>{term}</li>)}</ul>:<p>None of the recorded target terms appears in this saved text.</p>}
+        <section aria-label={copy.termsFoundHeading}><h5>{copy.termsFoundHeading}</h5>
+          {audit.present_terms.length?<ul>{audit.present_terms.map(term=><li key={term} style={{overflowWrap:'anywhere'}}>{term}</li>)}</ul>:<p>{copy.termsFoundEmpty}</p>}
         </section>
-        <section aria-label="Terms absent from this saved revision"><h5>Terms absent from this saved revision</h5>
-          {audit.missing_terms.length?<ul>{audit.missing_terms.map(term=><li key={term} style={{overflowWrap:'anywhere'}}>{term}</li>)}</ul>:<p>No recorded target terms are absent from this saved text.</p>}
+        <section aria-label={copy.termsAbsentHeading}><h5>{copy.termsAbsentHeading}</h5>
+          {audit.missing_terms.length?<ul>{audit.missing_terms.map(term=><li key={term} style={{overflowWrap:'anywhere'}}>{term}</li>)}</ul>:<p>{copy.termsAbsentEmpty}</p>}
         </section>
       </div>
-      <p>Saved document and source validation succeeded. Term appearance alone does not establish qualifications. Human review is still needed to assess factual accuracy and job fit.</p>
-    </>:<><p>Keyword check unavailable for this saved revision.</p><p>{unavailableSavedResumeAudit(document)}</p></>}
+      <p>{copy.keywordCheckDisclaimer}</p>
+    </>:<><p>{copy.keywordCheckUnavailable}</p><p>{unavailableSavedResumeAudit(document)}</p></>}
   </section>;
 }
 
@@ -242,21 +247,23 @@ function RegenerationPassView({title,pass}:{title:string;pass:RegenerationPass})
 }
 
 function SavedResumeRegenerationCheck({document}:{document:GeneratedDocument}) {
+  const {t} = useLocale();
+  const copy = t.documentHistory;
   const audit=availableRegenerationAudit(document);
-  return <section aria-label="Preparation keyword feedback">
-    <h4>Preparation keyword feedback</h4>
+  return <section aria-label={copy.prepFeedbackHeading}>
+    <h4>{copy.prepFeedbackHeading}</h4>
     {audit&&audit.before&&audit.after?<>
       <p>Feedback passes used: {audit.regeneration_count} of {audit.max_regenerations}. Approved facts added by feedback: {audit.added_fact_count}.</p>
       <div className="two-col">
-        <RegenerationPassView title="Before feedback" pass={audit.before}/>
-        <RegenerationPassView title={audit.regeneration_count?'After feedback':'Saved result (no feedback pass needed)'} pass={audit.after}/>
+        <RegenerationPassView title={copy.beforeFeedback} pass={audit.before}/>
+        <RegenerationPassView title={audit.regeneration_count?copy.afterFeedback:copy.savedResultNoPass} pass={audit.after}/>
       </div>
       <p>Recorded when this revision was prepared and matched to its validation receipt. Only approved facts can be added; a term mention is not a qualification assessment.</p>
-    </>:<><p>Preparation keyword feedback unavailable for this saved revision.</p><p>{unavailableRegenerationAudit(document)}</p></>}
+    </>:<><p>{copy.prepFeedbackUnavailable}</p><p>{unavailableRegenerationAudit(document)}</p></>}
   </section>;
 }
 
-type CoverLetterPreview = Pick<GeneratedDocument,'id'|'application_id'|'profile_id'|'kind'|'version'|'preview_text'|'preview_error'|'avoid_list_error'>;
+type CoverLetterPreview = Pick<GeneratedDocument,'id'|'application_id'|'profile_id'|'kind'|'version'|'preview_text'|'preview_error'|'avoid_list_error'|'generation_context'|'company_claims'>;
 export type CoverLetterLineChange={kind:'Added'|'Removed';line:string};
 
 export function coverLetterLineDiff(beforeText:string,afterText:string):CoverLetterLineChange[] {
@@ -281,6 +288,8 @@ export function coverLetterLineDiff(beforeText:string,afterText:string):CoverLet
 }
 
 function CoverLetterComparison({documents}:{documents:GeneratedDocument[]}) {
+  const {t} = useLocale();
+  const copy = t.documentHistory;
   const [earlierId,setEarlierId]=useState('');const [laterId,setLaterId]=useState('');
   const [result,setResult]=useState<{earlier:CoverLetterPreview;later:CoverLetterPreview}|null>(null);
   const [error,setError]=useState('');const [busy,setBusy]=useState(false);
@@ -291,7 +300,7 @@ function CoverLetterComparison({documents}:{documents:GeneratedDocument[]}) {
   const requestSequence=useRef(0);
   useEffect(()=>()=>{requestSequence.current+=1;},[requestScope]);
   if(applicationIds.length!==1)return applicationIds.length>1
-    ?<section aria-label="Compare cover-letter revisions"><h3>Compare cover-letter revisions</h3><p>Open one application’s document history to compare revisions from that application.</p></section>
+    ?<section aria-label={copy.compareCoverLetters}><h3>{copy.compareCoverLetters}</h3><p>{copy.compareCoverLettersOpenOne}</p></section>
     :null;
   const applicationId=applicationIds[0]!;
   const profileId=letters[0]!.profile_id;
@@ -323,27 +332,29 @@ function CoverLetterComparison({documents}:{documents:GeneratedDocument[]}) {
     finally{if(requestSequence.current===currentRequest&&latestScope.current===requestScope)setBusy(false);}
   }
   const changes=result?coverLetterLineDiff(result.earlier.preview_text!,result.later.preview_text!):[];
-  return <section aria-label="Compare cover-letter revisions">
-    <h3>Compare cover-letter revisions</h3>
-    <p>Choose two immutable versions from this application. Comparison uses only previews validated by the application document history endpoint.</p>
+  return <section aria-label={copy.compareCoverLetters}>
+    <h3>{copy.compareCoverLetters}</h3>
+    <p>{copy.compareCoverLettersDesc}</p>
     <div className="two-col">
-      <label>Earlier cover-letter version<select aria-label="Earlier cover-letter version" value={earlier.id} disabled={busy} onChange={event=>{setEarlierId(event.target.value);setResult(null);setError('');}}>{sameApplication.map(row=><option key={row.id} value={row.id}>Version {row.version}</option>)}</select></label>
-      <label>Later cover-letter version<select aria-label="Later cover-letter version" value={later.id} disabled={busy} onChange={event=>{setLaterId(event.target.value);setResult(null);setError('');}}>{sameApplication.map(row=><option key={row.id} value={row.id}>Version {row.version}</option>)}</select></label>
+      <label>{copy.earlierVersion}<select aria-label={copy.earlierVersion} value={earlier.id} disabled={busy} onChange={event=>{setEarlierId(event.target.value);setResult(null);setError('');}}>{sameApplication.map(row=><option key={row.id} value={row.id}>Version {row.version}</option>)}</select></label>
+      <label>{copy.laterVersion}<select aria-label={copy.laterVersion} value={later.id} disabled={busy} onChange={event=>{setLaterId(event.target.value);setResult(null);setError('');}}>{sameApplication.map(row=><option key={row.id} value={row.id}>Version {row.version}</option>)}</select></label>
     </div>
-    <button type="button" disabled={busy||earlier.id===later.id} onClick={()=>void compare()}>{busy?'Loading validated previews…':'Compare selected cover letters'}</button>
-    {error&&<p role="alert">Cover-letter comparison unavailable: {error}</p>}
-    {result&&<section aria-label="Cover-letter comparison result"><p>Version {result.earlier.version} and version {result.later.version} are immutable saved revisions. Text below comes from the validated application history previews.</p><section aria-label="Cover-letter changes"><h4>Changed lines</h4>{changes.length?<ul>{changes.map((change,index)=><li key={`${change.kind}-${index}`}><strong>{change.kind}</strong><pre>{change.line}</pre></li>)}</ul>:<p>No text changes between these revisions.</p>}</section><div className="resume-comparison-texts">
-      <section><h4>Cover letter · v{result.earlier.version}</h4><pre>{result.earlier.preview_text}</pre></section>
-      <section><h4>Cover letter · v{result.later.version}</h4><pre>{result.later.preview_text}</pre></section>
+    <button type="button" disabled={busy||earlier.id===later.id} onClick={()=>void compare()}>{busy?copy.loadingPreviews:copy.compareSelected}</button>
+    {error&&<p role="alert">{copy.comparisonUnavailable}: {error}</p>}
+    {result&&<section aria-label={copy.comparisonResultAria}><p>Version {result.earlier.version} and version {result.later.version} are immutable saved revisions. Text below comes from the validated application history previews.</p><section aria-label="Cover-letter changes"><h4>{copy.changedLines}</h4>{changes.length?<ul>{changes.map((change,index)=><li key={`${change.kind}-${index}`}><strong>{change.kind}</strong><pre>{change.line}</pre></li>)}</ul>:<p>{copy.noTextChanges}</p>}</section><div className="resume-comparison-texts">
+      <section><h4>Cover letter · v{result.earlier.version}</h4><pre>{result.earlier.preview_text}</pre><SavedLetterClaimSources letter={result.earlier}/></section>
+      <section><h4>Cover letter · v{result.later.version}</h4><pre>{result.later.preview_text}</pre><SavedLetterClaimSources letter={result.later}/></section>
     </div></section>}
   </section>;
 }
 
 export function DocumentHistory({documents}:{documents:GeneratedDocument[]}) {
+  const {t} = useLocale();
+  const copy = t.documentHistory;
   const comparisonScope=documents.map(row=>`${row.profile_id}/${row.application_id||''}`).join('|');
   return <><ResumeComparison key={documents.map(row=>row.id).join('|')} documents={documents}/><CoverLetterComparison key={comparisonScope} documents={documents}/>{documents.map(document=><section className="document" key={document.id} aria-label={`${document.kind} version ${document.version}`}>
     <strong>{document.kind} · v{document.version}</strong>
-    {document.kind==='cover-letter'&&document.generation_context?.mode==='JOB_SPECIFIC_APPROVED_FACTS'&&<p>Job-specific deterministic draft · {document.generation_context.length} · {document.generation_context.style}. Posting skill evidence: {document.generation_context.skills?.map(skill=>`${skill} (${document.generation_context?.skill_strengths?.[skill]?.replaceAll('_',' ').toLowerCase()||'unknown'})`).join(', ')||'none recorded'}. Employer identity: {document.generation_context.company_identity==='USER_ENTERED_UNVERIFIED'?'entered manually; verify against the source':'source listed'}.</p>}
+    {document.kind==='cover-letter'&&document.generation_context?.mode==='JOB_SPECIFIC_APPROVED_FACTS'&&<p>Job-specific deterministic draft · {document.generation_context.length} · {document.generation_context.style}. Posting skill evidence: {document.generation_context.skills?.map(skill=>`${skill} (${document.generation_context?.skill_strengths?.[skill]?.replaceAll('_',' ').toLowerCase()||'unknown'})`).join(', ')||'none recorded'}. Employer identity: {document.generation_context.company_identity==='USER_ENTERED_UNVERIFIED'?'entered manually; verify against the source':document.generation_context.company_identity_origin==='USER_ENTERED'?'entered manually; confirmed':'source listed'}.</p>}
     {document.kind==='cover-letter'&&document.generation_context?.story_refs?.length&&<section aria-label="Reused career stories"><p>Reused reviewed story revisions · user-authored text preserved verbatim · manual review required before use.</p><ul>{document.generation_context.story_refs.map(story=><li key={`${story.story_id}:${story.revision}`}>{story.title} · revision {story.revision} · linked facts {story.fact_ids.join(', ')}</li>)}</ul></section>}
     {document.kind==='resume'&&document.generation_context?.story_refs?.length&&<section aria-label="Reused career stories"><p>Reused reviewed story revisions · exact user-authored wording · manual review required before use.</p><ul>{document.generation_context.story_refs.map(story=><li key={`${story.story_id}:${story.revision}`}>{story.title} · revision {story.revision} · linked facts {story.fact_ids.join(', ')}</li>)}</ul></section>}
     {document.kind==='application-answer-export'&&document.generation_context?.mode==='REVIEWED_APPLICATION_ANSWERS'&&<><p>Manually reviewed application answers · profile snapshot {document.generation_context.profile_version?.slice(0,10)}. This export does not fill or submit an employer form.</p><ul>{document.generation_context.items?.map((item,index)=><li key={`${item.question}-${index}`}>{item.question} · {item.answer_mode==='REVIEWED_REUSE'?'reused with explicit review':item.answer_mode==='GENERATED_FACTUAL'?'generated from approved facts with explicit review':'entered for this application'} · {item.source}{item.confidence!==null?` · ${item.confidence}% confidence`:''}</li>)}</ul>{document.story_citations?.length?<section aria-label="Saved story citations"><h4>Reviewed story citations</h4><ul>{document.story_citations.map(citation=><li key={`${citation.item_index}:${citation.story_id}:${citation.revision}`}>Answer {citation.item_index+1} · story revision {citation.story_id} v{citation.revision} · source facts {citation.fact_provenance.map(fact=>fact.fact_id).join(', ')}</li>)}</ul><p>These provenance references were saved separately from the exported answer text.</p></section>:null}</>}
@@ -357,13 +368,13 @@ export function DocumentHistory({documents}:{documents:GeneratedDocument[]}) {
     {document.kind==='cover-letter'&&document.preview_error&&<p role="alert" className="safety">{document.preview_error} Downloads are disabled until a valid version is prepared.</p>}
     {document.kind==='resume'&&document.preview_error&&<p role="alert" className="safety">{document.preview_error} Downloads are disabled until a valid version is prepared.</p>}
     {document.avoid_list_error&&<p role="alert" className="safety">{document.avoid_list_error}. Downloads are disabled until you prepare content that follows the current avoid list.</p>}
-    {document.kind==='cover-letter'&&document.preview_text&&<details><summary>Preview validated cover letter</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
-    {document.kind==='resume'&&document.preview_text&&<details><summary>Preview validated resume</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
+    {document.kind==='cover-letter'&&document.preview_text&&<details><summary>{copy.previewCoverLetter}</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre><SavedLetterClaimSources letter={document}/></details>}
+    {document.kind==='resume'&&document.preview_text&&<details><summary>{copy.previewResume}</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
     {document.kind==='resume'&&<SavedResumeKeywordCheck document={document}/>}
     {document.kind==='resume'&&<SavedResumeRegenerationCheck document={document}/>}
-    {(['pdf','docx','txt'] as const).filter(format=>document.files[format]&&!(document.kind==='cover-letter'&&document.preview_error)&&!(document.kind==='resume'&&document.preview_error)&&!document.avoid_list_error).map(format=><a key={format} className="button-link" href={'/profiles/'+encodeURIComponent(document.profile_id)+'/documents/'+encodeURIComponent(document.id)+'/'+format}>Download {format.toUpperCase()}</a>)}
-    <details><summary>Generation details and facts</summary>
-      <p>Generated: {document.created_at ? new Date(document.created_at).toLocaleString() : 'Not recorded for this historical document'}</p>
+    {(['pdf','docx','txt'] as const).filter(format=>document.files[format]&&!(document.kind==='cover-letter'&&document.preview_error)&&!(document.kind==='resume'&&document.preview_error)&&!document.avoid_list_error).map(format=><a key={format} className="button-link" href={'/profiles/'+encodeURIComponent(document.profile_id)+'/documents/'+encodeURIComponent(document.id)+'/'+format}>{copy.downloadPrefix} {format.toUpperCase()}</a>)}
+    <details><summary>{copy.detailsAndFacts}</summary>
+      <p>Generated: {document.created_at ? new Date(document.created_at).toLocaleString() : copy.notRecorded}</p>
       {document.kind==='resume'&&document.generation_context?.ai_proposal&&document.preview_error===null&&<section aria-label="AI-assisted resume wording"><h4>AI-assisted resume wording</h4><p>Provider: {document.generation_context.ai_proposal.provider} · Model: {document.generation_context.ai_proposal.model}</p><p>Each proposed sentence was explicitly reviewed against the saved facts before preparation. This records the reviewer's confirmation; automatic checks cannot verify every claim.</p><p>Original fact references: {document.generation_context.ai_proposal.source_fact_ids.join(', ')}. The rendering method below records how the reviewed wording became a document.</p></section>}
       <p>Generation method: {document.generation_model || 'Not recorded for this historical document'}</p>
       <p>Template: {document.template}</p>

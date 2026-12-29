@@ -54,6 +54,12 @@ FIXTURES = {
                   'description': DESCRIPTION, 'location': 'Remote, United States',
                   'careers_url': 'https://acme.recruitee.com/o/platform-engineer',
                   'published_at': POSTED},
+    'smartrecruiters': {'id': '12345678', 'name': 'Platform Engineer',
+                        'company': {'identifier': 'acme', 'name': 'Acme'},
+                        'releasedDate': POSTED,
+                        'applyUrl': 'https://jobs.smartrecruiters.com/acme/12345678-platform-engineer',
+                        'location': {'city': 'Chicago', 'country': 'US'},
+                        'jobAd': {'sections': {'jobDescription': {'text': DESCRIPTION}}}},
     'remotive': {'id': 101, 'title': 'Platform Engineer', 'description': DESCRIPTION,
                  'company_name': 'Acme', 'publication_date': POSTED,
                  'url': 'https://remotive.com/remote-jobs/platform-engineer-101'},
@@ -77,6 +83,7 @@ MINIMAL_FIELDS = {
     'lever': ('id', 'text', 'hostedUrl'),
     'workable': ('title', 'shortcode'),
     'recruitee': ('id', 'slug', 'title'),
+    'smartrecruiters': ('id', 'name'),
     'remotive': ('id', 'title'),
     'remoteok': ('id', 'position'),
     'testedrecruits': ('id', 'title', 'company_name'),
@@ -85,7 +92,7 @@ MINIMAL_FIELDS = {
 }
 HTTP_TRANSPORT_FIXTURE_PROVIDERS = frozenset({
     "arbeitnow", "greenhouse", "lever", "recruitee", "remotive", "remoteok",
-    "testedrecruits", "usajobs", "workable", "wwr", "yubhub",
+    "smartrecruiters", "testedrecruits", "usajobs", "workable", "wwr", "yubhub",
 })
 BROWSER_SOURCE_PROVIDERS = frozenset({"browser", "accessibility"})
 SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
@@ -108,6 +115,13 @@ def adapter(provider, requests):
             payload = {'name': 'Acme', 'jobs': [raw]}
         elif provider == 'recruitee':
             payload = {'offers': [raw]}
+        elif provider == 'smartrecruiters':
+            if request.url.path.endswith('/postings'):
+                payload = {'limit': 50, 'offset': 0, 'totalFound': 1,
+                           'content': [{'id': raw['id'], 'name': raw['name'],
+                                        'company': raw['company']}]}
+            else:
+                payload = raw
         elif provider == 'remotive':
             payload = {'jobs': [raw]}
         elif provider == 'yubhub':

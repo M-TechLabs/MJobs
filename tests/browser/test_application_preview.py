@@ -16,6 +16,7 @@ from fixtures.browser_ports import bound_browser_socket, run_owned_browser_serve
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from packages.persistence import models as m
+from services.company_discovery.domains import confirm_company_name
 from services.discovery.pipeline import discover
 from services.documents.answers import export_answers
 from services.documents.generate import prepare
@@ -39,6 +40,10 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
         with fixture_server() as fixture:
             discover(self.store, fixture, "fixture")
         self.job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+        confirm_company_name(
+            self.store, self.job["company_id"], self.job["company"],
+            profile_id="fixture", job_id=self.job["id"],
+        )
         self.application_id = prepare(self.store, self.job["id"], "fixture", self.root)
         export_answers(self.store, self.application_id, self.root, [ApplicationAnswerItem(**{
             "question": "Describe a fictional project.",

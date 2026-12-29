@@ -64,6 +64,7 @@ describe('document library management actions',()=>{
     await openLibrary();
     const revise=Array.from(host.querySelectorAll('button')).find(button=>button.textContent?.includes('Upload revised version'));
     expect(revise).toBeTruthy();
+    expect(revise?.getAttribute('aria-label')).toBe('Upload revised version of Platform resume version 1');
     const input=host.querySelector<HTMLInputElement>('input[type="file"]')!;
     const click=vi.spyOn(input,'click');
     await act(async()=>revise!.click());

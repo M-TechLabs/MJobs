@@ -7,12 +7,14 @@ import unittest
 
 from docx import Document as Docx
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.integration.verified_company_fixture import unverify_job_company, verify_job_company
+from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.documents.render import render_pdf
@@ -37,6 +39,7 @@ class CoverLetterWorkflowTests(unittest.TestCase):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
             application_id = prepare(self.store, job["id"], "fixture", self.root)
             old_documents = application_documents(self.store, application_id, self.root)
             old_letter = next(row for row in old_documents if row["kind"] == "cover-letter")
@@ -81,6 +84,7 @@ class CoverLetterWorkflowTests(unittest.TestCase):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
             application_id = prepare(self.store, job["id"], "fixture", self.root)
             row = next(row for row in application_documents(self.store, application_id, self.root)
                        if row["kind"] == "cover-letter")
@@ -120,6 +124,49 @@ class CoverLetterWorkflowTests(unittest.TestCase):
             self.assertIn("Application for " + job["title"], legacy["preview_text"])
             self.assertEqual(response.content, files["txt"].read_bytes())
 
+    def test_unverified_company_prepares_resume_without_letter_and_keeps_saved_letter(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
+            application_id = prepare(self.store, job["id"], "fixture", self.root)
+            before = application_documents(self.store, application_id, self.root)
+            self.assertTrue(any(row["kind"] == "cover-letter" for row in before))
+            letters_before = self._letter_rows()
+            self.assertTrue(letters_before)
+
+            unverify_job_company(self.store, job)
+            # Preparation still succeeds: resume and other artifacts are produced,
+            # but no letter is generated for the unverified company.
+            prepared_id = prepare(self.store, job["id"], "fixture", self.root)
+            self.assertEqual(prepared_id, application_id)
+            after = application_documents(self.store, application_id, self.root)
+            # application_documents lists every version; judge the newest one.
+            latest = max(row["version"] for row in after)
+            current = [row for row in after if row["version"] == latest]
+            self.assertEqual(sorted(row["kind"] for row in current), ["resume"])
+            # No new letter row is written, and earlier letter rows are kept on record.
+            self.assertEqual(self._letter_rows(), letters_before)
+            self.assertFalse(any(row["kind"] == "cover-letter" for row in current))
+
+    def test_unverified_fresh_job_prepares_without_any_letter_and_says_why(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            unverify_job_company(self.store, job)
+            application_id = prepare(self.store, job["id"], "fixture", self.root)
+        documents = application_documents(self.store, application_id, self.root)
+        self.assertEqual({row["kind"] for row in documents}, {"resume"})
+        with self.store.engine.connect() as connection:
+            events = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.action == "DOCUMENTS_PREPARED")).mappings()]
+        self.assertTrue(any("COVER_LETTER_COMPANY_UNVERIFIED" in str(row.get("payload") or row) for row in events))
+
+    def _letter_rows(self):
+        with self.store.engine.connect() as connection:
+            return sorted(connection.execute(select(m.documents.c.id).where(
+                m.documents.c.kind == "cover-letter")).scalars())
+
     def test_relevance_ranking_is_preserved_in_durable_generation_history(self):
         profile = copy.deepcopy(PROFILE)
         profile["facts"] = [
@@ -134,6 +181,7 @@ class CoverLetterWorkflowTests(unittest.TestCase):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+            verify_job_company(self.store, job)
             application_id = prepare(self.store, job["id"], "fixture", self.root)
 
         reopened = Store(f"sqlite:///{(self.root / 'trial.db').as_posix()}")

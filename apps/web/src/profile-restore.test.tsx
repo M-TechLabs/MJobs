@@ -66,6 +66,17 @@ describe('profile restore', () => {
     expect(JSON.stringify(result)).not.toContain('PRIVATE_FACT');
   });
 
+  it('accepts and explains restored company-name confirmations', async () => {
+    const projected = await requestRestorePreview(vi.fn(async () => ({
+      ...preview, warnings: ['COMPANY_NAME_CONFIRMATIONS_RESTORED'],
+    })), backup);
+
+    if (!projected) throw new Error('company confirmation preview was rejected');
+    expect(renderToStaticMarkup(<ProfileRestorePreviewCard preview={projected}
+      confirmed={false} onConfirmedChange={() => {}} onRestore={() => {}} restoring={false} />))
+      .toContain('company-name confirmations are restored');
+  });
+
   it('previews metadata-only recovery warnings and submits the explicit import', async () => {
     const metadataOnlyPreview = {
       ...preview,

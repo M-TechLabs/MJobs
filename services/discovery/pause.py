@@ -1,8 +1,12 @@
 """MJ-REQ-153 pause gates for DISCOVER operations, shared by claim, worker and scheduler."""
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
 from sqlalchemy import select
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
+from packages.persistence.store import now
 from services.automation.global_switches import discovery_profile_enabled
 
 
@@ -14,9 +18,190 @@ class DiscoveryPaused(Exception):
         self.code = code
 
 
+COMPANY_PAUSED_CODE = "COMPANY_PAUSED"
+COMPANY_AUTOMATION_PAUSE_ACTION = "COMPANY_AUTOMATION_PAUSE_STATE"
 DISCOVERY_PAUSE_CODES = frozenset({
     "AUTOMATION_DISCOVERY_DISABLED", "SOURCE_PAUSED", "SAVED_SEARCH_PAUSED",
+    COMPANY_PAUSED_CODE,
 })
+
+
+def _latest_company_pause_row(connection, company_id):
+    return connection.execute(
+        select(m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp)
+        .where(
+            m.audit.c.action == COMPANY_AUTOMATION_PAUSE_ACTION,
+            m.audit.c.entity_id == company_id,
+        )
+        .order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc())
+        .limit(1)
+    ).mappings().one_or_none()
+
+
+def company_pause_state(connection, company_id):
+    """Return durable company-wide pause state without mutating source/application state."""
+    if not isinstance(company_id, str) or not company_id:
+        return {
+            "company_id": company_id,
+            "paused": False,
+            "revision": 0,
+            "reason": None,
+            "updated_at": None,
+        }
+    row = _latest_company_pause_row(connection, company_id)
+    if row is None:
+        return {
+            "company_id": company_id,
+            "paused": False,
+            "revision": 0,
+            "reason": None,
+            "updated_at": None,
+        }
+    payload = row["payload"]
+    if not isinstance(payload, dict) or type(payload.get("paused")) is not bool:
+        # Fail closed if a persisted pause receipt exists but is malformed.
+        return {
+            "company_id": company_id,
+            "paused": True,
+            "revision": 0,
+            "reason": "COMPANY_PAUSE_STATE_INVALID",
+            "updated_at": row["timestamp"],
+        }
+    revision = payload.get("revision")
+    reason = payload.get("reason")
+    return {
+        "company_id": company_id,
+        "paused": payload["paused"],
+        "revision": revision if type(revision) is int and revision >= 0 else 0,
+        "reason": reason if isinstance(reason, str) else None,
+        "updated_at": payload.get("updated_at") if isinstance(payload.get("updated_at"), str) else row["timestamp"],
+    }
+
+
+def is_company_paused(connection, company_id):
+    """True when company-wide automation pause is active (fail-closed on malformed row)."""
+    if not isinstance(company_id, str) or not company_id:
+        return False
+    return bool(company_pause_state(connection, company_id)["paused"])
+
+
+def paused_company_ids(connection, company_ids):
+    """Return the subset of company_ids whose latest durable pause state is paused."""
+    cleaned = sorted({cid for cid in company_ids if isinstance(cid, str) and cid})
+    if not cleaned:
+        return set()
+    rows = connection.execute(
+        select(m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp, m.audit.c.id)
+        .where(
+            m.audit.c.action == COMPANY_AUTOMATION_PAUSE_ACTION,
+            m.audit.c.entity_id.in_(cleaned),
+        )
+        .order_by(m.audit.c.entity_id.asc(), m.audit.c.timestamp.desc(), m.audit.c.id.desc())
+    ).mappings()
+    paused = set()
+    seen = set()
+    for row in rows:
+        cid = row["entity_id"]
+        if cid in seen:
+            continue
+        seen.add(cid)
+        payload = row["payload"]
+        if not isinstance(payload, dict) or type(payload.get("paused")) is not bool:
+            paused.add(cid)
+        elif payload["paused"]:
+            paused.add(cid)
+    return paused
+
+
+def _next_monotonic_timestamp(previous_timestamp):
+    stamp = now()
+    if not isinstance(previous_timestamp, str) or not previous_timestamp:
+        return stamp
+    try:
+        current_dt = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc)
+        prev_dt = datetime.fromisoformat(previous_timestamp.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        return stamp
+    if current_dt <= prev_dt:
+        current_dt = prev_dt + timedelta(microseconds=1)
+        return current_dt.isoformat()
+    return stamp
+
+
+def set_company_paused(store, company_id, paused, *, reason=None, expected_revision=None):
+    """Persist a company-wide pause or resume event without losing source/queue/app state."""
+    if not isinstance(company_id, str) or not company_id.strip() or len(company_id) > 128:
+        raise ValueError("COMPANY_ID_INVALID")
+    if type(paused) is not bool:
+        raise ValueError("COMPANY_PAUSE_VALUE_INVALID")
+    if reason is not None:
+        if not isinstance(reason, str) or len(reason) > 500:
+            raise ValueError("COMPANY_PAUSE_REASON_INVALID")
+        reason = reason.strip() or None
+    if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 0):
+        raise ValueError("COMPANY_PAUSE_REVISION_INVALID")
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        company = connection.execute(
+            select(m.companies.c.id).where(m.companies.c.id == company_id).with_for_update()
+        ).scalar_one_or_none()
+        if company is None:
+            raise ValueError("COMPANY_NOT_FOUND")
+        current = company_pause_state(connection, company_id)
+        if expected_revision is not None and current["revision"] != expected_revision:
+            raise ValueError("COMPANY_PAUSE_REVISION_CONFLICT")
+        stamp = _next_monotonic_timestamp(current["updated_at"])
+        revision = current["revision"] + 1
+        payload = {
+            "company_id": company_id,
+            "paused": paused,
+            "previous_paused": current["paused"],
+            "revision": revision,
+            "reason": reason,
+            "updated_at": stamp,
+        }
+        connection.execute(
+            m.audit.insert().values(
+                id=uuid4().hex,
+                entity_id=company_id,
+                action=COMPANY_AUTOMATION_PAUSE_ACTION,
+                payload=payload,
+                timestamp=stamp,
+            )
+        )
+        return dict(payload)
+
+
+def pause_company(store, company_id, *, reason=None, expected_revision=None):
+    """Pause all company sources and queued company-scoped automation actions."""
+    return set_company_paused(
+        store, company_id, True, reason=reason, expected_revision=expected_revision,
+    )
+
+
+def resume_company(store, company_id, *, reason=None, expected_revision=None):
+    """Resume company-wide automation without discarding preserved source/queue/app state."""
+    return set_company_paused(
+        store, company_id, False, reason=reason, expected_revision=expected_revision,
+    )
+
+
+def _discover_company_ids(connection, params):
+    company_ids = set()
+    direct = params.get("company_id")
+    if isinstance(direct, str) and direct:
+        company_ids.add(direct)
+    source_id = params.get("source_id")
+    if isinstance(source_id, str) and source_id:
+        for cid in connection.execute(
+            select(m.company_sources.c.company_id).where(
+                m.company_sources.c.collector_source_id == source_id,
+            )
+        ).scalars():
+            if isinstance(cid, str) and cid:
+                company_ids.add(cid)
+    return company_ids
 
 
 def saved_search_pause_reason(connection, params):
@@ -33,8 +218,64 @@ def saved_search_pause_reason(connection, params):
     return None
 
 
+def _company_discover_company_ids(connection, entity_id, params):
+    company_ids = set()
+    if isinstance(params, dict):
+        direct = params.get("company_id")
+        if isinstance(direct, str) and direct:
+            company_ids.add(direct)
+        resolution = params.get("resolution")
+        if isinstance(resolution, dict):
+            resolved_cid = resolution.get("company_id")
+            if isinstance(resolved_cid, str) and resolved_cid:
+                company_ids.add(resolved_cid)
+        for source_key in ("fixture_source_id", "monitoring_source_id"):
+            source_id = params.get(source_key)
+            if isinstance(source_id, str) and source_id:
+                cid = connection.execute(
+                    select(m.company_sources.c.company_id).where(
+                        m.company_sources.c.id == source_id,
+                    )
+                ).scalar_one_or_none()
+                if isinstance(cid, str) and cid:
+                    company_ids.add(cid)
+    if isinstance(entity_id, str) and entity_id:
+        source_cid = connection.execute(
+            select(m.company_sources.c.company_id).where(
+                m.company_sources.c.id == entity_id,
+            )
+        ).scalar_one_or_none()
+        if isinstance(source_cid, str) and source_cid:
+            company_ids.add(source_cid)
+        else:
+            company_ids.add(entity_id)
+    return company_ids
+
+
 def discovery_pause_reason(store, connection, kind, entity_id, params):
-    """Return a pause code while a DISCOVER operation's profile, search or source is paused."""
+    """Return a pause code while a DISCOVER/COMPANY_DISCOVER/COMPANY_SOURCE_REFRESH operation's profile, source, company or search is paused."""
+    if kind == "COMPANY_SOURCE_REFRESH":
+        params = params if isinstance(params, dict) else {}
+        source_id = (
+            params.get("source_id")
+            if isinstance(params.get("source_id"), str) and params.get("source_id")
+            else entity_id
+        )
+        if isinstance(source_id, str) and source_id:
+            company_id = connection.execute(
+                select(m.company_sources.c.company_id).where(
+                    m.company_sources.c.id == source_id,
+                )
+            ).scalar_one_or_none()
+            if isinstance(company_id, str) and company_id and is_company_paused(connection, company_id):
+                return COMPANY_PAUSED_CODE
+        return None
+    if kind == "COMPANY_DISCOVER":
+        params = params if isinstance(params, dict) else {}
+        company_ids = _company_discover_company_ids(connection, entity_id, params)
+        if company_ids and paused_company_ids(connection, company_ids):
+            return COMPANY_PAUSED_CODE
+        return None
     if kind != "DISCOVER":
         return None
     params = params if isinstance(params, dict) else {}
@@ -57,6 +298,9 @@ def discovery_pause_reason(store, connection, kind, entity_id, params):
             m.job_sources.c.id == source_id)).scalar_one_or_none()
         if source_enabled is not None and not source_enabled:
             return "SOURCE_PAUSED"
+    company_ids = _discover_company_ids(connection, params)
+    if company_ids and paused_company_ids(connection, company_ids):
+        return COMPANY_PAUSED_CODE
     search_pause = saved_search_pause_reason(connection, params)
     if search_pause is not None:
         return search_pause

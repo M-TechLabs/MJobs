@@ -264,10 +264,24 @@ Use:
 2 labels
 3 ARIA roles
 4 semantic DOM
-5 surrounding text
+5 surrounding text (explicitly associated only — see owner decision below)
 6 controlled fuzzy matching
 7 visual/OCR fallback
 ```
+
+**Owner decision (2026-12-25):** Tier 5 (`surrounding text`) uses nearby text
+**only** when the page itself explicitly ties that text to the control (for
+example `aria-labelledby`, `aria-describedby`, or a wrapping/`for` `<label>`).
+Otherwise the field is left for the user (`MANUAL_REVIEW_REQUIRED`).
+Section headings (`h1`-`h6`) and `<fieldset><legend>` text are not used as
+tier-5 `SURROUNDING_TEXT` or tier-6 `CONTROLLED_FUZZY` matching evidence.
+Referenced `aria-labelledby`/`aria-describedby` targets must be unique DOM IDs
+and may not be self-references, form controls, or containers holding other form
+controls; otherwise extraction fails closed. Loose or unlinked surrounding text
+(adjacent siblings or arbitrary container copy without an explicit control
+association) is **not used** and is **deferred** — not marked met (follow-up:
+#2154). The visual/OCR fallback tier (issue #132) and live-site verification
+for MJ-REQ-130 remain open.
 
 ---
 
@@ -512,6 +526,20 @@ Allow user to authenticate manually and resume.
 
 
 # 143. APPLICATION CONFIRMATION
+
+> **Owner decision (2026-12-25 — narrower safe 1.0 scope):**
+> - The app **never** guesses application confirmation from page wording.
+> - Existing mock receipt behavior remains unchanged.
+> - For user-confirmed applications, the user confirms an application was received and the app records:
+>   - `confirmed_at` (timezone-aware timestamp)
+>   - `confirmation_url` (credential-free confirmation web address)
+>   - `confirmation_text` (confirmation message)
+>   - `reference_number` (reference number)
+> - A user confirmation is explicitly **reported by you** (`attribution: USER_REPORTED`, `detected: false`, `provider_receipt_verified: false`). A correction replaces the active report. Undo leaves no active report. Both retain local audit history and neither submits nor resends an application.
+> - Dashboard and analytics count at most one active report per application, separately from submission totals and ATS success. Application CSV and profile JSON exports carry only the “reported by you” attribution for an active report. Receipt details remain private and restore does not create receipt evidence from the label.
+> - **Deferred to after 1.0 (not marked met):** automatic confirmation detection on real employer/ATS sites from page wording (tracked in follow-up issue `#2153`).
+
+Original source requirement text (retained for traceability; automatic detection on real sites deferred to after 1.0):
 
 Detect:
 

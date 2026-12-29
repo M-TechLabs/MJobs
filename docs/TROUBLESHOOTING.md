@@ -220,6 +220,10 @@ provider credentials fail a connection check. Saved credentials alone do not ena
 timeout/budget information, and `ai-worker` logs. Distinguish disabled AI, invalid
 credentials, provider availability/rate limits, and rejected output. Never include
 prompts, applicant facts, API keys, or provider response bodies in public diagnostics.
+AI spend ceilings, warning threshold, request-rate limits and shared admission are
+optional `MJOBS_AI_*` settings documented in `.env.example` and the
+[provider area](../services/ai/providers/AREA.md); inspect what Compose renders with
+`docker compose config` before starting services.
 
 **Recover:** use non-AI/manual workflows while unavailable. Correct only the identified
 configuration in supported settings. A **Test connection** action contacts an

@@ -372,6 +372,7 @@ def _version_snapshots(versions, current_version):
         preferences["company_discovery"]["company_discovery_enabled"] = False
         preferences["company_discovery"]["company_search_approval"] = None
         preferences["application_route_preference"] = "USER_CHOICE"
+        preferences["application_channel_policy"] = "SINGLE_APPLICATION"
         preferences["sensitive_answer_policies"] = {
             category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}
             for category in ("RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
@@ -611,9 +612,10 @@ _HISTORY_FIELDS = {
     "jobs": {"id", "company", "requisition", "title", "description", "skills", "location",
              "remote_type", "application_url", "match_score", "application_state"},
     "application_routes": {"id", "job_id", "company_id", "provider", "tenant", "requisition", "url"},
+    "confirmed_company_names": {"id", "company_id", "company_name", "job_id", "created_at"},
     "job_matches": {"id", "job_id", "profile_version", "score", "missing", "components"},
     "applications": {"id", "job_id", "title", "company", "state", "target", "provider",
-                      "application_url", "created_at", "submitted_at"},
+                      "application_url", "created_at", "submitted_at", "receipt_attribution"},
     "application_tracking": {"id", "application_id", "action", "sequence", "timestamp",
                               "status", "attribution", "source", "applied_at",
                               "application_url"},
@@ -661,7 +663,13 @@ def _history_rows(payload, name, source_id):
             _fail("RESTORE_LINKAGE_INVALID")
         _optional_profile_scope(row, source_id)
         seen.add(identifier)
-        output.append(dict(row))
+        entry = dict(row)
+        # Export-only attribution is never evidence of a submission or a
+        # restorable receipt. The private receipt itself is excluded.
+        if name == "applications" and "receipt_attribution" in entry:
+            if entry.pop("receipt_attribution") != "reported by you":
+                _fail("RESTORE_LINKAGE_INVALID")
+        output.append(entry)
     return output
 
 
@@ -1036,7 +1044,24 @@ def _restore_history(payload, source_id, versions, generated_documents):
         if row.get("upload_id") not in upload_ids:
             _fail("RESTORE_LINKAGE_INVALID")
 
+    # A confirmation is restored only for a company recreated by this restore,
+    # under the exact name the user confirmed.
+    confirmed_names = []
+    confirmed_company_ids = set()
+    for row in rows["confirmed_company_names"]:
+        company_id = _identifier(row.get("company_id"))
+        company_name = _string(row.get("company_name"), max_length=200)
+        _identifier(row.get("job_id"))
+        _string(row.get("created_at"), max_length=64)
+        if company_id in confirmed_company_ids:
+            _fail("RESTORE_LINKAGE_INVALID")
+        confirmed_company_ids.add(company_id)
+        if companies.get(company_id) == company_name:
+            confirmed_names.append(row)
+
     omitted_sections = []
+    if len(confirmed_names) != len(rows["confirmed_company_names"]):
+        omitted_sections.append("company_name_confirmations_without_restored_jobs")
     if len(routes_by_id) != len(rows["application_routes"]):
         omitted_sections.append("unsafe_application_routes")
     if len(jobs) != len(rows["jobs"]):
@@ -1067,6 +1092,7 @@ def _restore_history(payload, source_id, versions, generated_documents):
         "jobs": jobs,
         "companies": [{"id": identifier, "name": name} for identifier, name in companies.items()],
         "application_routes": list(routes_by_id.values()),
+        "confirmed_company_names": confirmed_names,
         "job_matches": matches,
         "applications": apps,
         "application_tracking": tracking,
@@ -1306,7 +1332,7 @@ def _validate_restored_capacity(payload, result):
         job, route = jobs[source["job_id"]], routes[source["route_id"]]
         row.update(title=job["title"], company=job["company"],
                    provider=route["provider"], application_url=route["url"])
-        states[source["job_id"]] = row["state"]
+        states.setdefault(source["job_id"], row["state"])
     for source, row in zip(history["jobs"], projected["jobs"]):
         # The selected route can change when IDs are remapped. Its longest
         # serialized URL is a tight upper bound independent of hash order.
@@ -1425,6 +1451,7 @@ def _validated(payload):
     preferences["company_discovery"]["company_discovery_enabled"] = False
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["application_channel_policy"] = "SINGLE_APPLICATION"
     preferences["automation_switches"]["auto_submit_enabled"] = False
     preferences["sensitive_answer_policies"] = {
         category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}
@@ -1468,6 +1495,8 @@ def _validated(payload):
         warnings.append("APPLICATION_HISTORY_PARTIALLY_RESTORED")
     if history["applications"]:
         warnings.append("APPLICATION_STATES_REQUIRE_REVIEW")
+    if history["confirmed_company_names"]:
+        warnings.append("COMPANY_NAME_CONFIRMATIONS_RESTORED")
     counts = {
         "facts": len(current_facts),
         "answers": len(answers),

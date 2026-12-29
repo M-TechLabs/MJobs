@@ -29,6 +29,7 @@ _BACKUP_SECTIONS = {
     "ai_document_reviews", "source_candidates", "source_candidate_reviews",
     "company_discovery_requests", "jobs", "job_matches", "applications",
     "company_discovery_history",
+    "confirmed_company_names",
     "application_routes", "application_tracking", "application_route_choices",
     "documents", "document_files",
     "attempts", "resume_revisions", "uploaded_resumes", "resume_workspace_revisions",

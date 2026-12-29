@@ -139,7 +139,7 @@ OBSERVE → FEEDBACK → REPRODUCE → TEST RED → PATCH → TARGETED TEST → 
 
 For purely visual/interaction issues where an automated RED test is not practical, Codex should write a deterministic acceptance check or browser E2E assertion instead of pretending a unit test exists.
 
-Do not use this workflow to weaken MJobs safety gates. PERSONAL mode keeps fictional submission actions unavailable and real external auto-submit remains disabled unless separately and explicitly enabled under normal product policy.
+Do not use this workflow to weaken MJobs safety gates. PERSONAL mode keeps fictional submission actions unavailable and auto-submit is unavailable in MJobs 1.0. No preference can enable it.
 
 ## Troubleshooting
 

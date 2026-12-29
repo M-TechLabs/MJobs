@@ -217,13 +217,18 @@ class SharedAdmissionTests(unittest.TestCase):
 
     def test_explicit_default_engines_share_file_database_concurrency_and_rate(self):
         directory = self._tempdir()
+        # Pin the durable ledger clock mid-window so a real 30-second wall-clock
+        # rollover between acquire and mark_dispatched cannot reset the token.
         with patch.dict(os.environ, {
             "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "true",
             "MJOBS_DATABASE_URL": "sqlite:///unused.db",
             "MJOBS_AI_RATE_LIMIT_GLOBAL": "2",
             "MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE": "1",
             "MJOBS_AI_RATE_WINDOW_SECONDS": "30",
-        }, clear=True):
+        }, clear=True), patch(
+            "services.ai.shared_admission_store._database_time",
+            return_value=1_800_000_015.0,
+        ):
             # The schema exists before default engine construction. Each engine
             # owns a distinct pool while the ledger is common to both.
             url = "sqlite:///" + str(Path(directory) / "admission.sqlite3")

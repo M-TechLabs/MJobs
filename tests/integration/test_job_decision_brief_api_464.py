@@ -1,8 +1,10 @@
 """Mounted read-only decision brief over persisted revisions and profile facts (#464)."""
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -10,11 +12,30 @@ from sqlalchemy import select
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.ai.providers import AIProviderError, ProviderCapabilities
+from services.ai.tasks import AITaskRouter
 from services.discovery.lifecycle import capture_revision
 from services.discovery.matching import recalculate
 from services.discovery.sources.collect import persist_posting
 from services.matching.job_decision_brief import _digest
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
+
+
+class _SyntheticStructuredProvider:
+    name = "synthetic"
+    capabilities = ProviderCapabilities(text_generation=True, structured_output=True)
+
+    def __init__(self, raw=None, error=None):
+        self.raw = raw
+        self.error = error
+        self.calls = []
+
+    def generate(self, **request):
+        self.calls.append(request)
+        if self.error is not None:
+            raise self.error
+        return self.raw
 
 
 class JobDecisionBriefApiTests(unittest.TestCase):
@@ -164,6 +185,14 @@ class JobDecisionBriefApiTests(unittest.TestCase):
 
     def _url(self, job_id, profile_id="fixture"):
         return f"/profiles/{profile_id}/jobs/{job_id}/decision-brief"
+
+    def _opt_in_ai_processing(self, profile_id="fixture"):
+        profile = with_ai_processing(deepcopy(PROFILE))
+        if profile_id != "fixture":
+            profile.update(id=profile_id, email=f"{profile_id}@example.test")
+        self.store.save_profile(profile)
+        if profile_id == "fixture":
+            self.profile = self.store.profile("fixture")
 
     def _snapshot(self):
         with self.store.engine.connect() as connection:
@@ -410,6 +439,162 @@ class JobDecisionBriefApiTests(unittest.TestCase):
                       [row["text"] for row in body["requirements"]])
         self.assertIn("Maintain production services.",
                       [row["text"] for row in body["responsibilities"]])
+
+    def test_job_parsing_reads_settings_without_nested_snapshot_checkouts(self):
+        self._seed_job("job-snapshot")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        read_snapshot = self.store.read_snapshot
+        checkouts = []
+
+        @contextmanager
+        def monitored_snapshot():
+            with read_snapshot() as connection:
+                with patch.object(self.store.engine, "connect",
+                                  wraps=self.store.engine.connect) as connect:
+                    try:
+                        yield connection
+                    finally:
+                        checkouts.append(connect.call_count)
+
+        with patch.object(self.store, "read_snapshot", monitored_snapshot):
+            response = self.client.get(self._url("job-snapshot"))
+        self.assertEqual(checkouts, [0])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "AUTOMATION_AI_PROCESSING_DISABLED")
+
+    def test_job_parsing_setting_reaches_summary_consumer(self):
+        self._opt_in_ai_processing()
+        self._seed_job("job-ai-summary")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        provider = _SyntheticStructuredProvider(raw=(
+            '{"selections": [{"statement": 0, "section": "responsibility"},'
+            ' {"statement": 2, "section": "requirement"}]}'
+        ))
+        selected = []
+
+        def router_factory(configuration):
+            selection = configuration.for_task("job_parsing")
+            selected.append((selection.provider, selection.model))
+            return AITaskRouter(
+                configuration,
+                provider_factory=lambda _name: provider,
+            )
+
+        with patch("apps.api.job_decision_brief.AITaskRouter",
+                   side_effect=router_factory):
+            response = self.client.get(self._url("job-ai-summary"))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(selected, [("ollama", "synthetic-parser")])
+        call, = provider.calls
+        self.assertEqual(call["task"], "job_parsing")
+        self.assertEqual(call["model"], "synthetic-parser")
+        self.assertIn("Maintain production services.", call["prompt"])
+        self.assertNotIn("alex@example.test", call["prompt"])
+        self.assertNotIn("fixture_question", call["prompt"])
+        body = response.json()
+        self.assertEqual(body["summary"]["method"], "AI_SELECTED_QUOTES")
+        self.assertEqual(
+            [(row["section"], row["text"]) for row in body["summary"]["highlights"]],
+            [("requirement", "Security clearance required."),
+             ("responsibility", "Maintain production services.")],
+        )
+        self.assertEqual(
+            body["content_sha256"],
+            _digest({key: value for key, value in body.items()
+                     if key != "content_sha256"}),
+        )
+
+    def test_disabled_job_parsing_and_other_profile_make_no_router_call(self):
+        self._seed_job("job-disabled-summary")
+        self.store.save_profile({
+            **deepcopy(PROFILE), "id": "other", "email": "other@example.test",
+        })
+        self.store.save_ai_task_settings("other", {
+            "job_parsing": {"provider": "ollama", "model": "other-parser"},
+        })
+        with patch("apps.api.job_decision_brief.AITaskRouter") as router_class:
+            response = self.client.get(self._url("job-disabled-summary"))
+        self.assertEqual(response.status_code, 200, response.text)
+        router_class.assert_not_called()
+        body = response.json()
+        self.assertEqual(body["summary"]["method"], "DETERMINISTIC_EXTRACTIVE")
+        self.assertNotIn("provider_fallback_reason", body["summary"])
+
+    def test_enabled_job_parsing_refuses_when_ai_processing_is_off(self):
+        self._seed_job("job-ai-off")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        self._opt_in_ai_processing("other")
+        self.store.save_ai_task_settings("other", {
+            "job_parsing": {"provider": "ollama", "model": "other-parser"},
+        })
+        with patch("apps.api.job_decision_brief.AITaskRouter") as router_class:
+            response = self.client.get(self._url("job-ai-off"))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "AUTOMATION_AI_PROCESSING_DISABLED")
+        router_class.assert_not_called()
+        versions = self.client.get(self._url("job-ai-off") + "/versions")
+        self.assertEqual(versions.status_code, 200, versions.text)
+        self.assertEqual(versions.json()["count"], 0)
+
+    def test_enabled_job_parsing_waits_for_validated_source_before_calling(self):
+        self._opt_in_ai_processing()
+        self._seed_job("job-bad-source-ai")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.posting_snapshots.update().where(
+                m.posting_snapshots.c.posting_id == "posting-job-bad-source-ai",
+            ).values(sha256="0" * 64))
+        calls = []
+
+        class SpyRouter:
+            def __init__(self, configuration):
+                self.configuration = configuration
+
+            def generate_structured(self, **request):
+                calls.append(request)
+                raise AssertionError("validated source is required before provider use")
+
+        with patch("apps.api.job_decision_brief.AITaskRouter", SpyRouter):
+            response = self.client.get(self._url("job-bad-source-ai"))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "SOURCE_SNAPSHOT_HASH_MISMATCH")
+        self.assertEqual(calls, [])
+
+    def test_enabled_job_parsing_provider_failure_falls_back_deterministically(self):
+        self._opt_in_ai_processing()
+        self._seed_job("job-summary-fallback")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        provider = _SyntheticStructuredProvider(
+            error=AIProviderError("AI_PROVIDER_TIMEOUT"),
+        )
+
+        def router_factory(configuration):
+            return AITaskRouter(
+                configuration,
+                provider_factory=lambda _name: provider,
+            )
+
+        with patch("apps.api.job_decision_brief.AITaskRouter",
+                   side_effect=router_factory):
+            response = self.client.get(self._url("job-summary-fallback"))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["summary"]["method"], "DETERMINISTIC_EXTRACTIVE")
+        self.assertEqual(body["summary"]["provider_fallback_reason"],
+                         "AI_PROVIDER_TIMEOUT")
+        self.assertEqual(len(provider.calls), 1)
 
 
 if __name__ == "__main__":

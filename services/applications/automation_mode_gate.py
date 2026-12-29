@@ -30,6 +30,11 @@ def automation_mode_blocker(connection, application_id: str, *, submit: bool) ->
         .order_by(changes.c.revision.desc())
         .limit(1)
     ).scalar_one_or_none()
+    return automation_mode_value_blocker(mode, submit=submit)
+
+
+def automation_mode_value_blocker(mode: str | None, *, submit: bool) -> str | None:
+    """Apply policy to the mode read as part of a worker's control snapshot."""
     if mode == "MANUAL":
         return MANUAL_BLOCKED
     if mode == "ASSISTED" and submit is not False:

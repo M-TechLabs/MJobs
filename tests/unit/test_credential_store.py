@@ -64,6 +64,28 @@ class ProviderConnectionTests(unittest.TestCase):
         self.assertEqual(result, {"status": "FAILED", "code": "CREDENTIAL_REJECTED"})
         self.assertNotIn("synthetic-secret-reflected-by-server", repr(result))
 
+    def test_probe_discards_secret_bearing_provider_error_body_without_logging(self):
+        secret = "synthetic-provider-secret-diagnostic-7f29"
+        body = f"provider error echoed {secret}"
+
+        def handler(_request):
+            return httpx.Response(503, text=body)
+
+        def client_factory(**kwargs):
+            return httpx.Client(transport=httpx.MockTransport(handler), **kwargs)
+
+        with self.assertLogs(level="DEBUG") as captured:
+            result = probe_provider_connection(
+                "openai", secret, client_factory=client_factory,
+            )
+
+        self.assertEqual(result, {"status": "FAILED", "code": "CREDENTIAL_PROVIDER_UNAVAILABLE"})
+        rendered = "\n".join(captured.output)
+        self.assertIn("HTTP/1.1 503 Service Unavailable", rendered)
+        self.assertNotIn(secret, rendered)
+        self.assertNotIn(body, rendered)
+        self.assertNotIn(secret, repr(result))
+
     def test_unknown_provider_is_rejected_before_network_access(self):
         def fail_if_called(**_kwargs):
             raise AssertionError("unknown provider attempted network access")

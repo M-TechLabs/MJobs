@@ -7,6 +7,7 @@ import os
 import socket
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,8 +30,15 @@ from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.greenhouse import Greenhouse
 from services.discovery.sources.lever import Lever, endpoint as lever_endpoint
+from services.discovery.sources.recruitee import Recruitee, endpoint as recruitee_endpoint
+from services.discovery.sources.smartrecruiters import (
+    SmartRecruiters,
+    endpoint as smartrecruiters_endpoint,
+)
+from services.discovery.sources.workable import Workable, endpoint as workable_endpoint
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
+from workers.operations import claim, recover_expired
 from workers.tasks import execute_operation
 
 
@@ -211,6 +219,7 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
             "error_code": None,
             "consecutive_failures": 1,
             "last_success": self.bound["last_success"],
+            "binding_fingerprint": params["source_broken_fingerprint"],
         })
         # The exact queued operation passes read-only revalidation.
         authorize_source_broken_rediscovery(self.store, operation)
@@ -305,6 +314,154 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
         authorize_source_broken_rediscovery(self.store, operation)
         with self.store.engine.connect() as connection:
             validate_source_broken_dispatch(connection, self.store, operation)
+
+    def test_workable_retryable_and_structural_failures_queue_rediscovery(self):
+        collector_id = configure_source(
+            self.store, "example", provider="workable")
+        endpoint = workable_endpoint("example")
+        career_url = "https://employer.example/careers"
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": "canonical-employer-workable-example",
+                "company_id": "canonical-employer",
+                "provider": "workable",
+                "tenant": "example",
+                "endpoint": endpoint,
+                "public_api_url": endpoint,
+                "career_url": career_url,
+                "collection_strategy": "API",
+                "confidence": 0.99,
+                "enabled": True,
+                "discovered_automatically": True,
+                "collector_source_id": collector_id,
+            })
+        self._fail_httpx(collector_id=collector_id, adapter=Workable, times=2)
+        self.assertEqual(self._operations(), [])
+        self._fail_httpx(collector_id=collector_id, adapter=Workable)
+        operations = self._operations()
+        self.assertEqual(len(operations), 1)
+        operation = operations[0]
+        self.assertEqual(operation["params"]["source_broken_collector_id"], collector_id)
+        self.assertEqual(
+            operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+        self.assertEqual(operation["params"]["candidate"]["ats_provider"], "workable")
+        self.assertEqual(operation["params"]["candidate"]["ats_tenant"], "example")
+        with self.store.engine.connect() as connection:
+            collector = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == collector_id)).mappings().one())
+        self.assertEqual(collector["consecutive_failures"], 3)
+        self.assertEqual(collector["health_status"], "FAILED")
+        self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+        self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+        authorize_source_broken_rediscovery(self.store, operation)
+        with self.store.engine.connect() as connection:
+            validate_source_broken_dispatch(connection, self.store, operation)
+
+        # Cancel the retryable operation and confirm a structural failure also
+        # queues one bounded rediscovery for Workable.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation["id"],
+            ).values(state="CANCELLED", cancel_requested=True))
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == "canonical-employer-workable-example",
+            ).values(last_success="2026-12-20T00:00:00+00:00"))
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == collector_id,
+            ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+        with patch.object(Workable, "_get", side_effect=SourceError("SOURCE_HTTP_404")):
+            with self.assertRaises(Exception):
+                collect_source(self.store, collector_id, "fixture")
+        structural = [op for op in self._operations() if op["id"] != operation["id"]]
+        self.assertEqual(len(structural), 1)
+        self.assertEqual(
+            structural[0]["params"]["source_broken_failure_kind"], "STRUCTURAL")
+        self.assertEqual(structural[0]["params"]["candidate"]["ats_provider"], "workable")
+        authorize_source_broken_rediscovery(self.store, structural[0])
+        with self.store.engine.connect() as connection:
+            validate_source_broken_dispatch(connection, self.store, structural[0])
+
+    def test_recruitee_and_smartrecruiters_failures_queue_rediscovery(self):
+        cases = (
+            ("recruitee", Recruitee, recruitee_endpoint("example")),
+            ("smartrecruiters", SmartRecruiters, smartrecruiters_endpoint("example")),
+        )
+        career_url = "https://employer.example/careers"
+        seen_op_ids = set()
+        for provider, adapter, endpoint in cases:
+            with self.subTest(provider=provider):
+                collector_id = configure_source(
+                    self.store, "example", provider=provider)
+                company_source_id = f"canonical-employer-{provider}-example"
+                with self.store.engine.begin() as connection:
+                    upsert(connection, m.company_sources, {
+                        "id": company_source_id,
+                        "company_id": "canonical-employer",
+                        "provider": provider,
+                        "tenant": "example",
+                        "endpoint": endpoint,
+                        "public_api_url": endpoint,
+                        "career_url": career_url,
+                        "collection_strategy": "API",
+                        "confidence": 0.99,
+                        "enabled": True,
+                        "discovered_automatically": True,
+                        "collector_source_id": collector_id,
+                    })
+                self._fail_httpx(collector_id=collector_id, adapter=adapter, times=2)
+                self.assertEqual(
+                    [op for op in self._operations() if op["id"] not in seen_op_ids],
+                    [],
+                )
+                self._fail_httpx(collector_id=collector_id, adapter=adapter)
+                created = [op for op in self._operations() if op["id"] not in seen_op_ids]
+                self.assertEqual(len(created), 1)
+                operation = created[0]
+                seen_op_ids.add(operation["id"])
+                self.assertEqual(operation["params"]["source_broken_collector_id"], collector_id)
+                self.assertEqual(
+                    operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+                self.assertEqual(operation["params"]["candidate"]["ats_provider"], provider)
+                self.assertEqual(operation["params"]["candidate"]["ats_tenant"], "example")
+                with self.store.engine.connect() as connection:
+                    collector = dict(connection.execute(select(m.job_sources).where(
+                        m.job_sources.c.id == collector_id)).mappings().one())
+                self.assertEqual(collector["consecutive_failures"], 3)
+                self.assertEqual(collector["health_status"], "FAILED")
+                self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+                self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+                authorize_source_broken_rediscovery(self.store, operation)
+                with self.store.engine.connect() as connection:
+                    validate_source_broken_dispatch(connection, self.store, operation)
+
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == operation["id"],
+                    ).values(state="CANCELLED", cancel_requested=True))
+                    connection.execute(update(m.company_sources).where(
+                        m.company_sources.c.id == company_source_id,
+                    ).values(last_success="2026-12-20T00:00:00+00:00"))
+                    connection.execute(update(m.job_sources).where(
+                        m.job_sources.c.id == collector_id,
+                    ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+                with patch.object(adapter, "_get", side_effect=SourceError("SOURCE_HTTP_404")):
+                    with self.assertRaises(Exception):
+                        collect_source(self.store, collector_id, "fixture")
+                structural = [op for op in self._operations() if op["id"] not in seen_op_ids]
+                self.assertEqual(len(structural), 1)
+                seen_op_ids.add(structural[0]["id"])
+                self.assertEqual(
+                    structural[0]["params"]["source_broken_failure_kind"], "STRUCTURAL")
+                self.assertEqual(structural[0]["params"]["candidate"]["ats_provider"], provider)
+                authorize_source_broken_rediscovery(self.store, structural[0])
+                with self.store.engine.connect() as connection:
+                    validate_source_broken_dispatch(connection, self.store, structural[0])
+                # Cancel before next subtest so the shared canonical employer has
+                # no active operation blocking the second provider's trigger.
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == structural[0]["id"],
+                    ).values(state="CANCELLED", cancel_requested=True))
 
     def test_unbound_aggregator_and_profileless_failures_do_not_queue(self):
         self._fail("SOURCE_HTTP_404", profile_id=None)
@@ -609,6 +766,102 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
         later = self._operations()
         self.assertEqual(len(later), 2)
         self.assertNotEqual(later[0]["id"], later[1]["id"])
+
+    def _operation_row(self, operation_id):
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+
+    def test_recover_expired_reclaims_authorized_inflight_rediscovery_once(self):
+        self._fail("SOURCE_HTTP_404")
+        queued = self._operations()[0]
+        baseline = {
+            "companies": self.store.count("companies"),
+            "company_job_sources": self.store.count("company_job_sources"),
+            "job_sources": self.store.count("job_sources"),
+            "worker_operations": self.store.count("worker_operations"),
+        }
+        self.assertEqual(queued["state"], "QUEUED")
+        self.assertEqual(queued["attempt_count"], 0)
+        params = queued["params"]
+        for key in ("source_broken_id", "source_broken_collector_id",
+                    "source_broken_failure_kind", "source_broken_fingerprint"):
+            self.assertIsInstance(params[key], str)
+            self.assertTrue(params[key])
+        self.assertEqual(params["source_broken_id"], self.bound["id"])
+        self.assertEqual(params["source_broken_collector_id"], self.collector["id"])
+        authorize_source_broken_rediscovery(self.store, queued)
+
+        # Fictional in-flight attempt: claimed and authorized before any egress.
+        claimed = claim(self.store, queued["id"])
+        self.assertIsNotNone(claimed)
+        self.assertEqual((claimed["state"], claimed["attempt_count"]), ("RUNNING", 1))
+        self.assertIsNotNone(claimed["lease_expires_at"])
+        authorize_source_broken_rediscovery(self.store, claimed)
+
+        # Expire the lease without killing a process or contacting a provider.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == queued["id"],
+                m.operations.c.state == "RUNNING",
+            ).values(lease_expires_at=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()))
+        self.assertEqual(recover_expired(self.store), 1)
+        self.assertEqual(recover_expired(self.store), 0)
+        recovered = self._operation_row(queued["id"])
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["error"], "LEASE_EXPIRED")
+        self.assertEqual(recovered["attempt_count"], 1)
+        self.assertEqual(recovered["retry_count"], 1)
+        self.assertIsNone(recovered["lease_expires_at"])
+        self.assertEqual(recovered["recovery_metadata"], {"action": "RESUME"})
+        self.assertEqual(recovered["params"], params)
+        authorize_source_broken_rediscovery(self.store, recovered)
+        with self.store.engine.connect() as connection:
+            self.assertTrue(validate_source_broken_dispatch(
+                connection, self.store, recovered))
+
+        # Reclaim preparation keeps one persisted intent and creates no duplicates.
+        self.assertEqual({name: self.store.count(name) for name in baseline}, baseline)
+        self.assertEqual([row["id"] for row in self._operations()], [queued["id"]])
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 1)
+        lease_audits = self._audits("LEASE_RECOVERY")
+        self.assertEqual([{key: audit["payload"].get(key) for key in (
+            "state", "error", "attempt_count")} for audit in lease_audits], [{
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1}])
+
+        # The reclaimed attempt completes once, restoring the original collector.
+        before = self._collector()
+        result = self._execute(queued["id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        completed = self._operation_row(queued["id"])
+        self.assertEqual(completed["state"], "COMPLETED")
+        self.assertEqual(completed["attempt_count"], 2)
+        self.assertEqual(completed["retry_count"], 1)
+        self.assertIsNone(completed["error"])
+        self.assertIsNone(completed["lease_expires_at"])
+        after = self._collector()
+        self.assertEqual(after["health_status"], "HEALTHY")
+        self.assertEqual(after["consecutive_failures"], 0)
+        self.assertIsNone(after["last_error"])
+        self.assertIsNone(after["last_failure_kind"])
+        self.assertIsNone(after["backoff_until"])
+        self.assertNotEqual(after["last_success"], before["last_success"])
+        self.assertEqual({name: self.store.count(name) for name in baseline}, baseline)
+        self.assertEqual([row["id"] for row in self._operations()], [queued["id"]])
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 1)
+        self.assertEqual(len(self._audits("LEASE_RECOVERY")), 1)
+
+        # Terminal replay remains refused without new work or egress.
+        with patch.dict(os.environ, self.env), patch.object(
+                PublicCompanyClient, "_request_once",
+                side_effect=AssertionError("replay attempted egress")):
+            replay = execute_operation(queued["id"])
+        self.assertEqual(replay["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertEqual({name: self.store.count(name) for name in baseline}, baseline)
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
 
     def test_retryable_failure_rediscovery_executes_to_completion(self):
         self._fail("SOURCE_HTTP_503", times=3)

@@ -8,6 +8,7 @@ from docx import Document
 from sqlalchemy import select
 from packages.persistence import models as m
 from services.documents.avoid_list import validate_content as validate_avoid_list
+from services.documents.company_claim_sources import saved_letter_claim_sources
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.errors import PreparationError
 from services.documents.quality_audit import audit_saved_resume, project_regeneration_audit
@@ -96,6 +97,27 @@ def validated_letter_preview(store, document, output_dir):
     text = paths["txt"].read_text(encoding="utf-8")
     profile = store.profile(document["profile_id"], document["profile_version"])
     context = document.get("generation_context") or {}
+    if not isinstance(context, dict):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            "Cover-letter generation context is invalid",
+        )
+    preferred_fact_ids = None
+    if "ai_selected_fact_ids" in context:
+        selected = context["ai_selected_fact_ids"]
+        if (not isinstance(selected, list) or not selected
+                or any(type(identifier) is not str
+                       or not identifier.strip()
+                       or len(identifier) > 128
+                       for identifier in selected)
+                or len(set(selected)) != len(selected)
+                or selected != document.get("fact_ids")
+                or context.get("fact_ids") != selected):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Cover-letter AI fact selection does not match its persisted revision",
+            )
+        preferred_fact_ids = list(selected)
     story_refs = context.get("story_refs", [])
     selected_stories = []
     if story_refs:
@@ -110,11 +132,50 @@ def validated_letter_preview(store, document, output_dir):
             )
         except StorySelectionError as error:
             raise PreparationError(error.code, str(error)) from error
-    if document["template"] == COVER_LETTER_TEMPLATE:
+    if context.get("user_edited") is True:
+        if (not isinstance(context.get("edited_text_sha256"), str)
+                or not text.endswith("\n")
+                or hashlib.sha256(text[:-1].encode("utf-8")).hexdigest()
+                != context["edited_text_sha256"]):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Edited cover-letter text differs from its reviewed revision",
+            )
+        baseline_paragraphs, baseline_context = build_cover_letter(
+            profile, context.get("job_snapshot", {}), profile["facts"],
+            context.get("style"), context.get("length"),
+            selected_stories=selected_stories,
+            preferred_fact_ids=preferred_fact_ids,
+        )
+        rebuilt_fact_ids = baseline_context.get("fact_ids")
+        if (rebuilt_fact_ids != document.get("fact_ids")
+                or (preferred_fact_ids is not None
+                    and rebuilt_fact_ids != preferred_fact_ids)
+                or ("fact_ids" in context
+                    and context.get("fact_ids") != rebuilt_fact_ids)):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Edited cover-letter baseline facts differ from the reviewed selection",
+            )
+        baseline_text = "\n\n".join(baseline_paragraphs)
+        if hashlib.sha256(baseline_text.encode("utf-8")).hexdigest() != context.get(
+                "generated_preview_sha256"):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Edited cover-letter baseline differs from its reviewed source snapshot",
+            )
+        paragraphs = text[:-1].splitlines()
+        from services.documents.validation import validate_reviewed_cover_letter_edit
+        validate_reviewed_cover_letter_edit(
+            paragraphs, profile, document["fact_ids"], context.get("company_claims"),
+            baseline_text=baseline_text,
+        )
+    elif document["template"] == COVER_LETTER_TEMPLATE:
         paragraphs, _ = build_cover_letter(
             profile, context.get("job_snapshot", {}), profile["facts"],
             context.get("style"), context.get("length"),
             selected_stories=selected_stories,
+            preferred_fact_ids=preferred_fact_ids,
         )
         if text != "\n".join(paragraphs) + "\n":
             raise PreparationError(
@@ -123,9 +184,10 @@ def validated_letter_preview(store, document, output_dir):
             )
     else:
         paragraphs = text.splitlines()
-    validate_assertions("cover-letter", paragraphs, profile, document["fact_ids"],
-                        document.get("job_title"), document["template"],
-                        generation_context=context, selected_stories=selected_stories)
+    if context.get("user_edited") is not True:
+        validate_assertions("cover-letter", paragraphs, profile, document["fact_ids"],
+                            document.get("job_title"), document["template"],
+                            generation_context=context, selected_stories=selected_stories)
     validate_formats(paths, paragraphs)
     current_profile = store.profile(document["profile_id"])
     validate_avoid_list('\n'.join(paragraphs), current_profile.get('preferences'), 'cover letter')
@@ -243,6 +305,7 @@ def application_documents(store, application_id, output_dir=None):
                 try:
                     row['preview_text'] = validated_letter_preview(store, row, output_dir)
                     row['preview_error'] = None
+                    row['company_claims'] = saved_letter_claim_sources(row)
                 except (OSError, ValueError, KeyError, TypeError):
                     row['preview_text'] = None
                     row['preview_error'] = "Cover-letter validation failed. Revise and prepare a new version before using this file."
@@ -269,3 +332,23 @@ def application_documents(store, application_id, output_dir=None):
                     receipts=receipts.get(row['id'], []),
                 )
         return rows
+
+
+def application_omitted_documents(store, application_id):
+    """Documents deliberately not produced by the newest preparation, with reasons.
+
+    Read from the persisted DOCUMENTS_PREPARED audit event so the reason survives
+    reloads and is visible to any client that reads the saved application.
+    """
+    from packages.persistence import models as m
+    from sqlalchemy import select
+    with store.engine.connect() as connection:
+        payload = connection.execute(select(m.audit.c.payload).where(
+            m.audit.c.entity_id == application_id,
+            m.audit.c.action == "DOCUMENTS_PREPARED",
+        ).order_by(m.audit.c.timestamp.desc())).scalars().first()
+    omitted = payload.get("omitted_documents") if isinstance(payload, dict) else None
+    if not isinstance(omitted, list):
+        return []
+    return [{"kind": str(item.get("kind")), "code": str(item.get("code")),
+             "reason": str(item.get("reason"))} for item in omitted if isinstance(item, dict)]

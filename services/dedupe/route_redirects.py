@@ -146,7 +146,7 @@ def _ats_tenant_for_url(host, path, tenants):
             if len(path_parts) > 1 and path_parts[1].casefold() == tenant.casefold():
                 return {"provider": provider, "tenant": tenant}
         elif provider == "workday":
-            match = re.fullmatch(r"([a-z0-9][a-z0-9-]*)(?:\.wd[0-9]+)?\.myworkdayjobs\.com", host)
+            match = _WORKDAY_TENANT_HOST_RE.fullmatch(host)
             if match and match[1] == tenant.casefold():
                 return {"provider": provider, "tenant": tenant}
         # Shared-host providers without an implemented structural identity

@@ -54,7 +54,11 @@ describe('application automation mode preference', () => {
     await render('profile-a', 'application-a', request);
     const region = getByRole(container, 'region', {name: 'Application automation preference'});
     expect(getByText(region, 'No automation mode preference is saved.')).toBeTruthy();
-    expect(region.textContent).toContain('EXTERNAL_SUBMISSION_DISABLED');
+    expect(region.textContent).not.toContain('EXTERNAL_SUBMISSION_DISABLED');
+    expect(region.textContent).toContain('Auto-submit is unavailable in MJobs 1.0.');
+    expect(region.textContent).toContain('80/100');
+    expect(region.textContent).toContain('96/100');
+    expect(region.textContent).toContain('submit it yourself');
     expect(region.textContent).toContain('Application actions still use their own approval controls.');
     const select = getByLabelText(region, 'Preferred application mode') as HTMLSelectElement;
     expect(select.querySelector('option[value="AUTO_SUBMIT"]')?.hasAttribute('disabled')).toBe(true);

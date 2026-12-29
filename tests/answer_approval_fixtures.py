@@ -20,7 +20,9 @@ from services.applications.answer_review_gate import (
 )
 from services.applications import answer_review_gate
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
-from services.applications.preflight import build_preflight_result, persist_preflight
+from services.applications.preflight import (
+    build_preflight_result, latest_preflight, persist_preflight,
+)
 from services.applications.rehearsal import _ANSWER_QUESTIONS
 from services.answers.review import is_review_sensitive_question
 from services.documents import answer_approvals
@@ -42,7 +44,7 @@ def approvals_for(answers, *questions):
 
 
 _STORED_ROWS = answer_approvals._rows
-_STORED_REVIEWS = answer_review_gate._stored_answer_reviews
+_STORED_REVIEWS = getattr(answer_review_gate, "_stored_answer_reviews", None)
 
 
 def _seeded_rows(connection, profile_id):
@@ -119,25 +121,15 @@ def _synthetic_reviews(profile_id, application_id, profile, application,
             # Conflicting saved answers for one question remain unreviewed.
             continue
         row = rows[0]
-        reviews.append({
-            "version": REVIEW_VERSION,
-            "profile_id": profile_id,
-            "application_id": application_id,
-            "profile_version": profile.get("version"),
-            "document_version": application.get("document_version"),
-            "route_id": application.get("route_id"),
-            "route_sha256": route_sha,
-            "metadata_fingerprint": metadata_fingerprint,
-            "question_id": question_id,
-            "question": label,
-            "question_key": answer_approvals.question_key(label),
-            "question_fingerprint": question_fingerprint(
-                profile_id, application_id, question_id, label,
-            ),
-            "answer_id": row["id"],
-            "answer_sha256": answer_digest(row),
-            "reviewed_at": "2026-01-01T00:00:00+00:00",
-        })
+        try:
+            reviews.append(answer_review_gate.build_review_record(
+                profile_id=profile_id, application_id=application_id,
+                route=route, form_fingerprint=metadata_fingerprint,
+                question_id=question_id, question=label, answer=row,
+                reviewed_at="2026-01-01T00:00:00+00:00",
+            ))
+        except (TypeError, ValueError):
+            continue
     return reviews
 
 
@@ -171,7 +163,8 @@ def _seeded_reviews(connection, profile_id, application_id, *, profile, applicat
 @pytest.fixture
 def seeded_answers_approved(monkeypatch):
     monkeypatch.setattr(answer_approvals, "_rows", _seeded_rows)
-    monkeypatch.setattr(answer_review_gate, "_stored_answer_reviews", _seeded_reviews)
+    monkeypatch.setattr(answer_review_gate, "_stored_answer_reviews", _seeded_reviews,
+                        raising=False)
 
 
 def _observed_forms(store, application, route):
@@ -219,7 +212,7 @@ def record_approvals(store, profile_id, application_id=None, *, fingerprint=None
                     answer_review_gate.record_application_answer_review(
                         store, profile_id, application["id"], question_id=question_id,
                         question=row["question"], answer_id=row["answer_id"],
-                        metadata_fingerprint=form)
+                        form_fingerprint=form)
 
 
 def _form_question_ids(route, review):
@@ -238,8 +231,8 @@ def review_saved_answer(store, profile_id, application_id, question, answer_id,
     application, so record a synthetic observation when none exists yet.
     """
     application = store.application(application_id)
-    with store.engine.connect() as connection:
-        fingerprint = answer_review_gate.observed_form_fingerprint(connection, application)
+    preflight = latest_preflight(store, application_id) or {}
+    fingerprint = preflight.get("metadata_fingerprint")
     if fingerprint is None:
         fingerprint = hashlib.sha256(b"synthetic observed form").hexdigest()
         persist_preflight(store, application_id, {
@@ -251,7 +244,7 @@ def review_saved_answer(store, profile_id, application_id, question, answer_id,
         })
     return answer_review_gate.record_application_answer_review(
         store, profile_id, application_id, question_id=question_id or answer_id,
-        question=question, answer_id=answer_id, metadata_fingerprint=fingerprint)
+        question=question, answer_id=answer_id, form_fingerprint=fingerprint)
 
 
 def reviews_for(answers, question, *, question_id=None, profile_id="fixture",
@@ -270,15 +263,17 @@ def reviews_for(answers, question, *, question_id=None, profile_id="fixture",
         if answer_review_gate._eligible_answer(
                 {"answers": [row]}, key, label, row["id"]) is None:
             continue
-        reviews.append({
-            "version": REVIEW_VERSION, "profile_id": profile_id,
-            "application_id": application_id, "question_id": key, "question": label,
-            "question_key": answer_approvals.question_key(label),
-            "question_fingerprint": question_fingerprint(
-                profile_id, application_id, key, label),
-            "answer_id": row["id"], "answer_sha256": answer_digest(row),
-            "text": row["text"].strip(),
-        })
+        try:
+            reviews.append(answer_review_gate.build_review_record(
+                profile_id=profile_id, application_id=application_id,
+                route={"provider": "mock-ats", "tenant": "example",
+                       "requisition": "fixture", "url": "https://example.test/apply"},
+                form_fingerprint="0" * 64, question_id=key,
+                question=label, answer=row,
+                reviewed_at="2026-01-01T00:00:00+00:00",
+            ))
+        except (TypeError, ValueError):
+            continue
     return reviews
 
 

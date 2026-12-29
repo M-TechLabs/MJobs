@@ -16,6 +16,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.manual_capture import capture_manual_job
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.operations import claim, recover_expired, request_cancel
 from workers.tasks import execute_operation
 
@@ -97,6 +98,7 @@ class PreparationPriorityTests(unittest.TestCase):
                 skills=skills if skills is not None else ["Python", "SQL"],
                 attributes={**job["attributes"], "reported_posted_at":
                             (datetime.now(timezone.utc) - timedelta(hours=age)).isoformat()}))
+        verify_job_company(self.store, self.store.job(job["id"]))
         return job["id"]
 
     def admit(self, job_id, request_id, profile="fixture"):

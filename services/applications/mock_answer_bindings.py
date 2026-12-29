@@ -58,7 +58,7 @@ def _slot_fact(answers, slot_id: str, label: str) -> Fact | None:
     return _eligible_fact(candidates[0]) if len(candidates) == 1 else None
 
 
-def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
+def bind_mock_answer_slots(answers, approvals=(), *, reviewed_answer_ids=None) -> dict[str, Fact]:
     """Return only unique exact-question answers the user reviewed for this application.
 
     Legacy fixed IDs remain usable only when they have no saved question. A saved
@@ -72,8 +72,15 @@ def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
     bindings = {}
     for slot_id, label in MOCK_ANSWER_SLOTS.items():
         fact = _slot_fact(answers, slot_id, label)
-        if fact is not None and review_approves_answer(
-                approvals, label, fact.text, answer_id=fact.id):
+        reviewed_by_current_api = (
+            isinstance(reviewed_answer_ids, (set, frozenset, list, tuple))
+            and fact is not None
+            and (fact.id, normalize_mock_question(label)) in reviewed_answer_ids
+        )
+        if fact is not None and (reviewed_by_current_api or review_approves_answer(
+                approvals, label, fact.text, answer_id=fact.id,
+                answer=next((row for row in answers if isinstance(row, dict)
+                             and row.get("id") == fact.id), None))):
             bindings[slot_id] = fact
     counts = {}
     for fact in bindings.values():
@@ -121,13 +128,21 @@ def preflight_profile_answers(profile: dict, bindings: dict[str, Fact]) -> dict:
     return {**profile, "answers": kept}
 
 
-def review_approves_answer(approvals, label, text, *, answer_id=None):
+def review_approves_answer(approvals, label, text, *, answer_id=None, answer=None):
     """True only for a validated application-scoped review record, not profile flags."""
     from services.documents.answer_approvals import is_answer_approved, question_key
 
     for approval in approvals or ():
         if not isinstance(approval, dict):
             continue
+        if (approval.get("application_id") and approval.get("answer_sha256")
+                and approval.get("answer_id") == answer_id
+                and isinstance(approval.get("question"), str)
+                and same_mock_question(approval["question"], label)):
+            from services.applications.answer_review_gate import answer_digest
+
+            if answer is not None and answer_digest(answer) == approval["answer_sha256"]:
+                return True
         if any(key not in approval for key in (
                 "version", "profile_id", "application_id", "question_id",
                 "answer_id", "answer_sha256", "question_key", "text")):

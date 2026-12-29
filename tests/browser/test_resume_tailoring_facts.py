@@ -14,6 +14,9 @@ from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
+from packages.persistence.job_decision_briefs import (
+    job_decision_brief_versions as decision_brief_versions,
+)
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -98,6 +101,7 @@ class ResumeTailoringFactsBrowserTests(unittest.TestCase):
                     after_open = persisted_counts()
                     expected_after_open = dict(before_open)
                     expected_after_open[m.profile_job_views.name] += 1
+                    expected_after_open[decision_brief_versions.name] += 1
                     self.assertEqual(after_open, expected_after_open)
                     page.get_by_label('Order approved skills for this job', exact=True).check()
                     page.set_default_timeout(5000)

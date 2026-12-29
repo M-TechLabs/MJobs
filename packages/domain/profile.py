@@ -12,6 +12,14 @@ from packages.domain.employer_verification import EmployerVerificationPreference
 from packages.domain.lever_employer_verification import LeverEmployerVerificationPreference
 
 ShortText = Annotated[str, Field(max_length=300)]
+# MJ-REQ-107: values only the user may declare. Empty means not declared.
+LEGAL_DECLARATION_FIELDS = (
+    'criminal_history_attestation',
+    'minimum_age_attestation',
+    'conflict_of_interest_disclosure',
+    'legal_certifications',
+    'non_compete_obligations',
+)
 AvoidTerm = Annotated[str, Field(min_length=1, max_length=120)]
 SensitiveAnswerCategory = Literal[
     'RACE_ETHNICITY',
@@ -196,7 +204,19 @@ class JobPreferences(BaseModel):
     application_rules: ApplicationRuleSettings = Field(default_factory=ApplicationRuleSettings)
     source_submission_policy: SourceSubmissionPolicy = Field(default_factory=SourceSubmissionPolicy)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
+    # MJ-REQ-148: explicit opt-in for separate applications per evidence-proven
+    # distinct submission channel. Default remains one application per job.
+    application_channel_policy: Literal['SINGLE_APPLICATION', 'SEPARATE_APPLICATIONS'] = 'SINGLE_APPLICATION'
     form_preparation_enabled: bool = True
+
+    @field_validator(*LEGAL_DECLARATION_FIELDS)
+    @classmethod
+    def normalize_legal_declaration(cls, value):
+        # Single-line user wording, never reinterpreted. Whitespace-only withdraws.
+        value = ' '.join(value.split())
+        if not value.isprintable():
+            raise ValueError('Legal declarations cannot contain control or hidden characters')
+        return value
 
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':
         """Return the stored policy or the safe review-required default."""

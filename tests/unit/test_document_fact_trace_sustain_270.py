@@ -71,6 +71,9 @@ class DocumentFactTraceSustainTests(unittest.TestCase):
 
     def _build(self, *, profile=None, job=None, facts=None, **options):
         current_profile = self.profile if profile is None else profile
+        # These cases exercise fact tracing; the company-identity gate has its
+        # own coverage in test_cover_letter_company_gate.py.
+        options.setdefault("company_identity_verified", True)
         return build_cover_letter_preview(
             current_profile,
             self.job if job is None else job,

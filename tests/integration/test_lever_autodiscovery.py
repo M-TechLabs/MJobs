@@ -23,6 +23,7 @@ from tests.unit.test_lever_source import posting
 from workers.tasks import execute_operation
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class LeverAutodiscoveryTests(unittest.TestCase):
     def setUp(self):
         fixture.ReviewedGreenhouseEnrollmentTests.setUp(self)
@@ -72,7 +73,7 @@ class LeverAutodiscoveryTests(unittest.TestCase):
             record_company_domain(self.store,self.company_id,'employer.example',
                                   'FIRST_PARTY_JOB_LINK',['synthetic verified employer link'])
         queued = approve_discovery_request(self.store,request['id'],'https://employer.example/',
-            request['revision'],confirm_company_identity=not verified)
+            request['revision'],confirm_company_identity=not verified, confirmed_company_name=confirmed_company_name(self.store, request))
         result = self.execute(queued['operation_id'])
         self.assertEqual(result['status'],'COMPLETED',result)
         with self.store.engine.connect() as connection:
@@ -223,7 +224,7 @@ class LeverAutodiscoveryTests(unittest.TestCase):
             tenant_identifier='example',career_url='https://employer.example/careers',
             public_api_url=endpoint(self.tenant),collection_strategy='API',enabled=False)
         queued=approve_discovery_request(self.store,request['id'],'https://employer.example/',
-            request['revision'],confirm_company_identity=True)
+            request['revision'],confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         result=self.execute(queued['operation_id'])
         self.assertNotEqual(result['status'],'COMPLETED',result)
         with self.store.engine.connect() as connection:
@@ -253,7 +254,7 @@ class LeverAutodiscoveryTests(unittest.TestCase):
             tenant_identifier=self.tenant,career_url='https://other.example/careers',
             public_api_url=endpoint(self.tenant),collection_strategy='API',enabled=True)
         queued=approve_discovery_request(self.store,request['id'],'https://employer.example/',
-            request['revision'],confirm_company_identity=True)
+            request['revision'],confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         result=self.execute(queued['operation_id'])
         self.assertNotEqual(result['status'],'COMPLETED',result)
         with self.store.engine.connect() as connection:

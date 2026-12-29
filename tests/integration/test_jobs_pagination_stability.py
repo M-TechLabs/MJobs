@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import event, insert
+from sqlalchemy import event, func, insert, select
 
 from apps.api.main import JobsListQuery, create_app
 from packages.persistence import models as m
@@ -637,6 +637,92 @@ class JobsPaginationStabilityTests(unittest.TestCase):
             ).status_code,
             422,
         )
+
+
+    def test_jobs_page_bounds_posting_aggregation_at_requirement_scale(self):
+        # Exercise the stated data scale with synthetic local records: 100k
+        # historical postings, 10k canonical jobs, and 1k applications.
+        canonical_count = 10_000
+        postings_per_job = 10
+        application_count = 1_000
+        timestamp = now()
+        profile_version = self.store.profile(PROFILE["id"])["version"]
+
+        with self.store.engine.begin() as connection:
+            connection.execute(insert(m.companies), [{
+                "id": "scale-company", "name": "Synthetic Scale Co",
+                "domain": "scale.example.test", "parent_company_id": None,
+                "relationship_type": None,
+            }])
+            for start in range(0, canonical_count, 1_000):
+                end = min(start + 1_000, canonical_count)
+                jobs = [{
+                    "id": f"scale-job-{index:05d}", "company_id": "scale-company",
+                    "requisition": f"scale-role-{index:05d}",
+                    "title": f"Scale role {index:05d}",
+                    "description": "Synthetic scale fixture", "skills": [],
+                    "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+                } for index in range(start, end)]
+                routes = [{
+                    "id": f"scale-route-{index:05d}",
+                    "job_id": f"scale-job-{index:05d}", "company_id": "scale-company",
+                    "provider": "fixture", "tenant": "scale",
+                    "requisition": f"scale-role-{index:05d}",
+                    "url": "https://scale.example.test/apply",
+                } for index in range(start, end)]
+                connection.execute(insert(m.jobs), jobs)
+                connection.execute(insert(m.routes), routes)
+
+            for start in range(0, canonical_count, 500):
+                end = min(start + 500, canonical_count)
+                postings = [{
+                    "id": f"scale-posting-{index:06d}",
+                    "job_id": f"scale-job-{index // postings_per_job:05d}",
+                    "source": "synthetic-scale", "source_job_id": f"posting-{index:06d}",
+                    "source_url": "https://scale.example.test/jobs/role",
+                    "application_url": "https://scale.example.test/apply",
+                    "raw": {}, "fetched_at": timestamp,
+                } for index in range(start * postings_per_job, end * postings_per_job)]
+                connection.execute(insert(m.postings), postings)
+
+            applications = [{
+                "id": f"scale-application-{index:05d}",
+                "job_id": f"scale-job-{index:05d}",
+                "route_id": f"scale-route-{index:05d}", "profile_id": PROFILE["id"],
+                "profile_version": profile_version, "state": "PREPARED", "target": "LOCAL",
+                "fact_ids": [], "trace": {}, "document_version": 1, "confirmation": None,
+                "created_at": timestamp, "submitted_at": None,
+            } for index in range(application_count)]
+            connection.execute(insert(m.applications), applications)
+
+            self.assertEqual(
+                connection.execute(select(func.count()).select_from(m.jobs).where(
+                    m.jobs.c.id.like("scale-job-%"))).scalar_one(), canonical_count)
+            self.assertEqual(
+                connection.execute(select(func.count()).select_from(m.postings).where(
+                    m.postings.c.id.like("scale-posting-%"))).scalar_one(),
+                canonical_count * postings_per_job)
+            self.assertEqual(
+                connection.execute(select(func.count()).select_from(m.applications).where(
+                    m.applications.c.id.like("scale-application-%"))).scalar_one(), application_count)
+
+        posting_queries = []
+
+        def record_posting_query(_connection, _cursor, statement, parameters, _context, _many):
+            if "FROM job_postings" in statement:
+                posting_queries.append((statement, parameters))
+
+        event.listen(self.store.engine, "after_cursor_execute", record_posting_query)
+        self.addCleanup(event.remove, self.store.engine, "after_cursor_execute", record_posting_query)
+        page = self.store.jobs(profile_id=PROFILE["id"], sort="title", limit=25)
+
+        self.assertEqual(len(page), 25)
+        self.assertEqual([row["posting_count"] for row in page], [postings_per_job] * 25)
+        self.assertTrue(all(row["application_id"] for row in page))
+        self.assertEqual(len(posting_queries), 1)
+        query, parameters = posting_queries[0]
+        self.assertIn("job_postings.job_id IN", query)
+        self.assertEqual(len(parameters), 25)
 
 
 if __name__ == "__main__":

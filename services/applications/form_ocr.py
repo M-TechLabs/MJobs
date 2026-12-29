@@ -682,6 +682,38 @@ def execute_form_ocr(
     ))
 
 
+def recognize_source_image(image, *, source_id, page_url, card_index, check=None):
+    """Recognize one image-backed source description after DOM sources fail.
+
+    This uses the same bounded local Tesseract runtime as application-form OCR,
+    but records a source-specific observation identity. The caller must only
+    invoke it for one image explicitly placed in a labelled description field
+    after the structured and accessibility extractors found no usable text.
+    """
+    if (not isinstance(source_id, str) or not source_id.strip()
+            or not isinstance(page_url, str) or not page_url.strip()
+            or type(card_index) is not int or card_index < 0):
+        return _result(
+            reason=REASON_PRECEDENCE_NOT_ELIGIBLE,
+            source_precedence=MANUAL_REVIEW_REQUIRED,
+        )
+    observation_id = hashlib.sha256(
+        f"{source_id}\0{page_url}\0{card_index}".encode("utf-8")
+    ).hexdigest()
+    capability = local_form_ocr_capability()
+    return execute_form_ocr(
+        image,
+        analysis={"status": "ANALYZED", "reason": None, "fields": []},
+        provider_id="company_source",
+        form_id=source_id,
+        observation_id=observation_id,
+        dom_available="ABSENT",
+        accessibility_available="ABSENT",
+        trusted_server_ocr_capability=capability,
+        check=check,
+    )
+
+
 def validate_form_ocr_result(value):
     """Validate and copy one bounded, review-only OCR result.
 

@@ -243,3 +243,73 @@ class CompanySourceViewPaginationTests(unittest.TestCase):
             client.get("/company-sources/view", params={"profile_id": "fixture", "cursor": tampered}).status_code,
             422,
         )
+
+    def test_page_two_enrichment_stays_bounded_with_thousands_of_sources(self):
+        source_count = 2_000
+        endpoint = "https://acme.example/portal-0000/jobs.xml"
+        source_rows = [{
+            "id": f"scale-source-{index:04d}",
+            "company_id": "acme-1",
+            "provider": "rss",
+            "tenant": f"scale-tenant-{index:04d}",
+            "endpoint": f"https://acme.example/portal-{index:04d}/jobs.xml",
+            "career_url": f"https://acme.example/portal-{index:04d}",
+            "feed_url": f"https://acme.example/portal-{index:04d}/jobs.xml",
+            "discovered_automatically": True,
+            "collection_strategy": "RSS",
+            "confidence": 0.9,
+        } for index in range(source_count)]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_sources.insert(), source_rows)
+            connection.execute(m.source_quality_observations.insert(), [
+                # A newer unknown observation does not erase the latest known value.
+                {"id": "scale-known-available", "company_source_id": "scale-source-0000",
+                 "source_endpoint": endpoint, "observed_at": "2026-01-01T00:00:00+00:00",
+                 "succeeded": True, "available": True},
+                {"id": "scale-unknown-latest", "company_source_id": "scale-source-0000",
+                 "source_endpoint": endpoint, "observed_at": "2026-01-02T00:00:00+00:00",
+                 "succeeded": False, "available": None},
+                # A failure for a superseded endpoint cannot mark the current endpoint unavailable.
+                {"id": "scale-old-endpoint-unavailable", "company_source_id": "scale-source-0000",
+                 "source_endpoint": "https://acme.example/old/jobs.xml",
+                 "observed_at": "2026-01-03T00:00:00+00:00", "succeeded": False, "available": False},
+                {"id": "scale-current-unavailable", "company_source_id": "scale-source-0001",
+                 "source_endpoint": "https://acme.example/portal-0001/jobs.xml",
+                 "observed_at": "2026-01-03T00:00:00+00:00", "succeeded": False, "available": False},
+                {"id": "scale-only-unknown", "company_source_id": "scale-source-0002",
+                 "source_endpoint": "https://acme.example/portal-0002/jobs.xml",
+                 "observed_at": "2026-01-03T00:00:00+00:00", "succeeded": False, "available": None},
+            ])
+
+        enriched_context_ids = []
+        from services.company_discovery import company_context as cc_mod
+        orig_contexts = cc_mod.list_company_contexts_page
+
+        def tracked_contexts(store, source_id, **kwargs):
+            enriched_context_ids.append(source_id)
+            return orig_contexts(store, source_id, **kwargs)
+
+        with patch("services.company_discovery.company_context.list_company_contexts_page",
+                   side_effect=tracked_contexts):
+            response = TestClient(self.app).get(
+                "/company-sources/view", params={"profile_id": "fixture", "limit": 2},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["total_count"], source_count)
+        self.assertEqual(body["limit"], 2)
+        self.assertTrue(body["has_more"])
+        rows = body["company_sources"]
+        self.assertEqual([row["id"] for row in rows], ["scale-source-0000", "scale-source-0001"])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(enriched_context_ids, ["scale-source-0000", "scale-source-0001"])
+        self.assertEqual([row["status"] for row in rows], ["ENABLED", "COMPANY_SOURCE_REVIEW_REQUIRED"])
+
+        unknown_only = TestClient(self.app).get(
+            "/company-sources/view", params={"profile_id": "fixture", "limit": 1,
+                                                "cursor": body["next_cursor"]},
+        )
+        self.assertEqual(unknown_only.status_code, 200)
+        self.assertEqual(unknown_only.json()["company_sources"][0]["id"], "scale-source-0002")
+        self.assertEqual(unknown_only.json()["company_sources"][0]["status"], "ENABLED")

@@ -21,6 +21,7 @@ from services.discovery.pipeline import discover
 from services.operations.progress import operation_public_record
 from tests.integration import test_durable_ai_evaluation as durable_ai
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers import tasks as worker_tasks
 from workers.dispatch import _pending_operations, enqueue_operation
 from workers.operations import claim
@@ -352,6 +353,7 @@ class QueuePauseResumePrepareTests(unittest.TestCase):
         self.origin = self.server.__enter__()
         self.addCleanup(self.server.__exit__, None, None, None)
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.job_id = self.store.jobs("fixture")[0]["id"]
         self.client = TestClient(create_app(
             self.store, self.origin, self.root, operation_mode="FIXTURE",

@@ -58,11 +58,6 @@ BLOCKED_PUBLIC_SOURCE_HOSTS = frozenset({
     "youtube.com", "pinterest.com", "snapchat.com", "discord.com",
 })
 _SOURCE_FIELDS = frozenset({"source_id", "source_type", "url", "enabled"})
-_EXPLICIT_ROLE_PATTERN = re.compile(
-    r"\b(?:recruiter|recruiting|recruitment|talent|hiring\s+manager|"
-    r"head\s+of\s+talent|people\s+operations|people\s+partner|staffing)\b",
-    re.IGNORECASE,
-)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _BLOCKED_FETCH_CODES = frozenset({
     "URL_NOT_ALLOWED", "ROBOTS_DENIED", "ROBOTS_UNAVAILABLE", "HTTP_STATUS_BLOCKED",
@@ -521,11 +516,9 @@ def _uncertainty(proposal, extraction_issues):
             if code not in reasons:
                 reasons.append(code)
             level = "HIGH"
-    if level != "HIGH":
-        role_excerpt = proposal.get("role_excerpt")
-        if not role_excerpt or not _EXPLICIT_ROLE_PATTERN.search(role_excerpt):
-            reasons.append("ROLE_EVIDENCE_INDIRECT")
-            level = "MEDIUM"
+    if not proposal.get("role_excerpt") and "ROLE_EVIDENCE_MISSING" not in reasons:
+        reasons.append("ROLE_EVIDENCE_MISSING")
+        level = "HIGH"
     return {"level": level, "reasons": reasons}
 
 

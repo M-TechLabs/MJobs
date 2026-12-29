@@ -261,8 +261,14 @@ def test_monitoring_source_selection_paginates_more_than_one_hundred_rows():
                     "id": "search1", "profile_id": "profile1", "enabled": True,
                     "source_ids": [],
                 }]}
-            if path == "/company-sources":
-                return {"company_sources": [target]}
+            if path == "/company-sources" or path.startswith("/company-sources?"):
+                return {
+                    "company_sources": [target],
+                    "total_count": 1,
+                    "limit": 100,
+                    "has_more": False,
+                    "next_cursor": None,
+                }
             if path == "/profiles/profile1":
                 return {"id": "profile1", "version": "v1"}
             raise AssertionError(path)
@@ -303,3 +309,151 @@ def test_monitoring_stack_source_view_paginates_more_than_one_hundred_rows():
     with pytest.raises(FixtureError, match="STK01_SOURCE_VIEW_INVALID"):
         fetch_company_source_view(
             lambda method, path, params=None: legacy(params), "fixture")
+
+
+def test_registry_pages_helper_paginates_more_than_one_hundred_rows_and_fails_closed():
+    from cli.company_source_pages import read_company_source_registry_pages
+
+    rows = [{"id": f"src-{index:04d}", "company_id": "comp-1"} for index in range(105)]
+    fetch, calls = _paged_fetch(rows)
+
+    def fail(code):
+        raise RuntimeError(code)
+
+    result = read_company_source_registry_pages(
+        fetch, company_id="comp-1", fail=fail, error_code="REGISTRY_INVALID",
+    )
+    assert [row["id"] for row in result] == [row["id"] for row in rows]
+    assert [call.get("cursor") for call in calls] == [None, "cursor-100"]
+    assert all(call.get("company_id") == "comp-1" and call.get("limit") == 100 for call in calls)
+
+    for defect in (
+        "legacy", "missing_next_cursor", "duplicate_id",
+        "changed_total", "cursor_cycle", "short_total", "wrong_limit",
+    ):
+        bad_fetch, _ = _paged_fetch(rows, defect=defect)
+        with pytest.raises(RuntimeError, match="REGISTRY_INVALID"):
+            read_company_source_registry_pages(
+                bad_fetch, fail=fail, error_code="REGISTRY_INVALID",
+            )
+
+
+def test_monitoring_source_lookup_paginates_past_first_hundred_rows():
+    from cli import acceptance_monitoring as acceptance
+
+    sources = [_monitoring_source(index) for index in range(105)]
+    target = sources[-1]
+    fetch, calls = _paged_fetch(sources)
+
+    class Session:
+        def get(self, path):
+            path_only, params = _query(path)
+            assert path_only == "/company-sources"
+            return fetch(params)
+
+    found = acceptance._source(Session(), target["id"])
+    assert found["id"] == target["id"]
+    assert [call.get("cursor") for call in calls] == [None, "cursor-100"]
+
+
+def test_source_containment_registry_read_paginates_past_first_hundred_rows():
+    from cli.acceptance_source_containment import OwnedPublicSourceContainment
+
+    sources = [{"id": f"cs-{index:04d}", "company_id": "comp-1"} for index in range(105)]
+    fetch, calls = _paged_fetch(sources)
+
+    owner = OwnedPublicSourceContainment.__new__(OwnedPublicSourceContainment)
+    owner.request = lambda method, path, params=None: fetch(params)
+    rows = owner._read_company_source_registry_rows()
+    assert [row["id"] for row in rows] == [row["id"] for row in sources]
+    assert [call.get("cursor") for call in calls] == [None, "cursor-100"]
+
+
+def test_local_persistence_collect_paginates_more_than_one_hundred_company_sources(tmp_path):
+    import hashlib
+    from cli import local_persistence_acceptance as persistence
+
+    (tmp_path / ".env").write_text("SYNTHETIC_KEY=value\n", encoding="utf-8")
+    (tmp_path / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+    resume_bytes = b"synthetic resume bytes"
+    resume_sha = hashlib.sha256(resume_bytes).hexdigest()
+    doc_bytes = b"synthetic doc bytes"
+    doc_sha = hashlib.sha256(doc_bytes).hexdigest()
+    sources = [
+        {
+            "id": f"src-{index:04d}",
+            "company_id": "comp-1",
+            "provider": "rss",
+            "tenant": f"tenant-{index:04d}",
+            "endpoint": f"https://example.invalid/{index}",
+            "origin": "AUTO_DISCOVERED",
+            "enabled": True,
+            "priority": "NORMAL",
+            "collection_strategy": "RSS",
+        }
+        for index in range(105)
+    ]
+    fetch, calls = _paged_fetch(sources)
+
+    def get_json(path):
+        if path.startswith("/company-sources?"):
+            path_only, params = _query(path)
+            assert path_only == "/company-sources"
+            return fetch(params)
+        if path == "/profiles/p1":
+            return {"id": "p1"}
+        if path == "/settings":
+            return {
+                "mode": "LOCAL_FIRST",
+                "operation_mode": "FIXTURE",
+                "external_submission_enabled": False,
+                "worker_limits": {},
+            }
+        if path == "/profiles/p1/resumes":
+            return {"resumes": [{
+                "id": "r1",
+                "revision_id": "rev-1",
+                "sha256": resume_sha,
+                "size_bytes": len(resume_bytes),
+            }]}
+        if path == "/profiles/p1/applications/a1":
+            return {
+                "id": "a1",
+                "profile_id": "p1",
+                "job_id": "j1",
+                "state": "CONFIRMED",
+                "target": "MOCK",
+                "confirmation": {"submission_count": 1},
+                "attempts": [{"id": "att-1"}],
+            }
+        if path == "/profiles/p1/applications/a1/documents":
+            return {"documents": [
+                {
+                    "id": "doc-resume",
+                    "kind": "resume",
+                    "version": 1,
+                    "profile_version": "v1",
+                    "sha256": {"txt": doc_sha, "docx": doc_sha, "pdf": doc_sha},
+                },
+                {
+                    "id": "doc-letter",
+                    "kind": "cover-letter",
+                    "version": 1,
+                    "profile_version": "v1",
+                    "sha256": {"txt": doc_sha, "docx": doc_sha, "pdf": doc_sha},
+                },
+            ]}
+        raise AssertionError(path)
+
+    def get_bytes(path):
+        if path == "/profiles/p1/resumes/r1":
+            return resume_bytes
+        if path.startswith("/profiles/p1/documents/"):
+            return doc_bytes
+        raise AssertionError(path)
+
+    result = persistence.collect(
+        get_json, get_bytes, "p1", "a1", root=tmp_path,
+    )
+    assert result["domains"]["company_source_catalog"]["count"] == 105
+    assert [call.get("cursor") for call in calls] == [None, "cursor-100"]

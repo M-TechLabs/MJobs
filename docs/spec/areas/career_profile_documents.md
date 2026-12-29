@@ -280,6 +280,12 @@ verified company context
 
 Do not hallucinate company details.
 
+**Owner decision 2026-12-25 (#101), added to the source text above.** For 1.0 the
+word-for-word quote check on generated company claims is enough, and the user
+must see the whole source sentence for each company claim when reviewing a cover
+letter. A meaning (entailment) check is **deferred to after 1.0 and is not met**:
+a quoted fragment can omit a negation or qualifier. Follow-up: #2159.
+
 ---
 
 

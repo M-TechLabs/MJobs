@@ -40,9 +40,9 @@ have direct campaign attribution; these observed counts do not establish cause.
 MJ-REQ-125 source table (Greenhouse/Lever/Workday examples plus the unknown
 fallback), with an optional `provider` query for effective resolution; `PUT`
 requires the current profile version and the complete table. Its `autofill`
-and `autosubmit` values are preferences only: the global Auto Submit switch and
-the external-submission gate remain authoritative and external submission
-stays OFF.
+and `autosubmit` values are preferences only. Auto-submit is unavailable in
+MJobs 1.0. Neither a source preference nor the global switch can override
+the 96/100 adapter confidence requirement. External submission stays OFF.
 Depends on domain/services/persistence; browser work belongs in workers. Contact
 and facts are bounded and strict; cross-origin mutations are rejected; default
 deployment publishes only localhost. Test: python -m unittest

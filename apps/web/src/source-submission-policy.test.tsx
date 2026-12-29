@@ -71,6 +71,7 @@ describe('source submission policy editor', () => {
     expect(region.textContent).not.toContain('profile-a');
     expect(region.textContent).toContain('External submission OFF');
     expect(region.textContent).toContain('not submission consent');
+    expect(region.textContent).toContain('Auto-submit is unavailable in MJobs 1.0');
     for (const [label, checked] of [
       ['greenhouse autofill', true],
       ['greenhouse autosubmit', true],

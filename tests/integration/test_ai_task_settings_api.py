@@ -17,6 +17,7 @@ from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.ai.tasks import AI_TASKS
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 class AITaskSettingsApiTests(unittest.TestCase):
@@ -134,6 +135,7 @@ class AITaskSettingsApiTests(unittest.TestCase):
             "source_details": {},
         })
         recalculate(self.store, "fixture")
+        verify_job_company(self.store, self.store.job(job["job"]["id"]))
         with patch("services.ai.tasks.create_provider",
                    side_effect=AssertionError("disabled core fallback must not call a provider")):
             rows = self.client.get("/jobs", params={"profile_id": "fixture"}).json()["jobs"]
@@ -181,6 +183,76 @@ class AITaskSettingsApiTests(unittest.TestCase):
         })
         self.assertEqual(malformed.status_code, 422)
         self.assertNotIn("sk-sensitive-malformed-body", malformed.text)
+
+    def test_inactive_disabled_provider_with_model_is_refused_without_mutation(self):
+        defaults = {task: {"provider": "disabled", "model": None} for task in AI_TASKS}
+        baseline = {
+            **defaults,
+            "job_scoring": {"provider": "ollama", "model": "llama3.2:3b"},
+        }
+        with patch("services.ai.providers.ollama.OllamaProvider.generate",
+                   side_effect=AssertionError("settings must not generate")) as generate, \
+                patch("httpx.HTTPTransport.handle_request",
+                      side_effect=AssertionError("settings must not perform HTTP I/O")) as sync_io, \
+                patch("httpx.AsyncHTTPTransport.handle_async_request",
+                      side_effect=AssertionError("settings must not perform HTTP I/O")) as async_io:
+            saved = self.client.put("/profiles/fixture/ai-task-settings",
+                                    json={"tasks": baseline})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            before_fixture = self.client.get("/profiles/fixture/ai-task-settings").json()["tasks"]
+            before_other = self.client.get("/profiles/other-profile/ai-task-settings").json()["tasks"]
+            before_events = [
+                event for event in self.client.get("/profiles/fixture/audit-history").json()["events"]
+                if event["type"] == "SETTING_CHANGED"
+            ]
+
+            attempted = {
+                **baseline,
+                "job_parsing": {"provider": "ollama", "model": "synthetic-should-not-persist"},
+                "job_scoring": {"provider": "disabled", "model": "synthetic-inactive-model"},
+            }
+            rejected = self.client.put("/profiles/fixture/ai-task-settings",
+                                       json={"tasks": attempted})
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+            self.assertEqual(rejected.json()["detail"], {"code": "AI_MODEL_ID_INVALID"})
+            self.assertNotIn("synthetic-inactive-model", rejected.text)
+            self.assertNotIn("synthetic-should-not-persist", rejected.text)
+            self.assertEqual(
+                self.client.get("/profiles/fixture/ai-task-settings").json()["tasks"],
+                before_fixture,
+            )
+            self.assertEqual(
+                self.client.get("/profiles/other-profile/ai-task-settings").json()["tasks"],
+                before_other,
+            )
+            after_events = [
+                event for event in self.client.get("/profiles/fixture/audit-history").json()["events"]
+                if event["type"] == "SETTING_CHANGED"
+            ]
+            self.assertEqual(after_events, before_events)
+
+            self.client.close()
+            self.store.engine.dispose()
+            self.store = Store(self.database_url)
+            self.client = TestClient(create_app(
+                self.store, "http://127.0.0.1:8090", self.root,
+                "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+            ))
+            self.assertEqual(
+                self.client.get("/profiles/fixture/ai-task-settings").json()["tasks"],
+                before_fixture,
+            )
+            self.assertEqual(
+                self.client.get("/profiles/other-profile/ai-task-settings").json()["tasks"],
+                before_other,
+            )
+            reloaded_events = [
+                event for event in self.client.get("/profiles/fixture/audit-history").json()["events"]
+                if event["type"] == "SETTING_CHANGED"
+            ]
+            self.assertEqual(reloaded_events, before_events)
+            for guard in (generate, sync_io, async_io):
+                guard.assert_not_called()
 
     def test_unknown_profile_has_no_settings_resource(self):
         result = self.client.get("/profiles/not-a-profile/ai-task-settings")

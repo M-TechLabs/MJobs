@@ -204,6 +204,42 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "APPLICATION_REHEARSAL_STALE")
         self.assertEqual(len(self._review_events()), 1)
 
+    def test_stale_receipt_remains_hidden_after_restart_and_ack_retries(self):
+        old_fingerprint, _ = self._fingerprint()
+        first = self._review("before-restart", old_fingerprint)
+        self.assertEqual(first.status_code, 200, first.text)
+        changed = deepcopy(PROFILE)
+        changed["email"] = "updated@example.test"
+        self.store.save_profile(changed)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.client = self._client(self.store)
+
+        new_fingerprint, preview = self._fingerprint()
+        self.assertNotEqual(new_fingerprint, old_fingerprint)
+        self.assertIsNone(preview["latest_review"])
+        self.assertFalse(preview["submission_enabled"])
+        for request_id in ("before-restart", "new-stale-request"):
+            stale = self._review(request_id, old_fingerprint)
+            self.assertEqual(stale.status_code, 409, stale.text)
+            self.assertEqual(stale.json()["detail"]["code"], "APPLICATION_REHEARSAL_STALE")
+        self.assertEqual(len(self._review_events()), 1)
+
+        reused = self._review("before-restart", new_fingerprint)
+        self.assertEqual(reused.status_code, 409, reused.text)
+        self.assertEqual(reused.json()["detail"]["code"], "APPLICATION_REHEARSAL_REQUEST_ID_REUSED")
+        fresh = self._review("after-restart", new_fingerprint)
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        self.assertFalse(fresh.json()["replayed"])
+        retry = self._review("after-restart", new_fingerprint)
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertTrue(retry.json()["replayed"])
+        self.assertEqual(len(self._review_events()), 2)
+        self.assertEqual(self.client.get(self._path()).json()["latest_review"]["request_id"],
+                         "after-restart")
+
     def test_route_change_hides_old_receipt_and_rejects_stale_acknowledgement(self):
         fingerprint, _ = self._fingerprint()
         first = self._review("receipt-before-route-change", fingerprint)
@@ -298,7 +334,7 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         return record_application_answer_review(
             self.store, "fixture", application_id or self.application_id,
             question_id=question_id, question="Can you work weekends?", answer_id="weekends",
-            metadata_fingerprint=fingerprint or rehearsal_form_fingerprint(form or self.form))
+            form_fingerprint=fingerprint or rehearsal_form_fingerprint(form or self.form))
 
     def _assert_not_prefilled(self):
         field = self._weekend_field()

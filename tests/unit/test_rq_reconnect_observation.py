@@ -1,23 +1,25 @@
 """Portable negative controls for the #1888 test-only expiry observer."""
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from tests.integration.test_rq_ack_redis_reconnect_sustain_009 import (
     _expiry_observation,
     _natural_expiry_ready,
+    _wait_for_reclaim,
     _wait_observed,
 )
 
 
 class ExpiryObservationTests(unittest.TestCase):
     def ready(self, **changes):
-        return {"started_score": 90.0, "redis_seconds": 92.0,
+        return {"started_score": 90.0, "redis_seconds": 92.0, "rq_seconds": 92,
                 "execution_pttl": -2, "execution_registry_pttl": -2,
                 "maintenance_lock_pttl": -2, **changes}
 
     def test_all_expiry_clocks_and_lock_must_be_settled(self):
         self.assertTrue(_natural_expiry_ready(self.ready()))
-        for change in ({"redis_seconds": 90.9}, {"execution_pttl": 1},
+        for change in ({"redis_seconds": 90.9}, {"rq_seconds": 89}, {"execution_pttl": 1},
                        {"execution_registry_pttl": 60000}, {"maintenance_lock_pttl": 5000}):
             with self.subTest(change=change):
                 self.assertFalse(_natural_expiry_ready(self.ready(**change)))
@@ -50,8 +52,12 @@ class ExpiryObservationTests(unittest.TestCase):
                               execution_registry=SimpleNamespace(key="rq:executions:job"))
         execution = SimpleNamespace(job_id="job", id="execution", composite_key="job:execution",
                                     key="rq:execution:job:execution")
-        result = _expiry_observation(redis, job, execution)
+        with patch("tests.integration.test_rq_ack_redis_reconnect_sustain_009.current_timestamp",
+                   return_value=89):
+            result = _expiry_observation(redis, job, execution)
         self.assertEqual(result["redis_seconds"], 100.5)
+        self.assertEqual(result["rq_seconds"], 89)
+        self.assertFalse(_natural_expiry_ready(result))
         self.assertEqual(result["job_status"], "started")
         self.assertEqual(calls, [
             ("time", ()), ("zscore", ("rq:wip:queue", "job:execution")),
@@ -64,6 +70,42 @@ class ExpiryObservationTests(unittest.TestCase):
 
 
 class ObservedWaitTests(unittest.TestCase):
+    def test_reclaim_records_fast_transitions_and_accepts_markerless_redispatch(self):
+        now, trace = [0.0], []
+        states = iter([("RUNNING", 1, 0), ("QUEUED", 1, 1), ("RUNNING", 2, 1),
+                       ("COMPLETED", 2, 1)])
+
+        def read_operation():
+            state, attempt, retry = next(states)
+            return dict(state=state, attempt_count=attempt, retry_count=retry, error=None)
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        _wait_for_reclaim(read_operation, lambda: {"markers": {}, "started_score": None},
+                          trace, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual([entry["operation"]["state"] for entry in trace if "operation" in entry],
+                         ["RUNNING", "QUEUED", "RUNNING", "COMPLETED"])
+        self.assertTrue(trace[-1]["satisfied"])
+
+    def test_reclaim_jitter_and_false_success_signals_do_not_extend_90_seconds(self):
+        now, trace = [0.0], []
+
+        def read_operation():
+            return dict(state="COMPLETED", attempt_count=1 if now[0] < 30 else 2,
+                        retry_count=0 if 30 <= now[0] < 60 else 1,
+                        error=None if now[0] < 60 else "STALE")
+
+        def sleep(seconds):
+            now[0] += seconds + 0.75
+
+        with self.assertRaisesRegex(AssertionError, 'exceeded 90s.*"started_score": 90'):
+            _wait_for_reclaim(read_operation, lambda: {"started_score": 90, "job_status": "finished",
+                                                      "markers": {".attempt-2-result": True}},
+                              trace, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(now[0], 90)
+        self.assertTrue(trace[-1]["deadline_exhausted"])
+
     def test_progress_does_not_reset_deadline_and_failure_has_observed_state(self):
         now, trace = [0.0], []
         def sleep(seconds): now[0] += seconds

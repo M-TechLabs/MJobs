@@ -40,6 +40,7 @@ USAJOBS_TEXT = json.loads((Path(__file__).parents[1] / "fixtures" / "usajobs_ann
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class _USAJobsFixtureDateTime(datetime):
     @classmethod
     def now(cls, tz=None):
@@ -127,7 +128,7 @@ class ReviewedAggregatorOriginTests(unittest.TestCase):
             return {"name": "Different provider display name"} if not suffix else {"jobs": jobs}
 
         queued = approve_discovery_request(self.store, request["id"], "https://employer.example/",
-                                           request["revision"], confirm_company_identity=True)
+                                           request["revision"], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         with patch.dict(os.environ, self.env), \
                 patch.object(PublicCompanyClient, "_request_once", fetch_page), \
                 patch.object(Greenhouse, "_get", fetch_board):

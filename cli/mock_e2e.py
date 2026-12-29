@@ -125,6 +125,8 @@ def run(api_url, evidence_path=None):
         wait(discovery["operation_id"])
         jobs = call("GET", "/jobs", params={"profile_id": profile["id"]})["jobs"]
         job_b = next(job for job in jobs if job["requisition"] == "B")
+        call("POST", f"/profiles/{profile['id']}/jobs/{job_b['id']}/fixture-company-identity",
+             json={"confirmed_company_name": job_b["company"]})
         preparation_payload = {"job_id": job_b["id"], "profile_id": profile["id"]}
         preparation = call("POST", "/applications", json=preparation_payload)
         preparation_operation = wait(preparation["operation_id"])
@@ -151,7 +153,21 @@ def run(api_url, evidence_path=None):
         repeated_documents = call("GET", documents_path)["documents"]
         if [row["id"] for row in repeated_documents] != [row["id"] for row in documents]:
             raise RuntimeError("Preparation retry changed generated documents")
-        reviewed_questions = review_synthetic_application(call, settle, profile["id"], application["id"])
+        # Confirm saved profile answers do not auto-fill without a per-application review.
+        preflight_run = call(
+            "POST",
+            "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run",
+            json={"submit": False, "request_id": "review-preflight-" + uuid4().hex[:8]},
+        )
+        settle(preflight_run["operation_id"])
+        blocked = call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])
+        preflight = blocked.get("question_preflight") or {}
+        if (blocked.get("state") != "REVIEW_REQUIRED"
+                or preflight.get("reason") != "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED"
+                or not preflight.get("metadata_fingerprint")):
+            raise RuntimeError("Expected unreviewed saved answers to require per-application review")
+        reviewed_questions = review_synthetic_application(
+            call, settle, profile["id"], application["id"])
         request = call("POST", "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run", json={"submit": True})
         wait(request["operation_id"])
         confirmed = call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])

@@ -87,6 +87,7 @@ function renderScreen(overrides: Partial<React.ComponentProps<typeof DocumentsSc
 }
 
 beforeEach(() => {
+  localStorage.clear();
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
   apiMock.mockReset().mockImplementation(async (path: string) => {
@@ -113,6 +114,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe('DocumentsScreen (Career Ledger)', () => {
@@ -136,13 +138,53 @@ describe('DocumentsScreen (Career Ledger)', () => {
     expect(host.querySelector('.alert')).toBeNull();
     expect(host.querySelector('[aria-label="Document library"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Document archive"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="ATS resume compatibility"]')).not.toBeNull();
+    expect(host.querySelector(`[aria-label="Resume compatibility (MJobs' own parser)"]`)).not.toBeNull();
     expect(host.querySelector('[aria-label="LinkedIn profile export review"]')).not.toBeNull();
     const summary = host.querySelector('.documents-scope-strip');
     expect(summary?.textContent).toContain('Uploaded files1');
     expect(summary?.textContent).toContain('Active in archive1');
     expect(summary?.textContent).toContain('Archived1');
     expect(summary?.textContent).toContain('Local only · unverified until reviewed');
+  });
+
+  it('switches the Documents surface to Spanish and remembers the locale', async () => {
+    await renderScreen();
+    const selector = host.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+    selector.value = 'es';
+    await act(async () => selector.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(host.textContent).toContain('Currículos y cartas de presentación');
+    expect(host.textContent).toContain('Archivos subidos');
+    expect(host.textContent).toContain('Solo local · sin verificar hasta su revisión');
+    expect(host.querySelector('.documents-scope-strip')?.getAttribute('aria-label'))
+      .toBe('Resumen del inventario de documentos');
+    expect(localStorage.getItem('mjobs.ui.locale')).toBe('es');
+    expect(document.documentElement.lang).toBe('es');
+    expect(host.querySelector('select[aria-label="Idioma"]')).not.toBeNull();
+    // Child Documents components follow the shared locale without changing behavior.
+    expect(host.querySelector('[aria-label="Biblioteca de documentos"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Archivo de documentos"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Compatibilidad del currículo (analizador de MJobs)"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Revisión de exportación de perfil de LinkedIn"]')).not.toBeNull();
+  });
+
+  it('uses the browser language when no locale is stored and exposes it on the document root', async () => {
+    const language = vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('es-MX');
+    await renderScreen();
+    expect(host.textContent).toContain('Currículos y cartas de presentación');
+    expect(localStorage.getItem('mjobs.ui.locale')).toBe('es');
+    expect(document.documentElement.lang).toBe('es');
+    language.mockRestore();
+  });
+
+  it('localizes the empty profile state after the locale changes', async () => {
+    await renderScreen({ profileId: '', profileSaved: false });
+    const selector = host.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+    selector.value = 'es';
+    await act(async () => selector.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(host.textContent).toContain('Ningún perfil seleccionado');
+    expect(host.textContent).toContain('Selecciona o crea un perfil para ver sus documentos.');
+    expect(host.textContent).toContain('Abrir perfil');
+    expect(host.querySelector('.documents-screen')?.getAttribute('aria-label')).toBe('Pantalla de documentos');
   });
 
   it('filters archive revisions between All, Active, and Archived', async () => {

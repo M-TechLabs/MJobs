@@ -246,6 +246,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
             with fixture_server() as fixture:
                 discover(store, fixture, 'fixture')
             prepare(store, store.jobs()[0]['id'], 'fixture', root)
+            baseline_documents = store.count('documents')
             app = create_app(store, 'http://127.0.0.1:1', root, 'redis://127.0.0.1:1/0', operation_mode='FIXTURE')
             sock = bound_browser_socket()
             origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
@@ -291,7 +292,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     alert = page.get_by_role('alert').filter(has_text='Action needs attention')
                     expect(alert).to_contain_text('North Star')
                     expect(alert).to_contain_text('application answer 1')
-                    self.assertEqual(store.count('documents'), 2)
+                    self.assertEqual(store.count('documents'), baseline_documents)
                     self.assertFalse(outside)
                     self.assertFalse(errors, errors)
                     context.close(); browser.close()
@@ -310,6 +311,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
             with fixture_server() as fixture:
                 discover(store, fixture, 'fixture')
             prepare(store, store.jobs()[0]['id'], 'fixture', root)
+            baseline_documents = store.count('documents')
             app = create_app(store, 'http://127.0.0.1:1', root, 'redis://127.0.0.1:1/0', operation_mode='FIXTURE')
             sock = bound_browser_socket()
             origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
@@ -475,7 +477,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     self.assertIn(itsm_answer.encode(), first_bytes)
                     self.assertIn(weekend_answer.encode(), first_bytes)
                     digest = hashlib.sha256(first_bytes).hexdigest()
-                    self.assertEqual(store.count('documents'), 3)
+                    self.assertEqual(store.count('documents'), baseline_documents + 1)
 
                     page.reload()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Applications', exact=False).click()
@@ -484,6 +486,7 @@ class ApplicationAnswerExportBrowserTests(unittest.TestCase):
                     with page.expect_download() as downloaded_again:
                         document.get_by_role('link', name='Download TXT', exact=True).click()
                     self.assertEqual(hashlib.sha256(Path(downloaded_again.value.path()).read_bytes()).hexdigest(), digest)
+                    self.assertEqual(store.count('documents'), baseline_documents + 1)
                     self.assertFalse(external)
                     self.assertFalse(any('/submit' in path.lower() for _, path in requests))
                     self.assertFalse(errors, errors)

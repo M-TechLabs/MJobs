@@ -156,6 +156,57 @@ class LocalCacheConfigTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 local_cache.devcontainer_base_image(Path(directory))
 
+    def test_devcontainer_base_image_validates_complete_image_reference(self):
+        valid = {
+            "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm":
+                "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+            "MCR.Microsoft.COM/devcontainers/python:1":
+                "mcr.microsoft.com/devcontainers/python:1",
+            "mcr.microsoft.com/devcontainers/base@sha256:" + "a" * 64:
+                "mcr.microsoft.com/devcontainers/base@sha256:" + "a" * 64,
+            "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm@sha256:" + "b" * 64:
+                "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm@sha256:" + "b" * 64,
+        }
+        invalid = (
+            "ubuntu:24.04",
+            "mcr.microsoft.com.evil.example/devcontainers/python:1",
+            "https://mcr.microsoft.com/devcontainers/python:1",
+            "mcr.microsoft.com@evil.example/devcontainers/python:1",
+            "user@mcr.microsoft.com/devcontainers/python:1",
+            "mcr.microsoft.com:443/devcontainers/python:1",
+            "mcr.microsoft.com/devcontainers/python:1?x=1",
+            "mcr.microsoft.com/devcontainers/python:1#frag",
+            "mcr.microsoft.com/",
+            "mcr.microsoft.com/devcontainers//python:1",
+            "mcr.microsoft.com/devcontainers/../python:1",
+            "mcr.microsoft.com/devcontainers/python:",
+            "mcr.microsoft.com/devcontainers/python:bad:tag",
+            "mcr.microsoft.com/devcontainers/python@sha256:short",
+            "mcr.microsoft.com/devcontainers/python@sha256:" + "g" * 64,
+            "mcr.microsoft.com/DevContainers/python:1",
+            "mcr.microsoft.com/devcontainers\\python:1",
+        )
+        with mock.patch.object(
+            local_cache.subprocess, "run", side_effect=AssertionError("no process")
+        ):
+            for image, expected in valid.items():
+                with tempfile.TemporaryDirectory() as directory:
+                    dockerfile = Path(directory, ".devcontainer", "Dockerfile")
+                    dockerfile.parent.mkdir(parents=True)
+                    dockerfile.write_text(f"FROM {image}\n", encoding="utf-8")
+                    self.assertEqual(
+                        local_cache.devcontainer_base_image(Path(directory)),
+                        expected,
+                        image,
+                    )
+            for image in invalid:
+                with tempfile.TemporaryDirectory() as directory:
+                    dockerfile = Path(directory, ".devcontainer", "Dockerfile")
+                    dockerfile.parent.mkdir(parents=True)
+                    dockerfile.write_text(f"FROM {image}\n", encoding="utf-8")
+                    with self.assertRaises(RuntimeError, msg=image):
+                        local_cache.devcontainer_base_image(Path(directory))
+
 
 class LocalCacheSettingsTests(unittest.TestCase):
     def test_defaults_scale_with_total_and_split(self):
@@ -199,6 +250,43 @@ class LocalCacheSettingsTests(unittest.TestCase):
         })
         self.assertEqual(settings.root.as_posix(), "/mnt/user/mjobs-cache")
         self.assertEqual(settings.total_size_gb, 180)
+
+    def test_rejects_non_local_hosts_and_url_components(self):
+        invalid_hosts = (
+            "",
+            " ",
+            "bad host",
+            "bad\\host",
+            "-cache",
+            "cache.example",
+            "http://cache.example",
+            "cache.example/path",
+            "user@cache.example",
+            "cache.example:5000",
+            "cache.example?x=1",
+            "cache.example#frag",
+            "cache.example.",
+        )
+        with mock.patch.object(
+            local_cache.subprocess, "run", side_effect=AssertionError("no process")
+        ):
+            for name in ("MJOBS_DOCKER_MIRROR_HOST", "MJOBS_LAYER_CACHE_HOST"):
+                for value in invalid_hosts:
+                    with self.assertRaises(ValueError, msg=f"{name}={value!r}"):
+                        local_cache.load_settings({name: value})
+            for value in ("", "bad network", "http://network", "net/path", "-network"):
+                with self.assertRaises(ValueError, msg=f"MJOBS_RUNNERS_NETWORK={value!r}"):
+                    local_cache.load_settings({"MJOBS_RUNNERS_NETWORK": value})
+            settings = local_cache.load_settings({
+                "MJOBS_DOCKER_MIRROR_HOST": "Local-Mirror",
+                "MJOBS_LAYER_CACHE_HOST": "local-layers",
+                "MJOBS_RUNNERS_NETWORK": "local_network-1.example",
+            })
+        self.assertEqual(settings.mirror_host, "local-mirror")
+        self.assertEqual(settings.layer_host, "local-layers")
+        self.assertEqual(settings.runners_network, "local_network-1.example")
+        self.assertEqual(settings.mirror_address, "http://local-mirror:5000")
+        self.assertEqual(settings.layer_cache_read_address, "http://local-layers:5000")
 
 
 class LocalCacheGuardAndStatusTests(unittest.TestCase):
@@ -275,6 +363,25 @@ class LocalCacheGuardAndStatusTests(unittest.TestCase):
                 local_cache.deploy(deploy_settings, dry_run=True, env={})
             self.assertFalse(root.exists())
             self.assertIn("docker compose", output.getvalue())
+
+    def test_supported_default_config_reaches_validated_base_image(self):
+        settings = local_cache.load_settings(_env_example())
+        self.assertEqual(settings.mirror_address, "http://mjobs-docker-mirror:5000")
+        self.assertEqual(settings.layer_cache_read_address, "http://mjobs-layer-cache:5000")
+        output = io.StringIO()
+        with mock.patch.object(
+            local_cache.subprocess, "run", side_effect=AssertionError("no process")
+        ):
+            with contextlib.redirect_stdout(output):
+                result = local_cache.preload(settings, repo=ROOT, dry_run=True, env={})
+        self.assertEqual(
+            result["image"],
+            "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+        )
+        self.assertIn(
+            "mjobs-layer-cache:5000/mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+            output.getvalue(),
+        )
 
     def test_publish_main_dry_run_builds_clean_main_only(self):
         settings = local_cache.load_settings({})

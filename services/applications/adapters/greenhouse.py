@@ -250,7 +250,10 @@ class GreenhouseApplicationAdapter:
         if not isinstance(validity, list) or len(validity) != len(non_file_fields):
             return {"status": "UNKNOWN", "reason": "FORM_CONTROL_COUNT_CHANGED"}
         if any(not isinstance(item, Mapping)
-               or (item.get("validates") is True and item.get("valid") is not True)
+               or set(item.keys()) != {"validates", "valid"}
+               or type(item.get("validates")) is not bool
+               or type(item.get("valid")) is not bool
+               or (item["validates"] and not item["valid"])
                for item in validity):
             return {"status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID"}
         return {"status": "PASS", "reason": None}

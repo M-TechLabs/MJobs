@@ -130,6 +130,12 @@ class SourceValueResolutionBrowserTests(unittest.TestCase):
                     expect(detail).to_contain_text("Selected application URL: https://rich.example/jobs/two")
                     expect(detail.get_by_role("button", name="Prepare Application", exact=True)).to_be_disabled()
                     expect(detail).to_contain_text("Previously used route: https://rich.example/jobs/one")
+                    # Tailored preparation requires the current read-only alignment
+                    # preview. Wait for it before testing the separate preserved-route flow.
+                    expect(page.get_by_text(
+                        "Read-only preview for this saved job and profile version.",
+                        exact=False,
+                    )).to_be_visible()
 
                     with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/applications")) as request_info:
                         detail.get_by_role("button", name="Prepare using preserved route", exact=True).click()

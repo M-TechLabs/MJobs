@@ -16,6 +16,7 @@ from fixtures.browser_ports import bound_browser_socket, run_owned_browser_serve
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.applications.answer_review_gate import ACTION
 from workers.tasks import execute_operation
 
 
@@ -71,9 +72,7 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
         self.assertEqual(evidence["result"], "PASS")
         self.assertEqual(evidence["reviewed_questions"], ["country", "fixture_question", "remote"])
         self.assertEqual(evidence["confirmation"]["submission_count"], 1)
-        with self.store.engine.connect() as connection:
-            reviews = connection.execute(select(m.audit.c.payload).where(
-                m.audit.c.action == "APPLICATION_ANSWER_REVIEWED")).scalars().all()
+        reviews = self.reviews()
         self.assertEqual({row["application_id"] for row in reviews}, {evidence["application_id"]})
         self.assertEqual({row["question_id"] for row in reviews},
                          {"country", "fixture_question", "remote"})
@@ -82,6 +81,21 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
         with patch.object(mock_e2e, "review_synthetic_application", return_value=[]), \
                 self.assertRaisesRegex(RuntimeError, "Operation failed: REVIEW_REQUIRED"):
             mock_e2e.run(self.origin)
+
+    def reviews(self):
+        with self.store.engine.connect() as connection:
+            return connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.action == ACTION)).scalars().all()
+
+    def test_submit_without_a_recorded_review_stays_blocked(self):
+        # The review endpoint answers normally but saves nothing.
+        with patch("services.applications.answer_resume.record_application_answer_review",
+                   return_value={}), \
+                self.assertRaisesRegex(RuntimeError, "APPLICATION_ANSWER_REVIEW_REQUIRED"):
+            mock_e2e.run(self.origin)
+        self.assertEqual(self.reviews(), [])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.attempts.c.id)).all(), [])
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import { AutoSubmitNotice } from './auto-submit-notice';
 import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
 import { SourceSubmissionPolicyEditor } from './source-submission-policy';
@@ -18,10 +19,17 @@ import {
   StatusChip,
 } from './ui/components';
 import './automation-screen.css';
+import { useLocale } from './i18n/locale-context';
 
 export type AutomationScreenProps = BaseAutomationScreenProps & {
   /** Human-readable active profile name displayed instead of the raw profile ID. */
   profileName?: string;
+  /** Optional company schedule IDs whose company-wide automation is paused. */
+  pausedCompanyIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  /** Optional callback to pause or resume all automation for a company. */
+  onToggleCompanyPause?: (scheduleId: string, paused: boolean) => void;
+  /** Company schedule ID currently updating its pause state. */
+  pausingCompanyId?: string | null;
 };
 
 function scheduleInterval(seconds: number | null): string {
@@ -65,13 +73,22 @@ export function AutomationScreen({
   savedSearchSchedules,
   companySchedules,
   companySchedulesPagination,
+  pausedCompanyIds,
+  onToggleCompanyPause,
+  pausingCompanyId = null,
   onRefresh,
 }: AutomationScreenProps) {
+  const { t } = useLocale();
+  const copy = t.automation;
+  const pausedCompanySet = React.useMemo(
+    () => (pausedCompanyIds ? new Set(pausedCompanyIds) : new Set<string>()),
+    [pausedCompanyIds],
+  );
   const schedulerLabel = schedulerReady === null
-    ? 'Scheduler state unavailable'
+    ? copy.schedulerUnavailable
     : schedulerReady
-      ? 'Scheduler ready'
-      : 'Scheduler not ready';
+      ? copy.schedulerReady
+      : copy.schedulerNotReady;
   const schedulerClass = schedulerReady === true
     ? 'automation-metric-badge is-ready'
     : schedulerReady === false
@@ -79,17 +96,17 @@ export function AutomationScreen({
       : 'automation-metric-badge is-unavailable';
 
   const submissionLabel = externalSubmissionEnabled === false
-    ? 'OFF'
+    ? copy.off
     : externalSubmissionEnabled === true
-      ? 'Enabled'
-      : 'Unavailable';
+      ? copy.enabled
+      : copy.unavailable;
   const submissionClass = externalSubmissionEnabled === false
     ? 'automation-metric-badge is-safety'
     : externalSubmissionEnabled === true
       ? 'automation-metric-badge is-warning'
       : 'automation-metric-badge is-unavailable';
 
-  const dailyCount = dailySubmissionCount === null ? 'Unavailable' : dailySubmissionCount;
+  const dailyCount = dailySubmissionCount === null ? copy.unavailable : dailySubmissionCount;
   const showCompanyPagination = Boolean(
     companySchedulesPagination && (
       companySchedulesPagination.pageNumber > 1 ||
@@ -112,15 +129,15 @@ export function AutomationScreen({
     <section
       id="automation"
       className="automation-ledger"
-      aria-label="Automation overview"
+      aria-label={copy.title}
     >
       <PageHeader
         headingLevel={2}
-        title="Automation overview"
-        description="Profile switches, queue counts, schedules, and safety limits."
+        title={copy.title}
+        description={copy.description}
         action={onRefresh && (
           <Button variant="secondary" disabled={busy} onClick={onRefresh}>
-            Refresh automation status
+            {copy.refreshStatus}
           </Button>
         )}
       />
@@ -129,18 +146,18 @@ export function AutomationScreen({
         <SafetyCallout>
           <div className="automation-safety-body">
             <div className="automation-safety-copy">
-              <strong>Manual review only.</strong>
-              <span>External application submission stays OFF; schedules and Auto Submit cannot send applications to employers.</span>
+              <AutoSubmitNotice />
+              <span>{copy.scheduleSafety}</span>
             </div>
             <StatusChip
               variant={externalSubmissionEnabled === true ? 'stale' : 'safety'}
               icon={externalSubmissionEnabled === true ? 'warning' : 'shield'}
             >
               {externalSubmissionEnabled === false
-                ? 'External submission OFF'
+                ? copy.submissionOff
                 : externalSubmissionEnabled === true
-                  ? 'External submission enabled'
-                  : 'External submission unavailable'}
+                  ? copy.submissionEnabled
+                  : copy.submissionUnavailable}
             </StatusChip>
           </div>
         </SafetyCallout>
@@ -375,23 +392,33 @@ export function AutomationScreen({
         ) : (
           <div className="automation-table-wrap automation-table-companies">
             <RecordTable label="Company discovery schedule">
-              <RecordHeader columns={['Company', 'Status', 'State', 'Cadence', 'Next check']} />
-              {companySchedules.map(schedule => (
+              <RecordHeader
+                columns={onToggleCompanyPause
+                  ? ['Company', 'Status', 'State', 'Cadence', 'Next check', 'Action']
+                  : ['Company', 'Status', 'State', 'Cadence', 'Next check']}
+              />
+              {companySchedules.map(schedule => {
+                const companyPaused = pausedCompanySet.has(schedule.id);
+                return (
                 <RecordRow key={schedule.id}>
                   <RecordCell className="is-primary">{schedule.companyName}</RecordCell>
                   <RecordCell>
                     <span className="automation-cell-label">Status</span>
                     <StatusChip
-                      variant={schedule.enabled ? 'current' : 'stale'}
-                      icon={schedule.enabled ? 'check' : 'clock'}
+                      variant={schedule.enabled && !companyPaused ? 'current' : 'stale'}
+                      icon={schedule.enabled && !companyPaused ? 'check' : 'clock'}
                     >
-                      {schedule.enabled ? 'Enabled' : 'Paused'}
+                      {companyPaused
+                        ? 'Company paused'
+                        : schedule.enabled
+                          ? 'Enabled'
+                          : 'Paused'}
                     </StatusChip>
                   </RecordCell>
                   <RecordCell>
                     <span className="automation-cell-label">State</span>
-                    <StatusChip variant={healthVariant(schedule.status)}>
-                      {schedule.status}
+                    <StatusChip variant={healthVariant(companyPaused ? 'PAUSED' : schedule.status)}>
+                      {companyPaused ? 'PAUSED' : schedule.status}
                     </StatusChip>
                   </RecordCell>
                   <RecordCell>
@@ -406,8 +433,25 @@ export function AutomationScreen({
                       {nextDueLabel(schedule.nextDue)}
                     </span>
                   </RecordCell>
+                  {onToggleCompanyPause && (
+                    <RecordCell>
+                      <span className="automation-cell-label">Action</span>
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={busy || pausingCompanyId === schedule.id}
+                        aria-label={companyPaused
+                          ? `Resume all automation for ${schedule.companyName}`
+                          : `Pause all automation for ${schedule.companyName}`}
+                        onClick={() => onToggleCompanyPause(schedule.id, !companyPaused)}
+                      >
+                        {companyPaused ? 'Resume company' : 'Pause company'}
+                      </Button>
+                    </RecordCell>
+                  )}
                 </RecordRow>
-              ))}
+                );
+              })}
             </RecordTable>
           </div>
         )}

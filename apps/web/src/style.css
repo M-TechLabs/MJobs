@@ -731,6 +731,7 @@ details[open]>summary .sources-disclosure-chevron{transform:rotate(180deg)}
 .app-ledger-company{font-size:var(--type-xs);color:var(--color-muted);overflow-wrap:anywhere}
 .app-ledger-cell-status{display:grid;justify-items:end;gap:3px;flex:0 0 auto;text-align:right}
 .app-ledger-origin{font-size:var(--type-xs);color:var(--color-muted)}
+.app-ledger-channel{font-size:var(--type-xs);color:var(--color-muted)}
 .app-ledger-ref{font-size:var(--type-xs);color:var(--color-muted)}
 .app-ledger-row.is-selected .app-ledger-ref,.app-ledger-row.is-selected .app-ledger-origin,.app-ledger-row.is-selected .app-ledger-company{color:var(--color-selection-text)}
 .app-board-columns{grid-auto-columns:minmax(260px,1fr);padding:var(--space-1) 0 var(--space-3)}

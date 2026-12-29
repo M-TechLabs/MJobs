@@ -1,5 +1,14 @@
 # Factual documents
 
+Cover-letter previews list each company claim with every whole captured source
+sentence that quotes it and the text just before (`company_claim_sources.py`).
+Generated claims are checked word for word only; a meaning (entailment) check is
+deferred to after 1.0 and not met (#2159). Typed company text has no captured
+sentence. Saved letters keep the context snapshot they were built from, and
+application document history derives the same claims from it, so direct Prepare
+and reviewed letters show them too. Tests: unit.test_company_claim_sources and
+browser.test_cover_letter_claim_sources.
+
 Own verified-fact DOCX/PDF/TXT preparation and version/provenance/hash records.
 Also own profile-scoped base-resume storage. PDF, DOCX and UTF-8 TXT uploads
 are bounded to 10 MiB, validated before storage, marked STORED_UNREVIEWED,
@@ -209,8 +218,12 @@ selected document against either an explicit compatibility profile or an ATS
 provider. Provider selection uses any registered provider profile, otherwise the
 generic fallback, and unknown providers remain UNKNOWN. A native parser timeout
 or start failure is reported as an UNKNOWN observation (and withholds the score)
-instead of NOT_OBSERVED. The prerequisite MJ-REQ-112 remains PARTIAL, no
-vendor-specific rules are asserted, and there is no registration route or UI for
+instead of NOT_OBSERVED. The prerequisite MJ-REQ-112 remains PARTIAL. By owner
+decision, vendor-specific resume profiles are moved to after 1.0; 1.0 ships only
+the generic score labeled as compatibility with MJobs' own parser, and states
+that it does not predict how any employer or vendor system reads a resume. No
+vendor-specific score or compatibility claim is emitted, the Documents panel
+does not expose a vendor selector, and there is no registration route or UI for
 additional profiles.
 Tests: unit.test_ats_resume_compatibility_462,
 integration.test_ats_resume_compatibility_462_api,

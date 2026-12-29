@@ -14,6 +14,7 @@ from services.documents.comparison import compare_resumes, ComparisonUnavailable
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ResumeSelectionTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class ResumeSelectionTests(unittest.TestCase):
             dict(PROFILE['facts'][0],id='uncertain',confidence=70),
             dict(PROFILE['facts'][0],id='unsourced',source='')]
         self.store.save_profile(dict(PROFILE,facts=facts))
-        with fixture_server() as origin:discover(self.store,origin,'fixture')
+        with fixture_server() as origin:discover(self.store,origin,'fixture');verify_discovered_jobs(self.store)
         return self.store.jobs()[0]
 
     def test_subset_is_resume_only_and_changed_selection_versions_once(self):

@@ -84,7 +84,7 @@ class DocumentQueueMidRunSwitchTests(unittest.TestCase):
             },
         )
 
-    def test_resume_extraction_switch_off_mid_run_completes_and_next_queues_block(self):
+    def test_resume_extraction_switch_off_mid_run_requeues_and_resumes_once(self):
         operation_id = self._extraction_operation(
             "mid-run-extract-1", "resume-mid-run-1",
         )
@@ -93,7 +93,8 @@ class DocumentQueueMidRunSwitchTests(unittest.TestCase):
 
         def extract_then_pause(*args, **kwargs):
             calls.append(args)
-            set_switch(self.store, "document_generation_enabled", False)
+            if len(calls) == 1:
+                set_switch(self.store, "document_generation_enabled", False)
             return {"synthetic": "extraction"}
 
         with patch(
@@ -104,12 +105,28 @@ class DocumentQueueMidRunSwitchTests(unittest.TestCase):
         ):
             result = self._execute(operation_id)
 
-        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(result["status"], "PAUSED", result)
         self.assertEqual(len(calls), 1)
+        self.assertNotIn("result", persisted)
+        row = operation_row(self.store, operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 1))
+        self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
+
+        set_switch(self.store, "document_generation_enabled", True)
+        with patch(
+            "workers.tasks.extract_for_operation", side_effect=extract_then_pause,
+        ), patch(
+            "workers.tasks.persist_result",
+            side_effect=lambda connection, operation, result: persisted.update(result=result),
+        ):
+            resumed = self._execute(operation_id)
+        self.assertEqual(resumed["status"], "COMPLETED", resumed)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(persisted["result"], {"synthetic": "extraction"})
         row = operation_row(self.store, operation_id)
-        self.assertEqual((row["state"], row["attempt_count"]), ("COMPLETED", 1))
+        self.assertEqual((row["state"], row["attempt_count"]), ("COMPLETED", 2))
 
+        set_switch(self.store, "document_generation_enabled", False)
         queued_later = self._extraction_operation(
             "mid-run-extract-2", "resume-mid-run-2",
         )
@@ -118,19 +135,20 @@ class DocumentQueueMidRunSwitchTests(unittest.TestCase):
             side_effect=AssertionError("switch-OFF extraction must not run"),
         ) as extract:
             blocked = self._execute(queued_later)
-        self.assertEqual(blocked["status"], "BLOCKED", blocked)
-        self.assertEqual(blocked["error_category"], DOC_GEN_OFF)
+        self.assertEqual(blocked["status"], "PAUSED", blocked)
+        self.assertEqual(blocked["error"], DOC_GEN_OFF)
         extract.assert_not_called()
         row = operation_row(self.store, queued_later)
-        self.assertEqual((row["state"], row["error"]), ("BLOCKED", DOC_GEN_OFF))
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", None))
 
-    def test_uploaded_comparison_switch_off_mid_run_completes_and_next_queues_block(self):
+    def test_uploaded_comparison_switch_off_mid_run_requeues_and_resumes_once(self):
         operation_id = self._comparison_operation("mid-run-compare-1")
         calls = []
 
         def compare_then_pause(*args, **kwargs):
             calls.append(args)
-            set_switch(self.store, "document_generation_enabled", False)
+            if len(calls) == 1:
+                set_switch(self.store, "document_generation_enabled", False)
             return {"synthetic": "comparison"}
 
         with patch(
@@ -138,11 +156,23 @@ class DocumentQueueMidRunSwitchTests(unittest.TestCase):
         ) as compare, patch("workers.tasks.complete_result", return_value=True):
             result = self._execute(operation_id)
 
-        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(result["status"], "PAUSED", result)
         compare.assert_called_once()
         row = operation_row(self.store, operation_id)
-        self.assertEqual((row["state"], row["attempt_count"]), ("COMPLETED", 1))
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 1))
 
+        set_switch(self.store, "document_generation_enabled", True)
+        with patch(
+            "workers.tasks.compare_for_operation", side_effect=compare_then_pause,
+        ) as resumed_compare, patch("workers.tasks.complete_result", return_value=True):
+            resumed = self._execute(operation_id)
+        self.assertEqual(resumed["status"], "COMPLETED", resumed)
+        self.assertEqual(len(calls), 2)
+        resumed_compare.assert_called_once()
+        row = operation_row(self.store, operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("COMPLETED", 2))
+
+        set_switch(self.store, "document_generation_enabled", False)
         queued_later = self._comparison_operation("mid-run-compare-2")
         with patch(
             "workers.tasks.compare_for_operation",
@@ -151,11 +181,11 @@ class DocumentQueueMidRunSwitchTests(unittest.TestCase):
             "workers.tasks.complete_result", return_value=True,
         ):
             blocked = self._execute(queued_later)
-        self.assertEqual(blocked["status"], "BLOCKED", blocked)
-        self.assertEqual(blocked["error_category"], DOC_GEN_OFF)
+        self.assertEqual(blocked["status"], "PAUSED", blocked)
+        self.assertEqual(blocked["error"], DOC_GEN_OFF)
         compare_later.assert_not_called()
         row = operation_row(self.store, queued_later)
-        self.assertEqual((row["state"], row["error"]), ("BLOCKED", DOC_GEN_OFF))
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", None))
 
 
 class CompanyQueueMidRunSwitchTests(unittest.TestCase):
@@ -172,7 +202,7 @@ class CompanyQueueMidRunSwitchTests(unittest.TestCase):
         self.assertEqual(len(scheduled), 1, scheduled)
         return scheduled[0]["operation_id"]
 
-    def test_company_refresh_switch_off_mid_run_keeps_monitor_healthy(self):
+    def test_company_refresh_switch_off_mid_run_requeues_and_resumes(self):
         self.fixture.configure()
         operation_id = self._scheduled_refresh()
         switched = {"done": False}
@@ -191,39 +221,28 @@ class CompanyQueueMidRunSwitchTests(unittest.TestCase):
 
         self.assertTrue(switched["done"])
         self.assertTrue(fetch.called)
-        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(result["status"], "PAUSED", result)
         monitor = self.fixture.monitor()
-        self.assertEqual(monitor["status"], "HEALTHY", monitor)
-        self.assertEqual(monitor["failure_count"], 0)
-        self.assertIsNone(monitor["last_error"])
-        self.assertEqual(monitor["completed_operation_id"], operation_id)
+        self.assertNotEqual(monitor["completed_operation_id"], operation_id)
         with self.store.engine.connect() as connection:
             failed = list(connection.execute(select(m.audit.c.id).where(
                 m.audit.c.entity_id == self.fixture.source["id"],
                 m.audit.c.action == "COMPANY_SOURCE_REFRESH_FAILED",
             )).scalars())
-        self.assertEqual(failed, [])
+        self.assertEqual(len(failed), 1)
         row = self._row(operation_id)
-        self.assertEqual((row["state"], row["error"]), ("COMPLETED", None))
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", COMPANY_OFF))
 
-        queued_later = enqueue_operation(
-            self.store, "COMPANY_SOURCE_REFRESH", self.fixture.source["id"], {
-                "source_id": self.fixture.source["id"],
-                "profile_ids": ["fixture"],
-            },
-        )
+        set_switch(self.store, "company_discovery_enabled", True)
         with patch.dict(os.environ, self.fixture.env), patch.object(
-            PublicCompanyClient, "_request_once",
-            side_effect=AssertionError("switch-OFF refresh must not fetch"),
-        ) as blocked_fetch:
-            blocked = worker_tasks.execute_operation(queued_later)
-        self.assertEqual(blocked["status"], "BLOCKED", blocked)
-        self.assertEqual(blocked["error_category"], COMPANY_OFF)
-        blocked_fetch.assert_not_called()
-        row = self._row(queued_later)
-        self.assertEqual((row["state"], row["error"]), ("BLOCKED", COMPANY_OFF))
+            PublicCompanyClient, "_request_once", side_effect=self.fixture.fetch,
+        ) as resumed_fetch:
+            resumed = worker_tasks.execute_operation(operation_id)
+        self.assertEqual(resumed["status"], "COMPLETED", resumed)
+        self.assertTrue(resumed_fetch.called)
+        self.assertEqual(self.fixture.monitor()["status"], "HEALTHY")
 
-    def test_automatic_monitored_source_discovery_is_attributed_and_blocks_when_off(self):
+    def test_automatic_monitored_source_discovery_is_attributed_and_resumes(self):
         self.fixture.configure()
         self.fixture.pages["/careers"] = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
@@ -249,11 +268,24 @@ class CompanyQueueMidRunSwitchTests(unittest.TestCase):
             side_effect=AssertionError("automatic rediscovery must not fetch"),
         ) as fetch:
             blocked = worker_tasks.execute_operation(operation_id)
-        self.assertEqual(blocked["status"], "BLOCKED", blocked)
-        self.assertEqual(blocked["error_category"], COMPANY_OFF)
+        self.assertEqual(blocked["status"], "PAUSED", blocked)
+        self.assertEqual(blocked["error"], COMPANY_OFF)
         fetch.assert_not_called()
         row = self._row(operation_id)
-        self.assertEqual((row["state"], row["error"]), ("BLOCKED", COMPANY_OFF))
+        self.assertEqual((row["state"], row["error"]), ("QUEUED", None))
+
+        set_switch(self.store, "company_discovery_enabled", True)
+        self.fixture.pages["/careers"] = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        )
+        with patch.dict(os.environ, self.fixture.env), patch.object(
+            PublicCompanyClient, "_request_once", side_effect=self.fixture.fetch,
+        ) as resumed_fetch:
+            resumed = worker_tasks.execute_operation(operation_id)
+        self.assertEqual(resumed["status"], "COMPLETED", resumed)
+        self.assertTrue(resumed_fetch.called)
+        row = self._row(operation_id)
+        self.assertEqual((row["state"], row["error"]), ("COMPLETED", None))
 
 
 class UnboundAiPrepareTerminalBlockTests(unittest.TestCase):

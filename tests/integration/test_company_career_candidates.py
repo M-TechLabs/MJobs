@@ -428,6 +428,7 @@ class CompanyCareerCandidateTests(unittest.TestCase):
         company_id = identity('remoteok', 'example-systems')
         with self.store.engine.begin() as connection:
             connection.execute(m.company_domains.delete())
+            connection.execute(m.company_aliases.delete())
             connection.execute(m.companies.delete())
             upsert(connection, m.companies, {'id': company_id, 'name': 'Example Systems', 'domain': ''})
         record_company_domain(self.store, company_id, 'employer.example',

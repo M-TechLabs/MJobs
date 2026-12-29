@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 from sqlalchemy import and_, or_, select, update
@@ -66,11 +67,12 @@ from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
 from services.operations.progress import record_running_operation_progress
 from services.discovery.pause import (
-    DISCOVERY_PAUSE_CODES, DiscoveryPaused, discovery_pause_reason,
-    saved_search_pause_reason,
+    COMPANY_PAUSED_CODE, DISCOVERY_PAUSE_CODES, DiscoveryPaused,
+    discovery_pause_reason, is_company_paused, saved_search_pause_reason,
 )
 from services.automation.queue_pause import (
     QUEUE_PAUSE_CODES, QUEUE_PAUSE_KINDS, QueuePaused, queue_pause_reason,
+    typed_route_profile_is_stale,
 )
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
@@ -80,6 +82,7 @@ from workers.operations import (
 from workers.structured_logging import log_operation_finished
 from workers.retries import ai_not_sent_retry_plan, discovery_retry_plan
 from workers.application_form_review import FormReviewError, handle_form_review
+from services.applications.form_rendered_observer import observe_rendered_form
 from services.applications.provider_registry import (
     ApplicationAdapterRegistry,
     configured_application_registry,
@@ -100,7 +103,7 @@ _RESUME_PREPARE_CHECKPOINT = "resume_prepare_checkpoint"
 
 
 def _resume_collection_checkpoint(collection_result, baseline_counts=None):
-    """Persist a small, JSON-safe summary after source collection commits."""
+    """Build a small, JSON-safe summary for resuming committed collection."""
     if not isinstance(collection_result, dict):
         return None
     jobs_seen = collection_result.get("jobs_seen")
@@ -200,8 +203,16 @@ def _application_row_exists(connection, application_id):
     )).first() is not None
 
 
+def _application_company_id(connection, application_id):
+    return connection.execute(
+        select(m.jobs.c.company_id)
+        .join(m.applications, m.applications.c.job_id == m.jobs.c.id)
+        .where(m.applications.c.id == application_id)
+    ).scalar_one_or_none()
+
+
 def _paused_application_operation(store, operation_id):
-    """Leave a queued application operation untouched while its app is paused."""
+    """Leave a queued application operation untouched while its app or company is paused."""
     with store.engine.connect() as connection:
         operation = connection.execute(select(
             m.operations.c.kind, m.operations.c.entity_id,
@@ -209,12 +220,17 @@ def _paused_application_operation(store, operation_id):
             m.operations.c.cancel_requested,
         ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
         if (operation is None or operation["kind"] not in {
-                "APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
+                "APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW"}
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
             return None
         # No application row means no pause control can exist for it, whether or not
         # the params name a profile; the worker's own lookup still decides that run.
         if not _application_row_exists(connection, operation["entity_id"]):
+            return None
+        company_id = _application_company_id(connection, operation["entity_id"])
+        if company_id is not None and is_company_paused(connection, company_id):
+            return COMPANY_PAUSED_CODE
+        if operation["kind"] == "APPLICATION_DRY_RUN":
             return None
         params = operation["params"] if isinstance(operation["params"], dict) else {}
         profile_id = params.get("profile_id")
@@ -235,14 +251,15 @@ def _paused_application_operation(store, operation_id):
 
 
 def _paused_discovery_operation(store, operation_id):
-    """Leave a queued DISCOVER operation untouched while its profile, search or source is paused."""
+    """Leave a queued discovery/refresh operation untouched while its profile, search, source or company is paused."""
     with store.engine.connect() as connection:
         operation = connection.execute(select(
             m.operations.c.kind, m.operations.c.entity_id,
             m.operations.c.params, m.operations.c.state,
             m.operations.c.cancel_requested,
         ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
-        if (operation is None or operation["kind"] != "DISCOVER"
+        if (operation is None or operation["kind"] not in {
+                "DISCOVER", "COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
             return None
         return discovery_pause_reason(
@@ -256,7 +273,7 @@ def _discovery_pause_now(store, operation):
 
 
 def _paused_queue_operation(store, operation_id):
-    """Leave a queued preparation or AI operation untouched while its queue switch is OFF."""
+    """Leave queued work untouched while its queue switch is OFF."""
     with store.engine.connect() as connection:
         operation = connection.execute(select(
             m.operations.c.kind, m.operations.c.entity_id,
@@ -266,14 +283,18 @@ def _paused_queue_operation(store, operation_id):
         if (operation is None or operation["kind"] not in QUEUE_PAUSE_KINDS
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
             return None
+        if typed_route_profile_is_stale(store, operation):
+            return None
         return queue_pause_reason(
-            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+            store, connection, operation["kind"], operation["entity_id"], operation["params"],
+            operation_id=operation_id)
 
 
 def _queue_pause_now(store, operation):
     with store.engine.connect() as connection:
         return queue_pause_reason(
-            store, connection, operation["kind"], operation["entity_id"], operation["params"])
+            store, connection, operation["kind"], operation["entity_id"], operation["params"],
+            operation_id=operation["id"])
 
 
 def _requeue_paused_operation(store, operation_id, attempt_count, reason):
@@ -395,8 +416,11 @@ def _record_supported_collection_candidates(store, operation_id, source_id, prof
                 )
 
 
+_PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+
 def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id,
-                                    campaign_snapshot=None):
+                                    campaign_snapshot=None, profile_version=None):
     from services.discovery.search_profiles import get_search_profile
     from services.discovery.campaign_configuration import validate_campaign_configuration
 
@@ -449,7 +473,6 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
                     source_ids=search_profile["source_ids"],
                 )
         except (TypeError, ValueError):
-            from services.discovery.search_profiles import FixtureSearchUnavailable
             failure = FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
                 "Configured campaign snapshot is invalid or stale",
@@ -459,11 +482,30 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
         # updated_at alone changes on pause/resume edits; the campaign policy is unchanged.
         if current_configured and {k: v for k, v in campaign_snapshot.items() if k != "updated_at"} != {
                 k: v for k, v in current_snapshot.items() if k != "updated_at"}:
-            from services.discovery.search_profiles import FixtureSearchUnavailable
             raise FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
                 "Configured campaign snapshot is stale",
             )
+        if current_configured or snapshot_configured:
+            if (not isinstance(profile_version, str)
+                    or not _PROFILE_VERSION_PATTERN.fullmatch(profile_version)):
+                raise FixtureSearchUnavailable(
+                    "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                    "Configured campaign has no exact profile snapshot",
+                )
+            with store.engine.connect() as connection:
+                current_profile_version = connection.execute(select(m.profiles.c.version).where(
+                    m.profiles.c.id == profile_id,
+                )).scalar_one_or_none()
+                profile_snapshot_exists = connection.execute(select(m.profile_versions.c.id).where(
+                    m.profile_versions.c.profile_id == profile_id,
+                    m.profile_versions.c.version == profile_version,
+                )).first() is not None
+            if current_profile_version != profile_version or not profile_snapshot_exists:
+                raise FixtureSearchUnavailable(
+                    "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                    "Configured campaign profile snapshot is stale",
+                )
     if search_profile["source_ids"] and source_id not in search_profile["source_ids"]:
         raise ValueError("DISCOVER_SEARCH_PROFILE_SOURCE_MISMATCH")
     return search_profile
@@ -550,9 +592,16 @@ def execute_operation(operation_id, *, registry_module=None,
             paused = (pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
                       or pause_refusal in DISCOVERY_PAUSE_CODES
                       or pause_refusal in QUEUE_PAUSE_CODES)
-            return {"operation_id": operation_id,
-                    "status": "PAUSED" if paused else "BLOCKED",
-                    "error": pause_refusal}
+            if paused:
+                return {"operation_id": operation_id, "status": "PAUSED",
+                        "error": pause_refusal}
+            refusal_category = operation_error_category(pause_refusal)
+            return {
+                "operation_id": operation_id,
+                "status": "BLOCKED",
+                "error_category": pause_refusal,
+                "failure": {"code": pause_refusal, "category": refusal_category},
+            }
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}
@@ -565,9 +614,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 "error_category": refusal_code,
                 "failure": {"code": refusal_code, "category": refusal_category},
             }
-        if operation["kind"] == "DISCOVER":
+        if operation["kind"] in {"DISCOVER", "COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}:
             # A pause committed after the pre-claim check requeues before any search work.
             claimed_pause = _discovery_pause_now(store, operation)
+        elif operation["kind"] in {"APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW"}:
+            with store.engine.connect() as connection:
+                app_company_id = _application_company_id(connection, operation["entity_id"])
+                claimed_pause = (
+                    COMPANY_PAUSED_CODE
+                    if app_company_id is not None and is_company_paused(connection, app_company_id)
+                    else None
+                )
         elif operation["kind"] in QUEUE_PAUSE_KINDS:
             claimed_pause = _queue_pause_now(store, operation)
         else:
@@ -652,11 +709,13 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
-                if operation["kind"] in QUEUE_PAUSE_KINDS:
+                if (operation["kind"] in QUEUE_PAUSE_KINDS
+                        and not typed_route_profile_is_stale(store, operation)):
                     with store.engine.connect() as connection:
                         queue_pause = queue_pause_reason(
                             store, connection, operation["kind"],
-                            operation["entity_id"], operation["params"])
+                            operation["entity_id"], operation["params"],
+                            operation_id=operation_id)
                     if queue_pause:
                         raise QueuePaused(queue_pause)
                 if operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}:
@@ -732,6 +791,7 @@ def execute_operation(operation_id, *, registry_module=None,
                         _load_saved_search_for_discovery(
                             store, params["source_id"], primary, params["search_profile_id"],
                             campaign_snapshot=params.get("campaign_snapshot"),
+                            profile_version=params.get("profile_version"),
                         )
                         if "search_profile_id" in params else None
                     )
@@ -740,7 +800,29 @@ def execute_operation(operation_id, *, registry_module=None,
                         # used for filtering and scoring, even if the user edits the
                         # saved search while source collection is running.
                         history_filters = dict(search_profile["criteria"])
+                    configured_campaign = (
+                        search_profile is not None
+                        and "campaign_configuration" in search_profile["criteria"]
+                    )
                     collection_options = {}
+                    baseline_counts = {
+                        profile_id: len(job_ids) for profile_id, job_ids in before_job_ids.items()
+                    }
+                    if configured_campaign:
+                        def persist_campaign_checkpoint(connection, result):
+                            checkpoint = _resume_collection_checkpoint(result, baseline_counts)
+                            if checkpoint is None:
+                                raise ValueError("Invalid campaign collection checkpoint")
+                            # The collector holds the live parent row lock in this transaction.
+                            statement = m.operations.c.id == operation_id
+                            current_params = connection.execute(select(m.operations.c.params).where(
+                                statement,
+                            )).scalar_one()
+                            connection.execute(update(m.operations).where(statement).values(params={
+                                **current_params, _RESUME_COLLECTION_CHECKPOINT: checkpoint,
+                            }))
+
+                        collection_options["persist_resume_checkpoint"] = persist_campaign_checkpoint
                     if source_registry is not DEFAULT_SOURCE_ADAPTER_REGISTRY:
                         collection_options["registry"] = source_registry
                     if collection_contract is not None:
@@ -765,6 +847,11 @@ def execute_operation(operation_id, *, registry_module=None,
                         history_duplicate_count = resume_checkpoint["duplicates"]
                         history_posting_activity = resume_checkpoint["posting_activity"]
                         resumed_history_baseline = resume_checkpoint["baseline_match_counts"]
+                        if configured_campaign:
+                            # A crash can interrupt cataloguing after collection commits.
+                            # Capture keys are stable across attempts for this operation.
+                            _record_supported_collection_candidates(
+                                store, operation_id, params["source_id"], profile_ids)
                     else:
                         collection_started_at = time.monotonic()
                         revalidate_browser_discovery_admission(
@@ -797,6 +884,7 @@ def execute_operation(operation_id, *, registry_module=None,
                                 store, params["source_id"], primary,
                                 params["search_profile_id"],
                                 campaign_snapshot=params["campaign_snapshot"],
+                                profile_version=params.get("profile_version"),
                             )
                         collection_result = collect_source(
                             store, params["source_id"], primary, check=check,
@@ -815,9 +903,7 @@ def execute_operation(operation_id, *, registry_module=None,
                         _record_supported_collection_candidates(
                             store, operation_id, params["source_id"], profile_ids)
                         collection_checkpoint = _resume_collection_checkpoint(
-                            collection_result,
-                            {profile_id: len(job_ids)
-                             for profile_id, job_ids in before_job_ids.items()},
+                            collection_result, baseline_counts,
                         )
                     if search_profile is not None:
                         candidate_job_ids = _saved_search_candidate_job_ids(
@@ -827,10 +913,12 @@ def execute_operation(operation_id, *, registry_module=None,
                             store, primary, profile_version=params.get("profile_version"),
                             check=check, candidate_job_ids=candidate_job_ids,
                             scoring_criteria=search_profile["criteria"],
+                            allow_source_less_discovery=False,
                         )
                     for profile_id in profile_ids[1:]:
                         check()
-                        recalculate(store, profile_id, check=check)
+                        recalculate(store, profile_id, check=check,
+                                    allow_source_less_discovery=False)
                 elif params.get("rescore_only"):
                     # A queued rescore must use approvals current when the worker runs,
                     # so an intervening edit/revocation cannot publish a stale match.
@@ -856,6 +944,7 @@ def execute_operation(operation_id, *, registry_module=None,
                             store, operation["entity_id"], profile_version=params.get("profile_version"),
                             check=check, candidate_job_ids=candidates,
                             scoring_criteria=search_profile["criteria"],
+                            allow_source_less_discovery=False,
                         )
                     else:
                         discovery_jobs = discover(
@@ -901,9 +990,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 # marker. It may never fall through to broad company discovery.
                 if operation_mode != "FIXTURE":
                     raise FixtureOperationDisabled()
+                paused_now = _discovery_pause_now(store, operation)
+                if paused_now:
+                    raise DiscoveryPaused(paused_now)
                 require_operation_global_switches(store, operation)
                 from services.company_discovery.fixture_monitoring import refresh_fixture_source
-                result = refresh_fixture_source(store, origin, operation, check=check)
+                try:
+                    result = refresh_fixture_source(store, origin, operation, check=check)
+                except ValueError as failure:
+                    if str(failure) == COMPANY_PAUSED_CODE:
+                        raise DiscoveryPaused(COMPANY_PAUSED_CODE) from None
+                    raise
             elif operation["kind"] == "COMPANY_DISCOVER":
                 params = operation["params"]
                 try:
@@ -943,7 +1040,11 @@ def execute_operation(operation_id, *, registry_module=None,
                         if params.get("discovery_request_id"):
                             return authorize_discovery_request(store, operation)
                     check()
-                require_operation_global_switches(store, operation)
+                paused_now = _discovery_pause_now(store, operation)
+                if paused_now:
+                    raise DiscoveryPaused(paused_now)
+                if not typed_route_profile_is_stale(store, operation):
+                    require_operation_global_switches(store, operation)
                 if operation_mode == "PERSONAL" or fixture_native:
                     # The existing request guard above revalidates native proof
                     # before client creation, on every read and at enrollment.
@@ -975,12 +1076,9 @@ def execute_operation(operation_id, *, registry_module=None,
                             enrollment_guard.typed_route_intent = True
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     if source_broken_dispatch:
-                        def enrollment_guard(connection):
-                            return authorize_source_broken_rediscovery(
-                                store, operation, connection=connection,
-                            )
-                        enrollment_guard.source_broken_collector_id = (
-                            params["source_broken_collector_id"])
+                        from services.company_discovery.source_failure import SourceBrokenEnrollmentGuard
+                        enrollment_guard = SourceBrokenEnrollmentGuard(store, operation)
+                        discovery_kwargs["preserve_source_id"] = enrollment_guard.source_id
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:
@@ -1018,35 +1116,98 @@ def execute_operation(operation_id, *, registry_module=None,
                     review_options["registry"] = application_registry
                 result = handle_form_review(
                     store, operation, fetch_html=fetch_form_html, check=check,
+                    observe_rendered_form=observe_rendered_form,
                     **review_options,
                 )
             elif operation["kind"] == "PREPARE":
                 prepared_application_id = _validated_resume_prepare_checkpoint(store, operation)
                 if prepared_application_id is None:
-                    prepared_application_id = prepare(
-                        store, operation["params"]["job_id"], operation["entity_id"], Path(os.environ["MJOBS_OUTPUT_DIR"]),
-                        application_registry=application_registry,
-                        ai_evaluation_run_id=operation['params'].get('ai_evaluation_run_id'),
-                        expected_job_fingerprint=(operation["params"].get("preparation_priority") or {}).get("job_fingerprint"),
-                        check=check, profile_version=operation["params"].get("profile_version"),
-                        route_mode=operation["params"].get("route_mode", "DEFAULT"), route_id=operation["params"].get("route_id"),
-                        tailor_resume=operation["params"].get("tailor_resume", False),
-                        tailor_fact_ids=operation['params'].get('tailor_fact_ids'),
-                        tailor_fact_rewrites=operation['params'].get('tailor_fact_rewrites'),
-                        include_resume_contact=operation['params'].get('include_resume_contact',False),
-                        cover_letter_style=operation['params'].get('cover_letter_style','professional'),
-                        cover_letter_length=operation['params'].get('cover_letter_length','normal'),
-                        role_lens_id=operation['params'].get('role_lens_id'),
-                        expected_role_lens_version=operation['params'].get('expected_role_lens_version'),
-                        cover_letter_story_ids=operation['params'].get('cover_letter_story_ids'),
-                        cover_letter_story_job_fingerprint=operation['params'].get(
+                    preparation_options = {
+                        "application_registry": application_registry,
+                        "ai_evaluation_run_id": operation['params'].get('ai_evaluation_run_id'),
+                        "expected_job_fingerprint": (operation["params"].get(
+                            "preparation_priority") or {}).get("job_fingerprint"),
+                        "check": check,
+                        "profile_version": operation["params"].get("profile_version"),
+                        "tailor_resume": operation["params"].get("tailor_resume", False),
+                        "tailor_fact_ids": operation['params'].get('tailor_fact_ids'),
+                        "tailor_fact_rewrites": operation['params'].get('tailor_fact_rewrites'),
+                        "include_resume_contact": operation['params'].get(
+                            'include_resume_contact', False),
+                        "cover_letter_style": operation['params'].get(
+                            'cover_letter_style', 'professional'),
+                        "cover_letter_length": operation['params'].get(
+                            'cover_letter_length', 'normal'),
+                        "source_language": operation['params'].get('source_language', 'en'),
+                        "document_language": operation['params'].get('document_language'),
+                        "role_lens_id": operation['params'].get('role_lens_id'),
+                        "expected_role_lens_version": operation['params'].get(
+                            'expected_role_lens_version'),
+                        "cover_letter_story_ids": operation['params'].get(
+                            'cover_letter_story_ids'),
+                        "cover_letter_story_job_fingerprint": operation['params'].get(
                             'cover_letter_story_job_fingerprint'),
-                        resume_story_ids=operation['params'].get('resume_story_ids'),
-                        resume_story_job_fingerprint=operation['params'].get(
+                        "resume_story_ids": operation['params'].get('resume_story_ids'),
+                        "resume_story_job_fingerprint": operation['params'].get(
                             'resume_story_job_fingerprint'),
-                        campaign_id=operation['params'].get('campaign_id'),
-                        campaign_configuration_version=operation['params'].get(
-                            'campaign_configuration_version'))
+                        "campaign_id": operation['params'].get('campaign_id'),
+                        "campaign_configuration_version": operation['params'].get(
+                            'campaign_configuration_version'),
+                    }
+                    if operation["params"].get("application_channel_fanout") is True:
+                        route_ids = operation["params"].get(
+                            "application_channel_route_ids")
+                        if (not isinstance(route_ids, list) or len(route_ids) < 2
+                                or any(not isinstance(route_id, str) or not route_id
+                                       for route_id in route_ids)
+                                or len(set(route_ids)) != len(route_ids)):
+                            raise PreparationError(
+                                "APPLICATION_CHANNEL_FANOUT_INVALID",
+                                "The selected application channels must be reviewed again",
+                            )
+                        from services.dedupe.routes import (
+                            application_channel_policy, load_job_routes,
+                            route_channel_proof,
+                        )
+                        profile = store.profile(operation["entity_id"])
+                        current_routes = {
+                            route["id"]: route for route in load_job_routes(
+                                store, operation["params"]["job_id"],
+                                operation["entity_id"],
+                            )
+                        }
+                        proofs = [
+                            route_channel_proof(current_routes.get(route_id))
+                            for route_id in route_ids
+                        ]
+                        if (application_channel_policy(profile)
+                                != "SEPARATE_APPLICATIONS"
+                                or any(proof is None for proof in proofs)
+                                or len(set(proofs)) != len(proofs)):
+                            raise PreparationError(
+                                "APPLICATION_CHANNEL_FANOUT_STALE",
+                                "The selected application channels changed; review them again",
+                            )
+                        application_ids = []
+                        for route_id in route_ids:
+                            check()
+                            application_ids.append(prepare(
+                                store, operation["params"]["job_id"],
+                                operation["entity_id"],
+                                Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                                route_mode="THIS_ROUTE", route_id=route_id,
+                                **preparation_options,
+                            ))
+                        prepared_application_id = application_ids[0]
+                    else:
+                        prepared_application_id = prepare(
+                            store, operation["params"]["job_id"],
+                            operation["entity_id"],
+                            Path(os.environ["MJOBS_OUTPUT_DIR"]),
+                            route_mode=operation["params"].get("route_mode", "DEFAULT"),
+                            route_id=operation["params"].get("route_id"),
+                            **preparation_options,
+                        )
             elif operation['kind'] == AI_EVALUATION_KIND:
                 durable_ai_result = evaluate_for_operation(store, operation, check)
             elif operation["kind"] == COMPARISON_KIND:
@@ -1275,6 +1436,19 @@ def execute_operation(operation_id, *, registry_module=None,
                         "attempt_count": int(operation["attempt_count"]),
                     })
                     state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+            if (operation["kind"] in {"COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}
+                    and state in {"FAILED", "BLOCKED"}
+                    and not pause_rescheduled and error == COMPANY_PAUSED_CODE):
+                audit_action = (
+                    "COMPANY_SOURCE_REFRESH_PAUSED"
+                    if operation["kind"] == "COMPANY_SOURCE_REFRESH"
+                    else "COMPANY_DISCOVER_PAUSED"
+                )
+                store._audit(connection, operation_id, audit_action, {
+                    "original_error": error, "pause_reason": COMPANY_PAUSED_CODE,
+                    "attempt_count": int(operation["attempt_count"]),
+                })
+                state, error, pause_rescheduled, retry = "QUEUED", COMPANY_PAUSED_CODE, True, None
             if (operation["kind"] in QUEUE_PAUSE_KINDS
                     and state in {"FAILED", "BLOCKED"}
                     and not pause_rescheduled
@@ -1282,6 +1456,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 paused_now = queue_pause_reason(
                     store, connection, operation["kind"],
                     operation["entity_id"], operation["params"],
+                    operation_id=operation_id,
                 )
                 if paused_now is not None:
                     store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {

@@ -148,8 +148,8 @@ class LinkedInProfileImportConnectedBrowserTests(unittest.TestCase):
                         "buffer": _synthetic_export(),
                     })
                     page.get_by_role("button", name="Import export", exact=True).click()
-                    expect(import_panel.get_by_role("status")).to_contain_text(
-                        "Every extracted claim is pending until you review it")
+                    expect(import_panel.locator(".documents-notice")).to_have_text(
+                        "Export saved locally. Every extracted claim is pending until you review it.")
                     page.get_by_role("button", name="Review claims", exact=True).click()
                     review_region = page.get_by_role("region", name="Imported claim review", exact=True)
                     pending_claim = review_region.locator('[data-claim-state="PENDING"]')

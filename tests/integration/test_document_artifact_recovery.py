@@ -27,6 +27,7 @@ from services.documents.history import application_documents
 from services.documents.uploads import save_resume
 from tests.integration.test_spine import PROFILE
 from fixtures.mock_server import fixture_server
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class GeneratedDocumentCrashTests(unittest.TestCase):
@@ -45,6 +46,7 @@ class GeneratedDocumentCrashTests(unittest.TestCase):
     def test_crash_during_revision_write_preserves_previous_revision_and_hides_partial_next(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             application_id = prepare(self.store, job["id"], "fixture", self.root)
             previous = application_documents(self.store, application_id)
@@ -143,6 +145,7 @@ prepare(store, os.environ["MJOBS_TEST_JOB_ID"], "fixture",
     def test_scan_protects_referenced_uploads_and_unknown_or_debug_files(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             application_id = prepare(self.store, job["id"], "fixture", self.root)
             save_resume(self.store, self.root, "fixture", "original.txt", "text/plain", b"private synthetic resume")

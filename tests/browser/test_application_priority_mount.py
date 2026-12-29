@@ -17,6 +17,7 @@ import uvicorn
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
+from packages.persistence.job_decision_briefs import job_decision_brief_versions
 from packages.persistence.store import Store
 from services.discovery.manual_capture import capture_manual_job
 from services.discovery.matching import recalculate
@@ -131,6 +132,7 @@ class ApplicationPriorityMountedPanelBrowserTests(unittest.TestCase):
 
                 external = []
                 requests = []
+                decision_brief_reads = set()
                 visits = VisitOracle(self, store, origin, [
                     ("fixture", known_job["id"]), ("fixture", partial_job["id"]),
                     (other["id"], known_job["id"]), ("fixture", known_job["id"]),
@@ -150,6 +152,13 @@ class ApplicationPriorityMountedPanelBrowserTests(unittest.TestCase):
                             external.append(route.request.url)
                             route.abort()
                             return
+
+                        path_segments = parsed.path.strip("/").split("/")
+                        if (route.request.method == "GET" and len(path_segments) == 5
+                                and path_segments[0] == "profiles"
+                                and path_segments[2] == "jobs"
+                                and path_segments[4] == "decision-brief"):
+                            decision_brief_reads.add((path_segments[1], path_segments[3]))
 
                         if visits.admit(route.request):
                             route.continue_()
@@ -327,6 +336,16 @@ class ApplicationPriorityMountedPanelBrowserTests(unittest.TestCase):
                 self.assertEqual(sorted(final.pop(m.profile_job_views.name), key=lambda row: row["id"]),
                                  sorted(expected_visits, key=lambda row: row["id"]))
                 self.assertEqual(before_browser.pop(m.profile_job_views.name), [])
+                initial_brief_versions = before_browser.pop(job_decision_brief_versions.name)
+                final_brief_versions = final.pop(job_decision_brief_versions.name)
+                self.assertEqual(final_brief_versions[:len(initial_brief_versions)], initial_brief_versions)
+                added_brief_versions = final_brief_versions[len(initial_brief_versions):]
+                self.assertEqual(
+                    sorted((row["profile_id"], row["job_id"]) for row in added_brief_versions),
+                    sorted(decision_brief_reads),
+                )
+                self.assertEqual(len(added_brief_versions), len(decision_brief_reads))
+                self.assertTrue(all(row["sequence"] == 1 for row in added_brief_versions))
                 self.assertEqual(final, before_browser)
             finally:
                 reopened.engine.dispose()

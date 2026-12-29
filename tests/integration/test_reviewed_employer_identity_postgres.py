@@ -19,6 +19,7 @@ from services.company_discovery.requests import approve_discovery_request, autho
 POSTGRES_URL = os.environ.get('MJOBS_REVIEWED_IDENTITY_POSTGRES_URL')
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class ReviewedIdentityFixtureSafetyTests(unittest.TestCase):
     def test_connection_overrides_are_rejected_before_opening_any_database(self):
         for query in ('host=foreign.example', 'hostaddr=203.0.113.5',
@@ -79,7 +80,7 @@ class ReviewedIdentityPostgreSQLTests(unittest.TestCase):
         case = self.case
         request = case.collect()
         queued = approve_discovery_request(case.store, request['id'], 'https://employer.example/',
-                                          request['revision'], confirm_company_identity=True)
+                                          request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(case.store, request))
         with case.store.engine.connect() as connection:
             operation = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == queued['operation_id'])).mappings().one())
@@ -100,7 +101,7 @@ class ReviewedIdentityPostgreSQLTests(unittest.TestCase):
         case = self.case
         request = case.collect()
         queued = approve_discovery_request(case.store, request['id'], 'https://employer.example/',
-                                          request['revision'], confirm_company_identity=True)
+                                          request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(case.store, request))
         with case.store.engine.begin() as connection:
             connection.execute(m.companies.insert().values(id='concurrent-other', name='Different Employer', domain=''))
         with case.store.engine.connect() as connection:

@@ -11,6 +11,7 @@ from services.documents.generate import prepare
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from sqlalchemy import select
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 PROFILE = {"id": "fixture", "name": "Alex Fixture", "email": "alex@example.test", "answers": [
     {"id": key, "text": value, "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100}
@@ -52,6 +53,7 @@ class SpineTests(unittest.TestCase):
     def test_preparation_provenance_and_idempotency_survive_restart(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = next(job for job in self.store.jobs() if job["requisition"] == "B")
             first = prepare(self.store, job["id"], "fixture", self.root)
             second = prepare(self.store, job["id"], "fixture", self.root)
@@ -79,6 +81,7 @@ class SpineTests(unittest.TestCase):
         self.store.save_profile(bad)
         with fixture_server() as origin:
             discover(self.store, origin, "unapproved")
+            verify_discovered_jobs(self.store)
             with self.assertRaises(ValueError):
                 prepare(self.store, self.store.jobs()[0]["id"], "unapproved", self.root)
         self.assertEqual(self.store.count("applications"), 0)
@@ -96,6 +99,7 @@ class SpineTests(unittest.TestCase):
     def test_concurrent_preparation_preserves_one_application_and_document_hashes(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with ThreadPoolExecutor(max_workers=2) as pool:
             identifiers = list(pool.map(lambda _: prepare(self.store, job["id"], "fixture", self.root), range(2)))

@@ -158,9 +158,39 @@ def greenhouse_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
     return tenants
 
 
+def _path_board_tenants(page_url, html, host, *, tags=('a', 'iframe', 'script')):
+    """Extract one tenant only from exact provider-owned public board URLs."""
+    tenants = set()
+    soup = BeautifulSoup(str(html or '')[:2_000_000], 'html.parser')
+    for tag in soup.find_all(tags):
+        raw = tag.get('href') if tag.name == 'a' else tag.get('src')
+        if not isinstance(raw, str):
+            continue
+        try:
+            url = urlsplit(urljoin(page_url, raw))
+            if (url.scheme != 'https' or url.hostname != host or url.username is not None
+                    or url.password is not None or url.port not in (None, 443)
+                    or url.query or url.fragment or '\\' in raw):
+                continue
+            parts = url.path.split('/')
+        except (TypeError, ValueError):
+            continue
+        if (len(parts) < 2 or parts[0] != '' or not re.fullmatch(
+                r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', parts[1])
+                or any(part in {'', '.', '..'} for part in parts[1:])):
+            continue
+        tenants.add(parts[1].casefold())
+    return tenants
+
+
+def smartrecruiters_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
+    return _path_board_tenants(page_url, html, 'jobs.smartrecruiters.com', tags=tags)
+
+
 BOARD_TENANT_PARSERS = {
     'greenhouse': greenhouse_board_tenants,
     'lever': lever_board_tenants,
     'recruitee': recruitee_board_tenants,
     'workable': workable_board_tenants,
+    'smartrecruiters': smartrecruiters_board_tenants,
 }

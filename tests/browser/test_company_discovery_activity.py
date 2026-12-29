@@ -1,5 +1,6 @@
 """Connected browser proof for safe, durable company discovery activity."""
 import copy
+import re
 from pathlib import Path
 from fixtures.browser_ports import bound_browser_socket
 import tempfile
@@ -397,12 +398,27 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                             ("Settings", "Configure workspace settings.", None),
                             ("Diagnostics", "Review recorded failures and recovery options.", "diagnostics"),
                         ]
-                        main_navigation = page.get_by_role("navigation", name="Main navigation")
+                        mobile_nav = page.get_by_role("navigation", name="Daily work")
+                        bottom_destinations = {"Dashboard", "Jobs", "Applications", "Review Queue"}
                         for label, title, anchor in destinations:
                             with self.subTest(destination=label):
-                                button = main_navigation.get_by_role("button", name=label, exact=False)
-                                expect(button).to_be_visible()
-                                button.click()
+                                if label in bottom_destinations:
+                                    button = mobile_nav.get_by_role("button", name=label, exact=False)
+                                    expect(button).to_be_visible()
+                                    button.click()
+                                else:
+                                    more_button = mobile_nav.get_by_role("button", name=re.compile(r"^More(?: pages| · )"))
+                                    expect(more_button).to_be_visible()
+                                    more_button.click()
+                                    dialog = page.get_by_role("dialog", name="More pages")
+                                    expect(dialog).to_be_visible()
+                                    if label == "Saved Searches":
+                                        button = dialog.locator('button[data-navigation-anchor="saved-searches"]')
+                                    else:
+                                        button = dialog.locator("button.more-sheet-item").filter(
+                                            has=page.locator("strong").get_by_text(label, exact=True))
+                                    expect(button).to_be_visible()
+                                    button.click()
                                 expect(page.locator("main header h1")).to_have_text(title)
                                 if anchor:
                                     expect(page.locator(f"#{anchor}")).to_have_count(1)

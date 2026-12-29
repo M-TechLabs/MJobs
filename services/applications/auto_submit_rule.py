@@ -22,7 +22,9 @@ evaluated without short-circuiting so callers see the complete failure list.
 This module is evaluation-only and side-effect free. An ``allowed`` result
 means only that this rule's criteria are satisfied; it never grants, schedules
 or performs a submission, and external submission remains OFF under the
-existing admission, consent and policy gates.
+existing admission, consent and policy gates. Submission admission consumes it
+only as an additional refusal gate for an application whose saved automation
+mode is ``AUTO_SUBMIT``; other modes keep the existing gates alone.
 """
 from __future__ import annotations
 

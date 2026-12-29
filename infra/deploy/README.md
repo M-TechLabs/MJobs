@@ -48,8 +48,9 @@ for this application:
 | `MJobs owner only` | One owner-email selector |
 | `M-TechLabs centrally approved accounts` | External evaluation; one-hour session override |
 
-The application uses HttpOnly cookies, a twelve-hour default session, and no
-OPTIONS preflight bypass. The returned policy list contained no Bypass policy.
+Cloudflare Access uses HttpOnly cookies, a twelve-hour default session, and no
+OPTIONS preflight bypass; the MJobs application itself issues no session
+cookie. The returned policy list contained no Bypass policy.
 These are a dated configuration observation; recheck the complete current policy
 list before assessing access. The owner-email policy's name does not establish
 that the application's entire audience is owner-only.

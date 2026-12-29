@@ -473,11 +473,19 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         # Share the profile fence with settings replacement and ordinary saved
         # search edits. Newly created profiles wait until the next tick.
-        profile_ids = list(connection.execute(select(m.profiles.c.id).order_by(
-            m.profiles.c.id).with_for_update()).scalars())
+        profile_rows = connection.execute(select(
+            m.profiles.c.id, m.profiles.c.version,
+        ).order_by(m.profiles.c.id).with_for_update()).mappings().all()
+        profile_versions_by_id = {row["id"]: row["version"] for row in profile_rows}
+        profile_ids = list(profile_versions_by_id)
         # An OFF Discovery switch pauses scheduling without disabling saved searches.
         profile_ids = [pid for pid in profile_ids
                        if _discovery_profile_on(store, connection, pid)]
+        profile_snapshots = {
+            (row["profile_id"], row["version"]) for row in connection.execute(select(
+                m.profile_versions.c.profile_id, m.profile_versions.c.version,
+            ).where(m.profile_versions.c.profile_id.in_(profile_ids))).mappings()
+        } if profile_ids else set()
         sources = [dict(row) for row in connection.execute(
             select(m.job_sources).where(m.job_sources.c.enabled.is_(True))).mappings()]
         source_by_id = {row["id"]: row for row in sources}
@@ -604,21 +612,32 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                                         "search_profile_id": search_profile["id"],
                                         "reason": "CAMPAIGN_AUTOMATION_DISABLED"})
                         continue
+                    profile_version = profile_versions_by_id.get(search_profile["profile_id"])
+                    if (not isinstance(profile_version, str) or not profile_version
+                            or (search_profile["profile_id"], profile_version)
+                            not in profile_snapshots):
+                        skipped.append({"source_id": source_id,
+                                        "search_profile_id": search_profile["id"],
+                                        "reason": "CAMPAIGN_PROFILE_SNAPSHOT_UNAVAILABLE"})
+                        continue
                     campaign_limits = validated_configuration["limits"]
                 else:
                     campaign_limits = None
+                    profile_version = None
                 effective_limits = (
                     effective_campaign_limits(campaign_limits, normalized_global_limits)
                     if campaign_limits is not None else None
                 )
                 candidates.append((due_at, search_profile["id"], source_id,
-                                   search_profile, campaign_limits, effective_limits))
+                                   search_profile, campaign_limits, effective_limits,
+                                   profile_version))
 
         # Preserve source poll_interval as a lower bound and avoid overlapping
         # provider operations. Oldest overdue saved searches get the next slot.
         candidates.sort(key=lambda row: (row[0], row[1], row[2]))
         scheduled_sources = set(active_sources)
-        for _, search_id, source_id, search_profile, campaign_limits, effective_limits in candidates:
+        for (_, search_id, source_id, search_profile, campaign_limits,
+             effective_limits, profile_version) in candidates:
             if source_id in scheduled_sources:
                 skipped.append({"source_id": source_id, "search_profile_id": search_id,
                                 "reason": "ACTIVE_OPERATION"})
@@ -649,6 +668,7 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                     "source_ids": search_profile["source_ids"],
                     "updated_at": search_profile["updated_at"],
                 }
+                params["profile_version"] = profile_version
             operation_id = enqueue_operation(
                 store, "DISCOVER", search_profile["profile_id"], params,
                 connection=connection,

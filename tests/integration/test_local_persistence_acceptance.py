@@ -16,6 +16,7 @@ from services.applications.confirmation_recovery import reconcile_confirmation
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 def test_inventory_reads_actual_api_bytes_and_survives_store_reopen(tmp_path):
@@ -29,6 +30,7 @@ def test_inventory_reads_actual_api_bytes_and_survives_store_reopen(tmp_path):
     with fixture_server() as origin:
         try:
             discover(store, origin, PROFILE['id'])
+            verify_discovered_jobs(store)
             application_id = prepare(store, store.jobs(PROFILE['id'])[0]['id'], PROFILE['id'], tmp_path)
             application = store.application(application_id)
             with store.engine.connect() as connection:

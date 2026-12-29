@@ -17,7 +17,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
-from cli.company_source_pages import read_company_source_pages
+from cli.company_source_pages import read_company_source_pages, read_company_source_registry_pages
 from cli import local_persistence_acceptance as persistence
 from cli.compose_recovery import (collect_baseline_job_inventory, validate_public_job_inventory,
     validate_baseline, verify_recovered_application, compare_public_job_inventory,
@@ -184,7 +184,11 @@ class _Session:
 
 
 def _source(session, source_id):
-    rows = session.get('/company-sources')['company_sources']
+    rows = read_company_source_registry_pages(
+        lambda params: session.get('/company-sources?' + urlencode(params)),
+        fail=lambda code: _require(False, code),
+        error_code='MONITOR_SOURCE_IDENTITY_AMBIGUOUS',
+    )
     matches = [row for row in rows if row.get('id') == source_id]
     _require(len(matches) == 1, 'MONITOR_SOURCE_IDENTITY_AMBIGUOUS')
     return matches[0]
@@ -260,6 +264,10 @@ def _monitor_path(session, context):
     return '/profiles/' + quote(session.baseline['profile_id'], safe='') + '/company-sources/' + quote(context['source_id'], safe='') + '/fixture-monitoring'
 
 
+def _monitor_operation(session, context, identifier):
+    return session.get(_monitor_path(session, context) + '/operations/' + quote(identifier, safe=''))
+
+
 def _monitor(session, context, expected):
     row = session.get(_monitor_path(session, context))
     _require(row.get('enabled') is True and row.get('external_submission_enabled') is False
@@ -273,11 +281,11 @@ def _monitor(session, context, expected):
 
 
 def _operations(session, context, expected_ids):
-    rows = session.get('/operations?profile_id=' + quote(session.baseline['profile_id'], safe=''))['operations']
-    _require(len(rows) < 100, 'MONITOR_OPERATION_HISTORY_MAY_BE_TRUNCATED')
-    selected = [row for row in rows if row.get('params', {}).get('fixture_source_id') == context['source_id']
-        or row.get('entity_id') == context['source_id']]
-    _require(len(selected) == len(expected_ids) and {row['id'] for row in selected} == set(expected_ids), 'MONITOR_DUPLICATE_OR_UNKNOWN_OPERATION')
+    history = session.get(_monitor_path(session, context) + '/operations')
+    _require(history['truncated'] is False, 'MONITOR_OPERATION_HISTORY_MAY_BE_TRUNCATED')
+    selected = history['operation_ids']
+    _require(len(selected) == len(expected_ids) and set(selected) == set(expected_ids),
+        'MONITOR_DUPLICATE_OR_UNKNOWN_OPERATION')
 
 
 def _wait_refresh(session, context, expected, previous_id):
@@ -288,7 +296,7 @@ def _wait_refresh(session, context, expected, previous_id):
         identifier = row.get('operation_id')
         if identifier and identifier != previous_id:
             _require(session.now() >= due, 'MONITOR_OPERATION_ADMITTED_BEFORE_DUE')
-            operation = session.get('/operations/' + quote(identifier, safe=''))
+            operation = _monitor_operation(session, context, identifier)
             params = dict(fixture_monitoring=MARKER, fixture_source_id=context['source_id'],
                 profile_id=session.baseline['profile_id'], profile_version=context['profile_version'],
                 fixture_origin=expected['origin'], monitoring_revision=expected['revision'], source_version=context['source_version'],
@@ -445,7 +453,7 @@ def after_restart(base_url, baseline, preparation, evidence_path, *, acceptance_
         _require(session.now() < _instant(expected['next_due']), 'MONITOR_RESTART_WINDOW_MISSED')
         current = _monitor(session, context, expected)
         _require({key: current[key] for key in MONITOR_FIELDS} == expected, 'MONITOR_RESTART_PERSISTENCE_CHANGED')
-        prior_operation = session.get('/operations/' + quote(expected['operation_id'], safe=''))
+        prior_operation = _monitor_operation(session, context, expected['operation_id'])
         _require({key: prior_operation.get(key) for key in preparation['refresh_operation']} == preparation['refresh_operation']
             and not prior_operation.get('cancel_requested') and prior_operation.get('error') is None,
             'MONITOR_RESTART_OPERATION_CHANGED')

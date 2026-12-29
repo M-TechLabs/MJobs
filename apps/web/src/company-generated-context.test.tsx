@@ -373,7 +373,7 @@ describe('generated company context Company Sources panel', () => {
     ['COMPANY_CONTEXT_FETCH_FAILED', 'first-party source fetch failed'],
     ['COMPANY_CONTEXT_STATEMENT_INVALID', 'structured employer statement in the source response was invalid'],
     ['COMPANY_CONTEXT_SUMMARY_INVALID', 'invalid typed company summary'],
-    ['COMPANY_CONTEXT_SUMMARY_UNSUPPORTED', 'not directly grounded in the captured source evidence'],
+    ['COMPANY_CONTEXT_SUMMARY_UNSUPPORTED', 'wording that is not in the source page'],
   ])('shows truthful %s refusal and keeps old approved context visible', async (code, expected) => {
     apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
@@ -393,6 +393,30 @@ describe('generated company context Company Sources panel', () => {
     expect(getByRole(container, 'alert').textContent).toContain(expected);
     expect(container.textContent).toContain('Earlier approved generated summary.');
     expect(container.textContent).toContain('Generated revision 1');
+  });
+
+  it('blocks approval and inclusion claims for revisions that fail the source check', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionOne, source_support: 'UNSUPPORTED'},
+          {...revisionTwoPending, profile_version: mountedVersion, source_support: 'UNSUPPORTED'},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    expect(container.textContent).toContain('did not pass the source check');
+    expect(container.textContent).not.toContain('Reviewed and approved.');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this GENERATED context and its source evidence.',
+      }));
+    });
+    expect((button('Approve generated context') as HTMLButtonElement).disabled).toBe(true);
+    expect((button('Reject proposal') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('displays attributed employer_statement provenance clearly without treating it as verified', async () => {

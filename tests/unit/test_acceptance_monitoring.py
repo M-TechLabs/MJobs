@@ -13,6 +13,9 @@ from cli.compose_recovery import _inventory_digest, RECOVERY_RESTART_SERVICES
 from services.company_discovery.monitoring import source_version
 
 
+MONITOR_PATH = '/profiles/profile1/company-sources/source1/fixture-monitoring'
+
+
 class World:
     def __init__(self):
         self.start = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -71,8 +74,9 @@ class World:
             return dict(company_sources=[{**self.source, 'profile_id': 'profile1', 'profile_company_associated': True,
                 'source_version': source_version(self.source), 'monitoring': self.monitor}],
                 total_count=1, limit=100, has_more=False, next_cursor=None)
-        if path == '/company-sources':
-            return dict(company_sources=[copy.deepcopy(self.source)])
+        if path == '/company-sources' or path.startswith('/company-sources?'):
+            return dict(company_sources=[copy.deepcopy(self.source)],
+                        total_count=1, limit=100, has_more=False, next_cursor=None)
         if path.endswith('/fixture-monitoring'):
             if method == 'PUT':
                 self.monitor = dict(source_id='source1', source_version=source_version(self.source), profile_id='profile1',
@@ -83,9 +87,12 @@ class World:
             return copy.deepcopy(self.monitor)
         if path == '/operations/app-op':
             return dict(id='app-op', state='COMPLETED')
-        if path.startswith('/operations?'):
-            return dict(operations=copy.deepcopy(self.operations))
-        if path.startswith('/operations/'):
+        if path == MONITOR_PATH + '/operations':
+            return dict(truncated=len(self.operations) >= 100, operation_ids=[
+                row['id'] for row in self.operations if row.get('entity_id') == self.source['id']
+                or row.get('params', {}).get('fixture_source_id') == self.source['id']
+            ])
+        if path.startswith(MONITOR_PATH + '/operations/'):
             return copy.deepcopy(next(row for row in self.operations if row['id'] == path.split('/')[-1]))
         if '/mock-runs/' in path:
             return dict(state='COMPLETED', operation_id='app-op', external_submission_enabled=False)
@@ -358,7 +365,7 @@ class AcceptanceMonitoringTests(unittest.TestCase):
         prepared = self.prepare()
         original = self.world.request
         def early(method, path, **kwargs):
-            if path == '/operations/early':
+            if path == MONITOR_PATH + '/operations/early':
                 raise AssertionError('Early admission must be rejected before operation read')
             value = original(method, path, **kwargs)
             if path.endswith('/fixture-monitoring') and self.world.seconds > 307:
@@ -391,7 +398,7 @@ class AcceptanceMonitoringTests(unittest.TestCase):
                 def request(method, path, **kwargs):
                     nonlocal completed_read
                     row = world.request(method, path, **kwargs)
-                    if path == '/operations/refresh1':
+                    if path == MONITOR_PATH + '/operations/refresh1':
                         completed_read = True
                     elif path.endswith('/fixture-monitoring') and completed_read:
                         row[field] = value
@@ -422,7 +429,7 @@ class AcceptanceMonitoringTests(unittest.TestCase):
                 world.sleep(300)
                 def request(method, path, **kwargs):
                     row = world.request(method, path, **kwargs)
-                    if path == '/operations/refresh1':
+                    if path == MONITOR_PATH + '/operations/refresh1':
                         row[field] = value
                     return row
                 with acceptance._Session('http://127.0.0.1:18700', world.baseline, self.root/'unused.json',
@@ -465,7 +472,7 @@ class AcceptanceMonitoringTests(unittest.TestCase):
                 elif len(reads) == 2:
                     value.update(completed_update or {})
                     reads.append(('monitor_after_completion', copy.deepcopy(value)))
-            elif method == 'GET' and identifier and path == '/operations/' + identifier:
+            elif method == 'GET' and identifier and path == MONITOR_PATH + '/operations/' + identifier:
                 reads.append(('completed_operation', copy.deepcopy(value)))
             return value
 

@@ -19,6 +19,7 @@ from packages.persistence import models as m
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
+from services.company_discovery.fixture_identity import confirm_fixture_company_identity
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
 
@@ -181,6 +182,7 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
                 discover(store, fixture, 'fixture')
             jobs = store.jobs()
             first_job = next(row for row in jobs if row['requisition'] == 'B')
+            confirm_fixture_company_identity(store, 'fixture', first_job['id'], first_job['company'])
             application_id = prepare(store, first_job['id'], 'fixture', root)
             first_rows = application_documents(store, application_id, root)
             first_letter = next(row for row in first_rows if row['kind'] == 'cover-letter')
@@ -190,6 +192,7 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
             second_letter = next(row for row in revisions if row['version'] == 2)
             second_path = root / application_id / second_letter['files']['txt']
             other_job = next(row for row in jobs if row['id'] != first_job['id'])
+            confirm_fixture_company_identity(store, 'fixture', other_job['id'], other_job['company'])
             other_application_id = prepare(store, other_job['id'], 'fixture', root)
             other_letter = next(row for row in application_documents(store, other_application_id, root)
                                 if row['kind'] == 'cover-letter')
@@ -320,6 +323,7 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
             with fixture_server() as fixture:
                 discover(store, fixture, 'fixture')
             job = store.jobs()[0]
+            confirm_fixture_company_identity(store, 'fixture', job['id'], job['company'])
             app_id = prepare(store, job['id'], 'fixture', root)
             application_before = store.application(app_id)
             original_documents = {

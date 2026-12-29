@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "task_id": "task_464e13d583c6",
+  "objective": "Own issue #78 / MJ-REQ-077 current ATS migration refusal and recovery on branch MulattoTech/paced-1117-78-migration, preserving f1493b8d, older inherited overlap and the prior disjoint composition; reconcile live protected main, ownership and holds; verify the ordinary lease-retry/reopened explicit approval criterion through issue-owned paths; keep shared flywheel/enrollment/monitoring unclaimed and Workday review-only; deliver local commits, handoff and gated PR eligibility.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/paced-1117-78-migration",
+  "head_sha": "342fce219544c482f3006effc19f1005893a6fc4",
+  "routing_state": "VERIFY",
+  "next_action": "Keep the current branch local until the coordinator publication gate: push the feature branch, open a draft PR with Refs #78 (never Closes), run the approved exact-head Gitleaks image on a fresh temporary clone with a one-use grant, satisfy hosted CI / required and independent non-author review on the exact head; MJ-REQ-077 stays PARTIAL and PR publication, hosted CI, secret scan and independent review are NOT_RUN.",
+  "created_at": "2026-12-28T01:02:56Z",
+  "requirements": [
+    "MJ-REQ-077"
+  ],
+  "criterion_evidence": [
+    {
+      "criterion": "ordinary explicit approval",
+      "result": "PASS",
+      "evidence": "tests/integration/test_ats_migration_cli_78.py::test_ordinary_detection_boundary_explicit_approval_refusal_and_recovery_after_reopen drives the issue-owned propose_ats_migration_from_detection boundary to one durable pending review, then the issue CLI typed-confirmation approve enables the validated Lever replacement, disables the old Greenhouse source, and preserves prior source/job/history rows across Store reopen."
+    },
+    {
+      "criterion": "ordinary explicit refusal",
+      "result": "PASS",
+      "evidence": "The same focused test approves while the rediscovery operation is still RUNNING and receives ATS_MIGRATION_OPERATION_STALE with no approved audit or source mutation; after lease recovery the superseded first-attempt proposal is list-ineligible and its CLI approval is refused as stale."
+    },
+    {
+      "criterion": "ordinary recovery/reopen",
+      "result": "PASS",
+      "evidence": "The focused test expires the lease, recovers via workers.operations.recover_expired and claim to attempt 2, records a fresh proposal while attempt 1 audit remains immutable, reopens SQLite, then explicitly approves the current proposal and collects through the normal Lever collector with prior rows preserved."
+    }
+  ],
+  "tests": [
+    {
+      "command": "Pinned environment Python 3.12.10 / pytest 9.0.3 (H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe; requirements mismatch only pypdf 6.21.4 vs pinned 7.2.0, unused by scope) focused issue-78 suite test_ats_migration_persisted_78, test_ats_migration_cli_78, test_ats_migration_preserved_hook_78, test_ats_migration_broken_source_78, test_ats_migration_replacement_refresh_78, test_ats_migration_secondary_retention_78, test_ats_migration_redirect_detection_78, test_verified_ats_migration_78, test_ats_migration_retention: 36 passed in 21.60s",
+      "result": "PASS"
+    },
+    {
+      "command": "Live protected main readback git ls-remote origin refs/heads/main: 7a3cfb810dfa60e2c7328bed4dca2db243757e76; git merge-base --is-ancestor 7a3cfb810d HEAD exit 0; worktree clean at 342fce219544c482f3006effc19f1005893a6fc4",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.ownership_index --check; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; python -m tools.verification.commit_provenance --commit 342fce2195; python -m tools.verification.commit_provenance --commit d05f21b655; git diff --check",
+      "result": "PASS"
+    },
+    {
+      "command": "Branch scope reconciliation against 7a3cfb810d: only issue-owned cli/ats_source_migration.py, services/company_discovery/ats_migration.py, issue-78 tests and agent handoff added; shared flywheel/enrollment/monitoring and main-owned retention test unchanged; no open PR references issue #78 paths; #2299 and #391 unrelated; Workday remains review-only refusal",
+      "result": "PASS"
+    },
+    {
+      "command": "Full unit/integration/browser suite (targeted tests only by instruction)",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "PostgreSQL/Redis/Docker/headless browser",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "PR publication/push, hosted CI / required, exact-head Gitleaks/secret scan, independent non-author review and merge",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

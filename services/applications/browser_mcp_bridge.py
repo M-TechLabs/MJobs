@@ -7,8 +7,10 @@ disabled unless ``MJOBS_BROWSER_MCP_ENABLED=1`` and an explicit profile/
 capability configuration is supplied. The default mock adapter never executes
 page work; opting into ``MJOBS_BROWSER_MCP_RUNTIME=fixture`` selects the owned
 headless local fixture runtime, where read tools inspect bounded value-free DOM
-metadata and navigation/fill remain single-use review proposals. No external
-site access or application submission is available here. With
+metadata and navigation/fill remain single-use review proposals. An explicit
+``MJOBS_BROWSER_MCP_APPLICATION_ORIGIN`` may bind it to one HTTP loopback MJobs
+origin; all other origins remain blocked. No external site access or
+application submission is available here. With
 ``MJOBS_BROWSER_MCP_PROFILE_KIND=configured-private`` the fixture runtime
 launches the application's pinned persistent BrowserProfile selected by
 ``MJOBS_BROWSER_MCP_APPLICATION_ROOT`` under the existing ownership lifecycle;
@@ -371,7 +373,11 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
                 FixtureBrowserMcpRuntime, PlaywrightFixtureSession,
             )
             adapter = FixtureBrowserMcpRuntime(
-                session_factory=PlaywrightFixtureSession,
+                session_factory=lambda **kwargs: PlaywrightFixtureSession(
+                    application_origin=env.get(
+                        "MJOBS_BROWSER_MCP_APPLICATION_ORIGIN") or None,
+                    **kwargs,
+                ),
                 capabilities=capabilities,
                 policy=policy,
                 browser_profile=profile,

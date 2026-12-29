@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +22,7 @@ from services.ai.shared_admission import (
 )
 from services.ai import shared_admission_store
 from services.ai.shared_admission_store import (
-    SQLAlchemySharedAdmissionAuthority, _budget_holds, _budget_metadata, _budget_totals,
+    SQLAlchemySharedAdmissionAuthority, _budget_holds, _budget_metadata, _budget_totals, _leases,
 )
 
 
@@ -174,29 +173,45 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
         self.assertEqual(self._single_workspace_held(), SIX_USD)
         self.assertEqual(self.holds(), [("owner-a", "held", None)])
 
+    def _lease_phase(self, token):
+        with self.engine.connect() as connection:
+            return tuple(connection.execute(select(_leases.c.state, _leases.c.expires_at).where(
+                _leases.c.owner_token == token)).one())
+
     def test_expired_pre_dispatch_attempt_is_refunded_and_stale_owner_cannot_settle(self):
-        stale = self.acquire("owner-a", budget=_budget(), lease_seconds=0.05)
-        time.sleep(0.1)
-        self.acquire("owner-b", budget=_budget())
-        self.assertEqual(self._single_workspace_held(), SIX_USD)
-        with self.assertRaises(SharedAdmissionUnavailableError):
-            stale.mark_dispatched()
-        with self.assertRaises(SharedAdmissionUnavailableError):
-            stale.settle(1)
-        self.assertIn(("owner-a", "refunded", None), self.holds())
+        with patch.object(shared_admission_store, "_database_time", return_value=100.0) as clock:
+            stale = self.acquire("owner-a", budget=_budget(), lease_seconds=0.05)
+            self.assertEqual(self._lease_phase("owner-a"), ("active", 100.05))
+            # Equality is already too late, even before another owner recovers it.
+            clock.return_value = 100.05
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                stale.mark_dispatched()
+            self.acquire("owner-b", budget=_budget())
+            self.assertEqual(self._single_workspace_held(), SIX_USD)
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                stale.mark_dispatched()
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                stale.settle(1)
+            self.assertIn(("owner-a", "refunded", None), self.holds())
 
     def test_expired_dispatched_attempt_keeps_budget_held_until_owner_finalizes(self):
         # Control the store's database clock so dispatch is definitely before
         # expiry and recovery is definitely after it, without wall-clock sleep.
-        clock = [100.0]
-        with patch.object(shared_admission_store, "_database_time",
-                          side_effect=lambda _connection: clock[0]):
+        with patch.object(shared_admission_store, "_database_time", return_value=100.0) as clock:
             lease = self.acquire("owner-a", budget=_budget(), lease_seconds=0.05)
+            self.assertEqual(self._lease_phase("owner-a"), ("active", 100.05))
+            clock.return_value = 100.049
             lease.mark_dispatched()
-            clock[0] = 101.0
+            self.assertEqual(self._lease_phase("owner-a"), ("dispatched", 100.05))
+            clock.return_value = 101.0
             with self.assertRaises(SharedBudgetRejected):
                 self.acquire("owner-b", budget=_budget())
-        self.assertEqual(self._single_workspace_held(), SIX_USD)
+            self.assertEqual(self._single_workspace_held(), SIX_USD)
+            self.assertEqual(self.holds(), [("owner-a", "held", None)])
+            lease.settle(4_000_000)
+            self.assertEqual(list(self.totals().values()), [(4_000_000, 0)])
+            self.acquire("owner-b", budget=_budget())
+            self.assertEqual(list(self.totals().values()), [(4_000_000, SIX_USD)])
 
     def test_committed_budget_survives_reopen_of_the_same_database_file(self):
         lease = self.acquire("owner-a", budget=_budget())

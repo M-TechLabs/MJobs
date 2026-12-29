@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-27T20:17:00Z",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "PARTIAL",
+  "scope": "Sanitize malformed progress-journal handling in the record and validate CLI paths and add normal-caller exact readback coverage. No scheduling, Store, architecture or real planning-journal changes.",
+  "base_revision": "887b9fc1e40cf9af2027e90debb9cbfaf01bfcb2",
+  "changed_paths": {
+    "tools/verification/progress.py": "B02AED7594B37921DB1DAF2E4D88395050089FFD79DFE47A4ED118E5987703B6",
+    "tests/unit/test_progress_journal_malformed_cli_008.py": "FF6EEA238675662C07146C31AB24C1C6895AC48DDCB5ABA6EBDB8929D82E4394"
+  },
+  "behavior": {
+    "validate": "Malformed canonical JSON, invalid UTF-8 and non-object journal roots return a sanitized validation error and FAIL without a traceback, content leak or journal mutation. Explicit --state uses the same read-only refusal.",
+    "record": "Malformed canonical journals and malformed entry JSON return exit code 2 with an actionable stderr error before any write, leaving canonical and derived bytes unchanged without a traceback or sentinel leak.",
+    "exact_readback": "Normal record, validate and resume CLI calls preserve all eleven authoritative fields exactly, and readback leaves both journal files byte-identical."
+  },
+  "per_criterion": [
+    {
+      "criterion": "Maintain a machine-readable journal containing all eleven fields",
+      "status": "PASS_IN_SLICE",
+      "evidence": "tests/unit/test_progress_journal_malformed_cli_008.py::test_record_and_resume_cli_preserve_exact_eleven_field_readback"
+    },
+    {
+      "criterion": "Update the journal after milestones",
+      "status": "PASS_IN_SLICE",
+      "evidence": "Normal record CLI appends exactly one milestone and writes matching derived output."
+    },
+    {
+      "criterion": "Refuse malformed persisted progress without mutation",
+      "status": "PASS_IN_SLICE",
+      "evidence": "Malformed canonical and entry CLI subtests assert sanitized errors, no traceback/leak and byte-identical files."
+    },
+    {
+      "criterion": "Resumable after terminal, Codex, container, host, browser and worker interruptions",
+      "status": "PARTIAL",
+      "evidence": "Existing recovery evidence remains the authority; this slice does not rerun interruption surfaces."
+    }
+  ],
+  "executed_checks": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_progress_journal_malformed_cli_008.py",
+      "result": "5 passed, 10 subtests passed",
+      "environment": "Windows, Python 3.12.10, pytest 9.0.3, isolated synthetic temporary journals"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_progress_journal.py tests/unit/test_progress_journal_durability.py tests/unit/test_progress_journal_concurrency.py tests/unit/test_progress_journal_readers.py tests/unit/test_progress_journal_recovery.py tests/unit/test_progress_journal_malformed_cli_008.py",
+      "result": "48 passed, 7 skipped, 57 subtests passed",
+      "environment": "Windows, Python 3.12.10, pytest 9.0.3, isolated synthetic temporary journals; 7 platform skips"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "known_gaps": [
+    "Physical host restart and power-loss durability were not run in this slice and remain NOT_RUN locally.",
+    "Whole six-interruption and journal acceptance remains incomplete; issue #9 and MJ-REQ-008 remain OPEN/PARTIAL.",
+    "No hosted CI, remote publication, independent review, scheduler, Store or architecture integration was performed or claimed."
+  ]
+}

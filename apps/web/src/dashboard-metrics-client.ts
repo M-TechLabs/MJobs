@@ -9,6 +9,7 @@ export type DashboardMetricValues = {
   strong_matches: number;
   applications_prepared: number;
   applications_submitted: number;
+  confirmations_reported_by_you?: number;
   manual_reviews: number;
   interviews: number;
   offers: number;
@@ -48,14 +49,16 @@ function normalizeResponse(value: unknown, profileId: string): DashboardMetricsR
   }
   const asOfDate = value.as_of_date_utc;
   const metrics = value.metrics;
-  if (!validDate(asOfDate) || !isRecord(metrics) || METRIC_KEYS.some(key => {
+  const keys = [...METRIC_KEYS];
+  if (isRecord(metrics) && 'confirmations_reported_by_you' in metrics) keys.push('confirmations_reported_by_you');
+  if (!validDate(asOfDate) || !isRecord(metrics) || keys.some(key => {
     const metric = metrics[key];
     return typeof metric !== 'number' || !Number.isSafeInteger(metric) || metric < 0;
   })) throw new Error('DASHBOARD_METRICS_RESPONSE_INVALID');
   return {
     profile_id: profileId,
     as_of_date_utc: asOfDate,
-    metrics: Object.fromEntries(METRIC_KEYS.map(key => [key, metrics[key]])) as DashboardMetricValues,
+    metrics: Object.fromEntries(keys.map(key => [key, metrics[key]])) as DashboardMetricValues,
   };
 }
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import json
+import os
 import re
 import threading
 from types import MappingProxyType
@@ -53,6 +55,7 @@ _FALLBACK_ELIGIBLE_CODES = frozenset({
     "AI_PROVIDER_UNAVAILABLE",
 })
 _MAX_FALLBACK_ATTEMPTS = 4
+FALLBACK_CHAINS_ENV = "MJOBS_AI_FALLBACK_CHAINS"
 
 
 @dataclass(frozen=True)
@@ -158,9 +161,12 @@ class AITaskRouter:
                  fallback_chains: Mapping[str, object] | None = None) -> None:
         self.configuration = configuration or AITaskConfiguration.default()
         self.provider_factory = provider_factory
-        self.fallback_chains = self._validated_fallback_chains(
-            fallback_chains or {}, self.configuration
-        )
+        if fallback_chains is None:
+            self.fallback_chains = load_fallback_chains_from_env(self.configuration)
+        else:
+            self.fallback_chains = self._validated_fallback_chains(
+                fallback_chains, self.configuration
+            )
 
     @staticmethod
     def _coerce_selection(value: object) -> TaskModelSelection:
@@ -309,5 +315,46 @@ class AITaskRouter:
         raise StructuredOutputError("AI_STRUCTURED_PROVIDER_FAILED")
 
 
+def load_fallback_chains_from_env(
+    configuration: AITaskConfiguration,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, tuple[TaskModelSelection, ...]]:
+    """Parse optional MJOBS_AI_FALLBACK_CHAINS without enabling disabled tasks."""
+    source = os.environ if env is None else env
+    raw = source.get(FALLBACK_CHAINS_ENV)
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        raise ValueError("AI_TASK_CONFIG_INVALID") from None
+    if not isinstance(parsed, Mapping):
+        raise ValueError("AI_TASK_CONFIG_INVALID")
+    result: dict[str, tuple[TaskModelSelection, ...]] = {}
+    for task, raw_chain in parsed.items():
+        if not isinstance(task, str) or task not in AI_TASKS:
+            raise ValueError("AI_TASK_UNSUPPORTED")
+        if (isinstance(raw_chain, (str, bytes, Mapping))
+                or not isinstance(raw_chain, (list, tuple))
+                or len(raw_chain) > _MAX_FALLBACK_ATTEMPTS):
+            raise ValueError("AI_TASK_CONFIG_INVALID")
+        primary = configuration.for_task(task)
+        seen: set[tuple[str, str | None]] = (
+            set() if primary.provider == "disabled" else {(primary.provider, primary.model)}
+        )
+        selections: list[TaskModelSelection] = []
+        for value in raw_chain:
+            selection = AITaskRouter._coerce_selection(value)
+            key = (selection.provider, selection.model)
+            if key in seen:
+                raise ValueError("AI_TASK_CONFIG_INVALID")
+            seen.add(key)
+            selections.append(selection)
+        if primary.provider != "disabled" and selections:
+            result[task] = tuple(selections)
+    return result
+
+
 __all__ = ["AI_TASKS", "AITask", "AITaskConfiguration", "AITaskRouter",
-           "TaskModelSelection", "fallback_capabilities"]
+           "FALLBACK_CHAINS_ENV", "TaskModelSelection", "fallback_capabilities",
+           "load_fallback_chains_from_env"]

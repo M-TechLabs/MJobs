@@ -151,7 +151,7 @@ def test_hosted_skip_ignores_pytest_xfail_but_rejects_unknown_skip_type():
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
-    for suite,count in (("unit",136),("browser",5),("integration",80)):
+    for suite,count in (("unit",138),("browser",5),("integration",80)):
         assert len(load_hosted_skips(ROOT,suite))==count
     unit_skips=load_hosted_skips(ROOT,"unit")
     assert unit_skips.get("tests/unit/test_e2e_quality_monitor.py::test_windows_monitor_private_diagnostics_do_not_inherit_run_root_acl") == "Windows ACL integration"
@@ -173,7 +173,9 @@ def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
     )
     events = ci["on"]["pull_request"]
     assert "ready_for_review" in events.get("types", [])
-    assert {"labeled", "unlabeled", "synchronize"} <= set(events.get("types", []))
+    assert "synchronize" in events.get("types", [])
+    assert "labeled" not in events.get("types", [])
+    assert "unlabeled" not in events.get("types", [])
     for workflow in ("integration.yml", "connected-acceptance.yml",
                      "dependency-review.yml", "secret-scan.yml"):
         doc = yaml.load(
@@ -184,13 +186,14 @@ def test_cancel_sensitive_pr_workflows_rerun_when_draft_becomes_ready():
         assert "pull_request" not in doc["on"] and "merge_group" not in doc["on"], workflow
     for job_id in ("integration", "connected_acceptance"):
         condition = " ".join(ci["jobs"][job_id]["if"].split())
-        assert "github.event.pull_request.draft == false" in condition
-        assert "github.event.action !=" not in condition
+        assert condition == "github.event_name == 'merge_group'"
+        assert "audit-go" not in condition
     for job_id in ("dependency_review", "secret_scan"):
         condition = " ".join(ci["jobs"][job_id]["if"].split())
-        assert "github.event.action != 'labeled'" in condition
-        assert "github.event.action != 'unlabeled'" in condition
-        assert "ready_for_review" not in condition
+        assert condition == (
+            "(github.event_name == 'merge_group') || "
+            "(github.event_name == 'pull_request' && github.event.pull_request.draft == false)")
+        assert "audit-go" not in condition
 
 
 def test_only_main_writes_github_caches_and_setup_actions_do_not_cache():
@@ -280,7 +283,7 @@ def test_windows_owner_only_acl_and_launcher_skips_are_registered_with_exact_rea
     reason = acl_tests._WINDOWS_ONLY_REASON
     prefix = "tests/unit/test_mj_req_127_windows_private_files.py::"
     registered = {node: value for node, value in allowed.items() if node.startswith(prefix)}
-    assert len(registered) == 14
+    assert len(registered) == 16
     assert set(registered.values()) == {reason}
     for nodeid in registered:
         case = Element("testcase")

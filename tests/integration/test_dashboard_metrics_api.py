@@ -166,6 +166,7 @@ class DashboardMetricsApiTests(unittest.TestCase):
             "strong_matches": 1,
             "applications_prepared": 3,
             "applications_submitted": 1,
+            "confirmations_reported_by_you": 0,
             "manual_reviews": 1,
             "interviews": 1,
             "offers": 1,

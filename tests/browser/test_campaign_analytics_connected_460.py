@@ -22,8 +22,11 @@ import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
-from packages.persistence.store import Store
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity
 from services.discovery.search_history import record_search_history
+from services.discovery.search_profiles import save_search_profile
+from services.matching import saved_search_results
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -546,6 +549,253 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                 store.engine.dispose()
             self.assertFalse(thread is not None and thread.is_alive(),
                              "Isolated campaign-analytics API did not stop")
+
+    def test_funnel_chart_drillthrough_reconciles_with_api_records(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-campaign-analytics-chart-") as directory:
+            root = Path(directory)
+            primary = "campaign-analytics-chart-primary"
+            config_v1 = "sha256:" + "a" * 64
+            store = Store(f"sqlite:///{(root / 'campaign-chart.db').as_posix()}")
+            sock = None
+            server = None
+            thread = None
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                store.save_profile({**PROFILE, "id": primary, "name": "Chart profile",
+                                    "email": "chart@example.test"})
+                profile_version = store.profile(primary)["version"]
+                snapshot = {
+                    "id": "campaign-chart", "name": "Platform Roles",
+                    "criteria": {"include_titles": ["Platform Engineer"]},
+                    "source_ids": ["feed-a"], "updated_at": "2026-10-07T09:00:00Z",
+                }
+                with store.engine.begin() as connection:
+                    connection.execute(m.job_sources.insert().values(
+                        id="feed-a", provider="mock", tenant="feed-a",
+                        name="Feed A", enabled=True, strategy="PUBLIC_JSON",
+                        capabilities={}, poll_interval=300, concurrency=1,
+                        request_timeout=10, rate_limit=30, jitter_seconds=0,
+                        health_status="HEALTHY", jobs_seen=0,
+                    ))
+                save_search_profile(store, {
+                    "id": "campaign-chart",
+                    "profile_id": primary,
+                    "name": "Platform Roles",
+                    "enabled": False,
+                    "include_titles": ["Platform Engineer"],
+                    "remote": "ANY",
+                    "source_ids": ["feed-a"],
+                })
+                record_search_history(store, _run(
+                    primary, "chart-run-1", source="feed-a", snapshot=snapshot,
+                    finished_at="2026-10-08T12:00:00Z", new_jobs=2,
+                ))
+                with store.engine.begin() as connection:
+                    connection.execute(m.companies.insert().values(
+                        id="chart-company", name="Chart Employer", domain="",
+                    ))
+                    for job_id in ("job-q1", "job-q2", "job-u1"):
+                        connection.execute(m.jobs.insert().values(
+                            id=job_id, company_id="chart-company",
+                            requisition=job_id, title=f"Role {job_id}",
+                            description="Synthetic chart role",
+                            skills=["Python"], location="Remote",
+                            remote_type="REMOTE",
+                            attributes={"source_id": "feed-a"},
+                        ))
+                        connection.execute(m.routes.insert().values(
+                            id=f"route-{job_id}", job_id=job_id,
+                            company_id="chart-company", provider="mock",
+                            tenant="fixture", requisition=job_id,
+                            url=f"https://fixture.example.test/{job_id}",
+                        ))
+                    for app_id, job_id, created_at in (
+                        ("app-1", "job-q1", "2026-10-08T13:00:00Z"),
+                        ("app-2", "job-q2", "2026-10-08T14:00:00Z"),
+                        ("app-unattributed", "job-u1", "2026-10-08T15:00:00Z"),
+                    ):
+                        connection.execute(m.applications.insert().values(
+                            id=app_id, job_id=job_id,
+                            route_id=f"route-{job_id}", profile_id=primary,
+                            profile_version=profile_version, state="PREPARED",
+                            target="REAL", fact_ids=[], trace=[],
+                            document_version=1, created_at=created_at,
+                        ))
+                    for app_id in ("app-1", "app-2"):
+                        connection.execute(m.audit.insert().values(
+                            id=f"receipt-{app_id}",
+                            entity_id=app_id,
+                            action="DOCUMENTS_PREPARED",
+                            payload={
+                                "document_version": 1,
+                                "profile_version": profile_version,
+                                "preparation_config": {
+                                    "campaign_id": "campaign-chart",
+                                    "campaign_configuration_version": config_v1,
+                                },
+                            },
+                            timestamp="2026-10-08T13:00:00Z",
+                        ))
+                    for event_key, status, ts, seq in (
+                        ("resp-1", "RECRUITER_CONTACT", "2026-10-09T09:00:00Z", 1),
+                        ("resp-2", "RECRUITER_CONTACT", "2026-10-09T09:05:00Z", 2),
+                        ("int-1", "INTERVIEW", "2026-10-10T09:00:00Z", 3),
+                        ("offer-1", "OFFER", "2026-10-11T09:00:00Z", 4),
+                    ):
+                        connection.execute(m.audit.insert().values(
+                            id=identity("application-tracking-event", primary,
+                                        "app-1", event_key),
+                            entity_id=identity("application-tracking", primary, "app-1"),
+                            action="APPLICATION_PIPELINE_STATUS",
+                            payload={"status": status, "attribution": "USER_REPORTED",
+                                     "sequence": seq},
+                            timestamp=ts,
+                        ))
+                context_info = saved_search_results.capture_context(
+                    store, primary, "campaign-chart",
+                )
+                with store.engine.connect() as connection:
+                    job_rows = {
+                        row["id"]: dict(row)
+                        for row in connection.execute(m.jobs.select().where(
+                            m.jobs.c.id.in_(["job-q1", "job-q2"]),
+                        )).mappings()
+                    }
+                saved_search_results.persist_captured_results(
+                    store,
+                    context=context_info,
+                    request_id="chart-batch-1",
+                    evaluated_at="2026-10-08T12:30:00Z",
+                    results=[
+                        {
+                            "job_id": "job-q1",
+                            "job_input_sha256": saved_search_results.job_input_sha256(
+                                job_rows["job-q1"],
+                            ),
+                            "score": 85.0, "missing": [], "components": {},
+                        },
+                        {
+                            "job_id": "job-q2",
+                            "job_input_sha256": saved_search_results.job_input_sha256(
+                                job_rows["job-q2"],
+                            ),
+                            "score": 40.0, "missing": [], "components": {},
+                        },
+                    ],
+                )
+
+                sock = bound_browser_socket()
+                origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+                server = uvicorn.Server(uvicorn.Config(
+                    create_app(store, "http://127.0.0.1:1", root,
+                               "redis://127.0.0.1:1/0", operation_mode="FIXTURE"),
+                    log_level="error", timeout_graceful_shutdown=3))
+                thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+                thread.start()
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Isolated campaign analytics chart API did not start")
+                    time.sleep(0.02)
+
+                page_errors = []
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    try:
+                        page = context.new_page()
+                        page.on("pageerror", lambda error: page_errors.append(str(error)))
+                        page.set_default_timeout(10000)
+                        page.goto(origin, wait_until="domcontentloaded")
+                        page.evaluate("id => localStorage.setItem('mjobs-profile', id)", primary)
+                        page.reload(wait_until="domcontentloaded")
+                        page.get_by_role("button", name="Sources", exact=True).click()
+                        region = page.get_by_role("region", name="Campaign analytics")
+                        expect(region.get_by_role("heading", name="Platform Roles",
+                                                  exact=True)).to_be_visible()
+
+                        api_res = page.request.get(f"{origin}/profiles/{primary}/campaign-analytics")
+                        self.assertEqual(api_res.status, 200, api_res.text())
+                        groups = {(item["campaign_id"], item["source"]): item
+                                  for item in api_res.json()["campaigns"]}
+                        campaign_data = groups[("campaign-chart", "feed-a")]
+                        unattr_data = groups[(None, "feed-a")]
+
+                        card = region.locator("article.fact").filter(has_text="Platform Roles")
+                        expect(card).to_have_count(1)
+                        expect(card).to_contain_text(
+                            "Sample sizes: 1 campaign match batch; 4 raw application events deduplicated to 3."
+                        )
+                        chart = card.get_by_role("region", name="Funnel chart")
+                        for stage, expected_count in (
+                            ("qualified_matches", campaign_data["qualified_matches"]),
+                            ("applications", campaign_data["applications"]),
+                            ("responses", campaign_data["responses"]),
+                            ("interviews", campaign_data["interviews"]),
+                            ("offers", campaign_data["outcomes"]["offers"]),
+                            ("rejections", campaign_data["outcomes"]["rejections"]),
+                            ("withdrawals", campaign_data["outcomes"]["withdrawals"]),
+                            ("unknown", campaign_data["outcomes"]["unknown"]),
+                        ):
+                            expect(chart.locator(f"[data-stage='{stage}']")).to_have_attribute(
+                                "data-count", str(expected_count),
+                            )
+
+                        drill = card.get_by_role("region", name="Funnel drill-through")
+                        expect(drill).to_contain_text("Showing 7 of 7 deduplicated records.")
+
+                        chart.locator("[data-stage='qualified_matches']").click()
+                        expect(drill).to_contain_text(
+                            "Showing 1 of 1 deduplicated record for qualified matches."
+                        )
+                        expect(drill.locator("li")).to_have_count(1)
+                        expect(drill).to_contain_text("job-q1")
+                        expect(drill).not_to_contain_text("job-q2")
+
+                        chart.locator("[data-stage='responses']").click()
+                        expect(drill).to_contain_text(
+                            "Showing 1 of 1 deduplicated record for responses."
+                        )
+                        expect(drill.locator("li")).to_have_count(1)
+                        expect(drill).to_contain_text("RECRUITER_CONTACT")
+
+                        chart.locator("[data-stage='unknown']").click()
+                        expect(drill).to_contain_text(
+                            "Showing 1 of 1 deduplicated record for unknown outcomes."
+                        )
+                        expect(drill.locator("li")).to_have_count(1)
+                        expect(drill).to_contain_text("Unknown outcome · app-2")
+
+                        chart.get_by_role("button", name="All stages", exact=True).click()
+                        expect(drill).to_contain_text("Showing 7 of 7 deduplicated records.")
+
+                        unattr_card = region.locator("article.fact").filter(
+                            has_text="Unattributed saved search"
+                        )
+                        expect(unattr_card).to_have_count(1)
+                        expect(unattr_card.get_by_role("region", name="Funnel chart").locator(
+                            "[data-stage='applications']"
+                        )).to_have_attribute("data-count", str(unattr_data["applications"]))
+                        expect(unattr_card).to_contain_text("app-unattributed")
+                        expect(unattr_card).to_contain_text("MISSING")
+                        self.assertEqual(page_errors, [])
+                    finally:
+                        context.close()
+                        browser.close()
+            finally:
+                if server is not None:
+                    server.should_exit = True
+                if thread is not None:
+                    thread.join(timeout=10)
+                    if thread.is_alive() and server is not None:
+                        server.force_exit = True
+                        thread.join(timeout=5)
+                if sock is not None:
+                    sock.close()
+                store.engine.dispose()
+            self.assertFalse(thread is not None and thread.is_alive(),
+                             "Isolated campaign-analytics chart API did not stop")
 
 
 if __name__ == "__main__":

@@ -306,7 +306,7 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(response.json()['discovery'], {
             'request_id': None,
             'status': 'NOT_QUEUED',
-            'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE',
+            'reason': 'EMPLOYER_ORIGIN_UNVERIFIED',
         })
         self.assertEqual(list_discovery_requests(self.store), [])
 
@@ -341,7 +341,7 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(response.json()['discovery'], {
             'request_id': None,
             'status': 'NOT_QUEUED',
-            'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE',
+            'reason': 'EMPLOYER_ORIGIN_UNVERIFIED',
         })
         self.assertEqual(list_discovery_requests(self.store), [])
 
@@ -368,7 +368,7 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(response.json()['discovery'], {
             'request_id': None,
             'status': 'NOT_QUEUED',
-            'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE',
+            'reason': 'EMPLOYER_ORIGIN_UNVERIFIED',
         })
         self.assertEqual(list_discovery_requests(self.store), [])
         self.assertEqual(self.store.count('worker_operations'), 0)

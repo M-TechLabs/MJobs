@@ -128,6 +128,11 @@ class _PinnedPublicTransport(httpx.BaseTransport):
         self._active = set()
         self._resolved = False
         self.last_response = None
+        remaining_seconds = getattr(client.check, "remaining_seconds", None)
+        if callable(remaining_seconds):
+            # Preserve the bound transport check identity while exposing the
+            # caller's worker-budget callback to SourceHttpClient.
+            self.remaining_seconds = remaining_seconds
 
     def status_error(self, response):
         return _CapturedResponse(response)
@@ -171,6 +176,9 @@ class _PinnedPublicTransport(httpx.BaseTransport):
         request_timeout = self._request_timeout
         last_error = None
         client._check()
+        if (getattr(self, "remaining_seconds", None) is not None
+                and time.monotonic() >= deadline):
+            raise PublicFetchError("FETCH_DEADLINE")
         addresses = client._resolve(
             host, port, timeout=max(0.01, deadline - time.monotonic()))[:1]
         self._resolved = True
@@ -339,6 +347,18 @@ class PublicCompanyClient:
         if time.monotonic() >= self._deadline:
             raise PublicFetchError("FETCH_DEADLINE")
 
+    def _worker_remaining_seconds(self):
+        remaining = getattr(self.check, "remaining_seconds", None)
+        return remaining() if callable(remaining) else None
+
+    def _bounded_deadline(self, deadline):
+        remaining = self._worker_remaining_seconds()
+        if remaining is None:
+            return deadline
+        if remaining <= 0:
+            raise PublicFetchError("FETCH_DEADLINE")
+        return min(deadline, time.monotonic() + remaining)
+
     def allowed(self, url):
         parsed = _parse_url(url)
         if parsed is None:
@@ -383,8 +403,14 @@ class PublicCompanyClient:
         return addresses
 
     def _acquire(self, lock, deadline, code="FETCH_DEADLINE"):
+        first = True
         while True:
             self._check()
+            if first:
+                deadline = self._bounded_deadline(deadline)
+                if time.monotonic() >= deadline:
+                    raise PublicFetchError(code)
+                first = False
             remaining = min(deadline, self._deadline) - time.monotonic()
             if remaining <= 0:
                 raise PublicFetchError(code)
@@ -438,6 +464,7 @@ class PublicCompanyClient:
             raise PublicFetchError("URL_NOT_ALLOWED")
         value, host, port = parsed
         self._check()
+        deadline = self._bounded_deadline(deadline)
         self._wait(deadline)
         self._budget()
         deadline = min(deadline, time.monotonic() + self._request_timeout)
@@ -572,7 +599,8 @@ class PublicCompanyClient:
         self._check()
         if not self.allowed(url):
             raise PublicFetchError("URL_NOT_ALLOWED")
-        deadline = min(self._deadline, time.monotonic() + DEADLINE)
+        deadline = self._bounded_deadline(
+            min(self._deadline, time.monotonic() + DEADLINE))
         current = url
         # URL fragments are not sent to the server, so they cannot distinguish
         # redirect destinations for loop detection.

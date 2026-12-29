@@ -15,6 +15,7 @@ from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.domains import confirm_company_name
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.audit_history import record_mock_application_submitted
@@ -37,7 +38,12 @@ class DocumentGenerationAuditBrowserTests(unittest.TestCase):
             store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
             with fixture_server() as fixture_origin:
                 discover(store, fixture_origin, "fixture")
-            job_id = store.jobs("fixture")[0]["id"]
+            job = store.jobs("fixture")[0]
+            job_id = job["id"]
+            confirm_company_name(
+                store, job["company_id"], job["company"],
+                profile_id="fixture", job_id=job_id,
+            )
             application_id = prepare(store, job_id, "fixture", root)
             store.transition(application_id, ["PREPARED"], "FILLING", "NAVIGATE")
             store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")

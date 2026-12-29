@@ -15,6 +15,7 @@ from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
+from services.company_discovery.domains import confirm_company_name
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
@@ -54,6 +55,10 @@ class ResumePageFitMeasuredSuccessBrowserTests(unittest.TestCase):
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
             job = store.jobs("fixture")[0]
+            confirm_company_name(
+                store, job["company_id"], job["company"],
+                profile_id="fixture", job_id=job["id"],
+            )
             source_application = prepare(store, job["id"], "fixture", root)
             source_rows = application_documents(store, source_application, root)
             source_resume = next(row for row in source_rows if row["kind"] == "resume")

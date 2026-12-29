@@ -18,6 +18,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.rehearsal import RehearsalError, build_rehearsal
+from services.applications.form_review_providers import analyze_application_form
 from workers.application_form_review import handle_form_review
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
@@ -73,8 +74,10 @@ class ApplicationRehearsalTests(unittest.TestCase):
 
     def persist_analysis(self, fields, *, status="ANALYZED", reason=None,
                          route_id=None, profile_id="fixture", provider="greenhouse",
-                         route_url=None):
+                         route_url=None, dynamic_review=None):
         analysis = {"status": status, "reason": reason, "fields": fields}
+        if dynamic_review is not None:
+            analysis["dynamic_review"] = dynamic_review
         route_url = route_url or self.route_url
         audit_id = f"review-{len(fields)}-{status}-{reason or 'ok'}"
         operation_id = f"operation-{audit_id}"
@@ -228,6 +231,103 @@ class ApplicationRehearsalTests(unittest.TestCase):
         self.assertEqual(report["fields"], [])
         self.assertEqual(report["blockers"], ["CHALLENGE_PROTECTED"])
         self.assertFalse(report["ready"])
+
+    def test_workday_optional_dynamic_review_is_fail_closed_and_bound_into_fingerprint(self):
+        route_url = (
+            "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/"
+            "Software_Engineer_R129"
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == self.application["route_id"],
+            ).values(provider="workday", tenant="fixture", requisition="R129",
+                     url=route_url))
+        self.application = self.store.application(self.application_id)
+
+        def workday_report(label):
+            html = (
+                f'<form><label for="email">{label}</label>'
+                '<input id="email" name="email" type="email" '
+                'data-workday-conditional="false" '
+                'data-workday-repeatable="false"></form>'
+            )
+            report = analyze_application_form("workday", html, route_url=route_url)
+            self.assertEqual(report["status"], "REVIEW_REQUIRED")
+            self.assertIsNotNone(report.get("dynamic_review"))
+            return report
+
+        first = workday_report("Email A")
+        self.persist_analysis(
+            first["fields"], status=first["status"], reason=first["reason"],
+            provider="workday", route_url=route_url,
+            dynamic_review=first["dynamic_review"],
+        )
+        preview = build_rehearsal(self.store, "fixture", self.application_id)
+        self.assertEqual(preview["fields"][0]["key"], "email")
+        self.assertEqual(preview["fields"][0]["value"], "alex@example.test")
+        self.assertIn("MANUAL_REVIEW_REQUIRED", preview["blockers"])
+        self.assertFalse(preview["ready"])
+        first_fingerprint = preview["fingerprint"]
+
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.audit).where(
+                m.audit.c.action == "APPLICATION_FORM_REVIEW",
+            )).mappings().one()
+            audit_id = row["id"]
+            original_payload = copy.deepcopy(row["payload"])
+
+        changed = workday_report("Email B")
+        self.assertEqual(
+            {key: changed[key] for key in ("status", "reason", "fields")},
+            {key: first[key] for key in ("status", "reason", "fields")},
+        )
+        self.assertNotEqual(
+            changed["dynamic_review"]["fingerprint"],
+            first["dynamic_review"]["fingerprint"],
+        )
+        payload = copy.deepcopy(original_payload)
+        payload["analysis"] = copy.deepcopy(changed)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == audit_id,
+            ).values(payload=payload))
+        refreshed = build_rehearsal(self.store, "fixture", self.application_id)
+        self.assertNotEqual(refreshed["fingerprint"], first_fingerprint)
+        self.assertEqual(refreshed["fields"], preview["fields"])
+        self.assertEqual(refreshed["blockers"], preview["blockers"])
+
+        mutations = (
+            ("private_value", lambda analysis: analysis["dynamic_review"]["fields"][0].update(
+                {"value": "PRIVATE_SYNTHETIC_VALUE"})),
+            ("extra_key", lambda analysis: analysis["dynamic_review"].update(
+                {"answer": "PRIVATE_SYNTHETIC_VALUE"})),
+            ("outer_field", lambda analysis: analysis["fields"][0].update(
+                {"name": "changed"})),
+            ("status", lambda analysis: analysis.__setitem__("status", "ANALYZED")),
+        )
+        for name, mutate in mutations:
+            with self.subTest(mutation=name):
+                payload = copy.deepcopy(original_payload)
+                payload["analysis"] = copy.deepcopy(changed)
+                mutate(payload["analysis"])
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.audit).where(
+                        m.audit.c.id == audit_id,
+                    ).values(payload=payload))
+                with self.assertRaises(RehearsalError) as raised:
+                    build_rehearsal(self.store, "fixture", self.application_id)
+                self.assertEqual(raised.exception.code, "FORM_ANALYSIS_INVALID")
+
+        payload = copy.deepcopy(original_payload)
+        payload["analysis"] = copy.deepcopy(changed)
+        payload["analysis"].pop("dynamic_review")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == audit_id,
+            ).values(payload=payload))
+        legacy = build_rehearsal(self.store, "fixture", self.application_id)
+        self.assertEqual(legacy["fields"], preview["fields"])
+        self.assertFalse(legacy["ready"])
 
     def test_review_is_required_when_no_successful_persisted_analysis_exists(self):
         with self.assertRaises(RehearsalError) as raised:

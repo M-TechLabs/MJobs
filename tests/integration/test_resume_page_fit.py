@@ -18,6 +18,7 @@ from services.documents.generate import (
 from services.documents.history import application_documents
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ResumePageFitIntegrationTests(unittest.TestCase):
@@ -38,6 +39,7 @@ class ResumePageFitIntegrationTests(unittest.TestCase):
         self.store.save_profile(profile)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"]).values(skills=["Python"]))
@@ -104,6 +106,7 @@ class ResumePageFitIntegrationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, facts=facts))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"]).values(skills=["Python"]))
@@ -134,6 +137,7 @@ class ResumePageFitIntegrationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, facts=facts))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"]).values(skills=["Python"]))
@@ -161,6 +165,7 @@ class ResumePageFitIntegrationTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, facts=facts))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"]).values(skills=["Python"]))
@@ -195,6 +200,7 @@ class ResumePageFitIntegrationTests(unittest.TestCase):
         ]))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"]).values(skills=["Python"]))

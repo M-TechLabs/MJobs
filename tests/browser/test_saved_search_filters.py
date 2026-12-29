@@ -135,7 +135,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                                     f"Collection {state.lower()}. Review Activity for details.",
                                     exact=True)).to_be_visible()
                                 expect(page.get_by_text(f"{state}: {error}", exact=True)).to_have_count(0)
-                                page.get_by_role("button", name="Jobs 0", exact=True).click()
+                                page.get_by_role("button", name="Jobs", exact=True).click()
                             expect(empty).to_contain_text(message)
 
                     operation_id = collect()
@@ -147,7 +147,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                     expect(page.get_by_text("FAILED: Fixture collection failed before switch",
                                             exact=True)).to_have_count(0)
                     active_profile.select_option("other")
-                    page.get_by_role("button", name="Jobs 0", exact=True).click()
+                    page.get_by_role("button", name="Jobs", exact=True).click()
                     other_empty = page.get_by_role("region", name="Empty jobs for Other receipt search")
                     expect(other_empty).to_contain_text("No completed collection has been recorded")
                     active_profile.select_option("fixture")

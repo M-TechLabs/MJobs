@@ -24,6 +24,7 @@ from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -51,7 +52,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
     def test_explicit_confirmation_records_auditable_mapping_and_uses_existing_company_id(self):
         request = self.collect()
         result = approve_discovery_request(self.store, request['id'], 'https://employer.example/careers',
-                                           request['revision'], confirm_company_identity=True)
+                                           request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         with self.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(
                 m.operations.c.id == result['operation_id'])).mappings().one()
@@ -86,7 +87,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
     def test_import_guard_rejects_revoked_user_confirmation_inside_import_transaction(self):
         request = self.collect()
         result = approve_discovery_request(self.store, request['id'], 'https://employer.example/', request['revision'],
-                                           confirm_company_identity=True)
+                                           confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         with self.store.engine.connect() as connection:
             operation = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == result['operation_id'])).mappings().one())
@@ -117,7 +118,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
             feed_url='https://employer.example/jobs.json', collection_strategy='RSS', enabled=True)
         with self.assertRaisesRegex(ValueError, 'COMPANY_IDENTITY_CONFLICT'):
             approve_discovery_request(self.store, request['id'], 'https://employer.example/careers',
-                request['revision'], confirm_company_identity=True)
+                request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         self.assertEqual(self.store.count('worker_operations'), 0)
         self.assertEqual(self.store.count('company_domains'), 0)
 
@@ -125,7 +126,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
         request = self.collect()
         with self.assertRaisesRegex(ValueError, 'EMPLOYER_ORIGIN_REQUIRED'):
             approve_discovery_request(self.store, request['id'], 'https://remotive.com/remote-jobs',
-                request['revision'], confirm_company_identity=True)
+                request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         self.assertEqual(self.store.count('worker_operations'), 0)
         self.assertEqual(self.store.count('company_domains'), 0)
 
@@ -137,7 +138,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
             'VERIFIED_EXISTING_DOMAIN', ['Independent owner record'])
         with self.assertRaisesRegex(ValueError, 'COMPANY_IDENTITY_CONFLICT'):
             approve_discovery_request(self.store, request['id'], 'https://employer.example/',
-                request['revision'], confirm_company_identity=True)
+                request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         self.assertEqual(self.store.count('worker_operations'), 0)
         with self.store.engine.connect() as connection:
             owner_ids = set(connection.execute(select(m.company_domains.c.company_id).where(
@@ -147,7 +148,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
     def test_disabled_source_after_confirmation_blocks_before_egress(self):
         request = self.collect()
         queued = approve_discovery_request(self.store, request['id'], 'https://employer.example/',
-            request['revision'], confirm_company_identity=True)
+            request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         with self.store.engine.begin() as connection:
             connection.execute(m.job_sources.update().where(
                 m.job_sources.c.id == self.source).values(enabled=False))
@@ -169,7 +170,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
                 'company_id': self.company_id, 'provider': 'manual', 'tenant': 'employer',
                 'requisition': 'existing-role', 'url': 'https://employer.example/jobs/extra-role'})
         queued = approve_discovery_request(self.store, request['id'], 'https://employer.example/',
-            request['revision'], confirm_company_identity=True)
+            request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         pages = {
             '/robots.txt': 'User-agent: *\\nAllow: /',
             '/': '<a rel="careers" href="/careers">Careers</a>',
@@ -203,7 +204,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
     def test_revocation_between_enrollment_and_import_leaves_only_disabled_candidate_source(self):
         request = self.collect()
         queued = approve_discovery_request(self.store, request['id'], 'https://employer.example/',
-            request['revision'], confirm_company_identity=True)
+            request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         pages = {
             '/robots.txt': 'User-agent: *\\nAllow: /',
             '/': '<a rel="careers" href="/careers">Careers</a>',
@@ -262,7 +263,7 @@ class ReviewedEmployerIdentityContinuityTests(unittest.TestCase):
                     'tenant': 'employer', 'requisition': 'existing-remotive-role',
                     'url': 'https://employer.example/jobs/extra-role'})
             queued = approve_discovery_request(aggregator_store, request['id'],
-                'https://employer.example/', request['revision'], confirm_company_identity=True)
+                'https://employer.example/', request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(aggregator_store, request))
             pages = {
                 '/robots.txt': 'User-agent: *\\nAllow: /',
                 '/': '<a rel="careers" href="/careers">Careers</a>',

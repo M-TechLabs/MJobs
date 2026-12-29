@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 
@@ -122,7 +123,22 @@ def provision(admin_url: str, destination: Path, *, role: str = RUNTIME_ROLE) ->
         descriptor, temporary = tempfile.mkstemp(prefix=".runtime-url-", dir=destination.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
-                os.chmod(temporary, 0o600)
+                if os.name == "nt":
+                    try:
+                        from services.documents.private_storage import (
+                            restrict_file_descriptor_to_current_user,
+                        )
+                        restrict_file_descriptor_to_current_user(stream.fileno())
+                    except Exception:
+                        raise ProvisionError(
+                            "Runtime credential destination permissions could not be restricted"
+                        ) from None
+                else:
+                    os.fchmod(stream.fileno(), 0o600)
+                    if stat.S_IMODE(os.fstat(stream.fileno()).st_mode) != 0o600:
+                        raise ProvisionError(
+                            "Runtime credential destination permissions could not be restricted"
+                        )
                 stream.write(login_url)
                 stream.flush()
                 os.fsync(stream.fileno())

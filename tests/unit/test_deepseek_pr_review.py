@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -24,6 +25,22 @@ MODEL = "deepseek-flash"
 KEY = "".join(["sk", "-", "synthetic", "0123456789", "abcdef", "0123456789"])
 TOKEN = "".join(["ghs", "_", "synthetic", "0123456789", "abcdefghij", "klmnop"])
 ENV_VALUE = "".join(["abc", "123456", "789"])
+GITHUB_ORIGIN = ("https", "api.github.com")
+DEEPSEEK_ORIGIN = ("https", "api.deepseek.com")
+
+
+def url_origin(url):
+    """Return the parsed (scheme, hostname) pair for an exact origin comparison."""
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname
+
+
+def is_github_url(url):
+    return url_origin(url) == GITHUB_ORIGIN
+
+
+def is_deepseek_url(url):
+    return url_origin(url) == DEEPSEEK_ORIGIN
 
 
 def event(action="opened", head_repo=REPO, fork=False, user_type="User", title="t", body="b"):
@@ -49,7 +66,7 @@ class Transport:
         body = json.loads(request.data) if request.data else None
         self.calls.append((request.get_method(), request.full_url, body, dict(request.header_items())))
         url = request.full_url
-        if "api.deepseek.com" in url:
+        if is_deepseek_url(url):
             spec = self.deepseek
             if isinstance(spec, list):
                 index = min(self.deepseek_count, len(spec) - 1)
@@ -69,19 +86,21 @@ class Transport:
                 payload = {"choices": [{"message": {"content": "No findings.\nPreliminary disposition: no blocking findings"}}]}
             encoded = json.dumps(payload).encode()
             return (status, encoded, headers) if headers is not None else (status, encoded)
-        if self.github_status >= 300:
-            return self.github_status, b"{}"
-        if "/pulls/7/files" in url:
-            return 200, json.dumps(self.files if "page=1" in url else []).encode()
-        if request.get_method() == "GET" and "/comments" in url:
-            return 200, json.dumps(self.existing if "page=1" in url else []).encode()
-        return 201, b'{"id": 1}'
+        if is_github_url(url):
+            if self.github_status >= 300:
+                return self.github_status, b"{}"
+            if "/pulls/7/files" in url:
+                return 200, json.dumps(self.files if "page=1" in url else []).encode()
+            if request.get_method() == "GET" and "/comments" in url:
+                return 200, json.dumps(self.existing if "page=1" in url else []).encode()
+            return 201, b'{"id": 1}'
+        raise AssertionError(f"unexpected transport target: {url}")
 
     def github_writes(self):
-        return [(m, u) for m, u, _b, _h in self.calls if "api.github.com" in u and m != "GET"]
+        return [(m, u) for m, u, _b, _h in self.calls if is_github_url(u) and m != "GET"]
 
     def deepseek_calls(self):
-        return [c for c in self.calls if "api.deepseek.com" in c[1]]
+        return [c for c in self.calls if is_deepseek_url(c[1])]
 
 
 def run(tmp_path, ev, transport, key=KEY, extra=None, sleep=None, monotonic=None, wall_time=None):
@@ -138,7 +157,7 @@ def test_no_approval_status_label_or_merge_endpoints_are_ever_called(tmp_path):
     run(tmp_path, event(), transport)
     forbidden = re.compile(r"/(reviews|statuses|status|labels|check-runs|merge|auto-merge|requested_reviewers|dispatches)\b")
     assert not [u for _m, u, _b, _h in transport.calls if forbidden.search(u)]
-    methods = {m for m, u, _b, _h in transport.calls if "api.github.com" in u}
+    methods = {m for m, u, _b, _h in transport.calls if is_github_url(u)}
     assert methods <= {"GET", "POST", "PATCH"}
 
 
@@ -226,7 +245,7 @@ def test_400_retries_once_without_reasoning_effort(tmp_path):
     base = Transport()
 
     def flaky(request, timeout):
-        if "api.deepseek.com" in request.full_url:
+        if is_deepseek_url(request.full_url):
             calls["n"] += 1
             if "reasoning_effort" in json.loads(request.data):
                 return 400, b"{}"

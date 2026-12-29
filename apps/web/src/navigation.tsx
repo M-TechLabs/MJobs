@@ -2,6 +2,7 @@ import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
 import { Icon, type IconName } from './icons';
 import { Dialog } from './ui/components';
+import { useLocale } from './i18n/locale-context';
 
 export type Tab = 'Dashboard'|'Jobs'|'Saved Searches'|'Companies'|'Applications'|'Review Queue'|'Documents'|'Automation'|'Sources'|'Analytics'|'Settings'|'Diagnostics'|'Pipeline'|'Profile'|'Career Stories'|'Contacts'|'Learning'|'AI Settings'|'Activity';
 
@@ -133,24 +134,26 @@ export function AutomationScreen({
   profileId, busy = false, schedulerReady, queueDepth, pendingApplications, dailySubmissionCount, countScope, externalSubmissionEnabled,
   limits, sourceSchedules, savedSearchSchedules, companySchedules, companySchedulesPagination, onRefresh,
 }:AutomationScreenProps) {
-  const schedulerLabel=schedulerReady===null?'Scheduler state unavailable':schedulerReady?'Scheduler ready':'Scheduler not ready';
-  const submissionLabel=externalSubmissionEnabled===false?'OFF':externalSubmissionEnabled===true?'Enabled':'Unavailable';
-  const dailyCount=dailySubmissionCount===null?'Unavailable':dailySubmissionCount;
+  const { t } = useLocale();
+  const copy = t.automation;
+  const schedulerLabel=schedulerReady===null?copy.schedulerUnavailable:schedulerReady?copy.schedulerReady:copy.schedulerNotReady;
+  const submissionLabel=externalSubmissionEnabled===false?copy.off:externalSubmissionEnabled===true?copy.enabled:copy.unavailable;
+  const dailyCount=dailySubmissionCount===null?copy.unavailable:dailySubmissionCount;
 
-  return <section id="automation" className="panel automation-screen" aria-label="Automation overview">
+  return <section id="automation" className="panel automation-screen" aria-label={copy.title}>
     <div className="toolbar">
-      <div><h2>Automation overview</h2><p className="muted">Read-only status for schedules, queued work, and submission controls.</p></div>
-      {onRefresh&&<button type="button" className="quiet" onClick={onRefresh}>Refresh automation status</button>}
+      <div><h2>{copy.title}</h2><p className="muted">{copy.legacyDescription}</p></div>
+      {onRefresh&&<button type="button" className="quiet" onClick={onRefresh}>{copy.refreshStatus}</button>}
     </div>
     <AutomationGlobalSwitches profileId={profileId} disabled={busy}/>
-    <dl aria-label="Automation status and counts">
-      <div><dt>Global automation state</dt><dd>{schedulerLabel}</dd></div>
-      <div><dt>External application submission</dt><dd>{submissionLabel}</dd></div>
-      <div><dt>Durable queue depth</dt><dd>{queueDepth
+    <dl aria-label={copy.statusCountsAria}>
+      <div><dt>{copy.globalState}</dt><dd>{schedulerLabel}</dd></div>
+      <div><dt>{copy.externalSubmission}</dt><dd>{submissionLabel}</dd></div>
+      <div><dt>{copy.queueDepth}</dt><dd>{queueDepth
         ? `${queueDepth.total} (${queueDepth.queued} queued, ${queueDepth.running} running)`
-        : 'Unavailable'}</dd></div>
-      <div><dt>Pending applications</dt><dd>{pendingApplications===null?'Unavailable':pendingApplications}</dd></div>
-      <div><dt>Daily submission count (rolling 24 hours, UTC)</dt><dd>{dailyCount}</dd></div>
+        : copy.unavailable}</dd></div>
+      <div><dt>{copy.pendingApplications}</dt><dd>{pendingApplications===null?copy.unavailable:pendingApplications}</dd></div>
+      <div><dt>{copy.dailySubmissionCount}</dt><dd>{dailyCount}</dd></div>
     </dl>
     <p className="muted">Queue depth, pending applications, and daily submission count cover the {countScope}.</p>
     <p className="muted">Daily count includes only real submissions with a confirmed receipt. Mock and user-reported applications are excluded; unavailable means the saved evidence could not establish an exact count.</p>
@@ -192,21 +195,21 @@ export function AutomationScreen({
       )}
     </section>
 
-    <section aria-label="Automation limits">
-      <h3>Limits</h3>
+    <section aria-label={copy.limits}>
+      <h3>{copy.limits}</h3>
       <dl>
-        <div><dt>Hourly limit</dt><dd>{limits?.hourly??'Unavailable'}</dd></div>
-        <div><dt>Daily limit</dt><dd>{limits?.daily??'Unavailable'}</dd></div>
-        <div><dt>Per-company limit</dt><dd>{limits?.company??'Unavailable'}</dd></div>
+        <div><dt>{copy.hourlyLimit}</dt><dd>{limits?.hourly??copy.unavailable}</dd></div>
+        <div><dt>{copy.dailyLimit}</dt><dd>{limits?.daily??copy.unavailable}</dd></div>
+        <div><dt>{copy.perCompanyLimit}</dt><dd>{limits?.company??copy.unavailable}</dd></div>
       </dl>
     </section>
 
-    <section aria-label="Automation rules">
-      <h3>Automation rules</h3>
+    <section aria-label={copy.rules}>
+      <h3>{copy.rules}</h3>
       <ul>
-        <li>Scheduled discovery queues bounded local work and does not submit applications.</li>
-        <li>Company discovery runs only for enabled, supported sources with current authorization.</li>
-        <li>External submission is disabled; schedules cannot bypass user review or approved profile facts.</li>
+        <li>{copy.rule1}</li>
+        <li>{copy.rule2}</li>
+        <li>{copy.rule3}</li>
       </ul>
     </section>
   </section>;
@@ -249,6 +252,9 @@ export function MainNavigation({
   servicesStatus='checking',
   onNavigate,
 }: MainNavigationProps) {
+  const { t } = useLocale();
+  const nav = t.nav;
+  const common = t.common;
   const workspaceTools = React.useRef<HTMLDetailsElement>(null);
   const [moreOpen,setMoreOpen]=React.useState(false);
   const moreButton=React.useRef<HTMLButtonElement>(null);
@@ -260,46 +266,53 @@ export function MainNavigation({
     if (WORKSPACE_TABS.includes(tab) && workspaceTools.current) workspaceTools.current.open = true;
   }, [tab]);
   const icons:Record<Tab,IconName>={'Dashboard':'dashboard','Jobs':'jobs','Saved Searches':'saved','Companies':'companies','Applications':'applications','Review Queue':'review','Documents':'documents','Automation':'automation','Sources':'sources','Analytics':'analytics','Settings':'settings','Diagnostics':'diagnostics','Pipeline':'pipeline','Profile':'profile','Career Stories':'stories','Contacts':'contacts','Learning':'learning','AI Settings':'ai','Activity':'activity'};
-  const descriptions:Record<Tab,string>={'Dashboard':'Daily overview','Jobs':'Browse and save roles','Saved Searches':'Opens Jobs saved-search view','Companies':'Company sources','Applications':'Track applications','Review Queue':'Items needing review','Documents':'Resume and work files','Automation':'Schedules and controls','Sources':'Discovery sources','Analytics':'Activity and outcomes','Settings':'Workspace preferences','Diagnostics':'Failures and recovery','Pipeline':'Opportunity stages','Profile':'Career facts and preferences','Career Stories':'Reusable experience stories','Contacts':'Professional network','Learning':'Skill and match insights','AI Settings':'Models and task controls','Activity':'Recent workspace events'};
   const countFor=(item:Tab)=>item==='Jobs'?jobsCount:item==='Applications'?applicationsCount:item==='Review Queue'?reviewQueueCount:0;
+  const labelFor=(item:Tab)=>nav.tabs[item] ?? item;
   const renderTab = (item: Tab) => <button
     key={item}
     type="button"
     data-navigation-destination={navigationSurface(item)}
     data-navigation-anchor={navigationAnchor(item)}
     aria-current={tab===item?'page':undefined}
-    aria-label={countFor(item)>0?`${item} ${countFor(item)}`:item}
+    aria-label={countFor(item)>0?`${labelFor(item)} ${countFor(item)}`:labelFor(item)}
     onClick={()=>onNavigate(item, navigationAnchor(item))}
   >
-    <Icon name={icons[item]}/><span className="nav-label">{item}</span>
+    <Icon name={icons[item]}/><span className="nav-label">{labelFor(item)}</span>
     {countFor(item)>0&&<span className="nav-badge count-badge" aria-hidden="true">{countFor(item)}</span>}
   </button>;
 
   const currentInMore=!['Dashboard','Jobs','Applications','Review Queue'].includes(tab);
   const moreTabs:Tab[]=[...MAIN_TABS,...WORKSPACE_TABS].filter(item=>!['Dashboard','Jobs','Applications','Review Queue'].includes(item));
   const selectDestination=(item:Tab)=>{setMoreOpen(false);onNavigate(item,navigationAnchor(item));};
+  const serviceLabel = servicesStatus==='ready'
+    ? common.localServicesReady
+    : servicesStatus==='degraded'
+      ? common.localServicesDegraded
+      : servicesStatus==='unavailable'
+        ? common.localServicesUnavailable
+        : common.localServicesChecking;
   return <>
   {!mobile&&<aside className="sidebar">
-    <a className="brand" href="/">M<span>Jobs</span><small>Career ledger</small></a>
-    <div className="workspace-name"><span>Local workspace</span><Icon name="chevron" size={15}/></div>
-    <h2 className="nav-group-label">Daily work</h2>
-    <nav aria-label="Main navigation">
+    <a className="brand" href="/">M<span>Jobs</span><small>{nav.brandSubtitle}</small></a>
+    <div className="workspace-name"><span>{nav.localWorkspace}</span><Icon name="chevron" size={15}/></div>
+    <h2 className="nav-group-label">{nav.dailyWork}</h2>
+    <nav aria-label={nav.mainNavigation}>
       {MAIN_TABS.map(renderTab)}
     </nav>
     <details ref={workspaceTools} className="workspace-tools">
-      <summary>Workspace tools</summary><nav aria-label="Workspace tools">{WORKSPACE_TABS.map(renderTab)}</nav>
+      <summary>{nav.workspaceTools}</summary><nav aria-label={nav.workspaceTools}>{WORKSPACE_TABS.map(renderTab)}</nav>
     </details>
     <div className="side-note">
-      <span className={`status ${servicesStatus==='ready'?'good':'warn'}`} role="status"><Icon name="service" size={14}/> {servicesStatus==='ready'?'Local services ready':servicesStatus==='degraded'?'Local services degraded':servicesStatus==='unavailable'?'Local services unavailable':'Local services checking'}</span>
-      <p>Manual review only<br/>External submission OFF</p>
+      <span className={`status ${servicesStatus==='ready'?'good':'warn'}`} role="status"><Icon name="service" size={14}/> {serviceLabel}</span>
+      <p>{common.manualReviewOnly}<br/>{common.externalSubmissionOff}</p>
     </div>
   </aside>}
-  {mobile&&<nav className="mobile-bottom-nav" aria-label="Daily work">
+  {mobile&&<nav className="mobile-bottom-nav" aria-label={nav.dailyWork}>
     {(['Dashboard','Jobs','Applications','Review Queue'] as Tab[]).map(renderTab)}
-    <button ref={moreButton} type="button" aria-label={currentInMore?`More · ${tab}`:'More pages'} aria-expanded={moreOpen} aria-current={currentInMore?'page':undefined} onClick={()=>setMoreOpen(true)}><Icon name="more"/><span className="nav-label">{currentInMore?`More · ${tab}`:'More'}</span></button>
+    <button ref={moreButton} type="button" aria-label={currentInMore?`${nav.more} · ${labelFor(tab)}`:nav.morePages} aria-expanded={moreOpen} aria-current={currentInMore?'page':undefined} onClick={()=>setMoreOpen(true)}><Icon name="more"/><span className="nav-label">{currentInMore?`${nav.more} · ${labelFor(tab)}`:nav.more}</span></button>
   </nav>}
-  {mobile&&<Dialog open={moreOpen} title="More pages" onClose={()=>{setMoreOpen(false);moreButton.current?.focus();}}>
-    <div className="more-sheet-list">{[['Daily work',['Dashboard','Jobs','Saved Searches','Companies','Applications','Review Queue'] as Tab[]],['Workspace',['Documents','Automation','Sources','Analytics','Settings','Diagnostics','Pipeline','Profile','Career Stories','Contacts','Learning','AI Settings','Activity'] as Tab[]]].map(([group,items])=><section key={group as string}><h3>{group as string}</h3>{(items as Tab[]).map(item=><button type="button" key={item} className="more-sheet-item" data-navigation-destination={navigationSurface(item)} data-navigation-anchor={navigationAnchor(item)} aria-current={tab===item?'page':undefined} onClick={()=>selectDestination(item)}><Icon name={icons[item]}/><span><strong>{item}</strong><small>{descriptions[item]}</small></span>{tab===item&&<span className="current-marker">Current page</span>}</button>)}</section>)}</div>
+  {mobile&&<Dialog open={moreOpen} title={nav.morePages} onClose={()=>{setMoreOpen(false);moreButton.current?.focus();}}>
+    <div className="more-sheet-list">{[[nav.dailyWork,['Dashboard','Jobs','Saved Searches','Companies','Applications','Review Queue'] as Tab[]],[nav.workspace,['Documents','Automation','Sources','Analytics','Settings','Diagnostics','Pipeline','Profile','Career Stories','Contacts','Learning','AI Settings','Activity'] as Tab[]]].map(([group,items])=><section key={group as string}><h3>{group as string}</h3>{(items as Tab[]).map(item=><button type="button" key={item} className="more-sheet-item" data-navigation-destination={navigationSurface(item)} data-navigation-anchor={navigationAnchor(item)} aria-current={tab===item?'page':undefined} onClick={()=>selectDestination(item)}><Icon name={icons[item]}/><span><strong>{labelFor(item)}</strong><small>{nav.descriptions[item]}</small></span>{tab===item&&<span className="current-marker">{nav.currentPage}</span>}</button>)}</section>)}</div>
   </Dialog>}
   </>;
 }

@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+import httpx
 
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
@@ -20,6 +21,11 @@ from services.applications.preflight import latest_preflight
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS, slot_candidate_ids,
 )
+from services.company_discovery.company_context_refresh import (
+    refresh_company_context, review_generated_company_context,
+)
+from services.company_discovery.domains import confirm_company_name, record_company_domain
+from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -37,6 +43,16 @@ ANSWERS = [
      "source": "User-reviewed fixture", "verified": True,
      "user_approved": True, "confidence": 95},
 ]
+
+
+class SyntheticCompanyClient:
+    def get(self, url):
+        return httpx.Response(
+            200,
+            text="<p>Example Systems provides synthetic fixture services.</p>",
+            headers={"content-type": "text/html"},
+            request=httpx.Request("GET", url),
+        )
 
 
 class ApplicationAnswerReviewPolicyTests(unittest.TestCase):
@@ -57,8 +73,52 @@ class ApplicationAnswerReviewPolicyTests(unittest.TestCase):
         applications = {}
         for profile_id in ("fixture", "other-profile"):
             discover(self.store, self.origin, profile_id)
-            job = next(row for row in self.store.jobs(profile_id)
-                       if row["requisition"] == "B")
+        domain = "answer-review-fixture.example"
+        job = next(row for row in self.store.jobs("fixture")
+                   if row["requisition"] == "B")
+        career_url = f"https://careers.{domain}/jobs"
+        source = upsert_company_job_source(
+            self.store, company_id=job["company_id"], provider="rss",
+            tenant_identifier="answer-review-fixture",
+            career_url=career_url, feed_url=career_url + ".xml",
+            collection_strategy="RSS", confidence=0.90,
+        )
+        record_company_domain(
+            self.store, job["company_id"], domain,
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic local answer-review fixture"],
+        )
+        with self.store.engine.begin() as connection:
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == job["id"])).mappings().one()
+            connection.execute(update(m.postings).where(
+                m.postings.c.id == posting["id"]).values(
+                    source="company-feed:" + source["id"],
+                    source_url=career_url + ".xml",
+                ))
+        for profile_id in ("fixture", "other-profile"):
+            confirm_company_name(
+                self.store, job["company_id"], job["company"],
+                profile_id=profile_id, job_id=job["id"],
+            )
+            profile_version = self.store.profile(profile_id)["version"]
+            context = refresh_company_context(
+                self.store, source["id"], profile_id=profile_id,
+                expected_profile_version=profile_version, expected_revision=0,
+                request_id=f"answer-review-{profile_id}",
+                source_url=f"https://careers.{domain}/about",
+                summarize=lambda _evidence: {
+                    "company_name": job["company"],
+                    "industry": "synthetic fixture services",
+                    "summary": "provides synthetic fixture services",
+                    "key_signals": [],
+                },
+                client=SyntheticCompanyClient(),
+            )
+            review_generated_company_context(
+                self.store, context["id"], profile_id=profile_id,
+                company_source_id=source["id"], approved=True,
+                content_sha256=context["content_sha256"],
+            )
             applications[profile_id] = prepare(
                 self.store, job["id"], profile_id, self.root,
             )
@@ -96,7 +156,7 @@ class ApplicationAnswerReviewPolicyTests(unittest.TestCase):
             record_application_answer_review(
                 self.store, profile_id, application_id,
                 question_id=question_id, question=row["question"],
-                answer_id=candidates[0], metadata_fingerprint=fingerprint,
+                answer_id=candidates[0], form_fingerprint=fingerprint,
             )
 
     def test_verified_profile_answers_do_not_auto_fill_without_application_review(self):
@@ -152,7 +212,32 @@ class ApplicationAnswerReviewPolicyTests(unittest.TestCase):
         changed = deepcopy(current)
         next(row for row in changed["answers"]
              if row["id"] == "synthetic-country")["text"] = "Canada"
-        self.store.save_profile(changed)
+        changed_version = self.store.save_profile(changed)
+        application = self.store.application(self.app_b)
+        job = self.store.job(application["job_id"], "other-profile")
+        with self.store.engine.connect() as connection:
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == job["id"])).mappings().one()
+        source_id = posting["source"].removeprefix("company-feed:")
+        context = refresh_company_context(
+            self.store, source_id, profile_id="other-profile",
+            expected_profile_version=changed_version, expected_revision=1,
+            request_id="answer-review-other-profile-after-answer-change",
+            source_url="https://careers.answer-review-fixture.example/other-profile/about",
+            summarize=lambda _evidence: {
+                "company_name": job["company"],
+                "industry": "synthetic fixture services",
+                "summary": "provides synthetic fixture services",
+                "key_signals": [],
+            },
+            client=SyntheticCompanyClient(),
+        )
+        review_generated_company_context(
+            self.store, context["id"], profile_id="other-profile",
+            company_source_id=source_id, approved=True,
+            content_sha256=context["content_sha256"],
+        )
+        prepare(self.store, job["id"], "other-profile", self.root)
         with patch("services.applications.mock_adapter.sync_playwright") as browser:
             result = apply_mock(
                 self.store, self.app_b, self.origin, self.root,
@@ -165,7 +250,7 @@ class ApplicationAnswerReviewPolicyTests(unittest.TestCase):
                 question_id="legal-authorization",
                 question="Are you legally authorized to work in the United States?",
                 answer_id="synthetic-country",
-                metadata_fingerprint="a" * 64,
+                form_fingerprint="a" * 64,
             )
 
     def fixture_origin_counts(self):

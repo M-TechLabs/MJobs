@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import json
 import os
+import stat
 import tempfile
 import time
 import unittest
@@ -21,6 +22,54 @@ from services.applications.debug_capture import (
 
 
 class BrowserDebugCaptureTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX mode assertions")
+    def test_capture_migrates_existing_broad_tree_without_removing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "captures"
+            legacy = root / ("d" * 32)
+            legacy.mkdir(parents=True, mode=0o755)
+            root.chmod(0o755)
+            marker = legacy / "metadata.json"
+            marker.write_bytes(b'{"legacy":"preserved"}\n')
+            marker.chmod(0o644)
+            external = Path(directory) / "external-marker"
+            external.write_bytes(b"outside capture root")
+            external.chmod(0o644)
+            link = root / "external-link"
+            link.symlink_to(external)
+
+            target = capture_browser_failure(
+                None, root, attempt_id="e" * 32, step="DETECT_FORM",
+                configured_url="https://example.test/apply",
+                error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+            )
+
+            self.assertIsNotNone(target)
+            self.assertEqual(marker.read_bytes(), b'{"legacy":"preserved"}\n')
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(legacy.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(marker.stat().st_mode), 0o600)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o644)
+
+    @unittest.skipIf(os.name == "nt", "POSIX mode assertions")
+    def test_capture_directories_and_files_are_restricted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "captures"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            target = capture_browser_failure(
+                None, root, attempt_id="b" * 32, step="DETECT_FORM",
+                configured_url="https://example.test/apply",
+                error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+            )
+
+            self.assertIsNotNone(target)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+            for artifact in target.iterdir():
+                self.assertEqual(stat.S_IMODE(artifact.stat().st_mode), 0o600)
+
     def test_supported_upload_and_manual_auth_failure_phases_are_preserved(self):
         for step in ('UPLOAD_SUPPORTING_DOCUMENTS', 'MANUAL_AUTH_NAVIGATE', 'MANUAL_AUTH_WAIT'):
             with self.subTest(step=step), tempfile.TemporaryDirectory() as directory:
@@ -118,7 +167,8 @@ class BrowserDebugCaptureTests(unittest.TestCase):
 
             def screenshot(self, **kwargs):
                 self.screenshots.append(kwargs)
-                Path(kwargs["path"]).write_bytes(b"synthetic-redacted-png")
+                assert "path" not in kwargs
+                return b"synthetic-redacted-png"
 
         now = datetime(2026, 10, 7, 15, tzinfo=timezone.utc)
         page = Page()
@@ -368,6 +418,25 @@ class NativeDomCaptureTests(unittest.TestCase):
         self.assertEqual(page.calls, ["create", "target", "world", "send", "detach"])
         self.assertEqual(page.pending_tasks, 0)
 
+    def test_controlled_dom_does_not_poll_durable_authority_for_each_local_node(self):
+        # Simulate the cost of controlled dry-run database checks on Windows.
+        clock = [100.0]
+        page = _CdpPage(_document([{"nodeType": 1, "nodeName": "INPUT"} for _ in range(32)]))
+        checked = []
+
+        def check():
+            checked.append(tuple(page.calls))
+            clock[0] += .012
+
+        with mock.patch.object(debug_capture_module, "time",
+                               SimpleNamespace(monotonic=lambda: clock[0])):
+            dom = self.snapshot(page, deadline=102.0, checkpoint=check)
+        self.assertEqual(dom["status"], "CAPTURED")
+        self.assertEqual(dom["element_counts"], {"input": 32})
+        for index in range(len(page.calls) + 1):
+            self.assertIn(tuple(page.calls[:index]), checked)
+        self.assertLess(clock[0] - 100, .3)
+
     def test_wide_and_deep_documents_obey_retained_node_byte_and_depth_caps(self):
         wide = _document([{"nodeType": 1, "nodeName": "SECTION", "attributes": ["role", "progressbar"]}
                           for _ in range(1000)])
@@ -501,10 +570,11 @@ class NativeDomCaptureTests(unittest.TestCase):
         check = Check()
         page = _CdpPage(_document([]), phase_hook=lambda phase: setattr(check, "pending", phase == "send"))
         with tempfile.TemporaryDirectory() as directory:
-            result = capture_browser_failure(page, directory, attempt_id="1" * 32,
+            root = Path(directory) / "captures"
+            result = capture_browser_failure(page, root, attempt_id="1" * 32,
                 step="DETECT_FORM", configured_url=page.url, error=ValueError("primary"), check=check)
             self.assertIsNone(result)
-            self.assertFalse((Path(directory) / ("1" * 32)).exists())
+            self.assertFalse((root / ("1" * 32)).exists())
         self.assertEqual(page.calls, ["create", "target", "world", "send"])
         self.assertEqual(check.calls, check.cancelled_at)
         self.assertEqual(page.pending_tasks, 0)
@@ -583,7 +653,7 @@ class NativeDomPackageRecoveryTests(unittest.TestCase):
                 mock.patch.object(debug_capture_module, "time",
                                   SimpleNamespace(monotonic=clock.monotonic)):
             capture = capture_browser_failure(
-                page, directory, attempt_id="c" * 32, step="VALIDATE",
+                page, Path(directory) / "captures", attempt_id="c" * 32, step="VALIDATE",
                 configured_url=page.url, error=primary,
             )
             self.assertIsNotNone(capture)

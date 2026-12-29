@@ -17,6 +17,8 @@ from cli.ui_navigation import navigate_to_tab
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from packages.persistence.store import Store
+from services.company_discovery.domains import confirm_company_name
+from services.documents.history import application_documents
 from tests.integration.test_spine import PROFILE
 
 
@@ -127,6 +129,10 @@ class ManualJobCaptureBrowserTests(unittest.TestCase):
                     self.assertEqual(first_response.status, 201, first_response.text())
                     first = first_response.json()
                     first_id = first["job"]["id"]
+                    confirm_company_name(
+                        store, first["job"]["company_id"], first["job"]["company"],
+                        profile_id="fixture", job_id=first_id,
+                    )
                     request_payload = first_response.request.post_data_json
                     expect(page.get_by_role("status").filter(has_text="Job captured and evaluated")).to_be_visible()
 
@@ -217,7 +223,7 @@ class ManualJobCaptureBrowserTests(unittest.TestCase):
                     self.assertEqual(application_only.status, 201)
 
                     page.reload(wait_until="domcontentloaded")
-                    card = page.locator(".job-card").filter(has_text="Systems Administrator").first
+                    card = page.locator(f'.job-card[data-job-id="{first_id}"]')
                     expect(card).to_be_visible()
                     card.click()
                     expect(page.locator(".job-detail").get_by_role("list", name="Skill match explanation")).to_contain_text("no approved profile evidence")
@@ -249,7 +255,7 @@ class ManualJobCaptureBrowserTests(unittest.TestCase):
                     expect(detail.get_by_role("link", name="Open Original", exact=False)).to_have_count(0)
                     expect(detail.get_by_role("link", name="Apply · open saved route", exact=False)).to_have_attribute(
                         "href", "https://apply.example.invalid/role/44")
-                    card = page.locator(".job-card").filter(has_text="Systems Administrator").first
+                    card = page.locator(f'.job-card[data-job-id="{first_id}"]')
                     card.click()
                     page.get_by_label("Cover letter length", exact=True).select_option("DETAILED")
                     page.get_by_label("Cover letter style", exact=True).select_option("warm")
@@ -274,6 +280,14 @@ class ManualJobCaptureBrowserTests(unittest.TestCase):
                                     MJOBS_OUTPUT_DIR=str(root), MJOBS_OPERATION_MODE="FIXTURE"):
                         from workers.tasks import execute_operation
                         self.assertEqual(execute_operation(operation["operation_id"])["status"], "COMPLETED")
+                    prepared = store.application(operation["application_id"])
+                    self.assertEqual(prepared["job_id"], first_id)
+                    self.assertEqual(
+                        {document["kind"] for document in application_documents(
+                            store, operation["application_id"], root,
+                        )},
+                        {"resume", "cover-letter"},
+                    )
                     expect(page.get_by_role("status").filter(has_text="Preparing factual documents")).not_to_be_visible()
                     preview = page.get_by_text("Preview validated cover letter", exact=True)
                     expect(preview).to_be_visible()
@@ -281,11 +295,12 @@ class ManualJobCaptureBrowserTests(unittest.TestCase):
                     expect(page.locator(".document").filter(has_text="Job-specific deterministic draft")).to_contain_text("warm")
                     expect(page.locator(".document").filter(has_text="Job-specific deterministic draft")).to_contain_text("Maintain Windows Server and Active Directory with Python automation.")
                     expect(page.locator(".document").filter(has_text="Job-specific deterministic draft")).not_to_contain_text("Unknown field: preserve verbatim.")
-                    expect(page.locator(".document").filter(has_text="Job-specific deterministic draft")).to_contain_text("Employer identity: entered manually; verify against the source.")
+                    expect(page.locator(".document").filter(has_text="Job-specific deterministic draft")).to_contain_text("Employer identity: entered manually; confirmed.")
                     expect(page.locator(".document").filter(has_text="Job-specific deterministic draft").get_by_role("link", name="Download TXT", exact=True)).to_be_visible()
                     self.assertEqual(len(store.applications("fixture")), 1)
                     application = store.applications("fixture")[0]
                     self.assertEqual(application["target"], "REAL")
+                    self.assertEqual(application["job_id"], first_id)
                     self.assertEqual(application["state"], "PREPARED")
                     self.assertIsNone(application["confirmation"])
 

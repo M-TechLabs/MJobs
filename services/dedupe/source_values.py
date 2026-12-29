@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
+from math import isfinite
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, literal, select, update
@@ -230,18 +231,27 @@ def _refresh_match(connection, job, profile):
     )
     data = dict(id=identity(job['id'], profile['id'], profile['version']),
         job_id=job['id'], profile_id=profile['id'], profile_version=profile['version'], **explanation)
+    statement = _match_upsert_statement(connection, data)
+    affected_id = connection.execute(statement).scalar_one_or_none()
+    score = explanation.get("score")
+    if (affected_id == data["id"] and type(score) in (int, float)
+            and isfinite(score)):
+        from services.audit_history import record_match_scored
+        record_match_scored(connection, profile['id'], job['id'], profile['version'])
+
+
+def _match_upsert_statement(connection, data):
     values = select(*(literal(data[column.name], type_=column.type) for column in m.matches.c)).select_from(
-        m.profiles).where(m.profiles.c.id == profile['id'],
-            m.profiles.c.version == profile['version'])
+        m.profiles).where(m.profiles.c.id == data['profile_id'],
+            m.profiles.c.version == data['profile_version'])
     columns = list(m.matches.c)
     insert = {"postgresql": postgres_insert, "sqlite": sqlite_insert}.get(connection.dialect.name)
     if insert is None:
         raise ValueError("Unsupported persistence backend")
-    statement = insert(m.matches).from_select(columns, values).on_conflict_do_update(
+    return insert(m.matches).from_select(columns, values).on_conflict_do_update(
         index_elements=[m.matches.c.id],
         set_={column.name: getattr(insert(m.matches).excluded, column.name)
-              for column in columns if column.name != 'id'})
-    connection.execute(statement)
+              for column in columns if column.name != 'id'}).returning(m.matches.c.id)
 
 
 def _candidate_field_provenance(winner):
@@ -334,11 +344,36 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
     route = connection.execute(select(m.routes).where(m.routes.c.id == job_id,
         m.routes.c.job_id == job_id).with_for_update()).mappings().one_or_none()
     collector_owned_route = route is not None
+    if winner['authority'] == 'VERIFIED_ATS' and (route is None or route['url'] != winner['application_url']):
+        # A different enrolled board can win the job-value comparison without
+        # retargeting the canonical route. Accept only its exact saved route.
+        # A missing, ambiguous, or changed native destination still needs review.
+        normalized = winner['normalized']
+        native_routes = connection.execute(select(m.routes).where(
+            m.routes.c.job_id == job_id,
+            m.routes.c.company_id == job['company_id'],
+            m.routes.c.provider == normalized['attributes']['provider'],
+            m.routes.c.tenant == normalized['attributes']['tenant'],
+            m.routes.c.requisition == normalized['requisition'],
+        ).limit(2).with_for_update()).mappings().all()
+        if len(native_routes) == 1 and native_routes[0]['url'] == winner['application_url']:
+            route = native_routes[0]
+            collector_owned_route = False
     if route is None:
         # Imported/manual route IDs need not equal the canonical job ID. Preserve
         # an unambiguous existing route without granting the collector write ownership.
         routes = connection.execute(select(m.routes).where(m.routes.c.job_id == job_id)
             .with_for_update()).mappings().all()
+        if len(routes) > 1 and winner['authority'] == 'VERIFIED_ATS' and winner['application_url']:
+            # A reviewed redirect can leave the aggregator route alongside the
+            # collector's exact posting route. Use the winner's identity for
+            # attribution, while keeping every route read-only in this branch.
+            normalized = winner['normalized']
+            routes = [item for item in routes
+                      if item['provider'] == normalized['attributes']['provider']
+                      and item['tenant'] == normalized['attributes']['tenant']
+                      and item['requisition'] == normalized['requisition']
+                      and item['url'] == winner['application_url']]
         if len(routes) != 1:
             raise ValueError('SOURCE_VALUE_ROUTE_REVIEW_REQUIRED')
         route = routes[0]

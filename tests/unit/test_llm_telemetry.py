@@ -554,51 +554,68 @@ class ProviderInvoiceReconciliationUnitTests(unittest.TestCase):
         self.assertEqual(row["actual_cost_usd"], 10.30)
         self.assertIsNone(row["reported_usage_cost_usd"])
 
-    def test_non_usd_requires_explicit_rate_and_converts_with_rate_provenance(self):
-        engine = LLMTelemetryEngine(budget_ceiling_usd=None)
-        engine.record_attempt(
-            task="job_scoring", provider="openai-compatible", model="gpt-4o",
-            latency_ms=5, status="SUCCESS", prompt_tokens=1000, completion_tokens=0,
-            billed_cost_usd=11.0, provider_request_id="req-eur-1",
-        )
+    def test_non_usd_invoices_are_marked_not_converted_and_never_summed_into_usd(self):
+        engine = self._engine_with_usage()
         eur_invoice = self._invoice(
-            invoice_id="INV-EUR-1", currency="EUR", lines=None,
+            invoice_id="INV-EUR-1", provider="anthropic", currency="EUR", lines=None,
             subtotal=10.0, tax=1.0, credits=0.5, total=10.5,
         )
-        missing = engine.reconcile_provider_invoices([eur_invoice])
-        self.assertEqual(missing["status"], "INCOMPLETE")
-        row = missing["invoices"][0]
-        self.assertEqual(row["status"], "CURRENCY_CONVERSION_REQUIRED")
-        self.assertEqual(row["reason_code"], "EXCHANGE_RATE_REQUIRED")
-        self.assertEqual(row["currency"], "EUR")
-        self.assertEqual(row["currency_provenance"], "UNAVAILABLE")
-        self.assertIsNone(row["actual_cost_usd"])
-        self.assertEqual(row["actual_cost_provenance"], "UNAVAILABLE")
-        self.assertIsNone(missing["actual_cost_usd"])
-        self.assertEqual(missing["actual_cost_provenance"], "UNAVAILABLE")
+        for extra in ({}, {"exchange_rate_to_usd": 1.1}):
+            with self.subTest(supplied_rate=bool(extra)):
+                summary = engine.reconcile_provider_invoices([
+                    {**eur_invoice, **extra},
+                ])
+                self.assertEqual(summary["status"], "INCOMPLETE")
+                self.assertEqual(summary["reason_code"], "NON_USD_NOT_CONVERTED")
+                self.assertEqual(summary["invoice_count"], 1)
+                self.assertEqual(summary["not_converted_invoice_count"], 1)
+                self.assertIsNone(summary["actual_cost_usd"])
+                self.assertEqual(summary["actual_cost_provenance"], "UNAVAILABLE")
+                self.assertIsNone(summary["subtotal_usd"])
+                self.assertIsNone(summary["tax_usd"])
+                self.assertIsNone(summary["credits_usd"])
+                self.assertIsNone(summary["total_usd"])
+                row = summary["invoices"][0]
+                self.assertEqual(row["status"], "NOT_CONVERTED")
+                self.assertEqual(row["reason_code"], "NON_USD_NOT_CONVERTED")
+                self.assertEqual(row["currency"], "EUR")
+                self.assertEqual(row["currency_provenance"], "NOT_CONVERTED")
+                self.assertIsNone(row["exchange_rate_to_usd"])
+                self.assertIsNone(row["subtotal_usd"])
+                self.assertIsNone(row["tax_usd"])
+                self.assertIsNone(row["credits_usd"])
+                self.assertIsNone(row["total_usd"])
+                self.assertIsNone(row["actual_cost_usd"])
+                self.assertEqual(row["actual_cost_provenance"], "UNAVAILABLE")
 
-        converted = engine.reconcile_provider_invoices([
-            {**eur_invoice, "exchange_rate_to_usd": 1.1},
+        mixed = engine.reconcile_provider_invoices([
+            self._invoice(),
+            {
+                **eur_invoice,
+                "tax": 500.0,
+                "credits": 0.0,
+                "total": 510.0,
+                "exchange_rate_to_usd": 1.1,
+            },
         ])
-        self.assertEqual(converted["status"], "RECONCILED")
-        self.assertEqual(converted["actual_cost_usd"], 11.55)
-        self.assertEqual(converted["actual_cost_provenance"], "PROVIDER_INVOICE_TOTAL")
-        self.assertEqual(converted["subtotal_usd"], 11.0)
-        self.assertEqual(converted["tax_usd"], 1.1)
-        self.assertEqual(converted["credits_usd"], 0.55)
-        self.assertEqual(converted["total_usd"], 11.55)
-        self.assertEqual(converted["reconciliation_variance_usd"], 0.0)
-        row = converted["invoices"][0]
-        self.assertEqual(row["currency_provenance"], "EXPLICIT_EXCHANGE_RATE")
-        self.assertEqual(row["exchange_rate_to_usd"], 1.1)
-
-        invalid_rate = engine.reconcile_provider_invoices([
-            {**eur_invoice, "exchange_rate_to_usd": 0},
-        ])
-        row = invalid_rate["invoices"][0]
-        self.assertEqual(row["status"], "INVALID_INVOICE")
-        self.assertEqual(row["reason_code"], "INVALID_EXCHANGE_RATE")
-        self.assertIsNone(row["actual_cost_usd"])
+        self.assertEqual(mixed["status"], "INCOMPLETE")
+        self.assertEqual(mixed["reason_code"], "NON_USD_NOT_CONVERTED")
+        self.assertEqual(mixed["invoice_count"], 2)
+        self.assertEqual(mixed["not_converted_invoice_count"], 1)
+        # Only the USD invoice contributes to USD totals; foreign total, tax and
+        # credits are excluded even when an exchange rate is supplied.
+        self.assertEqual(mixed["actual_cost_usd"], 10.30)
+        self.assertEqual(mixed["actual_cost_provenance"], "PROVIDER_INVOICE_TOTAL")
+        self.assertEqual(mixed["subtotal_usd"], 10.0)
+        self.assertEqual(mixed["tax_usd"], 0.8)
+        self.assertEqual(mixed["credits_usd"], 0.5)
+        self.assertEqual(mixed["total_usd"], 10.3)
+        self.assertEqual(mixed["reported_usage_cost_usd"], 10.0)
+        self.assertEqual(mixed["reconciliation_variance_usd"], 0.0)
+        self.assertEqual(
+            [row["status"] for row in mixed["invoices"]],
+            ["RECONCILED", "NOT_CONVERTED"],
+        )
 
     def test_malformed_invoices_fail_closed_and_never_echo_untrusted_text(self):
         engine = self._engine_with_usage()
@@ -611,6 +628,7 @@ class ProviderInvoiceReconciliationUnitTests(unittest.TestCase):
             (self._invoice(total=float("inf")), "INVALID_TOTAL"),
             (self._invoice(subtotal=9.0), "LINE_SUBTOTAL_MISMATCH"),
             (self._invoice(currency="US"), "INVALID_CURRENCY"),
+            (self._invoice(currency="EUR", total=10.0), "TOTAL_MISMATCH"),
             (self._invoice(provider="bad provider"), "INVALID_PROVIDER"),
             (self._invoice(invoice_id=canary), "INVALID_INVOICE_ID"),
             (self._invoice(lines="not-a-list"), "INVALID_LINES"),
@@ -652,6 +670,7 @@ class ProviderInvoiceReconciliationUnitTests(unittest.TestCase):
         empty = engine.reconcile_provider_invoices([])
         self.assertEqual(empty["status"], "NO_INVOICES")
         self.assertEqual(empty["invoice_count"], 0)
+        self.assertEqual(empty["not_converted_invoice_count"], 0)
         self.assertIsNone(empty["actual_cost_usd"])
         self.assertEqual(empty["actual_cost_provenance"],
                          "NO_RECORDED_PROVIDER_INVOICE")

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, withRequestDeadline } from './api';
 
 export type KitArtifact = {
   artifact_type:string;
@@ -10,6 +10,11 @@ export type KitArtifact = {
   review_required:boolean;
   source_facts?:{fact_id:string;fingerprint:string}[];
   answers?:{answer_id:string;version?:string|number;review_required:boolean}[];
+  profile_id?:string|null;
+  profile_version?:string|null;
+  job_id?:string|null;
+  job_fingerprint?:string|null;
+  sha256?:Record<string,string>|null;
 };
 
 export type ApplicationKitManifest = {
@@ -17,11 +22,27 @@ export type ApplicationKitManifest = {
   identity_sha256?:string;
   manifest_version?:number;
   created_at?:string;
+  application_id?:string;
+  profile?:{id:string;version:string};
+  job?:{id:string;fingerprint:string};
   review_required:boolean;
   mode:string;
   submission_authorized:false;
   send_authorized:false;
-  artifacts:Record<string, KitArtifact>;
+  artifacts:Record<string,KitArtifact>;
+};
+
+type ArtifactDownloadFormat = 'pdf'|'docx'|'txt';
+
+export type ApplicationKitArtifactDownload = {
+  key:string;
+  artifact_name:string;
+  label:string;
+  format:ArtifactDownloadFormat;
+  mime:string;
+  path:string;
+  sha256:string;
+  filename:string;
 };
 
 const ARTIFACT_LABELS:Record<string,string> = {
@@ -30,6 +51,176 @@ const ARTIFACT_LABELS:Record<string,string> = {
   draft_answers:'Draft answers',
   follow_up:'Follow-up draft',
 };
+
+const ARTIFACT_DOWNLOAD_SPECS:Record<string,{
+  formats:readonly ArtifactDownloadFormat[];
+  documentKind?:string;
+}> = {
+  tailored_resume:{formats:['pdf','docx','txt'], documentKind:'resume'},
+  cover_letter:{formats:['pdf','docx','txt'], documentKind:'cover-letter'},
+  draft_answers:{formats:['txt'], documentKind:'application-answer-export'},
+  follow_up:{formats:['txt']},
+};
+
+const FORMAT_MIME:Record<ArtifactDownloadFormat,string> = {
+  pdf:'application/pdf',
+  docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  txt:'text/plain',
+};
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function nonblank(value:unknown):value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validArtifactVersion(value:unknown):value is string|number {
+  return (typeof value === 'string' && value.trim().length > 0)
+    || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1);
+}
+
+function safeFilenamePart(value:string|number):string {
+  const part = String(value).replace(/[^a-zA-Z0-9._-]/g, '-').replace(/-+/g, '-').slice(0, 48);
+  return part || 'artifact';
+}
+
+function manifestBinding(
+  manifest:ApplicationKitManifest,
+  profileId:string,
+  applicationId:string,
+):{profileVersion:string;jobId:string;jobFingerprint:string;manifestVersion:number}|null {
+  if (!nonblank(profileId) || !nonblank(applicationId) || !nonblank(manifest.manifest_id)) return null;
+  if (manifest.mode !== 'PREPARATION_ONLY'
+      || manifest.submission_authorized !== false
+      || manifest.send_authorized !== false) return null;
+  if (manifest.application_id !== applicationId
+      || !Number.isSafeInteger(manifest.manifest_version)
+      || (manifest.manifest_version as number) < 1) return null;
+  if (!manifest.profile || manifest.profile.id !== profileId
+      || !nonblank(manifest.profile.version)) return null;
+  if (!manifest.job || !nonblank(manifest.job.id)
+      || !nonblank(manifest.job.fingerprint)) return null;
+  return {
+    profileVersion: manifest.profile.version,
+    jobId: manifest.job.id,
+    jobFingerprint: manifest.job.fingerprint,
+    manifestVersion: manifest.manifest_version as number,
+  };
+}
+
+/**
+ * Return only artifacts explicitly bound to this exact manifest version,
+ * application, profile and job snapshot with a supported format and digest.
+ * Missing, stale, foreign, malformed or unsupported artifacts expose nothing.
+ */
+export function applicationKitArtifactDownloads(
+  manifest:ApplicationKitManifest|null,
+  profileId:string,
+  applicationId:string,
+):ApplicationKitArtifactDownload[] {
+  if (!manifest || !manifest.artifacts || typeof manifest.artifacts !== 'object') return [];
+  const binding = manifestBinding(manifest, profileId, applicationId);
+  if (!binding) return [];
+  const downloads:ApplicationKitArtifactDownload[] = [];
+  for (const [name, artifact] of Object.entries(manifest.artifacts)) {
+    const spec = ARTIFACT_DOWNLOAD_SPECS[name];
+    const label = ARTIFACT_LABELS[name];
+    if (!spec || !label || !artifact || typeof artifact !== 'object' || Array.isArray(artifact)) continue;
+    if (artifact.artifact_type !== name
+        || (artifact.state !== 'ready' && artifact.state !== 'review_required')
+        || (artifact.states ?? []).some(state => (
+          state === 'stale' || state === 'foreign' || state === 'unsupported_context'
+        ))
+        || !nonblank(artifact.artifact_id)
+        || !validArtifactVersion(artifact.version)
+        || artifact.profile_id !== profileId
+        || artifact.profile_version !== binding.profileVersion
+        || artifact.job_id !== binding.jobId
+        || artifact.job_fingerprint !== binding.jobFingerprint
+        || !artifact.sha256 || typeof artifact.sha256 !== 'object'
+        || Array.isArray(artifact.sha256)) continue;
+    for (const format of spec.formats) {
+      const digest = artifact.sha256[format];
+      if (typeof digest !== 'string' || !SHA256_HEX.test(digest)) continue;
+      const path = spec.documentKind
+        ? `/profiles/${encodeURIComponent(profileId)}/documents/${encodeURIComponent(artifact.artifact_id)}/${format}`
+        : `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/application-kit-manifests/${binding.manifestVersion}/follow-up`;
+      const filename = spec.documentKind
+        ? `${spec.documentKind}-v${safeFilenamePart(artifact.version)}.${format}`
+        : `follow-up-kit-v${binding.manifestVersion}.txt`;
+      downloads.push({
+        key: `${name}:${format}`,
+        artifact_name: name,
+        label,
+        format,
+        mime: FORMAT_MIME[format],
+        path,
+        sha256: digest,
+        filename,
+      });
+    }
+  }
+  return downloads;
+}
+
+async function sha256Hex(bytes:ArrayBuffer):Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('APPLICATION_KIT_ARTIFACT_HASH_UNAVAILABLE');
+  }
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest),
+    value => value.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Download through the existing bounded same-origin client and verify the
+ * response MIME, non-empty bytes and exact manifest SHA-256 before returning.
+ */
+export async function fetchApplicationKitArtifact(
+  download:ApplicationKitArtifactDownload,
+  fetcher:typeof fetch = globalThis.fetch,
+  signal:AbortSignal|null = null,
+):Promise<Blob> {
+  return withRequestDeadline(async request => {
+    const response = await request(download.path, {
+      method: 'GET',
+      headers: { Accept: download.mime },
+    });
+    if (!response.ok) throw new Error('APPLICATION_KIT_ARTIFACT_DOWNLOAD_FAILED');
+    const mediaType = (response.headers.get('Content-Type') ?? '')
+      .split(';', 1)[0].trim().toLowerCase();
+    if (mediaType !== download.mime) {
+      throw new Error('APPLICATION_KIT_ARTIFACT_MIME_MISMATCH');
+    }
+    const bytes = await response.arrayBuffer();
+    if (!bytes || bytes.byteLength === 0) throw new Error('APPLICATION_KIT_ARTIFACT_EMPTY');
+    if (await sha256Hex(bytes) !== download.sha256) {
+      throw new Error('APPLICATION_KIT_ARTIFACT_HASH_MISMATCH');
+    }
+    return new Blob([bytes], { type: mediaType });
+  }, fetcher, { signal });
+}
+
+export function saveApplicationKitArtifact(blob:Blob, filename:string) {
+  if (typeof document === 'undefined' || typeof URL === 'undefined'
+      || typeof URL.createObjectURL !== 'function') return;
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 0);
+}
+
+function defaultFetchArtifact(
+  download:ApplicationKitArtifactDownload,
+  signal?:AbortSignal|null,
+):Promise<Blob> {
+  return fetchApplicationKitArtifact(download, globalThis.fetch, signal ?? null);
+}
 
 export function applicationKitManifestPath(profileId:string, applicationId:string) {
   return `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/application-kit-manifest`;
@@ -80,20 +271,35 @@ function describe(artifact:KitArtifact) {
   return 'Needs your review';
 }
 
-export function ApplicationKitReviewView({manifest, error, loading, onPrepare, onDownload = downloadApplicationKitManifest}:{
+export function ApplicationKitReviewView({
+  manifest, error, loading, onPrepare, onDownload = downloadApplicationKitManifest,
+  profileId = '', applicationId = '', onDownloadArtifact, downloadingKey = null, downloadError = null,
+}:{
   manifest:ApplicationKitManifest|null;
   error:string|null;
   loading:boolean;
   onPrepare:()=>void;
   onDownload?:(manifest:ApplicationKitManifest)=>void;
+  profileId?:string;
+  applicationId?:string;
+  onDownloadArtifact?:(download:ApplicationKitArtifactDownload)=>void;
+  downloadingKey?:string|null;
+  downloadError?:string|null;
 }) {
+  const downloadsByArtifact = new Map<string,ApplicationKitArtifactDownload[]>();
+  for (const download of applicationKitArtifactDownloads(manifest, profileId, applicationId)) {
+    const existing = downloadsByArtifact.get(download.artifact_name) ?? [];
+    existing.push(download);
+    downloadsByArtifact.set(download.artifact_name, existing);
+  }
   return <section className="panel" aria-label="Application kit review">
     <h3>Application kit</h3>
     <p>Preparing the kit saves a versioned review manifest for the selected artifacts. It never generates documents, sends anything or submits an application.</p>
-    <button type="button" onClick={onPrepare} disabled={loading}>
+    <button type="button" onClick={onPrepare} disabled={loading || !!downloadingKey}>
       {loading ? 'Preparing kit…' : 'Prepare kit for review'}
     </button>
     {error ? <p role="alert">{error}</p> : null}
+    {downloadError ? <p role="alert">{downloadError}</p> : null}
     {manifest ? <>
       {manifest.manifest_version ? <p role="status">
         Saved kit version {manifest.manifest_version}{manifest.created_at ? ` · ${manifest.created_at}` : ''} · manifest {manifest.manifest_id.slice(0, 12)}…
@@ -103,6 +309,7 @@ export function ApplicationKitReviewView({manifest, error, loading, onPrepare, o
         {Object.entries(manifest.artifacts).map(([key, artifact]) => {
           const label = ARTIFACT_LABELS[key] ?? key;
           const details = reviewDetails(artifact);
+          const artifactDownloads = downloadsByArtifact.get(key) ?? [];
           return <li key={key}>
             <strong>{label}</strong>: {describe(artifact)}
             {artifact.review_required && artifact.state !== 'missing' ? <span> (review required)</span> : null}
@@ -116,6 +323,13 @@ export function ApplicationKitReviewView({manifest, error, loading, onPrepare, o
                 {answer.review_required ? 'Sensitive answer — review required' : 'Reviewed export'} ({answer.answer_id})
               </li>)}
             </ul> : null}
+            {artifactDownloads.length > 0 ? <div className="toolbar" role="group" aria-label={`${label} downloads`}>
+              {artifactDownloads.map(download => <button key={download.key} type="button"
+                disabled={loading || downloadingKey === download.key}
+                onClick={() => onDownloadArtifact?.(download)}>
+                Download {label} {download.format.toUpperCase()}
+              </button>)}
+            </div> : null}
           </li>;
         })}
       </ul>
@@ -127,11 +341,37 @@ export function ApplicationKitReviewView({manifest, error, loading, onPrepare, o
   </section>;
 }
 
-export function ApplicationKitReview({profileId, applicationId}:{profileId:string; applicationId:string}) {
+export function ApplicationKitReview({
+  profileId, applicationId,
+  fetchArtifact = defaultFetchArtifact,
+  saveArtifact = saveApplicationKitArtifact,
+}:{
+  profileId:string;
+  applicationId:string;
+  fetchArtifact?:(download:ApplicationKitArtifactDownload, signal?:AbortSignal|null)=>Promise<Blob>;
+  saveArtifact?:(blob:Blob, filename:string)=>void;
+}) {
   const [manifest, setManifest] = useState<ApplicationKitManifest|null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string|null>(null);
+  const [downloadError, setDownloadError] = useState<string|null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string|null>(null);
   const requestSequence = useRef(0);
+  const downloadSequence = useRef(0);
+  const manifestBindingKey = manifest
+    ? `${profileId}:${applicationId}:${manifest.application_id ?? ''}:${manifest.manifest_version ?? ''}:${manifest.manifest_id}`
+    : '';
+  const currentManifestBinding = useRef(manifestBindingKey);
+  currentManifestBinding.current = manifestBindingKey;
+
+  useEffect(() => {
+    return () => { downloadSequence.current += 1; };
+  }, [manifestBindingKey]);
+
+  useEffect(() => {
+    setDownloadError(null);
+    setDownloadingKey(null);
+  }, [manifestBindingKey]);
 
   useEffect(() => {
     const sequence = ++requestSequence.current;
@@ -171,5 +411,34 @@ export function ApplicationKitReview({profileId, applicationId}:{profileId:strin
     }
   }
 
-  return <ApplicationKitReviewView manifest={manifest} error={error} loading={loading} onPrepare={prepare}/>;
+  async function downloadArtifact(download:ApplicationKitArtifactDownload) {
+    const binding = currentManifestBinding.current;
+    if (!binding || downloadingKey) return;
+    const sequence = ++downloadSequence.current;
+    setDownloadError(null);
+    setDownloadingKey(download.key);
+    try {
+      const blob = await fetchArtifact(download);
+      if (downloadSequence.current !== sequence
+          || currentManifestBinding.current !== binding) return;
+      if (!(blob instanceof Blob) || blob.size === 0) {
+        throw new Error('APPLICATION_KIT_ARTIFACT_EMPTY');
+      }
+      saveArtifact(blob, download.filename);
+    } catch {
+      if (downloadSequence.current === sequence
+          && currentManifestBinding.current === binding) {
+        setDownloadError(
+          'The selected kit artifact could not be downloaded. No file was saved. Reload the kit and try again.',
+        );
+      }
+    } finally {
+      if (downloadSequence.current === sequence) setDownloadingKey(null);
+    }
+  }
+
+  return <ApplicationKitReviewView manifest={manifest} error={error} loading={loading}
+    onPrepare={prepare} profileId={profileId} applicationId={applicationId}
+    onDownloadArtifact={download => void downloadArtifact(download)}
+    downloadingKey={downloadingKey} downloadError={downloadError}/>;
 }

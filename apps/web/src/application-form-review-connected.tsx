@@ -1,6 +1,7 @@
 import { withRequestDeadline } from './api';
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { ApplicationAutomationPauseControl } from './application-automation-pause';
 import {
   ApplicationFormReview,
 } from './application-form-review';
@@ -85,12 +86,17 @@ export function ApplicationFormReviewCapabilityConnected({ profileId, applicatio
   }, [profileId, applicationId, scopeKey, fetcher]);
 
   if (!profileId || !applicationId) return <ApplicationFormReview status="unavailable" fields={[]} onInspect={() => {}} />;
-  if (!capability || capability.scopeKey !== scopeKey) return <section className="panel" aria-label="Application form review">
-    <h2>Application form review</h2>
-    <p role="status">Checking read-only form review availability…</p>
-  </section>;
-  if (capability.status !== 'supported') return <ApplicationFormReview status="unavailable" fields={[]} onInspect={() => {}} />;
-  return <ApplicationFormReviewConnected key={scopeKey} profileId={profileId} applicationId={applicationId} fetcher={fetcher} />;
+  return <>
+    <ApplicationAutomationPauseControl profileId={profileId} applicationId={applicationId} />
+    {!capability || capability.scopeKey !== scopeKey
+      ? <section className="panel" aria-label="Application form review">
+        <h2>Application form review</h2>
+        <p role="status">Checking read-only form review availability…</p>
+      </section>
+      : capability.status !== 'supported'
+        ? <ApplicationFormReview status="unavailable" fields={[]} onInspect={() => {}} />
+        : <ApplicationFormReviewConnected key={scopeKey} profileId={profileId} applicationId={applicationId} fetcher={fetcher} />}
+  </>;
 }
 
 /** Creates a read-only client for the latest durable inspection result in one selected scope. */
@@ -211,5 +217,11 @@ export function ApplicationFormReviewConnected({
       <p role="status" aria-live="polite">Loading saved form review…</p>
     </section>;
   }
-  return <ApplicationFormReview status={pendingScope === scopeKey ? 'pending' : current.status} fields={current.fields} onInspect={inspect} />;
+  return <ApplicationFormReview
+    status={pendingScope === scopeKey ? 'pending' : current.status}
+    fields={current.fields}
+    sourcePrecedence={current.sourcePrecedence ?? null}
+    ocr={current.ocr ?? null}
+    onInspect={inspect}
+  />;
 }

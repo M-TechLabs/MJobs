@@ -129,8 +129,8 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                         page = context.new_page()
                         page.set_default_timeout(8000)
                         for width, height, columns in (
-                                (1440, 1000, 2), (861, 1112, 2), (860, 1112, 1),
-                                (834, 1112, 1), (390, 844, 1)):
+                                (1440, 1000, 2), (1101, 1112, 2), (1100, 1112, 1),
+                                (860, 1112, 1), (834, 1112, 1), (390, 844, 1)):
                             with self.subTest(width=width, height=height):
                                 page.set_viewport_size({"width": width, "height": height})
                                 page.goto(origin, wait_until="domcontentloaded")

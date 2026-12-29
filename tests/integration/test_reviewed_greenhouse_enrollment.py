@@ -22,6 +22,7 @@ from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class ReviewedGreenhouseEnrollmentTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -75,7 +76,7 @@ class ReviewedGreenhouseEnrollmentTests(unittest.TestCase):
     def enroll(self):
         request = self.collect()
         queued = approve_discovery_request(self.store, request['id'], 'https://employer.example/',
-            request['revision'], confirm_company_identity=True)
+            request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.store, request))
         with patch.dict(os.environ, self.env), \
                 patch.object(PublicCompanyClient, '_request_once', lambda client, url, deadline: self.page(client, url, deadline)), \
                 patch.object(Greenhouse, '_get', lambda adapter, suffix, params=None: self.board(adapter, suffix, params)):

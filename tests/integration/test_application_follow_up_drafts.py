@@ -15,7 +15,9 @@ from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.tracking.applications import set_application_pipeline_status
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 import pytest
@@ -36,6 +38,7 @@ class ApplicationFollowUpDraftTests(unittest.TestCase):
                                  "email": "other@example.test"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.jobs = self.store.jobs("fixture")
         self.assertGreaterEqual(len(self.jobs), 2)
         self.client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.root,
@@ -218,6 +221,7 @@ class ApplicationFollowUpDraftTests(unittest.TestCase):
                     m.routes.c.id == application["route_id"]).values(
                         url=urlunsplit((live_origin.scheme, live_origin.netloc,
                                         old_url.path, old_url.query, old_url.fragment))))
+            record_mock_slot_reviews(self.store, application_id, origin)
             submitted = apply_mock(self.store, application_id, origin, self.root, submit=True)
         self.assertEqual(submitted["state"], "CONFIRMED")
         attempts_before_read = self.store.count("application_attempts")

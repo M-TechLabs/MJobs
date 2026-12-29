@@ -1,6 +1,10 @@
 import React from 'react';
 import { ApplicationRoutePreference, type ApplicationRoutePreferenceValue } from './application-route-preference';
 import {
+  ProfileApplicationRules,
+  type ProfileApplicationRulesValue,
+} from './application-rules-profile';
+import {
   CareerFactRejection,
   CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE,
@@ -72,10 +76,17 @@ export type ProfilePreferences = {
   career_goals: string;
   work_authorization: string;
   sponsorship_needs: string;
+  criminal_history_attestation: string;
+  minimum_age_attestation: string;
+  conflict_of_interest_disclosure: string;
+  legal_certifications: string;
+  non_compete_obligations: string;
   avoid_terms: string[];
   sensitive_answer_policies: SensitiveAnswerPolicyValue;
   company_discovery: CompanyDiscoveryPolicyValue;
   application_route_preference: ApplicationRoutePreferenceValue;
+  application_channel_policy?: 'SINGLE_APPLICATION' | 'SEPARATE_APPLICATIONS';
+  application_rules: ProfileApplicationRulesValue;
   form_preparation_enabled: boolean;
 };
 
@@ -96,6 +107,14 @@ const NAME_FIELDS: ReadonlyArray<{ key: keyof ProfileContact; label: string; aut
   { key: 'last_name', label: 'Last name', autoComplete: 'family-name' },
   { key: 'preferred_name', label: 'Preferred name', autoComplete: 'nickname' },
 ];
+
+const LEGAL_DECLARATIONS = [
+  { key: 'criminal_history_attestation', id: 'profile-criminal-history', label: 'Criminal history declaration' },
+  { key: 'minimum_age_attestation', id: 'profile-minimum-age', label: 'Minimum age declaration' },
+  { key: 'conflict_of_interest_disclosure', id: 'profile-conflicts', label: 'Conflicts of interest disclosure' },
+  { key: 'legal_certifications', id: 'profile-legal-certifications', label: 'Legal certifications' },
+  { key: 'non_compete_obligations', id: 'profile-non-compete', label: 'Non-compete obligations' },
+] as const;
 
 const ADDRESS_FIELDS: ReadonlyArray<{ key: keyof ProfileContact; label: string; autoComplete?: string }> = [
   { key: 'address_line1', label: 'Address line 1', autoComplete: 'address-line1' },
@@ -196,7 +215,7 @@ export type ProfileLedgerProps = {
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   onEditorChange: (next: ProfileRecord) => void;
   onContactChange: (key: keyof ProfileContact, value: string) => void;
-  onPreferenceChange: (key: keyof ProfilePreferences, value: unknown) => void;
+  onPreferenceChange: (key: keyof Omit<ProfilePreferences, 'application_channel_policy'>, value: unknown) => void;
   onAddFact: () => void;
   onEditFact: (index: number, change: Partial<ProfileFact>) => void;
   onRemoveFact: (index: number) => void;
@@ -738,6 +757,28 @@ export function ProfileLedger({
             </div>
           </div>
 
+          <div className="profile-field-group">
+            <h3>Legal declarations</h3>
+            <p>
+              Optional, in your own words. MJobs never guesses these, and saving one does not approve an
+              application answer or authorize submission. Blank, N/A or unsure wording such as “maybe”
+              or “I think” counts as not declared. To withdraw a declaration, clear it and save.
+            </p>
+            <div className="profile-field-grid">
+              {LEGAL_DECLARATIONS.map(declaration => (
+                <Field key={declaration.key} id={declaration.id} label={declaration.label}>
+                  <input
+                    maxLength={300}
+                    autoComplete="off"
+                    disabled={busy || loadingSelected}
+                    value={editor.preferences?.[declaration.key] || ''}
+                    onChange={event => onPreferenceChange(declaration.key, event.target.value)}
+                  />
+                </Field>
+              ))}
+            </div>
+          </div>
+
           <div
             className="profile-anchor-wrap profile-embedded-host"
             data-first-run-anchor="configure-application-preferences"
@@ -747,6 +788,34 @@ export function ProfileLedger({
               value={editor.preferences?.application_route_preference}
               onValueChange={preference => onPreferenceChange('application_route_preference', preference)}
               disabled={busy}
+            />
+          </div>
+
+          <div className="profile-field-group" aria-label="Application channel policy">
+            <Field
+              id="application-channel-policy"
+              label="Applications across distinct submission channels"
+              hint="Separate applications are created only when route evidence proves different submission systems. This preference never submits an application."
+            >
+              <select
+                value={editor.preferences?.application_channel_policy || 'SINGLE_APPLICATION'}
+                disabled={busy || loadingSelected}
+                onChange={event => onPreferenceChange(
+                  'application_channel_policy' as keyof Omit<ProfilePreferences, 'application_channel_policy'>,
+                  event.currentTarget.value,
+                )}
+              >
+                <option value="SINGLE_APPLICATION">Keep one application</option>
+                <option value="SEPARATE_APPLICATIONS">Track each proven channel separately</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className="profile-anchor-wrap profile-embedded-host">
+            <ProfileApplicationRules
+              value={editor.preferences?.application_rules || { enabled: false, rules: [] }}
+              onValueChange={rules => onPreferenceChange('application_rules', rules)}
+              disabled={busy || loadingSelected}
             />
           </div>
 

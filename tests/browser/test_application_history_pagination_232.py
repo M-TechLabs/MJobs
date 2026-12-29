@@ -1,5 +1,6 @@
 """Guarded mounted browser proof for scoped Pipeline application history."""
 import copy
+import gc
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -94,54 +95,81 @@ class ApplicationHistoryPagination232BrowserTests(unittest.TestCase):
                     page_errors=[]
                     page.on("pageerror",lambda error:page_errors.append(str(error)))
 
+                    closing = False
+
                     def record_history(response):
-                        if response.request.method!="GET" or "/applications" not in response.url:return
-                        query=dict(parse_qsl(urlsplit(response.url).query))
-                        payload=response.json()
-                        if query.get("view")=="history":
-                            if query.get("history_application_id"):targeted_reads.append((query,payload))
-                            else:history_reads.append((query,payload))
-                        elif urlsplit(response.url).path=="/applications":application_reads.append((query,payload))
+                        if closing or page.is_closed() or context.is_closed():
+                            return
+                        parsed = urlsplit(response.url)
+                        if response.request.method != "GET" or parsed.path != "/applications":
+                            return
+                        query = dict(parse_qsl(parsed.query))
+                        try:
+                            payload = response.json()
+                        except Exception:
+                            # Browser reload/shutdown can evict an in-flight
+                            # response body after navigation; never hide errors
+                            # while the page is still active and idle.
+                            if closing or page.is_closed() or context.is_closed():
+                                return
+                            raise
+                        if query.get("view") == "history":
+                            if query.get("history_application_id"):
+                                targeted_reads.append((query, payload))
+                            else:
+                                history_reads.append((query, payload))
+                        else:
+                            application_reads.append((query, payload))
 
-                    page.on("response",record_history)
-                    page.goto(origin,wait_until="domcontentloaded")
-                    page.locator("#active-profile").select_option("fixture")
-                    page.locator("details.workspace-tools > summary").click()
-                    page.get_by_role("button",name="Pipeline",exact=True).click()
+                    page.on("response", record_history)
+                    try:
+                        page.goto(origin,wait_until="domcontentloaded")
+                        page.locator("#active-profile").select_option("fixture")
+                        page.locator("details.workspace-tools > summary").click()
+                        page.get_by_role("button",name="Pipeline",exact=True).click()
 
-                    history=page.get_by_role("region",name="Application history",exact=True)
-                    expect(history).to_contain_text("Page 1 · showing 40 of 205 applications")
-                    expect(history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 204")).to_be_visible()
-                    pagination=history.get_by_role("region",name="Application history pagination")
-                    for page_number in range(2,7):
-                        pagination.get_by_role("button",name="Next applications").click()
-                        expect(history).to_contain_text(f"Page {page_number} · showing {5 if page_number==6 else 40} of 205 applications")
-                    expect(history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 000")).to_be_visible()
-                    history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 000").click()
-                    expect(page.get_by_role("heading",name="Application details")).to_be_visible()
-                    self.assertEqual(page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),"history-app-000")
+                        history=page.get_by_role("region",name="Application history",exact=True)
+                        expect(history).to_contain_text("Page 1 · showing 40 of 205 applications")
+                        expect(history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 204")).to_be_visible()
+                        pagination=history.get_by_role("region",name="Application history pagination")
+                        for page_number in range(2,7):
+                            pagination.get_by_role("button",name="Next applications").click()
+                            expect(history).to_contain_text(f"Page {page_number} · showing {5 if page_number==6 else 40} of 205 applications")
+                        expect(history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 000")).to_be_visible()
+                        history.get_by_role("button",name="Open application: Synthetic History Employer — Synthetic role 000").click()
+                        expect(page.get_by_role("heading",name="Application details")).to_be_visible()
+                        self.assertEqual(page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),"history-app-000")
 
-                    page.reload(wait_until="domcontentloaded")
-                    expect(page.get_by_role("heading",name="Application details")).to_be_visible()
-                    self.assertEqual(page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),"history-app-000")
-                    self.assertTrue(application_reads)
-                    self.assertTrue(history_reads)
-                    self.assertTrue(targeted_reads,"Older saved selection should use a profile-scoped summary lookup")
-                    self.assertEqual(application_reads[0][1].keys(),{"applications","pending_count"})
-                    self.assertEqual(len(application_reads[0][1]["applications"]),200)
-                    for query,payload in history_reads:
-                        self.assertEqual(query.get("profile_id"),"fixture")
-                        self.assertEqual(query.get("limit"),"40")
-                        self.assertEqual(payload.get("profile_id"),"fixture")
-                        self.assertEqual(payload.get("total_count"),205)
-                        self.assertLessEqual(len(payload.get("applications",[])),40)
-                    self.assertTrue(all(query.get("profile_id")=="fixture" for query,_ in targeted_reads))
-                    self.assertEqual(page_errors,[])
-                    self.assertEqual(external_requests,[])
-                    context.close();browser.close()
+                        page.reload(wait_until="domcontentloaded")
+                        expect(page.get_by_role("heading",name="Application details")).to_be_visible()
+                        self.assertEqual(page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),"history-app-000")
+                        self.assertTrue(application_reads)
+                        self.assertTrue(history_reads)
+                        self.assertTrue(targeted_reads,"Older saved selection should use a profile-scoped summary lookup")
+                        self.assertEqual(application_reads[0][1].keys(),{"applications","pending_count"})
+                        self.assertEqual(len(application_reads[0][1]["applications"]),200)
+                        for query,payload in history_reads:
+                            self.assertEqual(query.get("profile_id"),"fixture")
+                            self.assertEqual(query.get("limit"),"40")
+                            self.assertEqual(payload.get("profile_id"),"fixture")
+                            self.assertEqual(payload.get("total_count"),205)
+                            self.assertLessEqual(len(payload.get("applications",[])),40)
+                        self.assertTrue(all(query.get("profile_id")=="fixture" for query,_ in targeted_reads))
+                        self.assertEqual(page_errors,[])
+                        self.assertEqual(external_requests,[])
+                    finally:
+                        closing = True
+                        page.remove_listener("response", record_history)
+                        context.close()
+                        browser.close()
             finally:
                 server.should_exit=True
-                thread.join(timeout=10);sock.close();store.engine.dispose()
+                thread.join(timeout=10)
+                sock.close()
+                store.engine.dispose()
+                app=None
+                del store
+                gc.collect()
                 self.assertFalse(thread.is_alive(),"Isolated test API must stop")
 
 

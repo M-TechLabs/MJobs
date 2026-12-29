@@ -15,6 +15,7 @@ from services.applications.preflight import (
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
 from tests.answer_approval_fixtures import approved_preflight
+from tests.answer_review_fixtures import build_preflight_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -67,6 +68,7 @@ class ApplicationPreflightTests(unittest.TestCase):
         self.assertNotIn("Controlled fictional", str(result))
 
     def test_missing_optional_answer_does_not_fail_required_question_preflight(self):
+        route = {"provider": "mock-ats", "tenant": "example", "requisition": "B"}
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
@@ -76,9 +78,16 @@ class ApplicationPreflightTests(unittest.TestCase):
                  "requirements": {"answer_ids": ["not-saved"]}},
             ],
         }
+        reviews = build_preflight_reviews(
+            PROFILE, "app-optional-test", route, questionnaire, question_ids={"country"},
+        )
 
         result = approved_preflight(PROFILE, {"provider": "mock-ats", "tenant": "example",
                                                    "requisition": "B"}, questionnaire, set())
+        result = build_preflight_result(
+            PROFILE, route, questionnaire, set(),
+            application_id="app-optional-test", reviewed_answers=reviews,
+        )
 
         self.assertEqual(result["result"], "PASS")
         self.assertEqual(result["missing"], [])

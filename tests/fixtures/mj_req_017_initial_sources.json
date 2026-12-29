@@ -273,6 +273,18 @@
         "docs/evidence/2026-12-24-mj-req-070-more-vendor-endpoints.json"
       ],
       "pending_prs": []
+    },
+    {
+      "provider": "smartrecruiters",
+      "disposition": "SUPPORTED_EMPLOYER_BOARD",
+      "registered": true,
+      "strategy": "API",
+      "features": ["APPLICATION_REDIRECT", "DISCOVERY", "JOB_DETAIL", "REMOTE_METADATA", "SALARY"],
+      "evidence": [
+        "services/discovery/sources/smartrecruiters.py",
+        "tests/unit/test_public_ats_endpoint_collectors_71.py"
+      ],
+      "pending_prs": [2209]
     }
   ],
   "future_providers": [

@@ -173,7 +173,7 @@ fetching and again before import under the existing source lock order. Collectio
 refreshes update source facts while preserving enabled, priority, origin and automatic
 discovery choices from the locked source row. They do not replay a caller's older
 control snapshot. Explicit source upserts retain their existing choice-setting behavior.
-When an enabled Greenhouse/Lever API collector is bound to exactly one enabled,
+When an enabled Greenhouse/Lever/Workable API collector is bound to exactly one enabled,
 automatically discovered, verified employer source and fails structurally or reaches
 three consecutive retryable failures, the collector submits one bounded profile-scoped
 `KNOWN_SOURCE_BROKEN` rediscovery trigger for that source; the discovery worker

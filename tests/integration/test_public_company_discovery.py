@@ -737,15 +737,15 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                 self.assertEqual(len(discovery_results), 1,
                                  f'expected one discovery result, got {discovery_results!r}')
                 self.assertEqual(discovery_results[0]['feed_errors'], [
-                    {'feed_index': 1, 'strategy': 'PUBLIC_JSON', 'error_code': 'HTTP_STATUS_ERROR'},
-                    {'feed_index': 2, 'strategy': 'RSS', 'error_code': 'HTTP_STATUS_ERROR'},
+                    {'feed_index': 1, 'strategy': 'RSS', 'error_code': 'HTTP_STATUS_ERROR'},
+                    {'feed_index': 2, 'strategy': 'PUBLIC_JSON', 'error_code': 'HTTP_STATUS_ERROR'},
                 ])
                 self.assertEqual(seen, [
                     f'https://{domain}/robots.txt',
                     f'https://{domain}/',
                     f'https://{domain}/careers',
-                    f'https://{domain}/jobs.json',
                     f'https://{domain}/jobs.atom',
+                    f'https://{domain}/jobs.json',
                 ])
                 self.assertNotIn(f'https://{domain}/roles/role-{tag}', seen)
 
@@ -779,7 +779,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                     self.assertEqual(connection.execute(select(m.routes.c.id).where(
                         m.routes.c.company_id == resolved['company_id'])).all(), [])
                 self.assertEqual(feed_requests, {
-                    '/jobs.json': 1,
+                    '/jobs.json': 0,
                     '/jobs.atom': 1,
                 })
                 self.assertNotIn(f'https://{domain}/roles/role-{tag}', seen)

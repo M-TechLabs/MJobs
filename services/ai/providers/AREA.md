@@ -60,6 +60,25 @@ reset when the process restarts. Stops apply to spend already recorded by the
 engine; requests admitted concurrently before that spend is recorded can
 overshoot a ceiling.
 
+The checked-in `compose.yml` forwards the optional settings
+`MJOBS_AI_TASK_BUDGETS_USD`, `MJOBS_AI_PROVIDER_BUDGETS_USD`,
+`MJOBS_AI_BUDGET_WARNING_THRESHOLD`, `MJOBS_AI_RATE_LIMIT_GLOBAL`,
+`MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE`, `MJOBS_AI_RATE_LIMIT_AZURE_OPENAI`,
+`MJOBS_AI_RATE_WINDOW_SECONDS` and `MJOBS_AI_SHARED_ADMISSION_REQUIRED` through
+the shared `x-runtime` environment anchor, so the API, `ai-worker` and other
+runtime workers receive the same values while `migrate` does not. `.env.example`
+documents safe defaults that preserve current behavior: empty task and provider
+budget maps, warning threshold `0.8`, empty global and per-provider rate limits,
+rate window `60` seconds, and `MJOBS_AI_SHARED_ADMISSION_REQUIRED=false`. These
+controls never enable a provider, authorize paid calls or enable external
+submission. Recreate the runtime services with `docker compose up -d` after
+changing `.env`; restart native processes to reload their environment. Shared
+admission requires `MJOBS_DATABASE_URL` (the Compose runtime entrypoint derives
+it from the runtime credential file) and a migrated durable schema; configured
+budget maps then use the shared budget ledger, while disabled shared admission
+keeps the process-local behavior described above. Invalid values fail closed
+when the shared telemetry engine is initialized.
+
 When shared admission is enabled with the migrated budget ledger, the same
 task/provider/workspace ceilings reserve an integer USD-micro liability per
 attempt through `AdmissionBudget` (task scopes included), settle known cost

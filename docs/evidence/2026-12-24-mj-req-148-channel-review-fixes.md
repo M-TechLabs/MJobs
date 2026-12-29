@@ -1,0 +1,60 @@
+# MJ-REQ-148 channel review fixes
+
+Issue #149; draft PR #1966, branch `MulattoTech/dsh-149`. Reviewed head
+`bc298c72ded80bc2a5648d3c6f9fc4547342ca6c`; fix source commit
+`b11ff84f85de67452732e896e2301a21e1493aef`. Disposition: **PARTIAL**. Canonical
+acceptance records are unchanged.
+
+## Findings fixed
+
+- `services/applications/external_capture.py`: removed the legacy-ID fallback
+  that bypassed the multi-channel ambiguity guard. When multiple applications
+  exist for a job/profile and the resolved route matches none of them, capture
+  now raises `ExternalCaptureConflict` (HTTP 409) instead of attaching the
+  report to the legacy primary application.
+- `apps/api/daily_review_inbox_routes.py`: removed the application row limit
+  keyed to `len(job_ids)`. Every channel application across the matched jobs is
+  read so blockers on additional applications or other jobs are not truncated.
+
+## Regression tests
+
+- `tests/integration/test_distinct_application_channels_148.py`: two saved
+  channel applications plus an external report for an unmatched third route
+  returns 409, leaves both applications unchanged, and records no
+  `EXTERNAL_APPLICATION_CAPTURE` audit event.
+- `tests/integration/test_daily_review_inbox_routes_461.py`: two matched jobs
+  with two channel applications each still surface the blocker on the later
+  job's second application.
+
+## Verification
+
+- Targeted headless pytest on Windows: `tests/integration/test_distinct_application_channels_148.py`,
+  `tests/integration/test_daily_review_inbox_routes_461.py`,
+  `tests/integration/test_external_application_capture.py`,
+  `tests/unit/test_daily_review_inbox.py`: 38 passed.
+- `git diff --check` and commit provenance PASS on source commit
+  `b11ff84f85de67452732e896e2301a21e1493aef`.
+- NOT_RUN: PostgreSQL migration execution, Redis, browser/Chromium E2E, live
+  providers, full unit/integration suites, hosted checks. External submission
+  remains OFF.
+
+## Follow-up review fix (head 823d21382)
+
+Reviewed head `823d21382273e89b8f438c244846f5f02ef7159e`; fix source commit
+`a57839b534047b3133a9c9b49b3ee4b84400763a`.
+
+- `apps/api/daily_review_inbox_routes.py`: per-job attention timestamps now
+  aggregate with max across every active channel application instead of
+  overwriting `result[job_id]` with each application row's own latest time, so
+  a newer blocker is never reported with an older time or dropped from the
+  daily inbox.
+- Regression test: `test_attention_keeps_latest_blocker_across_channel_applications`
+  in `tests/integration/test_daily_review_inbox_routes_461.py` creates two
+  channel applications for one job with blockers at 16:50 and 16:00 and asserts
+  the inbox reports 16:50.
+- Verification: targeted headless pytest on Windows
+  (`tests/integration/test_daily_review_inbox_routes_461.py`,
+  `tests/unit/test_daily_review_inbox.py`): 26 passed; `git diff --check` PASS;
+  commit provenance PASS on `a57839b534047b3133a9c9b49b3ee4b84400763a`.
+  PostgreSQL, Redis, browser/Chromium E2E, live providers, full suites and
+  hosted checks remain NOT_RUN; external submission remains OFF.

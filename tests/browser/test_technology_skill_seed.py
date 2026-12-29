@@ -138,7 +138,7 @@ class TechnologySkillSeedBrowserTests(unittest.TestCase):
                         "Entra ID, Azure, Group Policy, VMware, Hyper-V, DNS, DHCP, Intune, Rubrik, SAN, NAS",
                         exact=True)
                     expect(search_summary).to_be_visible()
-                    page.get_by_role("button", name="Jobs 0", exact=True).click()
+                    page.get_by_role("button", name="Jobs", exact=True).click()
                     saved_search = page.get_by_label("Saved search profile", exact=True).last
                     with page.expect_response(lambda response:
                             urlsplit(response.url).path == "/jobs" and

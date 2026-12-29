@@ -133,10 +133,12 @@ def run(project, archive):
     # Snapshot verified bytes as restore_backup does: later source edits cannot swap the dump.
     with tempfile.TemporaryDirectory(prefix='.migration-snapshot-',dir=archive.parent) as directory:
         snapshot=Path(directory)
+        backup._restrict_private_artifact_directory(snapshot)
         dump=snapshot/'database.dump'
         expected_dump=verified_archive()['files']['database.dump']
         source_dump=archive/'database.dump'
         if backup._has_link_ancestor(source_dump): raise guard.MigrationRefused('Unsafe dump path')
+        with backup._open_private_binary(dump): pass
         shutil.copyfile(source_dump,dump,follow_symlinks=False)
         if dump.is_symlink() or backup.checksum(dump)!=expected_dump:
             raise guard.MigrationRefused('Backup changed before migration snapshot')
@@ -152,6 +154,7 @@ def run(project, archive):
                  'dump_size':dump.stat().st_size,'archive_sha256':backup.checksum(archive/'manifest.json'),
                  'project':project,'postgres_container':pg['container'],'database_volume':pg['volumes']['database']}
         receipt_path=snapshot/'receipt.pending'; receipt_path.write_text(json.dumps(receipt),encoding='utf8')
+        backup._restrict_private_artifact_tree(snapshot)
         destination=VOLUME_PATH+'/'+run_id
         execute('mkdir','-m','700','--',destination,action='Create private migration run')
         for local,name in ((dump,'database.dump'),(receipt_path,'receipt.pending')):

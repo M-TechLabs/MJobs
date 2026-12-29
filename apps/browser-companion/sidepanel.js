@@ -36,6 +36,9 @@ const resumeSaveStatus = byId('resume-save-status');
 const coverPreviewButton = byId('cover-preview-button');
 const coverStatus = byId('cover-status');
 const coverResult = byId('cover-result');
+const coverEditor = byId('cover-editor');
+const coverEditPreviewButton = byId('cover-edit-preview-button');
+const coverEditStatus = byId('cover-edit-status');
 const MAX_RESCANS = 2;
 const RESCAN_DELAY_MS = 250;
 
@@ -83,6 +86,7 @@ let offlineRevision = 0;
 let profileListLoaded = false;
 let rememberedProfileId = '';
 let coverPreviewState = null;
+let coverSaveUi = null;
 let resumeEditState = null;
 
 function sharedTaxonomy() {
@@ -436,10 +440,102 @@ function resetDraftReview(message = 'Match this page to a saved job to enable re
   updateDraftButtons();
 }
 
+function ensureCoverSaveUi() {
+  if (coverSaveUi) return coverSaveUi;
+  const container = document.createElement('div');
+  container.id = 'cover-save-controls';
+  const heading = document.createElement('h3');
+  heading.textContent = 'Approve and save for an application';
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = 'Optional. Load an eligible existing MJobs application for this job, confirm you reviewed this exact preview, and save it as the next immutable document revision. Nothing is submitted.';
+  const loadAppsButton = document.createElement('button');
+  loadAppsButton.type = 'button';
+  loadAppsButton.id = 'cover-load-apps-button';
+  loadAppsButton.textContent = 'Load existing application to save';
+  const fields = document.createElement('div');
+  fields.id = 'cover-approval-fields';
+  fields.hidden = true;
+  const appLabel = document.createElement('label');
+  appLabel.setAttribute('for', 'cover-application-select');
+  appLabel.textContent = 'Target application';
+  const appSelect = document.createElement('select');
+  appSelect.id = 'cover-application-select';
+  const reviewLabel = document.createElement('label');
+  reviewLabel.className = 'field-use';
+  reviewLabel.setAttribute('for', 'cover-reviewed');
+  const reviewedCheck = document.createElement('input');
+  reviewedCheck.type = 'checkbox';
+  reviewedCheck.id = 'cover-reviewed';
+  reviewedCheck.disabled = true;
+  const reviewText = document.createElement('span');
+  reviewText.textContent = 'I reviewed this exact cover letter preview and want to approve and save it for this application';
+  reviewLabel.append(reviewedCheck);
+  reviewLabel.append(reviewText);
+  const saveCoverButton = document.createElement('button');
+  saveCoverButton.type = 'button';
+  saveCoverButton.id = 'cover-save-button';
+  saveCoverButton.className = 'primary';
+  saveCoverButton.textContent = 'Approve and save reviewed cover letter';
+  saveCoverButton.disabled = true;
+  fields.append(appLabel);
+  fields.append(appSelect);
+  fields.append(reviewLabel);
+  fields.append(saveCoverButton);
+  const saveStatus = document.createElement('p');
+  saveStatus.id = 'cover-save-status';
+  saveStatus.className = 'hint';
+  saveStatus.setAttribute('role', 'status');
+  saveStatus.setAttribute('aria-live', 'polite');
+  container.append(heading);
+  container.append(note);
+  container.append(loadAppsButton);
+  container.append(fields);
+  container.append(saveStatus);
+  coverResult.append(container);
+
+  loadAppsButton.addEventListener('click', () => { void loadCoverLetterApplications(); });
+  appSelect.addEventListener('change', () => {
+    const state = coverPreviewState;
+    if (!state || state.busy) return;
+    state.selectedApplicationId = appSelect.value || '';
+    reviewedCheck.checked = false;
+    reviewedCheck.disabled = !state.selectedApplicationId || state.saved === true;
+    saveCoverButton.disabled = true;
+  });
+  reviewedCheck.addEventListener('change', () => {
+    const state = coverPreviewState;
+    saveCoverButton.disabled = !(state && !state.busy && !state.saved
+      && state.selectedApplicationId && reviewedCheck.checked);
+  });
+  saveCoverButton.addEventListener('click', () => { void saveReviewedCoverLetter(); });
+
+  coverSaveUi = { container, loadAppsButton, fields, appSelect, reviewedCheck, saveCoverButton, saveStatus };
+  return coverSaveUi;
+}
+
+function resetCoverSaveControls() {
+  if (!coverSaveUi) return;
+  coverSaveUi.fields.hidden = true;
+  coverSaveUi.appSelect.replaceChildren();
+  coverSaveUi.appSelect.value = '';
+  coverSaveUi.appSelect.disabled = false;
+  coverSaveUi.loadAppsButton.disabled = false;
+  coverSaveUi.reviewedCheck.checked = false;
+  coverSaveUi.reviewedCheck.disabled = true;
+  coverSaveUi.saveCoverButton.disabled = true;
+  coverSaveUi.saveStatus.textContent = '';
+}
+
 function resetCoverPreview(message = 'Match this page to a saved job to enable a cover letter preview.') {
   coverPreviewState = null;
   coverResult.hidden = true;
-  for (const id of ['cover-before', 'cover-after', 'cover-diff', 'cover-facts', 'cover-baseline-note']) {
+  coverEditor.value = '';
+  coverEditor.disabled = true;
+  coverEditPreviewButton.disabled = true;
+  coverEditStatus.textContent = 'Load and verify a draft before editing.';
+  resetCoverSaveControls();
+  for (const id of ['cover-before', 'cover-after', 'cover-diff', 'cover-facts', 'cover-claims', 'cover-baseline-note']) {
     byId(id).textContent = '';
   }
   coverStatus.textContent = message;
@@ -1806,22 +1902,274 @@ async function previewCoverLetter() {
       stop('The cover letter preview could not be verified against your approved facts, so it is not shown. Nothing was saved or submitted.');
       return;
     }
-    coverPreviewState = { identity: reviewed.identity, previewText: reviewed.previewText };
+    coverPreviewState = {
+      identity: reviewed.identity,
+      previewText: reviewed.previewText,
+      reviewedPreview: reviewed,
+      editedReview: null,
+      applications: [],
+      selectedApplicationId: '',
+      saved: false,
+      busy: false,
+    };
+    coverEditor.value = reviewed.previewText;
+    coverEditor.disabled = !reviewed.companyClaimsHaveSources;
+    coverEditPreviewButton.disabled = !reviewed.companyClaimsHaveSources;
+    coverEditStatus.textContent = reviewed.companyClaimsHaveSources
+      ? 'Edit the draft, then preview your exact changes before saving.'
+      : 'Editing is blocked because the company claim has no source sentence to preserve.';
     byId('cover-before').textContent = reviewed.beforeText === null ? '' : reviewed.beforeText;
     byId('cover-after').textContent = reviewed.previewText;
+    byId('cover-claims').textContent = reviewed.companyClaimsText
+      || 'This letter includes no company information.';
     byId('cover-diff').textContent = reviewed.beforeText === null
       ? 'No earlier preview to compare.' : adapter.textDiff(reviewed.beforeText, reviewed.previewText);
     byId('cover-baseline-note').textContent = reviewed.beforeText === null
-      ? 'First verified preview for this job. Change style or length and preview again to see before/after changes.'
-      : `Compared with your previous verified preview (${reviewed.beforeStyle}, ${reviewed.beforeLength}). Read-only: nothing was saved or submitted.`;
+      ? 'First verified preview for this job. Edit the text and preview before saving.'
+      : `Compared with your previous verified preview (${reviewed.beforeStyle}, ${reviewed.beforeLength}). Edit and preview your changes before saving.`;
     byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
       `${fact.factId} — ${fact.source} (${fact.kind})${fact.matchedTerms.length ? ` · matched: ${fact.matchedTerms.join(', ')}` : ''}`).join('\n')
       + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Preview only: no document was saved and nothing was submitted.`;
+    ensureCoverSaveUi();
+    resetCoverSaveControls();
     coverResult.hidden = false;
     coverPreviewButton.disabled = false;
     coverStatus.textContent = 'Cover letter preview ready for your review.';
   } catch {
     stop('Could not prepare a verified cover letter preview. Nothing was saved or submitted.');
+  }
+}
+
+function previewEditedCoverLetter() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  if (!adapter || !state || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) {
+    resetCoverPreview('Match this page to a saved job before editing a cover letter.');
+    return;
+  }
+  const editedText = coverEditor.value.replace(/\n+$/, '');
+  const reviewed = adapter.adaptCoverLetterEdit({ reviewed: state.reviewedPreview, text: editedText });
+  state.editedReview = null;
+  resetCoverSaveControls();
+  if (reviewed.status !== 'READY_FOR_REVIEW') {
+    coverEditStatus.textContent = 'The edited draft could not be verified. Keep every source-grounded company claim unchanged and review a nonempty draft within the size limit.';
+    return;
+  }
+  state.editedReview = reviewed;
+  coverEditor.value = reviewed.afterText;
+  state.previewText = reviewed.afterText;
+  byId('cover-before').textContent = reviewed.beforeText;
+  byId('cover-after').textContent = reviewed.afterText;
+  byId('cover-diff').textContent = adapter.textDiff(reviewed.beforeText, reviewed.afterText);
+  byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
+    `${fact.factId} — ${fact.source} (${fact.kind})`).join('\n')
+    + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Company claim source sentences remain visible above.`;
+  coverEditStatus.textContent = 'Edited draft preview ready. MJobs will check every added or changed sentence against approved facts and company source sentences before saving.';
+}
+
+async function loadCoverLetterApplications() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  const ui = ensureCoverSaveUi();
+  if (!adapter || !state || !state.editedReview || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) {
+    resetCoverPreview('Match this page to a saved job before approving a cover letter.');
+    return;
+  }
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  state.busy = true;
+  state.applications = [];
+  state.selectedApplicationId = '';
+  ui.loadAppsButton.disabled = true;
+  ui.fields.hidden = true;
+  ui.appSelect.replaceChildren();
+  ui.reviewedCheck.checked = false;
+  ui.reviewedCheck.disabled = true;
+  ui.saveCoverButton.disabled = true;
+  ui.saveStatus.textContent = 'Loading eligible applications for this job…';
+  try {
+    const result = await apiRequest(`/applications?profile_id=${encodeURIComponent(scope.profileId)}`);
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const rows = result && Array.isArray(result.applications) ? result.applications : [];
+    const eligible = [];
+    for (const row of rows) {
+      const valid = adapter.validateCoverLetterApplication(row, { profileId: scope.profileId, jobId: job.id });
+      if (valid) eligible.push(valid);
+    }
+    state.busy = false;
+    ui.loadAppsButton.disabled = false;
+    if (!eligible.length) {
+      ui.saveStatus.textContent = 'No eligible existing application for this job was found in MJobs. Create or prepare one in MJobs first.';
+      return;
+    }
+    state.applications = eligible;
+    for (const app of eligible) {
+      const option = document.createElement('option');
+      option.value = app.applicationId;
+      option.textContent = `${app.state} · document v${app.baseDocumentVersion} · ${app.applicationId.slice(0, 12)}`;
+      ui.appSelect.append(option);
+    }
+    state.selectedApplicationId = eligible[0].applicationId;
+    ui.appSelect.value = state.selectedApplicationId;
+    ui.fields.hidden = false;
+    ui.reviewedCheck.checked = false;
+    ui.reviewedCheck.disabled = false;
+    ui.saveCoverButton.disabled = true;
+    ui.saveStatus.textContent = `Found ${eligible.length} eligible application${eligible.length === 1 ? '' : 's'}. Review this exact preview before approving and saving.`;
+  } catch {
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    state.busy = false;
+    ui.loadAppsButton.disabled = false;
+    ui.saveStatus.textContent = 'Could not load applications from MJobs. Nothing was saved.';
+  }
+}
+
+async function saveReviewedCoverLetter() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  const ui = coverSaveUi;
+  if (!adapter || !state || !ui || state.busy || state.saved || !ui.reviewedCheck.checked
+      || !state.selectedApplicationId || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) return;
+  const app = state.applications.find(item => item.applicationId === state.selectedApplicationId);
+  if (!app) return;
+  const scope = currentCaptureScope();
+  const identity = state.identity;
+  const appPath = `/profiles/${encodeURIComponent(scope.profileId)}/applications/${encodeURIComponent(app.applicationId)}`;
+  state.busy = true;
+  ui.loadAppsButton.disabled = true;
+  ui.appSelect.disabled = true;
+  ui.reviewedCheck.disabled = true;
+  ui.saveCoverButton.disabled = true;
+  ui.saveStatus.textContent = 'Approving, saving, and reading back the reviewed cover letter…';
+  try {
+    const reviewedText = state.editedReview.afterText;
+    const previewSha256 = await adapter.sha256Hex(reviewedText);
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const requestDigest = await adapter.sha256Hex(JSON.stringify([
+      scope.profileId, app.applicationId, identity.canonicalJobId, app.baseDocumentVersion,
+      identity.profileVersion, identity.jobFingerprint,
+      identity.style, identity.length, previewSha256,
+    ]));
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const requestId = `cover-letter-review:${requestDigest}`;
+    const [freshAppRaw, freshDocsRaw] = await Promise.all([
+      apiRequest(appPath),
+      apiRequest(`${appPath}/documents`),
+    ]);
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const freshApp = adapter.validateCoverLetterApplication(freshAppRaw, {
+      profileId: scope.profileId, jobId: identity.canonicalJobId,
+    });
+    if (!freshApp || freshApp.applicationId !== app.applicationId
+        || freshApp.baseDocumentVersion !== app.baseDocumentVersion
+        || freshApp.profileVersion !== app.profileVersion
+        || freshApp.state !== app.state) {
+      state.busy = false;
+      ui.loadAppsButton.disabled = false;
+      ui.appSelect.disabled = false;
+      ui.reviewedCheck.checked = false;
+      ui.reviewedCheck.disabled = false;
+      ui.saveCoverButton.disabled = true;
+      ui.saveStatus.textContent = 'The application changed in MJobs. Reload the application and preview again before saving.';
+      return;
+    }
+    const existingDocs = freshDocsRaw && Array.isArray(freshDocsRaw.documents) ? freshDocsRaw.documents : null;
+    if (!existingDocs) throw new Error('documents');
+    const targetVersion = app.baseDocumentVersion + 1;
+    const occupied = existingDocs.some(row => row && row.kind === 'cover-letter' && row.version === targetVersion);
+    let saved = null;
+    let replayed = false;
+    if (occupied) {
+      saved = await adapter.validateReviewedCoverLetterReadback({
+        documents: existingDocs,
+        expected: {
+          applicationId: app.applicationId, profileId: scope.profileId,
+          jobId: identity.canonicalJobId, profileVersion: identity.profileVersion,
+          jobFingerprint: identity.jobFingerprint, baseDocumentVersion: app.baseDocumentVersion,
+          previewSha256, requestId, style: identity.style, length: identity.length,
+        },
+      });
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      if (!saved) {
+        state.busy = false;
+        ui.loadAppsButton.disabled = false;
+        ui.appSelect.disabled = false;
+        ui.reviewedCheck.checked = false;
+        ui.reviewedCheck.disabled = false;
+        ui.saveCoverButton.disabled = true;
+        ui.saveStatus.textContent = 'A different approved cover letter already exists for the next revision. Review document history in MJobs.';
+        return;
+      }
+      replayed = true;
+    } else {
+      const receipt = await apiRequest(`${appPath}/cover-letter-reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expected_profile_version: identity.profileVersion,
+          expected_job_fingerprint: identity.jobFingerprint,
+          expected_base_document_version: app.baseDocumentVersion,
+          style: identity.style,
+          length: identity.length,
+          preview_sha256: previewSha256,
+          reviewed_text: reviewedText,
+          request_id: requestId,
+        }),
+      });
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      const validated = adapter.validateCoverLetterSaveReceipt({
+        receipt,
+        expected: {
+          applicationId: app.applicationId,
+          baseDocumentVersion: app.baseDocumentVersion,
+          previewSha256,
+        },
+      });
+      if (!validated) throw new Error('receipt');
+      const afterDocsRaw = await apiRequest(`${appPath}/documents`);
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      saved = await adapter.validateReviewedCoverLetterReadback({
+        documents: afterDocsRaw && Array.isArray(afterDocsRaw.documents) ? afterDocsRaw.documents : null,
+        expected: {
+          documentId: validated.documentId,
+          applicationId: app.applicationId,
+          profileId: scope.profileId,
+          jobId: identity.canonicalJobId,
+          profileVersion: identity.profileVersion,
+          jobFingerprint: identity.jobFingerprint,
+          baseDocumentVersion: app.baseDocumentVersion,
+          previewSha256,
+          requestId,
+          style: identity.style,
+          length: identity.length,
+          sha256: validated.sha256,
+        },
+      });
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      if (!saved) throw new Error('readback');
+      replayed = validated.replayed;
+    }
+    state.busy = false;
+    state.saved = true;
+    ui.loadAppsButton.disabled = false;
+    ui.appSelect.disabled = true;
+    ui.reviewedCheck.disabled = true;
+    ui.saveCoverButton.disabled = true;
+    ui.saveStatus.textContent = `Approved and saved reviewed cover letter revision ${saved.version}${replayed ? ' (already saved)' : ''} for application ${app.applicationId}. The revision was read back from MJobs. Nothing was submitted or sent to the employer.`;
+  } catch {
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    state.busy = false;
+    ui.loadAppsButton.disabled = false;
+    ui.appSelect.disabled = false;
+    ui.reviewedCheck.disabled = false;
+    ui.saveCoverButton.disabled = !ui.reviewedCheck.checked;
+    ui.saveStatus.textContent = 'Save could not be confirmed by durable readback. Nothing was confirmed as saved; reload and review before retrying.';
   }
 }
 
@@ -1903,6 +2251,13 @@ resumeTemplateSelect.addEventListener('change', () => {
   renderResumeEditor();
 });
 coverPreviewButton.addEventListener('click', () => { void previewCoverLetter(); });
+coverEditPreviewButton.addEventListener('click', previewEditedCoverLetter);
+coverEditor.addEventListener('input', () => {
+  if (!coverPreviewState) return;
+  coverPreviewState.editedReview = null;
+  resetCoverSaveControls();
+  coverEditStatus.textContent = 'Draft changed. Preview your exact edits before saving.';
+});
 profileSelect.addEventListener('change', () => {
   void chrome.storage.local.set({ profileId: selectedProfileId() });
   rememberedProfileId = selectedProfileId();

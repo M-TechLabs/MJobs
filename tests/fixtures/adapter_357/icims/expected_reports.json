@@ -56,7 +56,7 @@
         "id": "auth",
         "name": "authorization",
         "required": true,
-        "review_reason": "UNKNOWN_QUESTION",
+        "review_reason": "SENSITIVE_FIELD",
         "type": "select"
       },
       {
@@ -268,25 +268,25 @@
         "id": "hidden-email",
         "name": "email",
         "required": false,
-        "review_reason": "UNSUPPORTED_FIELD_TYPE",
+        "review_reason": "AMBIGUOUS_FIELD",
         "type": "other"
       },
       {
         "id": "submit-email",
         "name": "email",
         "required": false,
-        "review_reason": "UNSUPPORTED_FIELD_TYPE",
+        "review_reason": "AMBIGUOUS_FIELD",
         "type": "other"
       },
       {
         "id": "range-email",
         "name": "email",
         "required": false,
-        "review_reason": "UNSUPPORTED_FIELD_TYPE",
+        "review_reason": "AMBIGUOUS_FIELD",
         "type": "other"
       }
     ],
-    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "reason": "AMBIGUOUS_CONTROL_IDENTITY",
     "status": "REVIEW_REQUIRED"
   },
   "wrapped_textarea.html": {

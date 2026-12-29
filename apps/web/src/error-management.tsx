@@ -63,7 +63,8 @@ type Props = {
   discoveryActivity: DiscoveryActivity[];
   onRetryOperation: (operation: DiagnosticOperation) => void;
   onDismissOperation: (operation: DiagnosticOperation) => void;
-  onReviewDiscovery: (row: DiscoveryRequest, website: string, confirmCompanyIdentity: boolean) => Promise<void>;
+  onReviewDiscovery: (row: DiscoveryRequest, website: string, confirmCompanyIdentity: boolean,
+    confirmedCompanyName: string | undefined) => Promise<void>;
   onDismissDiscovery: (row: DiscoveryRequest) => Promise<void>;
   onOpenJob: (jobId: string) => void;
   onOpenApplication: (applicationId: string) => void;

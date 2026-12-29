@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.company_context import company_identity_verified
 from services.discovery.sources.collect import collect_source, configure_source
 from services.documents.cover_letter_preview import (
     build_cover_letter_preview,
@@ -18,6 +19,7 @@ from services.documents.cover_letter_preview import (
 )
 from services.documents.errors import PreparationError
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 RAW = {
@@ -100,6 +102,7 @@ class StructuredPostingDescriptionPreviewTests(unittest.TestCase):
 
         self.assertEqual(result["jobs_seen"], 1)
         saved_job = self.store.jobs("fixture")[0]
+        verify_job_company(self.store, saved_job)
         self.assertEqual(saved_job["description"], EXPECTED_DESCRIPTION)
         self.assertNotIn("script-sentinel", saved_job["description"])
         self.assertNotIn("style-sentinel", saved_job["description"])
@@ -123,12 +126,17 @@ class StructuredPostingDescriptionPreviewTests(unittest.TestCase):
         self.assertEqual(snapshot["sha256"], raw_checksum)
 
         profile = self.store.profile("fixture")
+        with self.store.engine.connect() as connection:
+            verified_identity = company_identity_verified(
+                connection, saved_job["id"], saved_job["company_id"], "fixture")
+        self.assertTrue(verified_identity)
         preview = build_cover_letter_preview(
             profile,
             persisted_job,
             profile["facts"],
             expected_profile_version=profile["version"],
             expected_job_fingerprint=cover_letter_preview_fingerprint(persisted_job),
+            company_identity_verified=verified_identity,
             length="detailed",
         )
         self.assertEqual(preview["status"], "READY")
@@ -157,6 +165,7 @@ class StructuredPostingDescriptionPreviewTests(unittest.TestCase):
                 profile["facts"],
                 expected_profile_version=profile["version"],
                 expected_job_fingerprint=cover_letter_preview_fingerprint(job),
+                company_identity_verified=True,
             )
 
         self.assertEqual(raised.exception.code, "COVER_LETTER_JOB_CONTEXT_MISSING")

@@ -9,7 +9,7 @@ export type ApplicationRouteDiscoveryResult = {
 };
 
 export const BLOCKED_ATS_HINT_PROVIDERS = [
-  'greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'jobvite', 'workday',
+  'greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'smartrecruiters', 'jobvite', 'workday',
 ] as const;
 
 export type BlockedAtsHintProvider = typeof BLOCKED_ATS_HINT_PROVIDERS[number];
@@ -25,6 +25,7 @@ const BLOCKED_ATS_PROVIDER_LABELS: Record<BlockedAtsHintProvider, string> = {
   lever: 'Lever',
   ashby: 'Ashby',
   workable: 'Workable',
+  recruitee: 'Recruitee',
   smartrecruiters: 'SmartRecruiters',
   jobvite: 'Jobvite',
   workday: 'Workday',
@@ -35,10 +36,15 @@ const BLOCKED_ATS_TENANT_PATTERNS: Record<BlockedAtsHintProvider, RegExp> = {
   lever: /^(global|eu):[a-z0-9][a-z0-9_-]{0,79}$/,
   ashby: /^[a-z0-9][a-z0-9_-]{0,127}$/,
   workable: /^[a-z0-9][a-z0-9_-]{0,127}$/,
+  recruitee: /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
   smartrecruiters: /^[a-z0-9][a-z0-9_-]{0,127}$/,
   jobvite: /^[a-z0-9][a-z0-9_-]{0,127}$/,
   workday: /^[a-z0-9][a-z0-9-]{0,79}$/,
 };
+
+const RECRUITEE_RESERVED_TENANTS = new Set([
+  'www', 'api', 'app', 'docs', 'help', 'status', 'blog', 'legal', 'trust',
+]);
 
 export type DiscoveryRequestState = 'NEEDS_ORIGIN_REVIEW' | 'QUEUED' | 'DISMISSED';
 
@@ -240,6 +246,7 @@ export function validateBlockedAtsDiscoveryReceipt(
       || typeof hint.tenant !== 'string'
       || !BLOCKED_ATS_TENANT_PATTERNS[provider as BlockedAtsHintProvider].test(hint.tenant)
       || (provider === 'greenhouse' && hint.tenant === 'embed')
+      || (provider === 'recruitee' && RECRUITEE_RESERVED_TENANTS.has(hint.tenant))
     ) {
       return null;
     }

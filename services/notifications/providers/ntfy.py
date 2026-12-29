@@ -11,6 +11,7 @@ import time
 
 import httpx
 
+from services.credentials.private_http import private_credential_http
 from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.retry_after import retry_after_seconds
 from services.notifications.configuration import read_token
@@ -76,7 +77,7 @@ class NtfyProvider:
         deadline = _Deadline(self.config.request_timeout)
         transport = self.transport if self.transport is not None else SourceTransport(deadline)
         try:
-            with httpx.Client(
+            with private_credential_http(), httpx.Client(
                 transport=transport, timeout=self.config.request_timeout,
                 follow_redirects=False, trust_env=False, headers=headers,
             ) as client:

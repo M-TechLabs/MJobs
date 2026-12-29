@@ -25,9 +25,11 @@ from services.discovery.sources.collect import configure_source
 from services.discovery.sources.errors import SourceError
 from services.documents.generate import prepare
 from tests.answer_approval_fixtures import record_approvals
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class StructuredFailureTests(unittest.TestCase):
@@ -49,9 +51,11 @@ class StructuredFailureTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         self.store.save_profile({**PROFILE, 'id': 'other'})
         discover(self.store, self.origin, 'fixture')
+        verify_discovered_jobs(self.store)
         self.job_id = next(row['id'] for row in self.store.jobs() if row['requisition'] == 'B')
         self.app_id = prepare(self.store, self.job_id, 'fixture', self.root)
         record_approvals(self.store, 'fixture', self.app_id)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
         self.cleanup.enter_context(patch.dict(os.environ, {
             'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'FIXTURE',
             'MJOBS_OUTPUT_DIR': str(self.root), 'MJOBS_MOCK_ORIGIN': self.origin,
@@ -69,6 +73,8 @@ class StructuredFailureTests(unittest.TestCase):
                 .values(url=self.origin + '/ats/apply/B' + suffix))
         # The user reviews the saved answers again for the route now opened.
         record_approvals(self.store, 'fixture', self.app_id)
+        # A review covers one exact route, so the changed route is reviewed again.
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
 
     def close_job(self, status='CLOSED'):
         with self.store.engine.begin() as connection:

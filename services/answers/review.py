@@ -14,10 +14,10 @@ import re
 
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
-    _SENSITIVE_TERMS,
     match_answer_question,
     validate_answer_confidence_policy,
 )
+from services.answers.legal_question_patterns import SENSITIVE_TERMS as _SENSITIVE_TERMS
 from services.documents.answer_confidence import (
     confidence_allowed,
     saved_match_confidence,
@@ -182,11 +182,14 @@ _RESTRICTED_PRIVATE_TEXT = re.compile(
     r"lawyer|cpa|licen[cs]\w*|identity)\b",
     re.IGNORECASE,
 )
+
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
                    "user_approved", "requires_review", "allowed_for_auto_use")
 
 
+
 def _is_professional_medical_software_question(question):
+
     # Exempt complete questions about tool experience or professional use.
     # A work-related fragment cannot exempt a separate request about the applicant.
     normalized = " ".join(question.casefold().strip().removesuffix("?").split())
@@ -259,6 +262,7 @@ def is_review_sensitive_question(question):
     )
 
 
+
 def _snapshot_value(value):
     # Only profile scalar fields participate. Unexpected values cannot introduce
     # executable serialization or leak arbitrary profile objects into a result.
@@ -276,16 +280,25 @@ def _reviewed_for_application(question, rows, matches, application_reviews):
     them to the application, route and form. Profile-level approvals lack the
     application and answer digest, so they never qualify.
     """
-    texts = {row["id"]: row["text"].strip() for row in rows
-             if row["id"] in {match["answer_id"] for match in matches}}
-    return any(
-        isinstance(review, dict)
-        and all(review.get(key) for key in ("application_id", "answer_sha256", "text"))
-        and isinstance(review.get("question"), str)
-        and " ".join(review["question"].split()) == " ".join(question.split())
-        and texts.get(review.get("answer_id")) == review["text"]
-        for review in application_reviews or ()
-    )
+    matched_ids = {match["answer_id"] for match in matches}
+    by_id = {row["id"]: row for row in rows if row.get("id") in matched_ids}
+    from services.applications.answer_review_gate import answer_digest
+
+    for review in application_reviews or ():
+        if (not isinstance(review, dict)
+                or not review.get("application_id")
+                or not review.get("answer_sha256")
+                or not isinstance(review.get("question"), str)
+                or " ".join(review["question"].split()) != " ".join(question.split())):
+            continue
+        row = by_id.get(review.get("answer_id"))
+        if row is None or answer_digest(row) != review["answer_sha256"]:
+            continue
+        # Older test callers may supply a content-bearing projection. Current
+        # durable records remain value-free and are checked by exact digest.
+        if "text" not in review or row["text"].strip() == review.get("text"):
+            return True
+    return False
 
 
 def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,

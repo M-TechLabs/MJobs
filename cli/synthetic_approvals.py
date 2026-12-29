@@ -20,11 +20,15 @@ def review_synthetic_application(call, settle, profile_id, application_id):
         if operation["state"] == "COMPLETED":
             return sorted(reviewed)
         preflight = call("GET", path).get("question_preflight") or {}
-        waiting = [row["question_id"] for row in preflight.get("missing", [])]
-        if len(waiting) != 1 or waiting[0] in reviewed:
+        waiting = [row["question_id"] for row in preflight.get("missing", [])
+                   if isinstance(row, dict) and isinstance(row.get("question_id"), str)]
+        pending = [question_id for question_id in waiting if question_id not in reviewed]
+        if not pending or len(pending) > 20:
             raise RuntimeError("Synthetic application stopped for another reason: "
-                               + str(operation.get("error")))
-        question_id = waiting[0]
+                               + str(operation.get("error")) + "; preflight="
+                               + str(preflight.get("reason")) + "; waiting="
+                               + repr(waiting))
+        question_id = pending[0]
         review = call("GET", f"{path}/answer-review-resumes/questions/{question_id}")
         run = call("POST", path + "/answer-review-resumes", json={
             "request_id": "synthetic-review-" + question_id,

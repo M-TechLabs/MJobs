@@ -8,8 +8,9 @@ explicitly labelled description list (``dt``/``dd`` or ARIA
 ``term``/``definition``) naming employer and description, and one named
 same-origin link. Hidden/``aria-hidden`` content is excluded. Anything
 ambiguous or missing required labelled semantics fails closed; it never
-guesses jobs from raw navigation or prose. OCR is a separate stage and is not
-used here.
+guesses jobs from raw navigation or prose. One explicitly labelled
+description containing exactly one image may use bounded local OCR when its
+DOM/accessibility text is empty; all other cases fail closed.
 """
 from __future__ import annotations
 
@@ -27,6 +28,15 @@ from services.discovery.sources.contract import (
 )
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.structured_text import structured_text
+
+
+class OcrFallbackRequired(Exception):
+    """One labelled image-only description needs the final OCR rung."""
+
+    def __init__(self, card_index, card_count):
+        self.card_index = card_index
+        self.card_count = card_count
+        super().__init__("OCR_FALLBACK_REQUIRED")
 
 
 _HIDDEN_STYLE = re.compile(
@@ -149,7 +159,9 @@ def _required_text(value: str, limit: int, *, non_empty: bool = True) -> str:
     return value
 
 
-def _accessibility_dom_postings(content: str, page_url: str, origin: str) -> list[dict]:
+def _accessibility_dom_postings(content: str, page_url: str, origin: str,
+                                *, ocr_text_by_card=None,
+                                ocr_provenance_by_card=None) -> list[dict]:
     """Extract job postings from explicit accessible DOM semantics only.
 
     Returns an empty list when the page has no semantically explicit job card;
@@ -177,7 +189,7 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str) -> lis
     postings = []
     identities = set()
     urls = set()
-    for card in cards:
+    for card_index, card in enumerate(cards):
         headings = [
             node for node in card.find_all(True)
             if node.name in _HEADING_TAGS or "heading" in _roles(node)
@@ -206,6 +218,34 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str) -> lis
             description = structured_text(description_label)
         else:
             description = structured_text(str(description_value))
+        ocr_provenance = None
+        if not description:
+            images = description_value.find_all("img")
+            if len(images) != 1:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            image = images[0]
+            # A referenced name may live outside the card. Do not attest
+            # absence when its accessible text cannot be isolated here.
+            if (description_value.has_attr("aria-labelledby")
+                    or description_value.has_attr("aria-describedby")
+                    or description_value.select_one("[aria-labelledby], [aria-describedby]")):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            if any(node is not image and node.get("aria-label", "").strip()
+                   for node in description_value.find_all(True)):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            for attr in ("aria-label", "alt", "title"):
+                label = image.get(attr)
+                if isinstance(label, str) and label.strip():
+                    description = _required_text(structured_text(label), 50_000)
+                    break
+        if not description:
+            ocr_text = (ocr_text_by_card or {}).get(card_index)
+            if not isinstance(ocr_text, str) or not ocr_text.strip():
+                raise OcrFallbackRequired(card_index, len(cards))
+            description = structured_text(ocr_text)
+            if not description:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            ocr_provenance = (ocr_provenance_by_card or {}).get(card_index)
         if not description or len(description) > 50_000:
             raise SourceError("SOURCE_PAYLOAD_INVALID")
 
@@ -243,12 +283,15 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str) -> lis
             raise SourceError("SOURCE_PAYLOAD_INVALID")
         identities.add(identifier)
         urls.add(job_url)
-        postings.append({
+        posting = {
             "@type": "JobPosting", "title": title,
             "hiringOrganization": {"@type": "Organization", "name": company},
             "description": description, "identifier": identifier,
             "url": job_url, "jobLocation": location, "datePosted": "",
-        })
+        }
+        if isinstance(ocr_provenance, dict):
+            posting["_ocr_provenance"] = ocr_provenance
+        postings.append(posting)
     return postings
 
 
@@ -261,5 +304,74 @@ class AccessibilityDomCollection(BrowserCollection):
         return SourceCapabilities(CollectionStrategy.ACCESSIBILITY,
                                   frozenset({SourceCapability.DISCOVERY}))
 
-    def _page_postings(self, content: str, script_values, page_url: str) -> list[dict]:
-        return _accessibility_dom_postings(content, page_url, self.origin)
+    def _page_postings(self, content: str, script_values, page_url: str,
+                       *, page=None, page_call=None) -> list[dict]:
+        try:
+            return _accessibility_dom_postings(content, page_url, self.origin)
+        except OcrFallbackRequired as fallback:
+            if page is None or not callable(page_call):
+                raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+            self.check()
+            selector = page.locator("article, [role~='article' i]")
+            if page_call(selector, "count") != fallback.card_count:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            card = page_call(selector, "nth", fallback.card_index)
+            # Never import headings, links or another job's text into the
+            # description. Reject ambiguous, unloaded or oversized images
+            # before allocating a screenshot, and reject DOM changes.
+            image = page_call(card, "locator", "dd img, [role~='definition' i] img")
+            if page_call(image, "count") != 1:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            verify_image = """(img, html) => {
+                const {width, height} = img.getBoundingClientRect();
+                return img.complete && img.naturalWidth > 0 && getComputedStyle(img).visibility === 'visible' &&
+                    width >= 1 && height >= 1 && width <= 2400 && height <= 2400 &&
+                    width * height <= 4000000 && document.documentElement.outerHTML === html;
+            }"""
+            if page_call(image, "evaluate", verify_image, content) is not True:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            screenshot = page_call(image, "screenshot", type="png")
+            if page_call(image, "evaluate", verify_image, content) is not True:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            self.check()
+            from services.applications.form_ocr import recognize_source_image
+            result = recognize_source_image(
+                screenshot,
+                source_id=self.tenant,
+                page_url=page_url,
+                card_index=fallback.card_index,
+                check=self.check,
+            )
+            if (result.get("reason") != "OCR_TEXT_REVIEW_REQUIRED"
+                    or result.get("confidence_min") is None
+                    or result.get("confidence_min") < 70
+                    or result.get("truncated") or result.get("redacted")
+                    or not result.get("invoked")):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            lines = result.get("lines")
+            if not isinstance(lines, list) or not lines:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            recognized = "\n".join(
+                line["text"] for line in lines
+                if isinstance(line, dict) and isinstance(line.get("text"), str))
+            if not recognized.strip():
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            provenance = {
+                "engine": result.get("engine"),
+                "input_sha256": result.get("input_sha256"),
+                "confidence_min": result.get("confidence_min"),
+                "confidence_mean": result.get("confidence_mean"),
+                "line_count": result.get("line_count"),
+            }
+            try:
+                return _accessibility_dom_postings(
+                    content,
+                    page_url,
+                    self.origin,
+                    ocr_text_by_card={fallback.card_index: recognized},
+                    ocr_provenance_by_card={fallback.card_index: provenance},
+                )
+            except OcrFallbackRequired:
+                # One bounded OCR invocation per page; never cascade into a
+                # second image or use the first card's text for another job.
+                raise SourceError("SOURCE_PAYLOAD_INVALID") from None

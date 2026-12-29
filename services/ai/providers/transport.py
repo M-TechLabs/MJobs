@@ -10,6 +10,7 @@ import httpcore
 from httpcore._backends.sync import SyncStream
 
 from services.ai.providers import AIProviderError
+from services.credentials.private_http import private_credential_http
 
 _MAX_DNS_WORKERS = 4
 _MAX_ADDRESS_ATTEMPTS = 8
@@ -436,7 +437,8 @@ def request_guard(client, *, deadline, cancellation_event=None):
             thread.start()
             started.append(thread)
         try:
-            yield guard
+            with private_credential_http():
+                yield guard
         except Exception:
             guard.check()
             raise

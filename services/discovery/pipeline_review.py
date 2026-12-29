@@ -23,13 +23,24 @@ def _parent(store, profile_id, operation_id):
             m.operations.c.entity_id == profile_id,
             m.operations.c.kind == "DISCOVER",
         )).mappings().one_or_none()
-    if row is None:
-        raise DurableEvaluationError("PIPELINE_DISCOVERY_NOT_FOUND")
-    params = row["params"]
-    if (row["state"] != "COMPLETED" or not isinstance(params, dict)
-            or not params.get("source_id")):
-        raise DurableEvaluationError("PIPELINE_DISCOVERY_NOT_READY")
-    return params
+        if row is None:
+            raise DurableEvaluationError("PIPELINE_DISCOVERY_NOT_FOUND")
+        params = row["params"]
+        if row["state"] != "COMPLETED" or not isinstance(params, dict):
+            raise DurableEvaluationError("PIPELINE_DISCOVERY_NOT_READY")
+        if params.get("source_id"):
+            return params
+        # Local mock-board discovery in FIXTURE mode has no saved source_id,
+        # only a completed MOCK_DISCOVERY_COMPLETE audit for the same profile.
+        workspace = connection.execute(select(m.workspace_identity.c.operation_mode).where(
+            m.workspace_identity.c.id == "workspace")).scalar_one_or_none()
+        mock_complete = connection.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == profile_id,
+            m.audit.c.action == "MOCK_DISCOVERY_COMPLETE",
+        ).limit(1)).first()
+        if workspace == "FIXTURE" and mock_complete is not None and not params.get("rescore_only"):
+            return params
+    raise DurableEvaluationError("PIPELINE_DISCOVERY_NOT_READY")
 
 
 def preview_pipeline(store, profile_id, operation_id, *, environ=None):

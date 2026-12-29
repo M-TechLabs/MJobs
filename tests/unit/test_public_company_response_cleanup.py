@@ -47,6 +47,7 @@ class ClosingResponse:
         self.read_error = read_error
         self.close_error = close_error
         self.close_calls = 0
+        self.on_close = None
         self.chunks = iter((b"OK", b""))
 
     def begin(self):
@@ -62,6 +63,8 @@ class ClosingResponse:
 
     def close(self):
         self.close_calls += 1
+        if self.on_close is not None:
+            self.on_close()
         if self.close_error is not None:
             raise self.close_error
 
@@ -70,8 +73,32 @@ class PublicCompanyResponseCleanupTests(unittest.TestCase):
     @contextmanager
     def transport(self, response, *, tls_close_error=None):
         raw, tls = ObservedSocket(), ObservedSocket(tls_close_error)
+        watcher_polled = threading.Event()
+        release_watcher = threading.Event()
+        synchronized = threading.Event()
+
+        def check():
+            # Only the request's cancellation watcher participates. The
+            # rendezvous proves it has actually started before cleanup fails,
+            # so release cannot depend on thread-start scheduling.
+            if (threading.current_thread().name != "mjobs-public-fetch-cancellation"
+                    or synchronized.is_set()):
+                return
+            watcher_polled.set()
+            release_watcher.wait(timeout=5)
+
+        def synchronize_watcher():
+            if synchronized.is_set():
+                return
+            if not watcher_polled.wait(timeout=5):
+                raise AssertionError("cancellation watcher did not poll")
+            release_watcher.set()
+            synchronized.set()
+
+        response.on_close = synchronize_watcher
         client = PublicCompanyClient(
-            "https://fixture.example/jobs", policy=MonitoringPolicy(request_timeout=2),
+            "https://fixture.example/jobs", check=check,
+            policy=MonitoringPolicy(request_timeout=2),
         )
         context = Mock()
         context.wrap_socket.return_value = tls

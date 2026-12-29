@@ -11,6 +11,7 @@ from services.documents.history import application_documents
 from services.documents.comparison import compare_resumes,ComparisonUnavailable
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ResumeComparisonTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class ResumeComparisonTests(unittest.TestCase):
             dict(PROFILE['facts'][0],id='duty',kind='responsibility',text='Maintained backups 2020-2024'),PROFILE['facts'][0],
             dict(PROFILE['facts'][0],id='omit',kind='certification',text='Example certificate')]
         self.store.save_profile(dict(PROFILE,facts=facts))
-        with fixture_server() as origin:discover(self.store,origin,'fixture')
+        with fixture_server() as origin:discover(self.store,origin,'fixture');verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as c:c.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Python']))
         app=prepare(self.store,job['id'],'fixture',self.root)
@@ -70,6 +71,7 @@ class ResumeComparisonTests(unittest.TestCase):
         profile_before = self.store.profile('fixture')
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(skills=['Python']))
@@ -160,6 +162,7 @@ class ResumeComparisonTests(unittest.TestCase):
         profile_before = self.store.profile('fixture')
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(skills=['Python']))
@@ -201,6 +204,7 @@ class ResumeComparisonTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE,facts=facts))
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         description=f'Responsibilities:\n- {duty}\nRequirements:\n- Five years of experience.'
         with self.store.engine.begin() as connection:
@@ -261,7 +265,7 @@ class ResumeComparisonTests(unittest.TestCase):
                     text='Built Python services for 4 clinics in 2020-2022.'),PROFILE['facts'][1]]
         original_profile=dict(PROFILE,facts=facts)
         self.store.save_profile(original_profile)
-        with fixture_server() as origin:discover(self.store,origin,'fixture')
+        with fixture_server() as origin:discover(self.store,origin,'fixture');verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Python']))
@@ -309,6 +313,7 @@ class ResumeComparisonTests(unittest.TestCase):
         self.store.save_profile(original_profile)
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Linux']))
@@ -355,6 +360,7 @@ class ResumeComparisonTests(unittest.TestCase):
         profile_version=self.store.profile('fixture')['version']
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Linux']))
@@ -406,6 +412,7 @@ class ResumeComparisonTests(unittest.TestCase):
         profile_version=self.store.profile('fixture')['version']
         with fixture_server() as origin:
             discover(self.store,origin,'fixture')
+            verify_discovered_jobs(self.store)
         job=self.store.jobs()[0]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(skills=['Linux']))

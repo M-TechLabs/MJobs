@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 
 from packages.persistence import models as m
 from packages.persistence.store import identity
+from services.applications.user_confirmation import active_report_ids
 
 
 _MANUAL_REVIEW_STATES = {
@@ -84,6 +85,7 @@ def dashboard_metrics(store, profile_id: str) -> dict:
         ).where(m.applications.c.profile_id == profile_id)).mappings())
 
         application_ids = {row["id"] for row in applications}
+        reported = active_report_ids(connection, profile_id, application_ids)
         application_entities = {
             identity("application-tracking", profile_id, application_id): application_id
             for application_id in application_ids
@@ -142,6 +144,7 @@ def dashboard_metrics(store, profile_id: str) -> dict:
                 for application in applications
             ),
             "applications_submitted": len(submitted & application_ids),
+            "confirmations_reported_by_you": len(reported),
             "manual_reviews": sum(row["state"] in _MANUAL_REVIEW_STATES
                                    for row in applications),
             "interviews": interviews,

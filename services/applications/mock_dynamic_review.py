@@ -140,7 +140,8 @@ def _shape_choice_details(profile, preflight, controls, approvals=()):
                 or not isinstance(answer_question, str)
                 or not same_mock_question(answer_question, row.get("question", ""))
                 or not review_approves_answer(
-                    approvals, row.get("question"), fact.text, answer_id=answer_id)
+                    approvals, row.get("question"), fact.text, answer_id=answer_id,
+                    answer=answer)
                 or not isinstance(row.get("options"), list)
                 or fact.text not in row["options"]):
             return None
@@ -473,7 +474,7 @@ def observe(store, application_id, preflight, controls):
     metadata_fingerprint = preflight.get("metadata_fingerprint")
     reviews = (active_application_answer_reviews(
         store, profile_id, application_id, profile=profile,
-        application=application, metadata_fingerprint=metadata_fingerprint,
+        application=application, form_fingerprint=metadata_fingerprint,
     ) if isinstance(metadata_fingerprint, str) and _FINGERPRINT.fullmatch(metadata_fingerprint) else [])
     conditional_controls = [control for control in controls
                             if isinstance(control, dict)
@@ -531,7 +532,7 @@ def preview(store, profile_id, application_id):
     )
     approvals = (active_application_answer_reviews(
         store, profile_id, application_id, profile=profile,
-        application=application, metadata_fingerprint=current_metadata_fingerprint,
+        application=application, form_fingerprint=current_metadata_fingerprint,
     ) if current_metadata_fingerprint is not None else [])
     with store.engine.connect() as connection:
         observation = connection.execute(select(m.audit.c.payload).where(
@@ -562,7 +563,7 @@ def preview(store, profile_id, application_id):
                     or not same_mock_question(answer["question"], field["label"])
                 or not review_approves_answer(
                     approvals, field["label"], fact.text,
-                    answer_id=field["answer_id"])
+                    answer_id=field["answer_id"], answer=answer)
                     or fact.text not in [item["label"] for item in field["options"]]):
                 blockers.append("MOCK_DYNAMIC_APPROVED_ANSWER_REQUIRED")
                 value = None
@@ -805,7 +806,7 @@ def shape_choice_matches_current(store, application_id, preflight, controls):
         return False
     approvals = active_application_answer_reviews(
         store, profile_id, application_id, profile=profile,
-        application=application, metadata_fingerprint=metadata_fingerprint,
+        application=application, form_fingerprint=metadata_fingerprint,
     )
     details = _shape_choice_details(profile, _shape_authority(current_preflight), controls,
                                     approvals)

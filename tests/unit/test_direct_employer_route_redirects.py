@@ -4,7 +4,11 @@ from unittest.mock import patch
 import httpx
 
 from services.company_discovery.public_client import PublicFetchError
-from services.dedupe.route_redirects import RouteRedirectProbeClient, resolve_aggregator_redirect
+from services.dedupe.route_redirects import (
+    RouteRedirectProbeClient,
+    _ats_tenant_for_url,
+    resolve_aggregator_redirect,
+)
 
 
 VERIFIED_TENANTS = [{
@@ -56,6 +60,35 @@ class DirectEmployerRouteRedirectTests(unittest.TestCase):
                 self.assertFalse(client.allowed(f"https://{host}{path}"), host + path)
         finally:
             client.close()
+
+    def test_workday_tenant_host_parsing_is_bounded_and_strict(self):
+        tenant = dict(VERIFIED_TENANTS[0], provider="workday",
+                      organization_identifier="", board_identifier="")
+        client = RouteRedirectProbeClient(
+            "https://board.example/jobs/42", verified_domains=[],
+            ats_tenants=[tenant],
+        )
+        try:
+            self.assertTrue(client.allowed(
+                "https://acme.wd5.myworkdayjobs.com/External/job/42"))
+            for host in (
+                "-acme.myworkdayjobs.com",
+                "acme-.myworkdayjobs.com",
+                "acme.wd5x.myworkdayjobs.com",
+                "acme.extra.myworkdayjobs.com",
+                "acme.myworkdayjobs.com.evil.invalid",
+            ):
+                with self.subTest(host=host):
+                    self.assertFalse(client.allowed(
+                        f"https://{host}/External/job/42"))
+        finally:
+            client.close()
+
+        long_label = "tenant-" + "a" * 74
+        self.assertIsNone(_ats_tenant_for_url(
+            f"{long_label}.myworkdayjobs.com", "/External/job/42",
+            [dict(tenant, tenant_identifier=long_label)],
+        ))
 
     def test_unrecognized_shared_host_tenant_structure_is_not_authority(self):
         client = RouteRedirectProbeClient("https://board.example/jobs/42",

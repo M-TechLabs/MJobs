@@ -69,6 +69,11 @@ describe('document provenance',()=>{
     expect(html).toContain('Preview validated cover letter');expect(html).toContain('Build Python services.');
     expect(html).toContain('Download PDF');expect(html).toContain('Download TXT');
 
+    const confirmedManual=renderToStaticMarkup(<DocumentHistory documents={[{...letter,
+      generation_context:{...letter.generation_context!,company_identity:'VERIFIED',company_identity_origin:'USER_ENTERED'}}]}/>);
+    expect(confirmedManual).toContain('Employer identity: entered manually; confirmed');
+    expect(confirmedManual).not.toContain('Employer identity: source listed');
+
     const blocked=renderToStaticMarkup(<DocumentHistory documents={[{...letter,preview_text:null,preview_error:'Cover-letter validation failed.'}]}/>);
     expect(blocked).toContain('Downloads are disabled until a valid version is prepared');
     expect(blocked).not.toContain('Download PDF');expect(blocked).not.toContain('Download TXT');

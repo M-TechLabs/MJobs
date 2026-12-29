@@ -5,6 +5,7 @@ import {
   ApplicationReviewLedger,
   ApplicationsPipelineList,
   ApplicationsScopeStrip,
+  applicationChannelLabel,
   applicationOriginLabel,
   applicationStateMeta,
   type ApplicationLedgerItem,
@@ -25,6 +26,9 @@ const sampleApplications: ApplicationLedgerItem[] = [
     state: 'AUTH_REQUIRED',
     target: 'MOCK',
     profile_id: 'fixture',
+    route_id: 'route-greenhouse',
+    route_provider: 'greenhouse',
+    route_tenant: 'example-org',
     document_version: 1,
     pipeline_status: null,
   },
@@ -35,6 +39,9 @@ const sampleApplications: ApplicationLedgerItem[] = [
     state: 'PREPARED',
     target: 'REAL',
     profile_id: 'fixture',
+    route_id: 'route-lever',
+    route_provider: 'lever',
+    route_tenant: 'cedar-labs',
     document_version: 2,
     pipeline_status: 'APPLIED',
   },
@@ -85,6 +92,11 @@ describe('applicationStateMeta and applicationOriginLabel', () => {
     expect(applicationOriginLabel(sampleApplications[0])).toBe('Fictional mock');
     expect(applicationOriginLabel(sampleApplications[1])).toBe('Manual only');
     expect(applicationOriginLabel(sampleApplications[2])).toBe('Externally reported');
+  });
+
+  it('renders the selected application route as a channel label when available', () => {
+    expect(applicationChannelLabel(sampleApplications[0])).toBe('Greenhouse · example-org');
+    expect(applicationChannelLabel({ route_provider: null, route_tenant: null })).toBeNull();
   });
 });
 
@@ -145,6 +157,7 @@ describe('ApplicationsPipelineList', () => {
     expect(html).toContain('aria-label="Not tracked"');
     expect(html).toContain('aria-label="Applied — reported by you"');
     expect(html).toContain('aria-label="Interview"');
+    expect(html).toContain('Channel: Lever · cedar-labs');
     // Unpopulated stages are omitted from the list view.
     expect(html).not.toContain('aria-label="Withdrawn"');
     expect(html).not.toContain('aria-label="Saved"');
@@ -157,6 +170,7 @@ describe('ApplicationsPipelineList', () => {
     expect(html).toContain('Select Example Systems Inc. Data Engineer for bulk actions');
     // Preserves human StatusChip labels alongside exact state/origin references.
     expect(html).toContain('Needs sign-in');
+    expect(html).toContain('Channel: Greenhouse · example-org');
     expect(html).toContain('Externally applied');
     expect(html).toContain('Externally reported');
     expect(html).toContain('EXTERNALLY_APPLIED · documents v1');
