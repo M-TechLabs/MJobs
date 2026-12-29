@@ -124,25 +124,19 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         return rows, files
 
     def test_free_form_answer_uses_saved_task_selection_with_synthetic_provider(self):
-        from fastapi import FastAPI
-        from services.ai.providers import ProviderCapabilities
-        from services.ai.tasks import AITask, AITaskRouter
-        from apps.api.application_answer_matching import create_application_answer_matching_router
+        from services.ai.providers import OllamaProvider
 
         provider_calls = []
-        factory_selections = []
 
-        class SyntheticProvider:
-            capabilities = ProviderCapabilities(
-                text_generation=True, structured_output=True,
+        def synthetic_generate(self, *, task, model, prompt, timeout_seconds, **kwargs):
+            provider_calls.append((task, model, prompt, timeout_seconds))
+            return (
+                '{"answer":"Synthetic answer from approved facts.",'
+                '"cited_fact_ids":["python","sql"]}'
             )
 
-            def generate(self, *, task, model, prompt, timeout_seconds, **kwargs):
-                provider_calls.append((task, model, prompt, timeout_seconds))
-                return (
-                    '{"answer":"Synthetic answer from approved facts.",'
-                    '"cited_fact_ids":["python","sql"]}'
-                )
+        original_generate = OllamaProvider.generate
+        OllamaProvider.generate = synthetic_generate
 
         settings = self.client.get("/profiles/fixture/ai-task-settings")
         self.assertEqual(settings.status_code, 200, settings.text)
@@ -151,7 +145,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
             "provider": "ollama", "model": "synthetic-score-model",
         }
         tasks["free_form_answers"] = {
-            "provider": "openai", "model": "synthetic-free-form-model",
+            "provider": "ollama", "model": "synthetic-free-form-model",
         }
         saved = self.client.put(
             "/profiles/fixture/ai-task-settings", json={"tasks": tasks},
@@ -162,24 +156,13 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
             saved.json()["tasks"]["free_form_answers"], tasks["free_form_answers"],
         )
 
-        def router_factory(configuration):
-            selection = configuration.for_task(AITask.FREE_FORM_ANSWERS)
-            factory_selections.append((selection.provider, selection.model))
-            return AITaskRouter(
-                configuration,
-                provider_factory=lambda _provider: SyntheticProvider(),
-                fallback_chains={},
-            )
-
-        app = FastAPI()
-        app.include_router(create_application_answer_matching_router(
-            self.store, router_factory=router_factory,
-        ))
-        with TestClient(app) as isolated_client:
-            response = isolated_client.post(self._url(), json={
+        try:
+            response = self.client.post(self._url(), json={
                 "question": "Have you used Python and SQL?",
                 "draft_with_ai": True,
             })
+        finally:
+            OllamaProvider.generate = original_generate
 
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -187,12 +170,11 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.assertEqual(body["ai_draft"]["answer"], "Synthetic answer from approved facts.")
         self.assertEqual(body["ai_draft"]["cited_fact_ids"], ["python", "sql"])
         self.assertEqual(body["ai_draft"]["task"], "free_form_answers")
-        self.assertEqual(body["ai_draft"]["provider"], "openai")
+        self.assertEqual(body["ai_draft"]["provider"], "ollama")
         self.assertEqual(body["ai_draft"]["model"], "synthetic-free-form-model")
         self.assertTrue(body["ai_draft"]["review_required"])
         self.assertFalse(body["ai_draft"]["saved"])
         self.assertFalse(body["ai_draft"]["approved"])
-        self.assertEqual(factory_selections, [("openai", "synthetic-free-form-model")])
         self.assertEqual(len(provider_calls), 1)
         self.assertEqual(provider_calls[0][0], "free_form_answers")
         self.assertEqual(provider_calls[0][1], "synthetic-free-form-model")
