@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "task_id": "task_d41dca214bc3",
+  "objective": "Finish issue #391 through the currently authorized gates: implement, test, commit and preserve exact review, scan, publication and owner admission evidence.",
+  "owner": "DeepSeek Harness worker (Orca session 52719b13-5e58-4345-b791-d6b1282724e0, dispatch ctx_a2b4c6fd640d)",
+  "branch": "MulattoTech/dsh-0425-391-finish",
+  "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "source_head_sha": "c6af35b1b9874418248810cace7dc12ea43d1607",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Independent non-author review of exact source commit c6af35b1b9874418248810cace7dc12ea43d1607, then separately authorize publication/CI, secret scan with the pinned Docker gitleaks image on a fresh temporary clone or CI job, PostgreSQL/Redis connected acceptance and live-deployment acceptance; issue #391 remains OPEN/PARTIAL.",
+  "created_at": "2026-12-28T10:40:20Z",
+  "requirements": ["MJ-REF-021"],
+  "evidence": ["docs/evidence/2026-12-28-mj-ref-021-company-workspace-finish.json"],
+  "tests": [
+    {
+      "command": "New 12 fail-closed web regression cases failed before fix (12 failed | 31 passed) and passed after fix (43 passed); affected 4-file Vitest 60 passed; npm run build and npm run lint PASS on exact source commit c6af35b1b9874418248810cace7dc12ea43d1607.",
+      "result": "PASS"
+    },
+    {
+      "command": "Focused Python company/advisor integration 70 passed/19 subtests; 3 connected headless Chromium witnesses passed; catalogue, progress validate, progress_dashboard --check, git diff --check and commit_provenance PASS.",
+      "result": "PASS"
+    },
+    {
+      "command": "Independent review, gitleaks secret scan, publication/hosted CI, owner admission, PostgreSQL/Redis connected runtime, live-deployment acceptance and full suite NOT_RUN.",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "No authority for independent review dispatch, scan, push/PR publication, workflow/queue, owner admission, PostgreSQL/Redis fixture or live deployment; issue #391 stays open and canonical matrix remains PARTIAL."
+  ]
+}

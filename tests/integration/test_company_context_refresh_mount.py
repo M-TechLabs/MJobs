@@ -19,15 +19,19 @@ from services.ai.providers import ProviderCapabilities
 from services.ai.tasks import AITaskRouter
 from services.audit_history import record_company_source_enrolled
 from services.company_discovery.company_context_refresh import (
+    approved_generated_company_context,
     refresh_company_context,
     review_generated_company_context,
 )
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.public_client import (
     PublicCompanyClient,
     PublicFetchError,
 )
 from services.company_discovery.sources import upsert_company_job_source
+from services.documents.cover_letter_preview import (
+    cover_letter_preview_fingerprint_for_store,
+)
 
 
 PROFILE = {
@@ -1048,6 +1052,332 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
         )
         self.assertEqual(rows[2]["content_sha256"], first["content_sha256"])
         self.assertEqual(rows[0]["content_sha256"], first["content_sha256"])
+
+    def test_restored_archived_evidence_revision_survives_store_reopen_via_normal_endpoint(self):
+        self._enable_provider()
+        provider = SyntheticProvider(self._valid_summary())
+        client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        page_one = _jsonld_page("Acme builds regional infrastructure.")
+        self.pages = {"/about": page_one}
+        expected_statement = {
+            "statement_kind": "ORGANIZATION_DESCRIPTION",
+            "statement": "Acme builds regional infrastructure.",
+            "organization_name": "Acme",
+            "attribution": "EMPLOYER_STRUCTURED_PAGE_STATEMENT",
+            "canonical_url": "https://careers.acme.example/about",
+            "response_sha256": hashlib.sha256(page_one.encode("utf-8")).hexdigest(),
+            "statement_sha256": hashlib.sha256(
+                b"Acme builds regional infrastructure.").hexdigest(),
+        }
+        job_id = "job-archived-context-readback"
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.jobs, {
+                "id": job_id, "company_id": "acme", "requisition": job_id,
+                "title": "Systems Administrator",
+                "description": "Responsibilities:\nMaintain Python systems.",
+                "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {"required_skills": ["Python"]},
+            })
+            upsert(connection, m.postings, {
+                "id": job_id + "-posting", "job_id": job_id,
+                "source": "company-feed:" + self.source["id"],
+                "source_job_id": job_id,
+                "source_url": "https://careers.acme.example/jobs.xml",
+                "application_url": "https://careers.acme.example/jobs/1",
+                "raw": {"id": job_id}, "fetched_at": "2026-12-20T00:00:00Z",
+            })
+        confirm_company_name(
+            self.store, "acme", "Acme", profile_id="fixture", job_id=job_id,
+        )
+
+        first_response = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=0,
+            request_id="mount-archived-one",
+        )
+        self.assertEqual(first_response.status_code, 201, first_response.text)
+        first = first_response.json()
+        first_review = self._review_request(
+            client, "fixture", self.source["id"], first["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertEqual(first_review.status_code, 200, first_review.text)
+
+        self.pages = {"/about": "Acme expands regional infrastructure."}
+        provider.raw = self._valid_summary("Acme expands regional infrastructure.")
+        second_response = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-archived-two",
+        )
+        self.assertEqual(second_response.status_code, 201, second_response.text)
+        second = second_response.json()
+        second_review = self._review_request(
+            client, "fixture", self.source["id"], second["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=second["content_sha256"],
+        )
+        self.assertEqual(second_review.status_code, 200, second_review.text)
+
+        client_count = len(self.clients)
+        provider_call_count = len(provider.calls)
+        with patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("restore route must not fetch"),
+        ):
+            restored_response = self._restore_request(
+                client, "fixture", self.source["id"], first["id"],
+                profile_version=self.profile_version,
+                request_id="mount-archived-restore",
+            )
+        self.assertEqual(restored_response.status_code, 201, restored_response.text)
+        restored = restored_response.json()
+        self.assertEqual(restored["revision"], 3)
+        self.assertEqual(restored["review_state"], "PENDING")
+        self.assertEqual(len(self.clients), client_count)
+        self.assertEqual(len(provider.calls), provider_call_count)
+
+        # Reopen Store while the restored archived evidence revision is PENDING.
+        client.close()
+        self.store.engine.dispose()
+        reopened_pending = Store(self.url)
+        pending_client = self._open_app(store=reopened_pending)
+        try:
+            pending_history = self._list_request(
+                pending_client, "fixture", self.source["id"],
+                profile_version=self.profile_version,
+            )
+            self.assertEqual(pending_history.status_code, 200, pending_history.text)
+            rows = pending_history.json()["revisions"]
+            self.assertEqual([row["revision"] for row in rows], [3, 2, 1])
+            self.assertEqual(
+                [row["review_state"] for row in rows],
+                ["PENDING", "APPROVED", "APPROVED"],
+            )
+            self.assertFalse(rows[0]["user_approved"])
+            self.assertEqual(rows[0]["content_sha256"], first["content_sha256"])
+            self.assertEqual(
+                rows[0]["source_snapshot_sha256"], first["source_snapshot_sha256"],
+            )
+            self.assertEqual(
+                rows[0]["source_snapshot"]["employer_statement"], expected_statement,
+            )
+            self.assertEqual(rows[0]["source_snapshot_integrity"], "VALID")
+            selected = approved_generated_company_context(
+                reopened_pending, self.source["id"], "fixture",
+            )
+            self.assertIsNotNone(selected)
+            self.assertEqual(selected["id"], second["id"])
+
+            approved_restored = self._review_request(
+                pending_client, "fixture", self.source["id"], restored["id"],
+                profile_version=self.profile_version, approved=True,
+                content_sha256=restored["content_sha256"],
+            )
+            self.assertEqual(approved_restored.status_code, 200, approved_restored.text)
+            self.assertTrue(approved_restored.json()["user_approved"])
+        finally:
+            pending_client.close()
+            reopened_pending.engine.dispose()
+
+        # Reopen Store again after approving the restored archived evidence revision.
+        reopened_approved = Store(self.url)
+        approved_client = self._open_app(store=reopened_approved)
+        try:
+            final_history = self._list_request(
+                approved_client, "fixture", self.source["id"],
+                profile_version=self.profile_version,
+            )
+            self.assertEqual(final_history.status_code, 200, final_history.text)
+            final_rows = final_history.json()["revisions"]
+            self.assertEqual([row["revision"] for row in final_rows], [3, 2, 1])
+            self.assertEqual(
+                [row["review_state"] for row in final_rows],
+                ["APPROVED", "APPROVED", "APPROVED"],
+            )
+            self.assertEqual(final_rows[0]["id"], restored["id"])
+            self.assertTrue(final_rows[0]["user_approved"])
+            self.assertEqual(final_rows[0]["content_sha256"], first["content_sha256"])
+            self.assertEqual(
+                final_rows[0]["source_snapshot_sha256"],
+                first["source_snapshot_sha256"],
+            )
+            self.assertEqual(
+                final_rows[0]["source_snapshot"]["employer_statement"],
+                expected_statement,
+            )
+            self.assertEqual(final_rows[0]["source_snapshot_integrity"], "VALID")
+            self.assertEqual(final_rows[1]["id"], second["id"])
+            self.assertEqual(final_rows[1]["content_sha256"], second["content_sha256"])
+            self.assertEqual(
+                final_rows[1]["source_snapshot_sha256"],
+                second["source_snapshot_sha256"],
+            )
+            self.assertEqual(final_rows[2]["id"], first["id"])
+            self.assertEqual(final_rows[2]["content_sha256"], first["content_sha256"])
+            self.assertEqual(
+                final_rows[2]["source_snapshot_sha256"],
+                first["source_snapshot_sha256"],
+            )
+
+            with reopened_approved.engine.connect() as connection:
+                job = dict(connection.execute(
+                    select(m.jobs, m.companies.c.name.label("company")).select_from(
+                        m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)
+                    ).where(m.jobs.c.id == job_id)
+                ).mappings().one())
+            preview_response = approved_client.post(
+                f"/profiles/fixture/jobs/{job_id}/cover-letter-preview",
+                json={
+                    "expected_profile_version": self.profile_version,
+                    "expected_job_fingerprint": cover_letter_preview_fingerprint_for_store(
+                        reopened_approved, job, "fixture",
+                    ),
+                },
+            )
+            self.assertEqual(preview_response.status_code, 200, preview_response.text)
+            preview = preview_response.json()
+            self.assertEqual(preview["company_context"]["id"], restored["id"])
+            self.assertEqual(preview["company_context"]["revision"], 3)
+            self.assertEqual(
+                preview["company_context"]["content_sha256"], first["content_sha256"],
+            )
+            self.assertEqual(
+                preview["company_context"]["source_snapshot_sha256"],
+                first["source_snapshot_sha256"],
+            )
+            self.assertTrue(any(
+                source["origin"] == "EMPLOYER_STATEMENT"
+                and source["sentence"] == "Acme builds regional infrastructure."
+                for claim in preview["company_claims"]
+                for source in claim["sources"]
+            ))
+        finally:
+            approved_client.close()
+            reopened_approved.engine.dispose()
+
+    def test_restore_route_refuses_renamed_company_or_unsupported_archived_revision(self):
+        first = self._seed_revision(request_id="mount-restore-binding-seed")
+        client = self._open_app(client_factory=self._client_factory)
+        original_ids = [row["id"] for row in self._revision_rows()]
+        client_count = len(self.clients)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        renamed_history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(renamed_history.status_code, 200, renamed_history.text)
+        renamed_rows = renamed_history.json()["revisions"]
+        self.assertEqual(len(renamed_rows), 1)
+        self.assertFalse(renamed_rows[0]["company_name_bound"])
+        self.assertFalse(renamed_rows[0]["user_approved"])
+        with patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("restore route must not fetch"),
+        ):
+            renamed_restore = self._restore_request(
+                client, "fixture", self.source["id"], first["id"],
+                profile_version=self.profile_version,
+                request_id="mount-restore-renamed-target",
+            )
+        self.assertEqual(renamed_restore.status_code, 409, renamed_restore.text)
+        self.assertEqual(
+            renamed_restore.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SUMMARY_INVALID",
+        )
+        self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
+        self.assertEqual(len(self.clients), client_count)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Acme"))
+        unsupported_content = json.dumps({
+            "company_name": "Acme",
+            "industry": "Regional infrastructure",
+            "summary": "Acme operates across multiple regions.",
+            "key_signals": ["Regional infrastructure"],
+        }, sort_keys=True, separators=(",", ":"))
+        unsupported_digest = hashlib.sha256(
+            unsupported_content.encode("utf-8")).hexdigest()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == first["id"],
+            ).values(
+                content=unsupported_content,
+                content_sha256=unsupported_digest,
+            ))
+        unsupported_history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(unsupported_history.status_code, 200, unsupported_history.text)
+        unsupported_rows = unsupported_history.json()["revisions"]
+        self.assertEqual(unsupported_rows[0]["source_support"], "UNSUPPORTED")
+        self.assertFalse(unsupported_rows[0]["user_approved"])
+        unsupported_restore = self._restore_request(
+            client, "fixture", self.source["id"], first["id"],
+            profile_version=self.profile_version,
+            request_id="mount-restore-unsupported-target",
+        )
+        self.assertEqual(unsupported_restore.status_code, 409, unsupported_restore.text)
+        self.assertEqual(
+            unsupported_restore.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED",
+        )
+        self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
+        self.assertEqual(len(self.clients), client_count)
+
+    def test_review_route_refuses_pending_revision_after_company_rename(self):
+        pending = self._seed_revision(
+            request_id="mount-review-binding-seed", approved=False,
+        )
+        client = self._open_app(client_factory=self._client_factory)
+        original_rows = self._revision_rows()
+        client_count = len(self.clients)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        history_row = history.json()["revisions"][0]
+        self.assertFalse(history_row["company_name_bound"])
+        self.assertFalse(history_row["user_approved"])
+        reviewed = self._review_request(
+            client, "fixture", self.source["id"], pending["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(reviewed.status_code, 409, reviewed.text)
+        self.assertEqual(
+            reviewed.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SUMMARY_INVALID",
+        )
+        self.assertEqual(self._revision_rows(), original_rows)
+        self.assertEqual(len(self.clients), client_count)
+
+        rejected = self._review_request(
+            client, "fixture", self.source["id"], pending["id"],
+            profile_version=self.profile_version, approved=False,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(rejected.json()["review_state"], "REJECTED")
+        self.assertFalse(rejected.json()["user_approved"])
+        self.assertFalse(rejected.json()["company_name_bound"])
 
 
 if __name__ == "__main__":
