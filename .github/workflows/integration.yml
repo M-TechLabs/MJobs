@@ -186,7 +186,7 @@ jobs:
             outputs/ci/integration-*-collection.json
             outputs/ci/postgres-template-proof.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ${{ github.event_name == 'merge_group' && job.status == 'cancelled' && 'ignore' || 'error' }}
   required:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
