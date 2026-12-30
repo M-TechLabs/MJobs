@@ -159,9 +159,12 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
         # committed hold written earlier in that transaction must roll back.
         rate_limited = (AdmissionLimitScope("workspace", 8, 1), AdmissionLimitScope("provider", 8, None))
         big = _budget(liability=SIX_USD, workspace=100 * TEN_USD)
-        self.acquire("owner-a", budget=big, limits=rate_limited)
-        with self.assertRaises(SharedAdmissionRejected) as caught:
-            self.acquire("owner-b", budget=big, limits=rate_limited)
+        # Keep both admissions in one known window. Without a controlled clock,
+        # a worker scheduling pause across a minute boundary admits owner-b.
+        with patch.object(shared_admission_store, "_database_time", return_value=120.0):
+            self.acquire("owner-a", budget=big, limits=rate_limited)
+            with self.assertRaises(SharedAdmissionRejected) as caught:
+                self.acquire("owner-b", budget=big, limits=rate_limited)
         self.assertEqual(caught.exception.kind, "rate")
         self.assertEqual(self._single_workspace_held(), SIX_USD)
         self.assertEqual(self.holds(), [("owner-a", "held", None)])
