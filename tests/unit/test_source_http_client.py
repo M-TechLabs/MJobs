@@ -1,6 +1,5 @@
 """Shared source HTTP client: bounded, cancellable and privacy-preserving."""
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -199,13 +198,20 @@ class SourceHttpClientTests(unittest.TestCase):
         self.assertEqual(raised.exception.retry_seconds, 120)
 
     def test_body_deadline_closes_response_before_source_time_limit(self):
-        class SlowStream(httpx.SyncByteStream):
+        clock = [100.0]
+
+        class ControlledSlowStream(httpx.SyncByteStream):
             def __init__(self):
+                self.entered = False
                 self.closed = False
 
             def __iter__(self):
+                self.entered = True
                 yield b'{"jobs": ['
-                time.sleep(0.1)
+                # The controlled clock moves only here, after the stream has been
+                # entered and its first chunk delivered, so the body deadline
+                # expires deterministically without a wall-clock sleep.
+                clock[0] = 100.1
                 yield b"]}"
 
             def close(self):
@@ -216,12 +222,14 @@ class SourceHttpClientTests(unittest.TestCase):
                 pass
 
             def remaining_seconds(self):
-                return 0.05
+                return max(0.0, 100.05 - clock[0])
 
-        stream = SlowStream()
-        with self.assertRaises(SourceError) as raised:
-            adapter(lambda _request: httpx.Response(200, stream=stream),
-                    check=BudgetCheck()).get_json("https://example.invalid/api")
+        stream = ControlledSlowStream()
+        with patch.object(http_client.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(SourceError) as raised:
+                adapter(lambda _request: httpx.Response(200, stream=stream),
+                        check=BudgetCheck()).get_json("https://example.invalid/api")
+        self.assertTrue(stream.entered)
         self.assertEqual(raised.exception.code, "SOURCE_TIME_LIMIT")
         self.assertTrue(stream.closed)
 
