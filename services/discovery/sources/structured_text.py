@@ -583,13 +583,47 @@ def _resolved_style(declared, parent_styles, block_level=False, grid_column_zero
     return resolved
 
 
+_SCROLL_MIN_OVERFLOW = {"hidden", "scroll", "auto"}
+
+
+def _grid_fr_track_is_zero(token, parent_width):
+    """A fixed zero minimum with a flexible maximum has no free space in a zero-width grid."""
+    if not _is_zero_size(parent_width):
+        return False
+    lowered = token.strip().casefold()
+    if not (lowered.startswith("minmax(") and lowered.endswith(")")):
+        return False
+    args = _split_css_arguments(lowered[len("minmax("):-1])
+    if args is None or len(args) != 2:
+        return False
+    minimum, maximum = (arg.strip() for arg in args)
+    return _is_zero_size(minimum) and maximum.endswith("fr")
+
+
+def _grid_track_min_is_auto(token):
+    """Tracks whose automatic minimum is driven by item contributions (bare fr or auto)."""
+    lowered = token.strip().casefold()
+    if lowered == "auto":
+        return True
+    if lowered.endswith("fr"):
+        try:
+            float(lowered[:-2])
+        except ValueError:
+            return False
+        return True
+    if lowered.startswith("minmax(") and lowered.endswith(")"):
+        args = _split_css_arguments(lowered[len("minmax("):-1])
+        return args is not None and len(args) == 2 and args[0].strip() == "auto"
+    return False
+
+
 def _record_grid_item_tracks(element, styles, item_tracks):
     if styles["display"] not in {"grid", "inline-grid"}:
         return
     tracks = _grid_column_tracks(styles["grid-template-columns"])
     if not tracks:
         return
-    zero_tracks = {}
+    placed = []
     index = 0
     # Record placement while clipped and visually hidden items still occupy their tracks.
     for child in element.children:
@@ -603,11 +637,24 @@ def _record_grid_item_tracks(element, styles, item_tracks):
             or (child.name == "dialog" and not child.has_attr("open"))
         ):
             continue
-        track = tracks[index % len(tracks)]
-        if track not in zero_tracks:
-            zero_tracks[track] = _grid_track_is_zero(track, styles["width"])
-        item_tracks[id(child)] = zero_tracks[track]
+        # Items are assigned by their actual column index, not by track token.
+        track_index = index % len(tracks)
+        scroll_min = declared.get("overflow-x", "visible") in _SCROLL_MIN_OVERFLOW
+        placed.append((child, track_index, scroll_min))
         index += 1
+    zero_tracks = {}
+    parent_width = styles["width"]
+    for track_index, token in enumerate(tracks):
+        if _grid_track_is_zero(token, parent_width) or _grid_fr_track_is_zero(token, parent_width):
+            zero_tracks[track_index] = True
+        elif _is_zero_size(parent_width) and _grid_track_min_is_auto(token):
+            # A zero-width track grows only for non-scrolling content; scroll containers contribute zero.
+            members = [scroll for _, idx, scroll in placed if idx == track_index]
+            zero_tracks[track_index] = bool(members) and all(members)
+        else:
+            zero_tracks[track_index] = False
+    for child, track_index, _scroll_min in placed:
+        item_tracks[id(child)] = zero_tracks[track_index]
 
 
 def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):

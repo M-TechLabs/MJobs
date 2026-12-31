@@ -659,6 +659,67 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_distinguishes_grid_track_minimum_and_clip_visibility(self):
+        hidden_child = "Hidden fr percentage child"
+        visible_label = "Visible fr neighbor label"
+        controls = (
+            # (name, html, child retained)
+            (
+                "bare fr with visible sibling",
+                "<div style='display:grid; grid-template-columns:1fr; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                True,
+            ),
+            (
+                "minmax zero fr track",
+                "<div style='display:grid; grid-template-columns:minmax(0px, 1fr); width:calc(0px)'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                False,
+            ),
+            (
+                "bare fr without sibling",
+                "<div style='display:grid; grid-template-columns:1fr; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span></div>",
+                False,
+            ),
+            (
+                "196px grid track",
+                "<div style='display:grid; grid-template-columns:1fr; width:196px'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                True,
+            ),
+            (
+                "zero px track",
+                "<div style='display:grid; grid-template-columns:0px; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                False,
+            ),
+            (
+                "adjacent fr tracks with visible sibling",
+                "<div style='display:grid; grid-template-columns:1fr 1fr; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                False,
+            ),
+            (
+                "overflow clip keeps non-scrolling child in nonzero track",
+                "<div style='display:grid; grid-template-columns:1fr; width:0'>"
+                f"<span style='width:50%; overflow:clip'>{hidden_child}</span></div>",
+                True,
+            ),
+        )
+        for name, html, retained in controls:
+            with self.subTest(control=name):
+                result = structured_text(html)
+                if retained:
+                    self.assertIn(hidden_child, result)
+                else:
+                    self.assertNotIn(hidden_child, result)
+
     def test_structured_text_resolves_percentage_grid_track_minimum_constraints(self):
         result = structured_text(
             "<div style='display:grid; grid-template-columns:minmax(0px, 100%); "
