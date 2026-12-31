@@ -121,12 +121,24 @@ def preview_draft(store, profile_id, search_id, draft, expected_version):
     rows.sort(key=lambda item: (-item["draft_score"], item["job_id"]))
     for rank, row in enumerate(rows, 1):
         row["draft_rank"] = rank
+    # Identify this bounded comparison by content, including inputs that may
+    # produce equal scores. Stored matches only select candidates. Their scores
+    # and the wall clock are not evidence of a distinct evaluation.
+    try:
+        snapshot_id = _fingerprint({
+            "profile_id": profile_id, "profile_version": profile["version"],
+            "search_profile_id": search_id, "criteria": criteria,
+            "source_ids": sorted(set(sources)), "feedback_preferences": feedback_preferences,
+            "candidate_hashes": [_fingerprint(job) for job in candidates],
+            "draft_id": draft_id, "results": rows, "skipped": skipped, "truncated": truncated,
+        })
+    except (TypeError, ValueError):
+        raise DraftPreviewError("SCORING_PREVIEW_CONTEXT_INVALID") from None
     return {
         "schema_version": 1, "read_only": True, "profile_id": profile_id,
         "search_profile_id": search_id, "profile_version": profile["version"],
         "current_version": current_version, "draft_id": draft_id,
-        "snapshot_id": _fingerprint({"profile_version": profile["version"], "criteria": criteria,
-                                      "draft_id": draft_id, "results": rows, "truncated": truncated}),
+        "snapshot_id": snapshot_id,
         "candidate_limit": MAX_CANDIDATES, "scanned_count": len(candidates),
         "eligible_count": len(rows), "skipped_count": skipped, "truncated": truncated,
         "jobs": rows,
