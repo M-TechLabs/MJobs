@@ -846,6 +846,10 @@ def request_cancel(store, operation_id):
             if row['kind'] == 'APPLICATION_DRY_RUN' and row['state'] in {'QUEUED', 'RUNNING'}:
                 if dry_run_saved(connection, row):
                     return {**row, 'reason': 'VERIFICATION_ALREADY_SAVED'}
+            if row['kind'] == 'APPLICATION_FORM_REVIEW' and row['state'] in {'QUEUED', 'RUNNING'}:
+                from workers.application_form_review import form_review_saved
+                if form_review_saved(connection, row):
+                    return {**row, 'reason': 'FORM_REVIEW_ALREADY_SAVED'}
             if row["kind"] == "APPLY_MOCK":
                 application = connection.execute(select(m.applications).where(m.applications.c.id == row["entity_id"]).with_for_update()).mappings().one()
                 if application["state"] in ("SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED"):

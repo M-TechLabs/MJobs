@@ -1447,6 +1447,10 @@ def execute_operation(operation_id, *, registry_module=None,
             # This follows the state/attempt fence above: a stale worker may
             # never acknowledge a newer owner, even when a receipt exists.
             result_saved = company_refresh_saved(connection, current) or dry_run_saved(connection, current)
+            if operation["kind"] == "APPLICATION_FORM_REVIEW":
+                from workers.application_form_review import form_review_saved
+
+                result_saved = form_review_saved(connection, current)
             if result_saved:
                 state, error, retry_failure = "COMPLETED", None, None
                 pause_rescheduled = False
