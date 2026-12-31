@@ -1,0 +1,349 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REF-054",
+  "objective": "Finish #465/MJ-REF-054 through canonical PR #2350: complete kit-local active replacement-document selection when archived required generated documents coexist with different valid documents, preserving immutable historical manifests, separately stored answer text, truthful stale conflict, strict follow-up refusal and exactly-once rebind; evidence exact-head checks and hand remaining review/CI/owner gates to Lead.",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_a9aad576ac2d)",
+  "branch": "MulattoTech/sweep-1255-465",
+  "head_sha": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+  "published_head_at_handoff": "Disjoint-reshape commit on top of 6b3bfbaea9dfb09ee7a32cc1c4cadfdc3bc649c6; exact reshape commit head/tree are reported in PR #2350 body and worker_done because a commit cannot contain its own SHA.",
+  "routing_state": "WAITING_ON_LEAD_GATES",
+  "next_action": "Publish the #2205 disjoint-reshape commit by ordinary non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 and update the PR body to Refs #465 with the exact reshape head/tree and fresh merge projections against live main and held #2205 head. Lead/integration owner and PR #2205 owner confirmation/clearance of the reshaped disjoint candidate, hosted CI / required on the exact head, fresh independent non-author review GO, audit-go/queue/auto-merge, merge and issue #465 closure remain Lead/owner gates.",
+  "created_at": "2026-12-27T23:07:59Z",
+  "updated_at": "2026-12-28T19:47:22Z",
+  "requirements": [
+    "MJ-REF-054"
+  ],
+  "tested_source_commit": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+  "tested_source_tree": "02ad5a016393ca4027dcb899969ca8e85e118c0c",
+  "prior_head": "1a2bfef6d78b92d4a009c11146ee5c9e54d66f85",
+  "prior_no_go_head": "e4e444d8e848516872b62c1148205fc52251db78",
+  "preserved_2323": {
+    "folded_in": "1f65186f97297fca77e86f11b3f07f58a12c732c",
+    "ancestors": [
+      "d68db3a3ddf6a00ece2f2b38792f8cac9d6457be",
+      "6302c0534fa1046924a0557e642279f23de4452c",
+      "2d73278c23a8459729c17784c3c8fb5dc8de55c0",
+      "d60f84de21ee48bef998c1b1a9ff1dbb68740741",
+      "d97207e9fd76a8ef67642273e03cec678bcfecc2",
+      "cf356f075",
+      "c65fccbf9"
+    ],
+    "note": "Kit-local reviewed-answer editor, expected_profile_version binding and all #2323 tests remain folded; superseded PR #2323 branch head d97207e9fd76a8ef67642273e03cec678bcfecc2 remains intact."
+  },
+  "canonical_pr": {
+    "number": 2350,
+    "state_before_update": "OPEN",
+    "is_draft_before_update": false,
+    "head_before_update": "c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",
+    "branch": "MulattoTech/sweep-1255-465",
+    "closing_line": "Refs #465",
+    "closing_issues_references": [],
+    "publication_note": "Correction commit is a normal non-force fast-forward on top of c5cf6234797265c14ff25e0cf1bd2aaf3cdae406. The PR body uses Refs #465 only (no Closes/Fixes/Resolves) and records the exact published head after push."
+  },
+  "current_candidate_2026_12_28": {
+    "scope": "Kit-local service/465 test paths only: services/applications/kit_manifest.py, tests/unit/test_application_kit_binding_integrity_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, plus kit-specific evidence/handoff.",
+    "changes": [
+      "Kit-local _build_manifest_on_connection filters archived generated documents out of active_documents before binding artifacts, instead of iterating every document and leaving a DOCUMENT_ARCHIVED failure that poisons a valid selected replacement of the same kind/version. Answer exports are selected in version desc, id desc order using the latest active export; archived exports are considered only when no active export exists. Archived required names still record clean missing generation_failed DOCUMENT_ARCHIVED only when no active artifact/failure explains them.",
+      "Persisted readback and historical manifest validation remain unchanged: archived bound historical artifacts still surface through partial invalid_artifacts while active replacement documents bind strictly in a new immutable manifest version. Pending identical reviewed-answer edits across an unrelated preparation and archive withdrawal select the replacement as ready, stale expected versions 1/2 refuse 409 APPLICATION_KIT_MANIFEST_CHANGED without side effects, strict follow-up refusal stays 409/404/404, expected version 3 rebinds replacement plus reviewed draft in v4 exactly once, repeated 3/4/4 retries reuse v4 unchanged, and historical rows 1/2/3 remain byte-identical.",
+      "Added SQLite regression test_reopened_different_valid_document_selected_during_archive_withdrawal_rebinds_once and guarded PostgreSQL regression test_reopened_selected_replacement_document_rebinds_pending_retry_once; the earlier hold-interrupted browser attempt was recorded NOT_RUN and released, and one fresh eligible named lease after hold release passed all 12 exact-head mounted browser tests."
+    ],
+    "red_green": "New SQLite regression failed baseline with preview cover_letter state review_required instead of ready because archived cover-letter A left a DOCUMENT_ARCHIVED failure after valid replacement B was processed; after fix preview selects B ready, stale retries 1/2 conflict 409 with no side effects, answer text downloads exact bytes, follow-up 1/2/3 refuses 409/404/404, expected-version 3 creates v4 binding B and draft v3 with no invalid_artifacts, repeated 3/4/4 retries return v4 unchanged, rows [1,2,3,4] preserve first three byte-identical, exports [1,2,3], audits 4/2/1, PREPARED with no operations/attempts; PostgreSQL witness passes.",
+    "evidence": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-archive-replacement-selection.json",
+      "docs/evidence/2026-12-28-mj-ref-054-archive-withdrawal-recovery.json",
+      "docs/evidence/2026-12-28-mj-ref-054-reopen-identical-retry-recovery.json",
+      "docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json",
+      "docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
+      "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
+      "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json"
+    ],
+    "tests": [
+      {
+        "command": "lock-matched Python preflight prepare-worker-python.ps1",
+        "result": "PASS: isolated Python 3.12.10, pip check clean on exact head"
+      },
+      {
+        "command": "focused Application Kit pytest (11 files)",
+        "result": "74 passed in 87.25s"
+      },
+      {
+        "command": "targeted web Vitest (5 kit files + application-answer-matching-root-retry.test.tsx)",
+        "result": "6 files / 69 tests passed in 32.21s"
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS in 437 ms (typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,845,655 bytes; sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f)"
+      },
+      {
+        "command": "mounted headless Chromium under one fresh named slot lease (12 tests)",
+        "result": "12 passed in 110.57s; slot-1 claimed 2026-12-28T17:31:54Z after fresh host admission and released 2026-12-28T17:33:50Z test_exit=0; prior hold-interrupted attempt released without running pytest"
+      },
+      {
+        "command": "guarded disposable PostgreSQL 17 fixture (test_application_kit_manifest_postgres_465.py)",
+        "result": "9 passed, 6 subtests passed in 22.46s; fixture mjobs-fixture-e1e9e239bdb7 disposed; guard audit exit 0 and empty; slot-2 claimed 2026-12-28T17:13:08Z and released test_exit=0"
+      },
+      {
+        "command": "affected state-machine/preview regression",
+        "result": "37 passed, 620 subtests passed in 10.97s"
+      },
+      {
+        "command": "catalogue/progress validate/dashboard check/diff check/commit provenance",
+        "result": "PASS / PASS / CURRENT / PASS / PASS (3 source files on e6eaea9d3)"
+      },
+      {
+        "command": "hosted CI / PR CI secret scan / independent exact-head review / full suites / Redis/RQ / live provider-ATS-deployment",
+        "result": "NOT_RUN; remaining gates"
+      }
+    ]
+  },
+  "historical_candidate_2026_12_28": {
+    "source_commit": "1ca4dfd7289ca5d9df19a746275d573195ce0107",
+    "docs_commit": "5f2135ed85f4233552f4327f81a00f4574d43372",
+    "note": "Reopened-manifest reviewed-answer version fence and retained operator text; preserved intact."
+  },
+  "prior_partial_readback_2026_12_28": {
+    "source_commit": "7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15",
+    "docs_commit": "bceb7d49610a2c2b75b05e2fe69711981e149c12",
+    "note": "Partial selected-artifact readback with invalid_artifacts metadata, UI suppression/restore and retained operator text; preserved intact and used as baseline for regeneration advancement."
+  },
+  "prior_regenerated_artifact_2026_12_28": {
+    "source_commit": "092a5992658b0e779a6b3a50c673c029e91b814d",
+    "docs_commit": "0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7",
+    "note": "Single-artifact regeneration append and UI success transition; preserved intact and extended to partial repair of multiple invalid artifacts."
+  },
+  "prior_partial_repair_2026_12_28": {
+    "source_commit": "4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
+    "docs_commit": "a678ebcf67e2095a8ee3d0b5966362f3b93c283c",
+    "note": "Partial repair of multiple invalid artifacts, unresolved follow-up no-follow-up behavior and UI winner conflict refresh; preserved intact."
+  },
+  "prior_repeated_partial_2026_12_28": {
+    "source_commit": "1ac4bb271815c02071c76c8f40d7b333e7cbadf8",
+    "docs_commit": "4a833be04e9293d39b66183ef11ee58d40fec361",
+    "note": "Repeated partial regeneration across competing writers repairing draft answers/follow-up and identical-winner idempotent reuse; preserved intact."
+  },
+  "prior_reopen_retry_2026_12_28": {
+    "source_commit": "ae44f044f8124ee378d9df7fd6e0e7ad04a867f8",
+    "docs_commit": "5d3dbc88d41e7d290e41d9ccc46815080c56e3d8",
+    "note": "Reopen identical stale reviewed-answer retry recovery after unrelated job-input valid preparation; preserved intact and extended here with archive withdrawal/restoration."
+  },
+  "mj_req_137_chronology": {
+    "db234fbbe19f14575f0f0a992c598088c47ee01e": "CAPABILITY_MATRIX shows MJ-REQ-137 PARTIAL",
+    "actual_pass_promotion_commit": "075795991cf0def5318627df92fb781b3f8aa8fd",
+    "actual_pass_promotion_parent": "db234fbbe19f14575f0f0a992c598088c47ee01e",
+    "issue_138_closed_at_utc": "2026-12-24T17:11:59Z",
+    "historical_evidence_json": "docs/evidence/2026-12-24-mj-req-137-postgres-replay-browser.json retains top-level PARTIAL while recording all four criteria PASS; 075795991c and docs/evidence/2026-12-25-capability-matrix-reconciliation.md are the actual canonical PASS promotion record"
+  },
+  "original_receipts": {
+    "path": "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json",
+    "prior_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
+    "manifest_version_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
+    "partial_readback_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
+    "regenerated_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json",
+    "partial_repair_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json",
+    "repeated_partial_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json",
+    "reopen_retry_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-reopen-identical-retry-recovery.json",
+    "new_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-archive-withdrawal-recovery.json",
+    "archive_replacement_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-archive-replacement-selection.json"
+  },
+  "held_paths_verification": {
+    "slice_changed_paths": [
+      "services/applications/kit_manifest.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py"
+    ],
+    "excluded_paths_touched": [],
+    "apps_web_main_tsx_unchanged": true,
+    "services_applications_mock_adapter_py_unchanged": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "held_path_overlaps": {
+      "pr_2205": {
+        "held_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+        "path": "services/applications/kit_manifest.py",
+        "owner": "@MulattoTech (PR #2205 author; no assignee; held draft)",
+        "status": "reshaped to textually disjoint candidate; #2205 head/path untouched; Lead/#2205 owner confirmation/clearance still required",
+        "other_pr_change": "PR #2205 adds profile: dict to _draft_answers_artifact and passes profile=profile at its call site for one-time owner-answer approval/ordering behavior; this PR leaves that three-line call site and the _draft_answers_artifact signature unchanged and keeps its archive-aware digest/failure gating before the active-document loop.",
+        "ordering_boundary": "No #2205 answer-approval/reuse ordering behavior or other #2205 path changed by this branch; #2205 branch and head remain untouched.",
+        "clearance_serialization_needed": "Reshape verified conflict-free with #2205 head 8d18b4ea via 3-way merge (git merge-file exit 0, merged file compiles with profile=profile call site/signature plus #465 gating). No #2205 clearance is claimed by this worker: Lead/integration owner and PR #2205 owner (@MulattoTech) confirm/clear the disjoint candidate; merge order no longer requires dropping either side's behavior and whichever PR lands second preserves both."
+      },
+      "pr_2019": {
+        "held_head": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+        "path": "planning/SESSION_HANDOFF.md",
+        "status": "overlap removed by restoring file to live main"
+      },
+      "parked_pr_2249": {
+        "held_head": "9ff4a3e6d71f9d22612b3728e95aaf7aae266d16",
+        "path": "planning/REFERENCE_GAP_MATRIX.json",
+        "status": "overlap removed by restoring file to live main"
+      }
+    },
+    "named_holds_zero_overlap": [
+      2299,
+      2269,
+      2376
+    ],
+    "parked_preserved": [
+      2249
+    ]
+  },
+  "matrix_overlap": {
+    "file": "planning/REFERENCE_GAP_MATRIX.json",
+    "status": "reverted to live protected main 69c77d8ec97c736602d3627be81e2d79c5c04e57; no canonical matrix/index/card/dashboard promotion remains in PR #2350",
+    "serialization_rule": "Integration owner records formal MJ-REF-054 PASS/closure in canonical acceptance records after merge; this PR retains only non-canonical evidence and handoff."
+  },
+  "remaining_gates": [
+    "Lead/integration owner and PR #2205 owner (@MulattoTech) confirmation/clearance of the reshaped textually disjoint candidate in services/applications/kit_manifest.py; #2205 head/other paths untouched and no #2205 clearance claimed; 3-way merge with #2205 head 8d18b4ea is conflict-free preserving both sides' behavior.",
+    "Hosted CI / required green on the exact reshape head; inherited shared teardown test failure remains until GO-ready PR #2376 lands or otherwise clears on exact head; shared test not edited and CI not manually rerun.",
+    "Fresh independent non-author exact GO on the exact reshape head; earlier GO/review does not cover changed bytes.",
+    "audit-go label, queue/auto-merge, merge and issue #465 closure decision remain with Lead/integration owner; PR body uses Refs #465 only.",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF."
+  ],
+  "blockers": [
+    "PR #2205 held-path confirmation/clearance in services/applications/kit_manifest.py remains with Lead/integration owner and PR #2205 owner (@MulattoTech); the reshape removes the textual overlap and preserves both sides conflict-free, but no clearance is claimed by this worker.",
+    "Hosted CI / required on the exact reshape head is not claimed green; inherited #004 teardown failure is fixed in unmerged PR #2376 and the shared test was not edited.",
+    "Fresh independent non-author exact-head review GO is required on the exact reshape head."
+  ],
+  "disjoint_reshape_2026_12_28": {
+    "prior_head": "6b3bfbaea9dfb09ee7a32cc1c4cadfdc3bc649c6",
+    "live_protected_main_observed": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+    "held_pr_2205_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+    "held_pr_2205_merge_base": "02cfbbf46e6c8a5c927a4c238925e55d6155051b",
+    "runtime_source_change": "Only services/applications/kit_manifest.py runtime source changed versus prior head 6b3bfbaea: _build_manifest_on_connection now leaves the three-line draft-answers call site byte-identical to main and the _draft_answers_artifact signature unchanged; archived-name marking and answer-export digest/failure gating were moved before the active-document loop with equivalent manifest/failure results.",
+    "overlap_resolution": "Prior head conflicted only at the draft-answers call site in services/applications/kit_manifest.py versus held #2205. Reshaped worktree file merged cleanly with #2205 file via git merge-file -p (base 02cfbbf, exit 0, no conflict markers); merged file py_compile exit 0 with #2205 profile=profile call site/signature and #465 gating preserved. Fresh commit-level merge projections against live main and #2205 head are reported in PR #2350 body after publish.",
+    "tests": [
+      {
+        "command": "focused Application Kit unit pytest (10 changed unit files)",
+        "result": "71 passed in 94.28s"
+      },
+      {
+        "command": "affected state-machine/preview regression",
+        "result": "37 passed, 620 subtests passed in 14.07s"
+      },
+      {
+        "command": "git merge-file -p vs held #2205 file + py_compile merged",
+        "result": "merge-file exit 0 clean; py_compile exit 0"
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS"
+      },
+      {
+        "command": "web Vitest/build, mounted Chromium, guarded PostgreSQL fixture, full local suites, Redis/RQ, live provider/ATS/deployment",
+        "result": "NOT_RUN on reshape head (no web source changed; heavy fixtures not rerun under lease/RAM rules; prior tree 02ad5a016393ca4027dcb899969ca8e85e118c0c evidence not restated as reshape-head evidence)"
+      }
+    ],
+    "evidence": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-2205-disjoint-reshape.json"
+    ]
+  },
+  "no_go_correction_2026_12_28": {
+    "review_comment_url": "https://github.com/M-TechLabs/MJobs/pull/2350#issuecomment-8161799284",
+    "prior_no_go_head": "c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",
+    "live_protected_main_observed": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+    "prior_head_merge_projection_tree": "23135051481814255ce56e525f70ff55c476bf9e",
+    "runtime_test_source_commit": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+    "runtime_test_source_tree": "02ad5a016393ca4027dcb899969ca8e85e118c0c",
+    "changes": [
+      "Reverted planning/REFERENCE_GAP_MATRIX.json, planning/REQUIREMENT_INDEX.json, docs/PROGRESS_CARD.json and docs/PROGRESS_DASHBOARD.md to live protected main; no canonical acceptance/dashboard promotion remains.",
+      "Reverted planning/SESSION_HANDOFF.md to live main, removing held #2019 overlap; restoring REFERENCE_GAP_MATRIX removed parked #2249 overlap.",
+      "Recorded unresolved #2205 held-path overlap in services/applications/kit_manifest.py with held head, path, owner, behavior and required Lead/#2205-owner serialization/clearance; no #2205 code or head touched.",
+      "Updated PR body to Refs #465 only, with exact evidence and remaining gates; no Closes/Fixes/Resolves keyword.",
+      "Preserved runtime/test source bytes and all non-canonical evidence/handoff; added docs/evidence/2026-12-28-mj-ref-054-no-go-correction.json."
+    ],
+    "tests": [
+      {
+        "command": "focused Application Kit unit pytest (10 changed unit files)",
+        "result": "71 passed in 92.60s"
+      },
+      {
+        "command": "targeted web Vitest (5 kit files + application-answer-matching-root-retry.test.tsx)",
+        "result": "6 files / 69 tests passed in 37.93s"
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS in 406 ms; index-CDm9mMr0.js sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f; index-CQcYaQye.css sha256 ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      {
+        "command": "affected state-machine/preview regression",
+        "result": "37 passed, 620 subtests passed in 11.95s"
+      },
+      {
+        "command": "catalogue/progress validate/progress_dashboard check/git diff check",
+        "result": "PASS / PASS / CURRENT / PASS"
+      },
+      {
+        "command": "prior source-bound heavy evidence on byte-identical runtime/test tree 02ad5a016393ca4027dcb899969ca8e85e118c0c",
+        "result": "Mounted headless Chromium 12 passed in 110.57s; guarded disposable PostgreSQL 17 9 passed / 6 subtests in 22.46s; NOT_RUN on docs-only correction under heavy-fixture lease rules"
+      }
+    ],
+    "evidence": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-no-go-correction.json"
+    ]
+  },
+  "prior_archive_withdrawal_2026_12_28": {
+    "scope": "Kit-local service/465 test paths only: services/applications/kit_manifest.py, tests/unit/test_application_kit_binding_integrity_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, plus kit-specific evidence/handoff.",
+    "changes": [
+      "Kit-local _archived_document_ids reads application-scoped DOCUMENT_ARCHIVED/DOCUMENT_ARCHIVE_RESTORED audit events (exact profile/application ownership, latest timestamp/id precedence) for generated documents referenced by kit artifacts; no shared document archive, supporting-documents or generator module was edited.",
+      "Persisted kit readback reports archived required generated documents (resume, cover letter, answer export) as invalid/withdrawn partial-readback artifacts while keeping stored manifest rows, identity/profile/job lineage and still-valid selected artifacts unchanged; restoring the document validates the same immutable version again. New preparation skips archived required documents and records clean missing generation_failed DOCUMENT_ARCHIVED for review; restored documents bind again. Regenerated manifest validation allows explicit archived withdrawal when every remaining invalid artifact is explained by DOCUMENT_ARCHIVED missing, while malformed/unbound/no-progress repairs still refuse 409.",
+      "While a required artifact is archived, identical stale reviewed-answer retries are refused 409 without answer export or manifest side effects, preserving immutable stored manifests, separately stored answer text and unresolved follow-up refusal; after restoration repeated stale retries return the valid latest version 200 unchanged with no new manifest, export document, file write or audit. Archiving before an unrelated job-title plain regeneration still appends a strict-valid version with the withdrawn artifact missing for review and preserves the typed draft answer; after reopen stale retries return that version idempotently, and restoration keeps prior versions immutable while current expected-version recovery appends the restored-artifact version exactly once with repeated retries reusing it.",
+      "Added two SQLite regressions (archive after regeneration/restore; archive before unrelated regeneration/restore recovery) and one guarded PostgreSQL archive withdrawal/restoration retry regression."
+    ],
+    "red_green": "New SQLite archive regression failed baseline with missing invalid_artifacts after archiving the required cover-letter document; after the fix archived readback reports invalid_artifacts ['cover_letter'], stale retries 409 without side effects, stored rows stay immutable, exact answer text download/watch preserved, follow-up 409/404 refusal retained, and restore returns valid latest with repeated stale retries 200 idempotent. Archive-before-regeneration test confirms explicit DOCUMENT_ARCHIVED missing version, reopen idempotent retry, restoration recovery exactly-once; PostgreSQL witness passes.",
+    "evidence": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-archive-withdrawal-recovery.json",
+      "docs/evidence/2026-12-28-mj-ref-054-reopen-identical-retry-recovery.json",
+      "docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json",
+      "docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
+      "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
+      "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json"
+    ],
+    "tests": [
+      {
+        "command": "focused Application Kit pytest (11 files)",
+        "result": "73 passed in 82.51s"
+      },
+      {
+        "command": "targeted web Vitest (5 kit files + application-answer-matching-root-retry.test.tsx)",
+        "result": "6 files / 69 tests passed in 31.02s"
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS in 367 ms (typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,842.65 kB; sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f)"
+      },
+      {
+        "command": "mounted headless Chromium under named slot lease (12 tests)",
+        "result": "12 passed in 101.86s; slot-1 claimed 2026-12-28T16:53:45Z and released test_exit=0"
+      },
+      {
+        "command": "guarded disposable PostgreSQL 17 fixture (test_application_kit_manifest_postgres_465.py)",
+        "result": "8 passed, 6 subtests passed in 16.80s; fixture mjobs-fixture-834af4cf894b disposed; guard audit exit 0 and empty"
+      },
+      {
+        "command": "affected state-machine/preview regression",
+        "result": "37 passed, 620 subtests passed in 12.50s"
+      },
+      {
+        "command": "catalogue/progress validate/dashboard check/diff check/commit provenance",
+        "result": "PASS / PASS / CURRENT / PASS / PASS (3 source files on 5976eae94)"
+      },
+      {
+        "command": "hosted CI / PR CI secret scan / independent exact-head review / full suites / Redis/RQ / live provider-ATS-deployment",
+        "result": "NOT_RUN; remaining gates"
+      }
+    ]
+  }
+}
