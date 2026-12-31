@@ -184,6 +184,13 @@ def validate_campaign_configuration(configuration, *, criteria, source_ids):
             or not isinstance(configuration.get("configuration_version"), str)
             or not _VERSION_PATTERN.fullmatch(configuration["configuration_version"])):
         raise ValueError("Campaign configuration snapshot is invalid")
+    # Validate the stored policies themselves before comparing values: Python
+    # considers 0 == False and 1 == True, which is not valid JSON shape here.
+    normalize_campaign_settings({
+        "document_policy": configuration.get("document_policy"),
+        "automation_policy": configuration.get("automation_policy"),
+        "limits": configuration.get("limits"),
+    })
     settings = {
         "document_policy": configuration.get("document_policy"),
         "automation_policy": {
