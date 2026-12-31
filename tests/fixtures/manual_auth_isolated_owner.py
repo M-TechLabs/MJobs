@@ -85,7 +85,8 @@ def main():
     client = TestClient(create_app(store, config['origin'], root, operation_mode='FIXTURE'))
     with patch('services.applications.manual_auth_isolated.BrowserTreeJob', controlled_job(root)), \
             patch('apps.api.manual_auth.timeout', return_value=20):
-        response = client.post(config['path'])
+        response = client.post(config['path'], json={
+            'expected_attempt_id': config['expected_attempt_id']})
     (root / 'api-returned.json').write_text(json.dumps({'status_code': response.status_code}))
 
 
