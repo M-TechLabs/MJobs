@@ -411,8 +411,10 @@
     "MJ-REF-050": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-14-mj-ref-050-daily-review-inbox.json"
-      ]
+        "docs/evidence/2026-12-14-mj-ref-050-daily-review-inbox.json",
+        "docs/evidence/2026-12-27-mj-ref-050-daily-review-inbox-digest-acceptance.json"
+      ],
+      "note": "PARTIAL on exact source commit 88c65ec65829a8da20c868dfae89c47a10b16dff after resuming aaa5f94dc/1d69b6a3d. All three issue acceptance criteria are locally proven through isolated web modules, synthetic SQLite unit/integration fixtures and headless Chromium (7 web files/51 tests, 34 Python tests, 4 browser tests/6 subtests, lint/typecheck/build PASS), including bounded daily batch cutoff/timezone/DST, canonical dedupe, evidence/unknowns, review/snooze replay and reopen readback, deterministic no-new-items and no application/notification side effects. Keep PARTIAL: required queue foundations remain incomplete (MJ-PR-031 QUEUED, MJ-PR-032 QUEUED, MJ-PR-051 QUEUED, MJ-PR-053 QUEUED, MJ-PR-055 IN_PROGRESS; MJ-PR-148 and MJ-PR-149 MERGED). PostgreSQL/Redis, deployed runtime, hosted CI, scheduled email/send, OS process restart, real notifications/providers and fresh independent review remain NOT_RUN. External submission stays OFF; no issue closure or acceptance promotion."
     },
     "MJ-REF-051": {
       "result": "NOT_RUN",
