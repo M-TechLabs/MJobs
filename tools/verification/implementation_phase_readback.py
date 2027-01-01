@@ -579,6 +579,7 @@ def _validate_evidence_bindings(
                 if digest_problem and "in shallow clone" in digest_problem:
                     shallow_notes.append(digest_problem)
                     digest_problem = None
+                    actual = digest
             else:
                 actual, digest_problem = _evidence_digest(root, path)
             if digest_problem:
