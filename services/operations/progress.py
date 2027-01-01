@@ -1308,7 +1308,7 @@ def record_running_operation_progress(store, operation_id, *, attempt_count, cur
 
     bounded = getattr(store, "run_bounded", None)
     if callable(bounded):
-        return bounded(persist_progress)
+        return bounded(persist_progress, timeout=10.0)
     return persist_progress()
 
 

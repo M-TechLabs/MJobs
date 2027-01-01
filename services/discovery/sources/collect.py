@@ -861,7 +861,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     try:
         bounded = getattr(store, "run_bounded", None)
         if callable(bounded):
-            bounded(begin_collection)
+            bounded(begin_collection, timeout=10.0)
         else:
             begin_collection()
     except BaseException:

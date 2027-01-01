@@ -506,7 +506,7 @@ class Store:
             with self.engine.connect() as owned_connection:
                 return self._profile_on(owned_connection, profile_id, version)
 
-        return self.run_bounded(read_owned_profile)
+        return self.run_bounded(read_owned_profile, timeout=10.0)
 
     @staticmethod
     def _profile_on(connection, profile_id, version=None):
