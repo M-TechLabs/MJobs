@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "task_id": "task_4196942d6461",
+  "objective": "Finish issue #391 through existing canonical PR #2367: every acceptance item that can be acted on locally is implemented, tested, committed, and remaining gates are recorded with the exact head and handed to Lead.",
+  "owner": "DeepSeek Harness worker (Orca session d9d81d16-bfb4-400c-a204-a6f4161b94db, dispatch ctx_d13dce1673c0)",
+  "branch": "MulattoTech/dsh-0505-2367-finish",
+  "pr_number": 2367,
+  "pr_branch": "MulattoTech/dsh-0445-391-finish",
+  "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish",
+  "starting_head_sha": "cfa2a5bbbd1c673749ad950c634a696ceb62fb79",
+  "base_sha": "c12568c809948de3e22c791e58b0e5cd004dda6f",
+  "live_main_before_publication": "8cdb6f40857610f7ea06def7b647aec585210f02",
+  "merge_base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "source_head_sha": "23ebcc326c89b5bc194d66a782d6738741397010",
+  "evidence_commit": "evidence-only docs/handoff commit on top of 23ebcc326c89b5bc194d66a782d6738741397010; see PR #2367 head and docs/evidence/2026-12-28-mj-ref-021-company-workspace-fence-finish.json",
+  "routing_state": "LOCAL_COMPLETE_AND_PUBLICATION_READY_AWAITING_INDEPENDENT_REVIEW_AND_REMOTE_GATES",
+  "next_action": "Non-force push the owner branch, keep PR #2367 ready with Refs #391 only, update PR body with the final exact head, and leave independent non-author review on that exact head, hosted CI / required plus CI secret-scan path, PostgreSQL/Redis connected readback, live-deployment acceptance, and owner admission to Lead.",
+  "created_at": "2026-12-28T12:40:01Z",
+  "requirements": ["MJ-REF-021"],
+  "criteria_coverage": "All five supported MJ-REF-021 company-workspace criteria remain PASS_LOCAL_SYNTHETIC on source commit 23ebcc326c89b5bc194d66a782d6738741397010 with synthetic sources only; issue #391 remains OPEN/PARTIAL and canonical matrices remain unchanged.",
+  "actionable_gaps_fixed": [
+    "refresh_company_context now rechecks _company_name_bound inside the locked write transaction so a company rename or shared-alias change during fetch/summarization rejects with COMPANY_CONTEXT_SUMMARY_INVALID without persisting an unbound revision.",
+    "restore_generated_company_context replay now requires prior.profile_version == expected_profile_version so cross-version idempotency replay raises COMPANY_CONTEXT_REQUEST_CONFLICT and leaves rows unchanged."
+  ],
+  "regressions_added": [
+    "tests/integration/test_company_context_refresh.py::CompanyContextRefreshTests::test_company_rename_during_generation_rejects_without_writing",
+    "tests/integration/test_company_context_refresh.py::CompanyContextRefreshTests::test_shared_verified_alias_during_generation_rejects_without_writing",
+    "tests/integration/test_company_context_refresh.py::CompanyContextRefreshTests::test_restore_replay_rejects_a_different_profile_version"
+  ],
+  "evidence": [
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-fence-finish.json",
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-review-finish.json",
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-finish.json"
+  ],
+  "hold_basis": "No named hold displaced. Issue #391 owner decision 2026-12-24 keeps the issue OPEN after 1.0; held shared UI and #465 Application Kit paths (including PR #2350) were left unchanged; prior held 391 branches and worktrees were left unchanged; no audit label, queue action, manual rerun, or local gitleaks binary was used.",
+  "tests": [
+    {
+      "command": "Pre-fix focused regressions: 3 failed; post-fix focused regressions: 3 passed; exact-head lock-matched Python prepared via prepare-worker-python.ps1 -ExpectedHead 23ebcc326c89b5bc194d66a782d6738741397010.",
+      "result": "PASS"
+    },
+    {
+      "command": "Exact-head affected integration 5 files: 76 passed, 19 subtests; additional unit/integration 8 files: 121 passed, 1 POSIX-only skipped, 1008 subtests; 0 failed.",
+      "result": "PASS"
+    },
+    {
+      "command": "Exact-head web panel Vitest 4 files: 61 passed; npm build and lint PASS; catalogue, progress validate, progress_dashboard --check, git diff --check, commit provenance PASS.",
+      "result": "PASS"
+    }
+  ],
+  "blockers": [
+    "Independent non-author review GO is required on the exact head because source commit 23ebcc326c89b5bc194d66a782d6738741397010 changed candidate bytes; prior review cannot be reused.",
+    "Hosted CI / required and PR CI secret-scan path must be observed on the final published exact head; no audit label, merge queue action, or manual rerun is authorized.",
+    "PostgreSQL/Redis connected readback remains NOT_RUN without an actual named fixture lease and isolated targets; no fixtures were started.",
+    "Live-deployment acceptance remains NOT_RUN without an authorized deployment window.",
+    "Owner admission remains with owner decision 2026-12-24; issue #391 and MJ-REF-021 remain OPEN/PARTIAL."
+  ]
+}

@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-MANIFEST-VERSION-CONFLICT-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T13:26:13Z",
+  "scope": "Kit-local reviewed-answer manifest-version ownership guard and reopened-manifest concurrency regressions on exact tested source 1ca4dfd7289ca5d9df19a746275d573195ce0107. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "ff399ed9810706407a3f63b923c58b65fe88a903",
+    "tested_source_commit": "1ca4dfd7289ca5d9df19a746275d573195ce0107",
+    "tested_source_tree": "7fcb6a336e86f0923c5d93ba84737acda540830b",
+    "protected_live_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "clean_merge_projection_tree": "3f6ba5f7763d85ee0e92c5f86a7c44cd566b64f8",
+    "prior_evidence_retained": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json"
+    ],
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-CnFFkk7O.js": {
+        "bytes": 1842164,
+        "sha256": "f23f68b7e062118fcb3b8891fcb4838043a137c462a6e8a73e738600d855f694"
+      }
+    }
+  },
+  "implemented_guard": {
+    "api_request_field": "optional expected_manifest_version (strict positive integer) on ApplicationKitGenerationInput",
+    "service_behavior": "Reviewed-answer preparation checks the expected saved manifest version against the latest persisted manifest early (before document generation or answer export) and again inside the locked manifest-persistence transaction before idempotent reuse or insertion; stale or invalid revisions return 409 APPLICATION_KIT_MANIFEST_CHANGED without appending a manifest version.",
+    "component_behavior": "The kit-local reviewed-answer editor sends its readback manifest version when submitting reviewed answers, treats APPLICATION_KIT_MANIFEST_CHANGED together with APPLICATION_KIT_INPUTS_CHANGED as a stale-input refusal, clears stale reviewed state, and retains the operator question and answer text for deliberate re-review.",
+    "compatibility": "Requests without expected_manifest_version remain accepted for legacy callers."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_reviewed_answer_binding_465.py::test_reopened_manifest_version_refuses_stale_reviewed_answer_edit_then_retry",
+      "before_fix": "FAIL: expected_manifest_version was rejected as an unexpected field instead of refusing a stale reopened-manifest edit with 409",
+      "after_fix": "PASS: stopped manifest v1 refused with 409 APPLICATION_KIT_MANIFEST_CHANGED without new manifest/export; retry against v2 persisted exact operator bytes as v3"
+    },
+    {
+      "test": "tests/unit/test_application_kit_reviewed_answer_binding_465.py::test_reopened_concurrent_prepare_race_refuses_and_keeps_operator_export_text",
+      "before_fix": "FAIL: concurrent prepare/export request could not be exercised with expected_manifest_version",
+      "after_fix": "PASS: competing prepare between export and manifest persistence refused with 409 APPLICATION_KIT_INPUTS_CHANGED, operator export text remained readable and unbound, retry against v2 bound exact operator bytes"
+    },
+    {
+      "test": "tests/unit/test_application_kit_reviewed_answer_binding_465.py::test_reopened_manifest_version_check_after_competing_append_refuses_without_v3",
+      "before_fix": "FAIL: expected_manifest_version was rejected as an unexpected field",
+      "after_fix": "PASS: competing manifest append before persistence refused under lock with 409 APPLICATION_KIT_MANIFEST_CHANGED and no manifest v3"
+    },
+    {
+      "test": "tests/unit/test_application_kit_reviewed_answer_binding_465.py::test_expected_manifest_version_rejects_invalid_values_without_writes",
+      "before_fix": "PASS (unexpected-field 422); retained as strict validation regression",
+      "after_fix": "PASS: 0, -1, true and string values return 422 with no manifest or document writes"
+    },
+    {
+      "test": "apps/web/src/application-kit-review.test.tsx::refuses a stale reviewed-answer edit after a concurrent prepare and retains operator text",
+      "before_fix": "FAIL: POST omitted expected_manifest_version and APPLICATION_KIT_MANIFEST_CHANGED showed a generic error instead of invoking fresh review",
+      "after_fix": "PASS: POST names manifest v1, refusal shows changed-kit review error, review is cleared and operator question/answer text is retained"
+    },
+    {
+      "test": "tests/browser/test_application_kit_reviewed_answers_465.py::test_reopened_manifest_refuses_concurrent_prepare_and_retains_operator_text",
+      "before_fix": "N/A (new mounted witness written with the fix)",
+      "after_fix": "PASS: reopened manifest v1, operator reviewed text retained after concurrent v2 prepare refusal (409 APPLICATION_KIT_MANIFEST_CHANGED); v2/latest and v1 history exact, no v3, no submission controls or queued work"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead 1ca4dfd7289ca5d9df19a746275d573195ce0107",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_reviewed_answer_binding_465.py (before fix)",
+      "result": "3 failed, 6 passed (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "61 passed in 103.96s"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 65 tests passed in 37.61s (new regression red before fix)"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 1.58s: typecheck + Vite; dist/assets/index-CnFFkk7O.js 1,842.16 kB; existing >500 kB chunk advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 14.36s"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease (9 tests: manifest, downloads, download failures, prepare recovery, readback recovery, durable reopen, reviewed answers x3 including concurrent prepare refusal)",
+      "result": "9 passed in 75.97s on exact head; slot-1 claimed 2026-12-28T13:22:16Z and released with test_exit=0; loopback-only synthetic SQLite; MJOBS_465_SCREENSHOT_DIR unset; no containers/Redis/live provider"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "4 passed, 6 subtests passed in 12.14s; named slot-1 claimed 2026-12-28T13:25:40Z; fixture mjobs-fixture-ea36622a4968 container 93910a3adf3e86a98b912d441091bf5a6c3ec94fc72a2912159ceed577cfc77d image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:50539; Disposed; guard audit exit 0 and empty; slot released test_exit=0; private logs retained under H:/DEV/MJobs-campaign/handoffs/pr2350-1ca4dfd7-*.txt"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "apps/api/application_kit_manifest_routes.py",
+      "apps/web/src/application-kit-review.test.tsx",
+      "apps/web/src/application-kit-review.tsx",
+      "services/applications/kit_manifest.py",
+      "tests/browser/test_application_kit_reviewed_answers_465.py",
+      "tests/unit/test_application_kit_reviewed_answer_binding_465.py"
+    ],
+    "excluded_shared_endpoint_supporting_document_source_graph_paths_changed": [],
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_untouched": {
+      "2299_head": "05117977e308b805777bc0f51481da30f3c80196",
+      "2269_head": "a22be4973abbca424adfd6c38a4ade6c6cfe6077",
+      "2019_head": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "2205_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5"
+    },
+    "pr_2205_ordering_boundary": "Held PR #2205 and its answer-approval ordering were left untouched; the kit_manifest change only validates the optional expected manifest version for reviewed-answer kit preparation and does not alter answer approval or reuse ordering."
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

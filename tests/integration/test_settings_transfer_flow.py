@@ -250,12 +250,14 @@ class SettingsTransferFlowTests(unittest.TestCase):
 
         with patch.dict(os.environ, environment), patch("workers.tasks.collect_source") as collect:
             result = execute_operation(operation_id)
-        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(result["error_category"], "FIXTURE_SEARCH_NOT_FOUND")
         collect.assert_not_called()
         with self.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(
                 m.operations.c.id == operation_id)).mappings().one()
-        self.assertEqual(operation["error"], "NoResultFound")
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertEqual(operation["error"], "FIXTURE_SEARCH_NOT_FOUND")
         self.assertEqual(operation["retry_count"], 0)
         self.assertIsNone(operation["next_attempt_at"])
         self.assertIsNone(operation["lease_expires_at"])

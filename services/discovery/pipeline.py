@@ -52,10 +52,21 @@ class MockClient:
         self.check = check or (lambda: None)
         self.allow_redirects = allow_redirects
         self._request_state = threading.local()
+        self._client_lock = threading.Lock()
         # Own connect/read sockets before a response exists so the worker check
         # also bounds DNS, pending connects, and response headers.
-        self.client = httpx.Client(transport=SourceTransport(self._transport_check), timeout=MOCK_REQUEST_TIMEOUT,
-                                   follow_redirects=False, trust_env=False)
+        self.client = self._new_client()
+
+    def _new_client(self):
+        return httpx.Client(transport=SourceTransport(self._transport_check),
+                            timeout=MOCK_REQUEST_TIMEOUT,
+                            follow_redirects=False, trust_env=False)
+
+    def _current_client(self):
+        with self._client_lock:
+            if self.client is None or self.client.is_closed:
+                self.client = self._new_client()
+            return self.client
 
     def allowed(self, url):
         parsed = urlsplit(url)
@@ -93,17 +104,26 @@ class MockClient:
             stop_watcher = threading.Event()
             cancellation_errors = []
             active_response = []
+            request_lock = threading.Lock()
+            request_active = [True]
 
-            def interrupt_request():
+            def interrupt_request(error=None):
                 # Wake owned sockets before response cleanup, which may be
                 # waiting for a read to finish.
+                with request_lock:
+                    if not request_active[0]:
+                        return
+                    if error is not None:
+                        cancellation_errors.append(error)
+                    current_client = self.client
+                    response = active_response[0] if active_response else None
                 try:
-                    self.client.close()
+                    current_client.close()
                 except Exception:
                     pass
-                if active_response:
+                if response is not None:
                     try:
-                        active_response[0].close()
+                        response.close()
                     except Exception:
                         pass
 
@@ -112,8 +132,7 @@ class MockClient:
                     try:
                         check()
                     except BaseException as error:
-                        cancellation_errors.append(error)
-                        interrupt_request()
+                        interrupt_request(error)
                         return
 
             watcher = threading.Thread(target=watch_cancellation,
@@ -121,7 +140,7 @@ class MockClient:
             watcher.start()
             redirect = None
             try:
-                with self.client.stream("GET", url) as response:
+                with self._current_client().stream("GET", url) as response:
                     active_response.append(response)
                     check()
                     if response.is_redirect:
@@ -151,9 +170,11 @@ class MockClient:
                     raise cancellation_errors[0]
                 raise
             finally:
+                with request_lock:
+                    request_active[0] = False
                 stop_watcher.set()
                 if watcher.is_alive():
-                    watcher.join(timeout=1)
+                    watcher.join(timeout=CANCELLATION_POLL_INTERVAL * 2)
             if cancellation_errors:
                 raise cancellation_errors[0]
             check()
@@ -164,7 +185,9 @@ class MockClient:
         raise ValueError("Too many source redirects")
 
     def close(self):
-        self.client.close()
+        with self._client_lock:
+            if self.client is not None:
+                self.client.close()
 
 
 def mock_skill_evidence(row, title, description):

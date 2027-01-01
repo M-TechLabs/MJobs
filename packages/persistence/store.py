@@ -10,7 +10,7 @@ import sys
 from uuid import uuid4
 
 from sqlalchemy import (
-    JSON, DateTime, String, Text, and_, case, cast, create_engine, event, func, literal, literal_column, or_,
+    JSON, DateTime, Numeric, String, Text, and_, case, cast, create_engine, event, func, literal, literal_column, or_,
     select, text, update,
 )
 from sqlalchemy.exc import NoResultFound
@@ -30,6 +30,7 @@ from packages.domain.profile import (
 )
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
+from packages.persistence.bounds import bounded_pool_class, install_database_bounds
 from services.normalization.jobs import canonical_job_view, raw_posting_view
 from services.discovery.search_semantics import EMPLOYMENT_TYPES, effective_job_timestamp
 from services.discovery.skill_taxonomy import skill_label
@@ -78,11 +79,19 @@ class Store:
         options = {"connect_args": {"check_same_thread": False, "timeout": 15}} if sqlite else {"connect_args": {"connect_timeout": 10}}
         # Bound capacity waiting at construction, without mutating a shared pool
         # around individual reads. Preserve the dialect's memory-pool identity.
-        # This does not bound connection creation, pre-ping or rollback/reset.
         pool_class = database_url.get_dialect().get_pool_class(database_url)
         if issubclass(pool_class, QueuePool):
             options["pool_timeout"] = 1
-        self.engine = create_engine(url, poolclass=pool_class, pool_pre_ping=True, hide_parameters=True, **options)
+        self.engine = create_engine(
+            url,
+            poolclass=bounded_pool_class(pool_class),
+            pool_pre_ping=True,
+            hide_parameters=True,
+            **options,
+        )
+        # Bound connection creation (connect/DNS/network), pre-ping, reset,
+        # recovery and finalization; see packages.persistence.bounds.
+        self.database_bounds = install_database_bounds(self.engine)
         if sqlite:
             @event.listens_for(self.engine, "connect")
             def foreign_keys(dbapi_connection, _):
@@ -122,10 +131,30 @@ class Store:
         # Python's legacy SQLite transaction control does not implicitly begin
         # a transaction for DDL. Explicitly batch the fixture schema so each
         # table/index does not require its own durable commit. Keep the same
-        # journal, synchronous and foreign-key settings; partial DDL rolls back.
-        with self.engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN")
-            m.metadata.create_all(connection)
+        # journal and foreign-key settings, restore synchronous before the
+        # connection is reused, and preserve atomic rollback of partial DDL.
+        # Only this throwaway fixture schema commit skips durable fsync: under
+        # CI disk contention its fsync can exceed the production 5s database
+        # network bound (issue #2391). Test data commits keep normal
+        # synchronous durability; production bounds are unchanged.
+        with self.engine.connect() as connection:
+            raw = connection.connection.driver_connection
+            previous_synchronous = raw.execute("PRAGMA synchronous").fetchone()[0]
+            raw.execute("PRAGMA synchronous=OFF")
+            try:
+                with connection.begin():
+                    connection.exec_driver_sql("BEGIN")
+                    m.metadata.create_all(connection)
+            finally:
+                if not connection.invalidated:
+                    if int(previous_synchronous) == 1:
+                        raw.execute("PRAGMA synchronous=NORMAL")
+                    elif int(previous_synchronous) == 2:
+                        raw.execute("PRAGMA synchronous=FULL")
+                    elif int(previous_synchronous) == 3:
+                        raw.execute("PRAGMA synchronous=EXTRA")
+                    else:
+                        raw.execute("PRAGMA synchronous=OFF")
 
     @staticmethod
     def _business_tables():
@@ -514,6 +543,11 @@ class Store:
 
     def ai_task_settings(self, profile_id, *, connection=None):
         """Read non-secret selections for an existing profile in the caller's snapshot if supplied."""
+        # Restored legacy backups may replay task rows whose names are no
+        # longer part of the current AI task contract. Keep those rows
+        # archived in persistence, but never surface them as active task
+        # selections or let them block well-formed task configurations.
+        from services.ai.tasks import AI_TASKS
         with (self.engine.connect() if connection is None else nullcontext(connection)) as connection:
             self.profile(profile_id, connection=connection)
             rows = connection.execute(
@@ -523,10 +557,11 @@ class Store:
                 .order_by(m.ai_task_settings.c.task)
             ).mappings()
             return {row["task"]: {"provider": row["provider"], "model": row["model"]}
-                    for row in rows}
+                    for row in rows if row["task"] in AI_TASKS}
 
     def save_ai_task_settings(self, profile_id, selections):
         """Persist a validated task-keyed mapping atomically for one profile."""
+        from services.ai.tasks import AI_TASKS
         self.profile(profile_id)
         if not isinstance(selections, dict):
             raise ValueError("AI_TASK_CONFIG_INVALID")
@@ -552,7 +587,14 @@ class Store:
             }
             changed = False
             for task, selection in selections.items():
-                if (not isinstance(task, str) or not isinstance(selection, dict)
+                if not isinstance(task, str):
+                    raise ValueError("AI_TASK_CONFIG_INVALID")
+                if task not in AI_TASKS:
+                    # Archived legacy rows are retain-only; stale replay of
+                    # their keys must not rewrite stored old settings or
+                    # displace current task selections.
+                    continue
+                if (not isinstance(selection, dict)
                         or set(selection) != {"provider", "model"}):
                     raise ValueError("AI_TASK_CONFIG_INVALID")
                 effective_current = current.get(
@@ -1157,44 +1199,88 @@ class Store:
 
                 # Tracking events use a profile/application hash as entity_id, so
                 # resolve only this profile's applications before querying their
-                # events. The resulting job-id predicate remains in SQL and is
-                # applied before LIMIT; application state and posting metadata do
-                # not participate in this user-reported facet.
-                applications = connection.execute(select(
-                    m.applications.c.id, m.applications.c.job_id,
-                ).where(m.applications.c.profile_id == profile_id)).mappings().all()
-                application_by_entity = {
-                    identity("application-tracking", profile_id, row["id"]): row["job_id"]
-                    for row in applications
-                }
-                entity_ids = list(application_by_entity)
-                latest_by_entity = {}
-                # Keep each IN list below SQLite's historical bind limit.
-                for offset in range(0, len(entity_ids), 900):
-                    entity_batch = entity_ids[offset:offset + 900]
-                    events = connection.execute(select(
-                        m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp,
-                    ).where(
-                        m.audit.c.entity_id.in_(entity_batch),
-                        m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
-                    )).mappings()
-                    for event_row in events:
-                        payload = event_row["payload"]
-                        sequence = payload.get("sequence", 0) if isinstance(payload, dict) else 0
-                        if not isinstance(sequence, (int, float)) or isinstance(sequence, bool):
-                            sequence = 0
-                        order = (sequence, event_row["timestamp"] or "", event_row["id"])
-                        previous = latest_by_entity.get(event_row["entity_id"])
-                        if previous is None or order > previous[0]:
-                            status = payload.get("status") if isinstance(payload, dict) else None
-                            latest_by_entity[event_row["entity_id"]] = (order, status)
-
-                current_status_by_job = {
-                    job_id: latest_by_entity[entity_id][1]
-                    for entity_id, job_id in application_by_entity.items()
-                    if (entity_id in latest_by_entity
-                        and latest_by_entity[entity_id][1] in PIPELINE_STATUSES)
-                }
+                # events. Both reads are keyset-batched and the latest event per
+                # entity is ranked in SQL, so no single query materializes every
+                # profile application or every historical status event. The
+                # resulting job-id predicate remains in SQL and is applied
+                # before LIMIT; application state and posting metadata do not
+                # participate in this user-reported facet.
+                batch_size = 500
+                current_status_by_job = {}
+                last_application_id = None
+                while True:
+                    applications_query = select(
+                        m.applications.c.id, m.applications.c.job_id,
+                    ).where(m.applications.c.profile_id == profile_id)
+                    if last_application_id is not None:
+                        applications_query = applications_query.where(
+                            m.applications.c.id > last_application_id)
+                    application_rows = connection.execute(
+                        applications_query.order_by(m.applications.c.id)
+                        .limit(batch_size)
+                    ).mappings().all()
+                    if not application_rows:
+                        break
+                    last_application_id = application_rows[-1]["id"]
+                    application_by_entity = {
+                        identity("application-tracking", profile_id, row["id"]): row["job_id"]
+                        for row in application_rows
+                    }
+                    entity_ids = list(application_by_entity)
+                    payload = m.audit.c.payload
+                    if self.engine.dialect.name == "postgresql":
+                        is_object = func.json_typeof(payload) == "object"
+                        sequence_json = payload["sequence"]
+                        sequence_value = case((
+                            func.json_typeof(sequence_json) == "number",
+                            cast(sequence_json.as_string(), Numeric),
+                        ), else_=0)
+                        sequence = case((is_object, sequence_value), else_=0)
+                    else:
+                        is_object = func.json_type(payload) == "object"
+                        sequence_value = case((
+                            func.json_type(payload, "$.sequence").in_(("integer", "real")),
+                            func.json_extract(payload, "$.sequence"),
+                        ), else_=0)
+                        sequence = case((is_object, sequence_value), else_=0)
+                    status = case((is_object, payload["status"].as_string()), else_=None)
+                    timestamp = func.coalesce(m.audit.c.timestamp, "")
+                    event_id = m.audit.c.id
+                    if self.engine.dialect.name == "postgresql":
+                        # Python string ordering is code-point order; avoid relying
+                        # on a database locale for deterministic tie-breaking.
+                        timestamp = timestamp.collate("C")
+                        event_id = event_id.collate("C")
+                    ranked_events = (
+                        select(
+                            m.audit.c.entity_id.label("entity_id"),
+                            status.label("status"),
+                            func.row_number().over(
+                                partition_by=m.audit.c.entity_id,
+                                order_by=(
+                                    sequence.desc(),
+                                    timestamp.desc(),
+                                    event_id.desc(),
+                                ),
+                            ).label("position"),
+                        )
+                        .where(
+                            m.audit.c.entity_id.in_(entity_ids),
+                            m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+                        )
+                        .subquery()
+                    )
+                    for event_row in connection.execute(
+                        select(ranked_events.c.entity_id, ranked_events.c.status)
+                        .where(ranked_events.c.position == 1)
+                    ).mappings():
+                        latest_status = event_row["status"]
+                        if latest_status in PIPELINE_STATUSES:
+                            current_status_by_job[
+                                application_by_entity[event_row["entity_id"]]
+                            ] = latest_status
+                    if len(application_rows) < batch_size:
+                        break
 
                 def job_ids_query(job_ids, alias_name):
                     encoded_ids = literal(json.dumps(sorted(job_ids)))

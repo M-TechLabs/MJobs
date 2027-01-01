@@ -23,6 +23,7 @@ from workers.operations import admit_inline, OperationConcurrencyLimit
 class ManualAuthIsolatedBrowserTests(unittest.TestCase):
     setUp = sessions.ManualAuthSessionApiTests.setUp
     tearDown = sessions.ManualAuthSessionApiTests.tearDown
+    bound_manual_auth_body = sessions.ManualAuthSessionApiTests.bound_manual_auth_body
 
     def test_saved_attempt_private_host_observer_closure_and_held_capacity(self):
         self.exercise(mounted=False)
@@ -52,7 +53,7 @@ class ManualAuthIsolatedBrowserTests(unittest.TestCase):
         (self.root / 'close-browser').touch()
         with patch('services.applications.manual_auth_isolated.BrowserTreeJob',
                    controlled_job(self.root, sign_in=True)):
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(self.store.application(self.application_id)['state'], 'AUTH_REQUIRED')
         after_host_metadata = metadata()
@@ -113,7 +114,7 @@ class ManualAuthIsolatedBrowserTests(unittest.TestCase):
         with patch('services.applications.manual_auth_isolated.BrowserTreeObserver', side_effect=observer), \
                 patch('apps.api.manual_auth.check_cancelled', side_effect=check), \
                 patch.object(BrowserTreeJob, 'launch') as launch:
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn('cancelled', response.text)
         launch.assert_not_called()
@@ -183,7 +184,7 @@ class ManualAuthIsolatedBrowserTests(unittest.TestCase):
         try:
             with patch('services.applications.manual_auth_isolated.BrowserTreeJob', return_value=job):
                 if mounted:
-                    response = self.client.post(self.url)
+                    response = self.client.post(self.url, json=self.bound_manual_auth_body())
                     self.assertEqual(response.status_code, 200, response.text)
                     status = response.json()['status']
                     with self.store.engine.connect() as connection:

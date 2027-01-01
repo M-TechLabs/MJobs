@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "task_id": "task_cbff81057e2e",
+  "objective": "Independently review exact d1df24aa web slice and normal refresh, retry, route-id and source/cutoff readback handling with synthetic mounted checks (Refs #461)",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_fc198cfbb1e8)",
+  "branch": "MulattoTech/sweep-1250-461",
+  "head_sha": "2046989852e109a1cf85673b9f690b7c9056a27d",
+  "routing_state": "VERIFY",
+  "next_action": "Exact tested source commit bc7e3cece883e94fa5fb4cf53f1f02ecbc0d9232 (tree c0b8917eb66a781014c09cb52041b4a40c8f83dd) is on branch MulattoTech/sweep-1250-461 and protected main 42c76c42ff0469a53e832cb8c94f4ea4f98941fd was merged normally at branch head 2046989852e109a1cf85673b9f690b7c9056a27d (only unrelated main test 036e4b73f added). Coordinator may publish/integrate source commit bc7e3cece. Keep #461 open/PARTIAL and preserve held #1964 route files, #2299 UI, backend routes and real notifications.",
+  "created_at": "2026-12-27T19:28:00+00:00",
+  "requirements": [
+    "MJ-REF-050"
+  ],
+  "tests": [
+    {
+      "command": "apps/web/node_modules/.bin/vitest run src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox-connected.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx on source commit bc7e3cece and branch head 204698985 -> 6 files, 47 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "apps/web/node_modules/.bin/eslint src/daily-review-inbox-connected.tsx src/daily-review-inbox-mounted-461.test.tsx; npm --prefix apps/web run build (tsc --noEmit + vite build) on exact source commit bc7e3cece -> 0 errors; git diff --check clean; python -m tools.verification.commit_provenance --commit bc7e3cece -> PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_daily_review_inbox.py tests/integration/test_daily_review_inbox_routes_461.py tests/integration/test_daily_review_inbox_digest_reopen_461.py on source commit bc7e3cece -> 34 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_daily_review_inbox_interactions_461.py tests/browser/test_daily_review_inbox_connected_461.py with rebuilt apps/web/dist on source commit bc7e3cece -> 4 passed, 6 subtests passed (headless loopback Chromium)",
+      "result": "PASS"
+    },
+    {
+      "command": "Gitleaks/secret scan (no fresh-clone grant), hosted CI, PostgreSQL/Redis, authoritative Python lock/pin verification in the shared global interpreter (pypdf reports 7.4.2 rather than the 7.2.0 pin), remote writes, real notifications, and formal #461 acceptance -> NOT_RUN",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

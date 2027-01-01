@@ -123,13 +123,26 @@ def _latest_analysis(store, application, profile_id, profile):
         raise RehearsalError("FORM_REVIEW_STALE")
     _validate_operation_snapshot(store, application, profile_id, profile, payload)
     analysis = payload.get("analysis")
+    analysis_keys = {"status", "reason", "fields"}
     if (not isinstance(analysis, Mapping)
-            or set(analysis) != {"status", "reason", "fields"}
+            or set(analysis) not in (
+                analysis_keys, analysis_keys | {"dynamic_review"})
             or not isinstance(analysis.get("status"), str)
             or analysis["status"] not in _STATUSES
             or not isinstance(analysis.get("fields"), list)
             or len(analysis["fields"]) > _MAX_FIELDS):
         raise RehearsalError("FORM_ANALYSIS_INVALID")
+    dynamic_review = None
+    if "dynamic_review" in analysis:
+        from services.applications.workday_dynamic_review import (
+            validate_workday_dynamic_review,
+        )
+
+        dynamic_review = validate_workday_dynamic_review(analysis["dynamic_review"])
+        if (application.get("provider") != "workday"
+                or analysis["status"] != "REVIEW_REQUIRED"
+                or dynamic_review is None):
+            raise RehearsalError("FORM_ANALYSIS_INVALID")
     reason = analysis.get("reason")
     if reason is not None and (not isinstance(reason, str) or not _SAFE_CODE.fullmatch(reason)):
         raise RehearsalError("FORM_ANALYSIS_INVALID")
@@ -155,7 +168,16 @@ def _latest_analysis(store, application, profile_id, profile):
             "id": field["id"], "name": field["name"], "type": field["type"],
             "required": field["required"], "review_reason": review_reason,
         })
-    return {"status": analysis["status"], "reason": reason, "fields": fields}, payload
+    if dynamic_review is not None:
+        identity_keys = ("id", "name", "type", "required")
+        if ([{key: field[key] for key in identity_keys} for field in fields]
+                != [{key: field[key] for key in identity_keys}
+                    for field in dynamic_review["fields"]]):
+            raise RehearsalError("FORM_ANALYSIS_INVALID")
+    normalized = {"status": analysis["status"], "reason": reason, "fields": fields}
+    if dynamic_review is not None:
+        normalized["dynamic_review"] = dynamic_review
+    return normalized, payload
 
 
 def _validate_operation_snapshot(store, application, profile_id, profile, payload):

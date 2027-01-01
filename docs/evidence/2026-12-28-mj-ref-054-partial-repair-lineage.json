@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-PARTIAL-REPAIR-MULTI-INVALID-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T14:49:40Z",
+  "scope": "Partial repair of multiple invalid kit artifacts after reopen, including unresolved follow-up repair, preservation of still-valid artifacts/operator text/historical versions, and a competing valid repair version conflict refreshing to the winner, on exact tested source 4330397d2ee16bb0caf96d8712cbcaa6cc18255a. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7",
+    "tested_source_commit": "4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
+    "tested_source_tree": "671111f9397a070f645f5a29355e113041d3f47a",
+    "live_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "remote_branch_before_update": "0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7",
+    "clean_merge_projection_tree": "bf39df9e6432341042db34acf8556117ad1acebe",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-CDm9mMr0.js": {
+        "bytes": 1842655,
+        "sha256": "01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f"
+      }
+    }
+  },
+  "implemented_behavior": {
+    "service": "Kit-local preparation after reopen now permits appending an immutable repaired manifest version when a strict-valid candidate binds at least one formerly invalid artifact as a non-missing verified artifact while other formerly invalid artifacts remain explicit clean missing entries for review (for example a malformed document digest marked generation_failed); candidate manifests with any remaining invalid artifact, repairs resolving zero formerly invalid artifacts, and identity-tampered latest manifests still refuse 409 APPLICATION_KIT_MANIFEST_CHANGED with no append. Historical invalid versions remain immutable partial-readback readable with non-normalized invalid entries, still-valid selected artifacts and unchanged downstream documents. Unresolved follow-up repair leaves the new version with a clean missing follow-up artifact (download 404 APPLICATION_KIT_FOLLOW_UP_NOT_FOUND) while the old invalid follow-up download remains 409 APPLICATION_KIT_MANIFEST_CHANGED; a still-valid follow-up artifact is preserved and still returns exact bytes before job change and 409 APPLICATION_KIT_FOLLOW_UP_CHANGED afterwards. Reviewed answer exports are preserved as exact bytes for repaired draft_answers, and preparation never changes application state or authorizes submission/sending.",
+    "ui": "On APPLICATION_KIT_MANIFEST_CHANGED the kit-local UI re-reads the latest manifest readback (accepting only review-only PREPARATION_ONLY manifests), so when another valid repair version already won it replaces stale partial readback with the winning repaired version, shows preserved valid artifact downloads and explicit missing/failed review details for unresolved artifacts, clears stale review flags and retains the operator's typed question/answer text; if readback refresh fails it falls back to the previous verified readback. KitArtifact now types the optional generation_error field already present in manifests.",
+    "tests": "Added four SQLite binding-integrity regressions (partial repair preserving still-valid artifacts/history/follow-up, unresolved follow-up serving no follow-up, zero-progress refusal retaining operator text export, stale repair conflict after a valid repair version won), one route multi-invalid partial-repair test, one guarded PostgreSQL partial-repair test with four invalid artifacts, new and advanced web component tests for winner refresh and partial repaired readback, and a mounted browser partial-repair conflict test plus advanced existing concurrency test to verify the winning version's download."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_multiple_invalid_artifacts_partial_repair_preserves_valid_and_history",
+      "before_fix": "FAIL: reviewed-answer repair of two invalid artifacts (malformed cover document digest plus failed-bound draft_answers) returned 409 APPLICATION_KIT_MANIFEST_CHANGED instead of appending a repaired version",
+      "after_fix": "PASS: version 2 is strict-valid with repaired draft_answers version 2 exact bytes/download, cover_letter explicit missing generation_failed DOCUMENT_DIGEST_INVALID with no stale binding, tailored_resume/follow_up preserved exact, old version 1 immutable partial invalid_artifacts ['cover_letter','draft_answers'], follow-up exact for v1/v2 before job change and 409 FOLLOW_UP_CHANGED after, manifests [1,2], application PREPARED with no operations/attempts"
+    },
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_partial_repair_with_unresolved_follow_up_serves_no_follow_up",
+      "before_fix": "FAIL: partial repair of failed-bound draft_answers while follow_up remained unresolved returned 409 instead of appending repaired version",
+      "after_fix": "PASS: version 2 binds repaired draft_answers exact bytes while follow_up is clean missing with no binding keys; new /2/follow-up returns 404 APPLICATION_KIT_FOLLOW_UP_NOT_FOUND, old /1/follow-up remains 409 APPLICATION_KIT_MANIFEST_CHANGED, old version 1 partial readback invalid_artifacts ['draft_answers','follow_up'] preserved, tailored_resume/cover_letter preserved, manifests [1,2], PREPARED with no operations/attempts"
+    },
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_partial_repair_conflict_refuses_stale_repair_after_winner_appended",
+      "before_fix": "FAIL: winner partial repair returned 409 instead of 200 so conflict scenario could not advance",
+      "after_fix": "PASS: winner partial repair appends version 2 preserving still-valid follow_up; stale loser with expected_manifest_version 1 returns 409 APPLICATION_KIT_MANIFEST_CHANGED with no version 3 and no extra answer export; latest equals winning version, old version 1 partial unchanged, export versions stay [1,2], PREPARED with no operations/attempts"
+    },
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_multiple_invalid_artifacts_without_repair_progress_refuses_and_keeps_text",
+      "before_fix": "Guard written for the new behavior; baseline already refused 409",
+      "after_fix": "PASS: when candidate resolves zero formerly invalid artifacts (malformed cover plus unresolved follow-up), 409 APPLICATION_KIT_MANIFEST_CHANGED appends nothing, version 1 partial unchanged, old follow-up 409, and the exported reviewed-answer document remains downloadable with exact operator text bytes"
+    },
+    {
+      "test": "tests/unit/test_application_kit_manifest_route_465.py::test_partial_repair_of_multiple_invalid_artifacts_preserves_valid_items_and_history",
+      "before_fix": "New route regression for plain partial repair (malformed resume digest plus failed-bound draft_answers) failed baseline 409",
+      "after_fix": "PASS: version 2 binds draft_answers/cover_letter/follow_up equal to version 1 while tailored_resume is explicit missing generation_failed; old version 1 partial invalid_artifacts preserved; follow-up downloads exact before job change and 409 FOLLOW_UP_CHANGED after; manifests [1,2]"
+    },
+    {
+      "test": "apps/web/src/application-kit-review.test.tsx::refreshes the winning repaired manifest and retains operator text after a stale reviewed-answer edit",
+      "before_fix": "UI previously restored stale previous partial manifest after APPLICATION_KIT_MANIFEST_CHANGED",
+      "after_fix": "PASS: after 409, UI re-reads latest winning version 2, clears integrity marker, enables Draft answers download, clears stale review checklist while retaining operator question/answer text, and posts the expected reviewed-answer request"
+    },
+    {
+      "test": "apps/web/src/application-kit-review.test.tsx::presents a partially repaired version with unresolved missing artifact and preserved downloads",
+      "before_fix": "New component regression written for partial repaired readback",
+      "after_fix": "PASS: version 2 shows Cover letter missing with generation_failed review detail, no integrity-failure marker or cover download, and preserves Draft answers and Tailored resume downloads"
+    },
+    {
+      "test": "tests/browser/test_application_kit_reviewed_answers_465.py::test_reopened_partial_repair_conflict_shows_winning_version_and_retains_operator_text",
+      "before_fix": "New mounted witness written with the behavior change (backend baseline red reproduced above)",
+      "after_fix": "PASS: reopened partial UI shows both integrity failures and hides invalid downloads; concurrent winner partial repair appends version 2; UI attempt returns 409, refreshes to Saved kit version 2 showing missing cover review detail and winner draft download exact bytes; operator text retained with review cleared; resume/follow-up downloads preserved exact; historical version 1 partial intact and version 3 absent; follow-up gated after job change; one browser POST write, no submission controls/operations/attempts"
+    },
+    {
+      "test": "tests/browser/test_application_kit_reviewed_answers_465.py::test_reopened_manifest_refuses_concurrent_prepare_and_retains_operator_text",
+      "before_fix": "Prior witness only asserted refusal and retained text",
+      "after_fix": "PASS: after 409 conflict UI refreshes to winning version 2, removes stale integrity marker and downloads winner draft bytes while retaining operator text"
+    },
+    {
+      "test": "tests/integration/test_application_kit_manifest_postgres_465.py::test_reopened_multiple_invalid_artifacts_partial_repair_preserves_history",
+      "before_fix": "New guarded PostgreSQL witness for four invalid artifacts (malformed resume digest, changed cover digest, failed-bound draft answers, unbound missing follow_up)",
+      "after_fix": "PASS on PostgreSQL 17: partial repair version 2 resolves cover_letter e*64 and preserves draft_answers while resume/follow_up remain clean missing; old version 1 partial preserved; old follow-up 409 MANIFEST_CHANGED and new follow-up 404 NOT_FOUND; manifests [1,2], PREPARED with no operations"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead 4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_multiple_invalid_artifacts_partial_repair_preserves_valid_and_history tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_partial_repair_with_unresolved_follow_up_serves_no_follow_up tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_partial_repair_conflict_refuses_stale_repair_after_winner_appended (before fix)",
+      "result": "FAIL: 3 failed in 7.65s, each returned 409 instead of 200 (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "68 passed in 66.08s"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 68 tests passed in 24.57s"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 324 ms: typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,842.65 kB (sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f); existing >500 kB advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 9.89s"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease (12 tests: manifest, downloads, download failures, prepare recovery, readback recovery, durable reopen, reviewed answers x6 including partial repair conflict)",
+      "result": "12 passed in 106.38s on exact head; slot-1 claimed 2026-12-28T14:45:40Z and released test_exit=0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider; log H:/DEV/MJobs-campaign/handoffs/pr2350-4330397d-browser.txt"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "5 passed, 6 subtests passed in 9.56s; named slot-1 claimed 2026-12-28T14:45:18Z; fixture mjobs-fixture-d841ce52f35e container 1d77b5ec620ad43496c62caad1cb9e89fd55024a4ce12805e2ce7f586c63b1d6 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:13557; Disposed; guard audit exit 0 and 0 bytes; slot released test_exit=0; logs H:/DEV/MJobs-campaign/handoffs/pr2350-4330397d-pg*.txt"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit 4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 7 source files"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "apps/web/src/application-kit-review.test.tsx",
+      "apps/web/src/application-kit-review.tsx",
+      "services/applications/kit_manifest.py",
+      "tests/browser/test_application_kit_reviewed_answers_465.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py",
+      "tests/unit/test_application_kit_manifest_route_465.py"
+    ],
+    "excluded_paths_touched": [],
+    "excluded_note": "No #1/#148 document generator, #108 answers, #2205 edits, supporting-documents, shared discovery, shared endpoint or unrelated inherited path changed.",
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "observed_hold_heads": {
+      "2299": "05117977e308b805777bc0f51481da30f3c80196",
+      "2269": "a22be4973abbca424adfd6c38a4ade6c6cfe6077",
+      "2019": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "2205": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5"
+    },
+    "open_prs_before_update": 52,
+    "publication_capacity": 64,
+    "pr_2205_ordering_boundary": "Held PR #2205 and all #2205 paths were left untouched; kit_manifest changes only kit-local preparation/regeneration eligibility."
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

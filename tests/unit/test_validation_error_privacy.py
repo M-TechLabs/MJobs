@@ -112,6 +112,44 @@ class ValidationErrorPrivacyTests(unittest.TestCase):
             "detail": {"code": "CREDENTIAL_INPUT_INVALID"}
         })
 
+    def test_ai_task_settings_path_preserves_fixed_code_and_response_shape(self):
+        marker = "SYNTHETIC_BENIGN_AI_SETTINGS_FIELD_173"
+        with TestClient(self.app) as client:
+            response = client.put(
+                "/profiles/fixture/ai-task-settings",
+                json={"tasks": {}, marker: "synthetic-benign-value"},
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.headers["content-type"], "application/json")
+        payload = response.json()
+        self.assertEqual(payload, {"detail": {"code": "AI_TASK_CONFIG_INVALID"}})
+        self.assertEqual(set(payload), {"detail"})
+        self.assertEqual(set(payload["detail"]), {"code"})
+        self.assertNotIn(marker, response.text)
+        self.assertNotIn("synthetic-benign-value", response.text)
+
+    def test_ai_cost_policy_path_preserves_fixed_code_and_response_shape(self):
+        marker = "SYNTHETIC_BENIGN_AI_COST_POLICY_FIELD_173"
+        with TestClient(self.app) as client:
+            response = client.put(
+                "/profiles/fixture/ai-cost-policy",
+                json={
+                    "minimum_score": 70,
+                    "max_input_candidates": 5000,
+                    "max_ai_candidates": 75,
+                    "max_document_candidates": 20,
+                    marker: "synthetic-benign-value",
+                },
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.headers["content-type"], "application/json")
+        payload = response.json()
+        self.assertEqual(payload, {"detail": {"code": "AI_FUNNEL_POLICY_INVALID"}})
+        self.assertEqual(set(payload), {"detail"})
+        self.assertEqual(set(payload["detail"]), {"code"})
+        self.assertNotIn(marker, response.text)
+        self.assertNotIn("synthetic-benign-value", response.text)
+
 
 if __name__ == "__main__":
     unittest.main()

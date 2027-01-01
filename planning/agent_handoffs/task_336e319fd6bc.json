@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "task_id": "task_336e319fd6bc",
+  "objective": "NO-GO correction for #465/MJ-REF-054: fix MJ-REQ-137 chronology, recover original headless/PostgreSQL receipts with source bindings and cleanup, verify #391/#2299 holds, flag PR #2344 reference-matrix overlap, preserve draft #2350/Refs #465 and prepare/test local candidate",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_eb4651dfa5ca)",
+  "branch": "MulattoTech/sweep-1255-465",
+  "head_sha": "05214ca1e64550f6ff93bedad568a86b017211f7",
+  "routing_state": "VERIFY",
+  "next_action": "Commit local docs-correction candidate on top of e4e444d8e848516872b62c1148205fc52251db78, test exact local candidate, then request fresh independent exact-head review and one-use secret-scan grant. Keep remote draft PR #2350 at e4e444d8 with Refs #465 and make no remote mutation; preserve PR #2344 MJ-REF-050 entry and corrected MJ-REF-054 entry during shared matrix serialization.",
+  "created_at": "2026-12-27T23:07:59Z",
+  "requirements": [
+    "MJ-REF-054"
+  ],
+  "tested_source_commit": "05214ca1e64550f6ff93bedad568a86b017211f7",
+  "tested_source_tree": "5a006f2b22faeaaf971c08b83cb9ce28748ca795",
+  "prior_no_go_head": "e4e444d8e848516872b62c1148205fc52251db78",
+  "remote_draft_pr": {
+    "number": 2350,
+    "state": "OPEN",
+    "is_draft": true,
+    "head_sha": "e4e444d8e848516872b62c1148205fc52251db78",
+    "closing_line": "Refs #465 pending independent closure evidence review",
+    "closing_issues_references": []
+  },
+  "mj_req_137_chronology": {
+    "db234fbbe19f14575f0f0a992c598088c47ee01e": "CAPABILITY_MATRIX shows MJ-REQ-137 PARTIAL",
+    "actual_pass_promotion_commit": "075795991cf0def5318627df92fb781b3f8aa8fd",
+    "actual_pass_promotion_parent": "db234fbbe19f14575f0f0a992c598088c47ee01e",
+    "issue_138_closed_at_utc": "2026-12-24T17:11:59Z",
+    "historical_evidence_json": "docs/evidence/2026-12-24-mj-req-137-postgres-replay-browser.json retains top-level PARTIAL while recording all four criteria PASS; 075795991c and docs/evidence/2026-12-25-capability-matrix-reconciliation.md are the actual canonical PASS promotion record"
+  },
+  "original_receipts": {
+    "path": "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json",
+    "headless_alpha": "05214ca1e6/tree 5a006f2b: 6 passed in 43.08s; temporary SQLite/output dirs and loopback uvicorn/Chromium cleanup; screenshot dir unset",
+    "headless_e4e444d8": "e4e444d8e8/tree b913d08b: 6 passed in 50.04s; same cleanup",
+    "postgresql_05214ca1e6": "mjobs-fixture-1a9a2de81b38 container 1ddc80732f1f4122418f1092ae3022d1182d2e6cdeb70bfacacac1f9652e6f14 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f TTL 5m: 4 passed, 6 subtests in 7.66s; Disposed, guard_exit=0, audit empty; private schemas dropped CASCADE",
+    "postgresql_e4e444d8": "mjobs-fixture-cba3c7737082 container 808ff30d52e6e76caffe3fb93e53c64cc199ed309cb2a89a1741ce88f4d35cb1 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f TTL 5m: 4 passed, 6 subtests in 17.05s; Disposed, guard_exit=0, audit empty; private schemas dropped CASCADE"
+  },
+  "held_paths_verification": {
+    "391_source_sha256_paths_checked": 16,
+    "391_paths_changed_between_base_a1c66ff5db_and_branch_HEAD": [],
+    "2299_ui_shell_paths_changed": [],
+    "note": "Changed paths contain no #391 company workspace/context source, API, web or 391 test path and no #2299 UI shell/shared token path; only application-kit-review.tsx under apps/web changed."
+  },
+  "matrix_overlap": {
+    "file": "planning/REFERENCE_GAP_MATRIX.json",
+    "other_pr": 2344,
+    "other_head": "7bce71882eeb5c035a8219a81cf416fecf077cdb",
+    "other_entry": "MJ-REF-050",
+    "local_entry": "MJ-REF-054",
+    "serialization_rule": "Preserve PR #2344 MJ-REF-050 result/evidence/note and local corrected MJ-REF-054 result/evidence/note; all other result_by_id entries unchanged. Regenerate REQUIREMENT_INDEX/dashboard only from serialized matrix."
+  },
+  "tests": [
+    {
+      "command": "Original headless receipts recovered: 05214ca1e6 tree 5a006f2b 6 passed in 43.08s; e4e444d8e8 tree b913d08b 6 passed in 50.04s; temp dirs/loopback servers/Chromium cleanup and no screenshot files",
+      "result": "PASS"
+    },
+    {
+      "command": "Original PostgreSQL 17 receipts recovered: 05214ca1e6 fixture 1a9a2de81b38 4 passed/6 subtests 7.66s; e4e444d8e8 fixture cba3c7737082 4 passed/6 subtests 17.05s; verified Disposed, guard_exit=0, audit empty, private schemas dropped",
+      "result": "PASS"
+    },
+    {
+      "command": "Final local docs-correction candidate exact-head focused kit pytest (40), Vitest (36), mounted browser (6), guarded PostgreSQL (4/6 subtests), bounded suite (37/620 subtests), build, catalogue, progress, dashboard, diff and provenance: run after commit and reported in final worker message",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Hosted CI/required, fresh independent exact-head review, one-use pinned Gitleaks/CI secret scan, full suites, Redis/RQ and live provider/deployment checks",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "e4e444d8e848516872b62c1148205fc52251db78 is NO-GO; remote draft PR #2350 remains draft with Refs #465 until fresh independent exact-head review and scan gates.",
+    "No one-use secret-scan grant in this task; Gitleaks is NOT_RUN and no remote mutation is authorized.",
+    "PR #2344 changes planning/REFERENCE_GAP_MATRIX.json MJ-REF-050 at 7bce71882eeb5c035a8219a81cf416fecf077cdb; shared-file serialization must preserve both MJ-REF-050 and corrected MJ-REF-054 entries."
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-27T22:55:36Z",
+  "result": "PARTIAL",
+  "scope": "Local synthetic metadata-integrity slice for MJ-REQ-294 / issue #295 on b927e26501: reject duplicate JSON keys in archived runtime configuration snapshots, restore stdin manifests, and compose-recovery/backup-acceptance baseline metadata before runtime boundaries. Canonical acceptance, Docker/PostgreSQL restore, credential proof and publication remain untouched.",
+  "base_revision": "b927e2650130d7a875849982fd2da3d7da65f43e",
+  "changed_files": [
+    {
+      "path": "cli/local_backup.py",
+      "change": "modified",
+      "sha256": "7ad16eb8ab9d583a8e9139fdf7c4b8b1cb08b1358c694e8d997fa6dc03ee495f"
+    },
+    {
+      "path": "cli/backup_acceptance.py",
+      "change": "modified",
+      "sha256": "9382d303f27e41dda4be677a97cad8ac9aee3b2ebb7c3d05141437b2f3524e21"
+    },
+    {
+      "path": "cli/compose_recovery.py",
+      "change": "modified",
+      "sha256": "523b691f7cb5515725d0a1d5df94a1fad48e6ff7f7b38e995edee745c457b8d5"
+    },
+    {
+      "path": "tests/unit/test_backup_runtime_metadata_295.py",
+      "change": "added",
+      "sha256": "89bb59b66aef6a8e6fc973805dfced99247766b2091e0db74af9ec8449f4a6ce"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "runtime-configuration-duplicate-keys",
+      "criterion": "An archived schema-2 configuration/runtime.json with duplicate top-level or settings keys is refused with the fixed runtime-configuration JSON error even when the manifest checksum matches the tampered bytes.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_runtime_configuration_keys_are_refused_even_with_matching_checksum[top-level]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_runtime_configuration_keys_are_refused_even_with_matching_checksum[settings]"
+      ],
+      "detail": "local_backup._read_runtime_configuration parses with _unique_json_object and maps duplicate JSON keys to BackupError('Backup runtime configuration is not valid JSON'). Both verify_backup and restore_backup refuse before any mocked runtime boundary."
+    },
+    {
+      "id": "runtime-configuration-cli-privacy",
+      "criterion": "The public verify CLI refuses duplicate runtime configuration keys with exit 2, empty stdout and a fixed stderr message that does not echo private metadata values.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_verify_cli_refuses_duplicate_runtime_configuration_without_echoing_values"
+      ]
+    },
+    {
+      "id": "stdin-restore-manifests",
+      "criterion": "prepare-upload-permissions and verify-documents refuse duplicate-key or malformed stdin manifests before any restored-volume access or mutation and without echoing input.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_stdin_manifest_duplicate_keys_are_refused_before_volume_access",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_verify_documents_cli_rejects_malformed_manifest_without_echoing_input"
+      ],
+      "detail": "Both stdin manifest entry points share _read_manifest_from_stdin with duplicate-key rejection, object-shape validation and fixed sanitized errors."
+    },
+    {
+      "id": "baseline-metadata-duplicate-keys",
+      "criterion": "compose_recovery and backup_acceptance refuse duplicate JSON keys in baseline metadata before preflight, Compose, HTTP or archive boundaries.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_baseline_metadata_is_refused_before_runtime[compose_recovery]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_baseline_metadata_is_refused_before_runtime[backup_acceptance]"
+      ],
+      "detail": "Both baseline readers use compose_recovery._unique_json_object; duplicate keys raise ValueError before any target preflight is called."
+    },
+    {
+      "id": "existing-backup-regressions",
+      "criterion": "Existing synthetic backup, restore snapshot, receipt, retention, upload privacy, CLI and logging-guard tests still pass on the changed tree using lock-exact dependencies.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+        "tests/unit/test_backup_config_snapshot.py",
+        "tests/unit/test_backup_fixture_receipts.py",
+        "tests/unit/test_backup_restore_snapshot.py",
+        "tests/unit/test_local_backup.py",
+        "tests/unit/test_backup_acceptance.py",
+        "tests/unit/test_backup_credential_restore.py",
+        "tests/unit/test_private_retention_backup.py",
+        "tests/unit/test_restored_upload_privacy.py",
+        "tests/unit/test_mj_req_127_backup_and_logging_guards.py",
+        "tests/unit/test_protected_config_backup.py",
+        "tests/unit/test_windows_micro_backup_diagnostics.py"
+      ],
+      "detail": "159 passed, 12 skipped, 247 subtests passed in 455.62s using worktree-local Python 3.12.10, pytest 9.0.3 installed from requirements.lock and .github/test-requirements.txt."
+    }
+  ],
+  "commands": [
+    {
+      "phase": "focused-lock-exact",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py tests/unit/test_backup_config_snapshot.py tests/unit/test_backup_fixture_receipts.py tests/unit/test_backup_restore_snapshot.py tests/unit/test_local_backup.py tests/unit/test_backup_acceptance.py tests/unit/test_backup_credential_restore.py tests/unit/test_private_retention_backup.py tests/unit/test_restored_upload_privacy.py tests/unit/test_mj_req_127_backup_and_logging_guards.py tests/unit/test_protected_config_backup.py tests/unit/test_windows_micro_backup_diagnostics.py",
+      "exit_code": 0,
+      "summary": "159 passed, 12 skipped, 247 subtests passed in 455.62s",
+      "resource_gate": "freeMiB=18134 committedPct=59.4"
+    },
+    {
+      "phase": "affected-wider-unit",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_compose_recovery_target.py tests/unit/test_local_persistence_acceptance.py tests/unit/test_verification_deliverables_295.py",
+      "exit_code": 0,
+      "summary": "78 passed, 43 subtests passed in 2.71s"
+    },
+    {
+      "phase": "affected-wider-guard-unit",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_compose_recovery.py tests/unit/test_compose_recovery_waits.py tests/unit/test_dev_fixture_guard.py tests/unit/test_dev_fixture_postgres_profile.py tests/unit/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "181 passed, 52 subtests passed in 6.11s"
+    },
+    {
+      "phase": "affected-integration-sqlite-loopback",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/integration/test_compose_recovery_guardrails.py tests/integration/test_compose_recovery_target.py tests/integration/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "17 passed, 28 subtests passed in 10.90s"
+    },
+    {
+      "phase": "repository-and-diff-checks",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.ci.check_repository; git diff --check",
+      "exit_code": 0,
+      "summary": "Catalogue PASS; Progress journal PASS; Progress dashboard CURRENT; Public repository policy PASS (0 errors); git diff --check PASS"
+    }
+  ],
+  "skipped_or_not_run": [
+    "12 focused tests skipped on Windows: 1 native POSIX FIFO archive test, 8 POSIX permission/descriptor upload-privacy tests, and 3 platform-specific guard tests in the broader focused run.",
+    "Full local synthetic backup/restore fixture acceptance, restore with a second Compose target, and the PostgreSQL credential-recoverability integration test are NOT_RUN. The documented dev fixture guard owns at most one Compose fixture and the PostgreSQL-only profile creates only one labelled mjobs_test container without a restore target, expected mjobs_test_* credential database or exported MJOBS_BACKUP_CREDENTIAL_TEST_POSTGRES_URL; the previous one-project guard is not authority to create a second unmanaged target.",
+    "Docker/Compose/PostgreSQL/Redis execution, real provider/network tests, browser/headless tests, hosted CI, gitleaks secret scan and production deployment were NOT_RUN.",
+    "Canonical capability/requirement matrices, the MJ-REQ-294 deliverable manifest and issue #295 acceptance were not changed."
+  ],
+  "limitations": [
+    "This slice verifies synthetic archive, stdin-manifest and baseline metadata integrity only; it does not prove PostgreSQL restore, container behavior, document-volume restoration, fixture receipt replay in Compose, or credential decryption on a restored database.",
+    "The local guard found no documented approved exact-owned disposable PostgreSQL and restore fixture route for a fresh target, so full restore and credential acceptance stay NOT_RUN rather than creating an unmanaged second project.",
+    "MJ-REQ-294 / issue #295 remains OPEN and PARTIAL because the remaining deliverables, exact-head hosted checks, independent non-author review, secret scan and publication-slot timing remain outstanding."
+  ]
+}

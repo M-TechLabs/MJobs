@@ -21,7 +21,15 @@ from tests.integration.test_spine import PROFILE
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED_PREFIX = "Role summary\nBuild reliable services.\n- Keep the fixture readable."
+EXPECTED_PREFIX = (
+    "Role summary\nBuild reliable services.\n- Keep the fixture readable.\n"
+    "Visible label tail\nAlias kept alias label tail\nCalc label\n"
+    "Visible nested calc label\nExponent label\n"
+    "Invalid calc visible invalid calc label\nVisible auto wrapper label\n"
+    "Unary visible unary label ok\nUnary ok\nFlex basis label\n"
+    "Flex grow visible flex grow label\nGrid track label\nGrid auto visible\n"
+    "valid invalid flex calc visible label"
+)
 
 
 @contextmanager
@@ -36,7 +44,53 @@ def collected_lever_job():
             source_id = configure_source(store, "global:description-fixture", provider="lever")
             description = (
                 "<h2>Role summary</h2><p>Build reliable services.</p>"
-                "<ul><li>Keep the fixture readable.</li></ul><p>"
+                "<ul><li>Keep the fixture readable.</li></ul>"
+                "<p>Visible label <span style='width:0; overflow:hidden'>"
+                "<span style='width:inherit; overflow:hidden; height:10px'>"
+                "Inherited clipped sentinel</span></span> tail</p>"
+                "<p>Alias <span style='-webkit-clip-path: inset(50%); clip-path: none'>"
+                "kept alias label</span> "
+                "<span style='clip-path: none; -webkit-clip-path: inset(50%)'>"
+                "hidden alias sentinel</span>tail</p>"
+                "<p>Calc <span style='width:calc(0px); overflow:hidden'>"
+                "hidden calc sentinel</span> label</p>"
+                "<div style='width:calc(0px + 0px)'><div style='width:inherit'>"
+                "<div style='width:100%; overflow-x:hidden; height:10px'>"
+                "nested calc clipped sentinel</div></div></div>"
+                "<div style='width:calc(200px)'><div style='width:inherit'>"
+                "<div style='width:100%; overflow-x:visible; height:10px'>"
+                "Visible nested calc label</div></div></div>"
+                "<p>Exponent <span style='width:0e0px; overflow-x:hidden'>"
+                "exponent clipped sentinel</span> label</p>"
+                "<p>Invalid calc <span style='width:calc(0px+0px); overflow-x:hidden'>"
+                "visible invalid calc</span> label</p>"
+                "<div style='width:calc(0px)'><div>"
+                "<div style='width:100%; overflow-x:hidden; height:10px'>"
+                "auto wrapper clipped sentinel</div>Visible auto wrapper label</div></div>"
+                "<p>Unary <span style='width:calc(- 0px); overflow-x:hidden'>"
+                "visible unary label</span> ok</p>"
+                "<p>Unary <span style='width:calc(-0px); overflow-x:hidden'>"
+                "valid unary clipped sentinel</span> ok</p>"
+                "<div style='display:flex'><span style='flex:0 0 0px; "
+                "overflow:hidden'>flex basis clipped sentinel</span>"
+                "<span>Flex basis label</span></div>"
+                "<div style='display:flex; width:200px'>"
+                "<span style='width:0; flex:1 1 auto; overflow:hidden'>"
+                "Flex grow visible</span><span> flex grow label</span></div>"
+                "<div style='display:grid; grid-template-columns:0px 1fr; "
+                "width:200px'><span style='overflow:hidden'>"
+                "grid track clipped sentinel</span>"
+                "<span>Grid track label</span></div>"
+                "<div style='display:grid; width:calc(0px)'><div>"
+                "<div style='width:100%; overflow-x:hidden; height:20px'>"
+                "Grid auto visible</div></div></div>"
+                "<div style='display:flex; width:calc(0px)'>"
+                "<div style='overflow:hidden'><div style='width:100%; "
+                "overflow-x:hidden; height:20px'>"
+                "flex auto clipped sentinel</div></div></div>"
+                "<p style='display:flex'><span style='flex:0 0 "
+                "calc(0px+0px); overflow:hidden'>"
+                "valid invalid flex calc visible</span><span> label</span></p><p>"
                 + "Routine role note. " * 3_000
                 + "</p>"
             )
@@ -74,6 +128,19 @@ class ThirdPartyJobDescriptionRendering173Tests(unittest.TestCase):
         with collected_lever_job() as (store, root, job):
             self.assertEqual(len(job["description"]), 50_000)
             self.assertTrue(job["description"].startswith(EXPECTED_PREFIX))
+            for sentinel in (
+                "Inherited clipped sentinel",
+                "hidden alias sentinel",
+                "hidden calc sentinel",
+                "nested calc clipped sentinel",
+                "exponent clipped sentinel",
+                "auto wrapper clipped sentinel",
+                "valid unary clipped sentinel",
+                "flex basis clipped sentinel",
+                "grid track clipped sentinel",
+                "flex auto clipped sentinel",
+            ):
+                self.assertNotIn(sentinel, job["description"])
 
             sock = bound_browser_socket()
             origin = f"http://127.0.0.1:{sock.getsockname()[1]}"

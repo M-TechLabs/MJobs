@@ -139,6 +139,10 @@ def test_ax_snapshot_classifies_usable_for_roles_names_or_text(snapshot, expecte
         ("- unknownrole", "OBSERVER_AX_UNCERTAIN"),
         ('- textbox [checked]:', "OBSERVER_AX_UNCERTAIN"),
     ],
+    ids=[
+        "none", "non-string", "oversized", "missing-bullet",
+        "empty-bullet", "empty-text", "unknown-role", "unsupported-attribute",
+    ],
 )
 def test_ax_snapshot_fails_closed_when_malformed_or_uncertain(snapshot, expected_reason):
     assert classify_accessibility_observation(snapshot) == (None, expected_reason)
