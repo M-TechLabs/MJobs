@@ -1235,8 +1235,10 @@ def record_operation_progress(store, operation_id, *, current_step, progress, st
             "current_step": _public_step_code(next_step),
             "progress": progress,
             "retry_count": next_retry_count,
-            # Older persisted metadata has not passed this update's validation.
-            "recovery_summary": _recovery_summary(_public_recovery_metadata(clean_metadata)),
+            # Preserve the existing safe public summary when this update omits
+            # recovery metadata; validate legacy persisted data before exposing it.
+            "recovery_summary": _recovery_summary(_public_recovery_metadata(
+                clean_metadata if clean_metadata is not None else row["recovery_metadata"])),
         })
     return _read_model(updated)
 

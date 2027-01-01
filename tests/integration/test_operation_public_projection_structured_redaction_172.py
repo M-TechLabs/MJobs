@@ -223,8 +223,25 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                 m.audit.c.entity_id == identifier,
                 m.audit.c.action == "OPERATION_PROGRESS_UPDATED")).scalar_one()
         self.assertNotIn(self.sentinel, json.dumps(audit))
-        self.assertEqual(audit["recovery_summary"], "")
+        self.assertEqual(audit["recovery_summary"], "RETRY")
         self.assertEqual(self._rows(identifier)["recovery_metadata"], before["recovery_metadata"])
+
+    def test_progress_audit_preserves_safe_existing_recovery_summary_when_omitted(self):
+        identifier = "safe-audit-omitted-recovery-172"
+        self._insert(identifier, state="QUEUED", attempt_count=0)
+        safe_metadata = {"action": "RETRY", "reason_code": "NETWORK_ERROR"}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.update().where(
+                m.operations.c.id == identifier).values(recovery_metadata=safe_metadata))
+
+        record_operation_progress(self.store, identifier, current_step="PREPARING", progress=1)
+
+        with self.store.engine.connect() as connection:
+            audit = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == identifier,
+                m.audit.c.action == "OPERATION_PROGRESS_UPDATED")).scalar_one()
+        self.assertEqual(audit["recovery_summary"], "RETRY: NETWORK_ERROR")
+        self.assertEqual(self._rows(identifier)["recovery_metadata"], safe_metadata)
 
     def test_synthetic_sensitive_employment_data_is_omitted_from_public_responses(self):
         contact = "SYNTHETIC CONTACT 172 jane.roe@example.test +1 555 0100"
