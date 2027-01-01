@@ -62,10 +62,13 @@ reordered or invented criteria fail closed.
   canonical bytes: text files have CRLF normalized to LF so a Windows
   `core.autocrlf` checkout and a Linux CI checkout validate the same ledger,
   while files containing NUL bytes are hashed byte-for-byte. A directory binding
-  also records a full commit SHA that must be readable and an ancestor of HEAD;
-  its SHA-256 covers the deterministic manifest of files under that directory
-  as stored in that recorded commit, excluding transient hidden and cache
-  entries. Directory bindings describe the recorded commit snapshot, so later
+  also records a full commit SHA and a sorted manifest of relative POSIX paths
+  and canonical file SHA-256 values, excluding transient hidden and cache
+  entries. The binding digest always covers this manifest. When the recorded
+  commit is readable, it must be an ancestor of HEAD and its files must match
+  the manifest. In a shallow clone where that commit is unavailable, validation
+  reports the limitation and still verifies the manifest digest. An unreadable
+  commit in a full clone fails. Directory bindings describe the recorded commit snapshot, so later
   unrelated additions or edits in the live directory do not make them stale.
   Any evidence file added or changed by this PR must have its own live file
   binding. The local

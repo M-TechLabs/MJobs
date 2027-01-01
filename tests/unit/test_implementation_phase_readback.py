@@ -1074,7 +1074,8 @@ class PhaseReadbackCliTests(unittest.TestCase):
             ledger["evidence_bindings"] = [
                 row for row in ledger["evidence_bindings"] if row["path"] != "dir/child.txt"
             ]
-            ledger["evidence_bindings"].append({"path": "dir", "sha256": directory_digest, "commit": self.fixture_commit})
+            manifest = [{"path": "child.txt", "sha256": hashlib.sha256(b"child\n").hexdigest()}]
+            ledger["evidence_bindings"].append({"path": "dir", "sha256": directory_digest, "commit": self.fixture_commit, "manifest": manifest})
 
         ledger = base_ledger()
         directory_ledger(ledger)
@@ -1096,6 +1097,33 @@ class PhaseReadbackCliTests(unittest.TestCase):
         rejected_commit = self.run_cli("--check", root=self.root)
         self.assertEqual(rejected_commit.returncode, 1, rejected_commit.stdout + rejected_commit.stderr)
         self.assertIn("directory binding commit is unreadable", rejected_commit.stdout)
+
+    def test_directory_manifest_mismatch_is_rejected(self) -> None:
+        ledger = base_ledger()
+        ledger["phases"][0]["items"][1]["evidence"] = ["dir"]
+        ledger["evidence_bindings"] = [row for row in ledger["evidence_bindings"] if row["path"] != "dir/child.txt"]
+        manifest = [{"path": "child.txt", "sha256": "0" * 64}]
+        ledger["evidence_bindings"].append({"path": "dir", "sha256": hashlib.sha256(b"child.txt\0" + b"0" * 64 + b"\n").hexdigest(), "commit": self.fixture_commit, "manifest": manifest})
+        self.write_ledger(ledger)
+        rejected = self.run_cli("--check", root=self.root)
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        self.assertIn("directory binding manifest differs from commit: dir", rejected.stdout)
+
+    def test_shallow_clone_accepts_manifest_when_commit_unavailable(self) -> None:
+        ledger = base_ledger()
+        ledger["phases"][0]["items"][1]["evidence"] = ["dir"]
+        ledger["evidence_bindings"] = [row for row in ledger["evidence_bindings"] if row["path"] != "dir/child.txt"]
+        manifest = [{"path": "child.txt", "sha256": hashlib.sha256(b"child\n").hexdigest()}]
+        digest = hashlib.sha256(b"child.txt\0" + manifest[0]["sha256"].encode() + b"\n").hexdigest()
+        ledger["evidence_bindings"].append({"path": "dir", "sha256": digest, "commit": "f" * 40, "manifest": manifest})
+        self.write_ledger(ledger)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "fixture"], cwd=self.root, check=True, capture_output=True)
+        shallow = self.root / "shallow"
+        subprocess.run(["git", "clone", "--depth", "1", f"file://{self.root}", str(shallow)], check=True, capture_output=True)
+        result = self.run_cli("--check", root=shallow)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("unreadable in shallow clone", result.stdout)
 
     def test_evidence_bindings_are_checkout_eol_independent(self) -> None:
         # A Windows autocrlf checkout has CRLF text while the repository blob

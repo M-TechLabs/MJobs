@@ -61,7 +61,7 @@ DEPENDENCY_KEYS = frozenset({"issue", "requirement", "state", "affects"})
 CHECK_KEYS = frozenset({"command", "result"})
 RECEIPT_KEYS = frozenset({"path", "sha256", "evidence_id"})
 EVIDENCE_BINDING_KEYS = frozenset({"path", "sha256"})
-DIRECTORY_BINDING_KEYS = frozenset({"path", "sha256", "commit"})
+DIRECTORY_BINDING_KEYS = frozenset({"path", "sha256", "commit", "manifest"})
 DIRECTORY_DIGEST_IGNORED_NAMES = frozenset({
     "__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     "node_modules", "dist", "build", "coverage",
@@ -238,8 +238,8 @@ def _evidence_digest(root: Path, entry: str) -> tuple[str | None, str | None]:
         return None, f"evidence path is unreadable: {entry}"
 
 
-def _committed_directory_digest(root: Path, entry: str, commit: str) -> tuple[str | None, str | None]:
-    """Hash the deterministic directory manifest from an ancestor Git commit."""
+def _committed_directory_manifest(root: Path, entry: str, commit: str) -> tuple[list[dict[str, str]] | None, str | None]:
+    """Read a deterministic directory manifest from an ancestor Git commit."""
     if not isinstance(commit, str) or not HEX40.fullmatch(commit):
         return None, "directory binding commit must be a full lowercase commit SHA"
     try:
@@ -272,8 +272,11 @@ def _committed_directory_digest(root: Path, entry: str, commit: str) -> tuple[st
                 entries.append(f"{relative}\0{digest}\n")
         if not entries:
             return None, f"evidence directory is empty: {entry}"
-        return hashlib.sha256("".join(sorted(entries)).encode("utf-8")).hexdigest(), None
+        return [dict(path=line.split("\0", 1)[0], sha256=line.split("\0", 1)[1].rstrip("\n")) for line in sorted(entries)], None
     except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=root, capture_output=True, text=True)
+        if shallow.returncode == 0 and shallow.stdout.strip() == "true":
+            return None, f"directory binding commit is unreadable in shallow clone: {commit}"
         return None, f"directory binding commit is unreadable: {commit}"
 
 
@@ -495,6 +498,7 @@ def _validate_evidence_bindings(
     normalized: list[dict[str, str]] = []
     seen_paths: set[str] = set()
     invalid_paths: set[str] = set()
+    shallow_notes: list[str] = []
     for index, row in enumerate(value):
         label = f"evidence_bindings[{index}]"
         is_directory = isinstance(row, dict) and "commit" in row
@@ -526,7 +530,21 @@ def _validate_evidence_bindings(
                 invalid_paths.add(path)
         elif path_ok:
             if is_directory:
-                actual, digest_problem = _committed_directory_digest(root, path, row.get("commit"))
+                manifest = row.get("manifest")
+                manifest_problem = _validate_manifest(manifest, label)
+                if manifest_problem:
+                    errors.append(manifest_problem)
+                    invalid_paths.add(path)
+                    actual = None
+                    digest_problem = None
+                else:
+                    actual = _manifest_digest(manifest)
+                    committed, digest_problem = _committed_directory_manifest(root, path, row.get("commit"))
+                    if digest_problem and "in shallow clone" in digest_problem:
+                        shallow_notes.append(digest_problem)
+                        digest_problem = None
+                    elif committed is not None and committed != manifest:
+                        digest_problem = f"directory binding manifest differs from commit: {path}"
             else:
                 actual, digest_problem = _evidence_digest(root, path)
             if digest_problem:
@@ -538,8 +556,28 @@ def _validate_evidence_bindings(
         normalized_row = {"path": path, "sha256": digest}
         if is_directory:
             normalized_row["commit"] = row.get("commit")
+            normalized_row["manifest"] = row.get("manifest")
         normalized.append(normalized_row)
-    return normalized, seen_paths, invalid_paths
+    return normalized, seen_paths, invalid_paths, shallow_notes
+
+
+def _validate_manifest(value: Any, label: str) -> str | None:
+    if not isinstance(value, list) or not value:
+        return f"{label}.manifest must be a non-empty list"
+    paths = []
+    for item in value:
+        if (not isinstance(item, dict) or set(item) != {"path", "sha256"}
+                or not isinstance(item.get("path"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", "")))):
+            return f"{label}.manifest entries must contain path and lowercase SHA-256"
+        paths.append(item["path"])
+    if paths != sorted(set(paths)) or any(PurePosixPath(p).is_absolute() or ".." in PurePosixPath(p).parts or "\\" in p for p in paths):
+        return f"{label}.manifest paths must be unique sorted relative POSIX paths"
+    return None
+
+
+def _manifest_digest(manifest: list[dict[str, str]]) -> str:
+    return hashlib.sha256("".join(f"{item['path']}\0{item['sha256']}\n" for item in manifest).encode("utf-8")).hexdigest()
 
 
 def _validate_item(
@@ -754,7 +792,7 @@ def validate_readback(
     protected_receipts, receipt_paths, invalid_receipt_paths = _validate_protected_receipts(
         root, ledger.get("protected_receipts"), errors
     )
-    evidence_bindings, binding_paths, invalid_binding_paths = _validate_evidence_bindings(
+    evidence_bindings, binding_paths, invalid_binding_paths, shallow_notes = _validate_evidence_bindings(
         root, ledger.get("evidence_bindings"), errors
     )
     open_issue_ids = {
@@ -903,6 +941,7 @@ def validate_readback(
         "executed_checks": checks,
         "protected_receipts": protected_receipts,
         "evidence_bindings": evidence_bindings,
+        "notes": shallow_notes,
         "summary": {
             "phase_count": len(derived_phases),
             "criterion_count": total_items,
@@ -1053,6 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
             f"PASS={counts['PASS']} PARTIAL={counts['PARTIAL']} "
             f"NOT_RUN={counts['NOT_RUN']} BLOCKED={counts['BLOCKED']})"
         )
+        for note in report.get("notes", []):
+            print(f"- Note: {note}")
         if args.require_complete and not report["complete"]:
             print("Phase readback incomplete: criteria remain non-PASS")
             return 2
@@ -1061,6 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         print(render_markdown(report), end="")
+        for note in report.get("notes", []):
+            print(f"Note: {note}", file=sys.stderr)
     if args.require_complete and not report["complete"]:
         print("Phase readback incomplete: criteria remain non-PASS", file=sys.stderr)
         return 2
