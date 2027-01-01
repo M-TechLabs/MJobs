@@ -34,6 +34,16 @@ def digest(value):
     ).hexdigest()
 
 
+def test_projection_structure_keeps_scalar_types():
+    from cli.acceptance_source_containment import _same_json_structure
+
+    valid = {"nested": [{"value": 1}, {"value": False}], "name": "fixture"}
+    assert _same_json_structure(valid, deepcopy(valid))
+    assert not _same_json_structure(valid, {"nested": [{"value": True}, {"value": False}], "name": "fixture"})
+    assert not _same_json_structure(valid, {"nested": [{"value": 1.0}, {"value": False}], "name": "fixture"})
+    assert not _same_json_structure(valid, {"nested": [{"value": 1}], "name": "fixture"})
+
+
 def child_row(**overrides):
     row = {
         "request_id": "request-1",
@@ -975,6 +985,21 @@ class OwnedSnapshotReconciliationTests(_PublicSourceFixture, unittest.TestCase):
               patch.object(containment_fixtures.OwnedPublicContainment, "_active_discoveries", return_value=[])):
             self.owner._assert_frozen_operations()
             read.assert_called_once_with()
+            for invalid_retry in (False, 0.0):
+                native["retry_count"] = invalid_retry
+                with self.subTest(retry=invalid_retry), self.assertRaisesRegex(
+                    ContainmentError, "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED"
+                ):
+                    self.owner._assert_frozen_operations()
+            native["retry_count"] = 0
+            binding["public_params"]["discovery_request_revision"] = True
+            native["params"]["discovery_request_revision"] = 1
+            native["public_params_sha256"] = digest(native["params"])
+            with self.assertRaisesRegex(ContainmentError, "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED"):
+                self.owner._assert_frozen_operations()
+            binding["public_params"]["discovery_request_revision"] = 2
+            native["params"]["discovery_request_revision"] = 2
+            native["public_params_sha256"] = digest(native["params"])
             native["state"] = "COMPLETED"
             self.owner._native_employer_cleanup = {"state": "DISABLED"}
             self.owner._assert_frozen_operations()

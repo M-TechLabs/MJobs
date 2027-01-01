@@ -18,14 +18,22 @@ from packages.persistence.store import Store, upsert
 from services.company_discovery import repeated_aggregator as rule
 from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.domains import record_company_domain
-from services.company_discovery.requests import record_discovery_request
+from services.company_discovery.requests import _REQUEST_TRIGGER_PRIORITY, record_discovery_request
+from services.company_discovery.triggers import TRIGGERS
 from services.discovery.sources.collect import collect_source, configure_source
+from services.operations.progress import operation_public_record
 from tests.integration.test_remoteok import RAW_REMOTEOK_PAYLOAD
 from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
 from tests.integration.test_spine import PROFILE
 
 REASON = "REPEATED_AGGREGATOR_APPEARANCE"
 COMPANY = "Acme Cloud"  # Remotive's first company in the shared fixture
+
+
+def test_every_company_discovery_trigger_survives_public_projection():
+    for reason in TRIGGERS | set(_REQUEST_TRIGGER_PRIORITY):
+        record = operation_public_record({"params": {"trigger_reason": reason}})
+        assert record["params"]["trigger_reason"] == reason
 
 
 def _remoteok(company=COMPANY, count=1):
