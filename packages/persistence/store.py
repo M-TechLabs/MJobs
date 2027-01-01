@@ -97,6 +97,10 @@ class Store:
             def foreign_keys(dbapi_connection, _):
                 dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
+    def run_bounded(self, fn, *, timeout=None):
+        """Run store-owned lifecycle work under one bounded database dispatch."""
+        return self.database_bounds.run_bounded(fn, timeout=timeout)
+
     @contextmanager
     def read_snapshot(self):
         """Yield an owned consistent read connection, rolled back on every exit.
@@ -212,6 +216,9 @@ class Store:
     def bind_workspace_mode(self, mode):
         """Bind an empty database once; never infer a legacy database's mode."""
         mode = parse_operation_mode(mode)
+        return self.run_bounded(lambda: self._bind_workspace_mode(mode))
+
+    def _bind_workspace_mode(self, mode):
         with self.engine.begin() as connection:
             if connection.dialect.name == "postgresql":
                 connection.execute(text("SELECT pg_advisory_xact_lock(73041516369901)"))
@@ -497,8 +504,12 @@ class Store:
     def profile(self, profile_id, version=None, connection=None):
         if connection is not None:
             return self._profile_on(connection, profile_id, version)
-        with self.engine.connect() as owned_connection:
-            return self._profile_on(owned_connection, profile_id, version)
+
+        def read_owned_profile():
+            with self.engine.connect() as owned_connection:
+                return self._profile_on(owned_connection, profile_id, version)
+
+        return self.run_bounded(read_owned_profile)
 
     @staticmethod
     def _profile_on(connection, profile_id, version=None):

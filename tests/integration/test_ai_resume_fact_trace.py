@@ -4,6 +4,7 @@ import io
 import json
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
@@ -353,7 +354,8 @@ class AIResumeTests(unittest.TestCase):
                 self.assert_no_documents()
 
     def test_post_response_deadline_and_cancellation_refuse_publication(self):
-        with (patch.object(ai_resume.time, "monotonic", side_effect=[0.0, 31.0]), self.assertRaises(PreparationError) as raised):
+        fake_clock = SimpleNamespace(monotonic=unittest.mock.Mock(side_effect=[0.0, 31.0]))
+        with (patch.object(ai_resume, "time", fake_clock), self.assertRaises(PreparationError) as raised):
             self.request(timeout_seconds=30)
         self.assertEqual(raised.exception.code, "AI_RESUME_TIMEOUT")
         event = threading.Event()

@@ -55,11 +55,11 @@ class BoundedCallTimeout(TimeoutError):
 class _Job:
     __slots__ = ("fn", "on_late", "done", "lock", "abandoned", "result", "error", "run_if_abandoned")
 
-    def __init__(self, fn, on_late, run_if_abandoned):
+    def __init__(self, fn, on_late, run_if_abandoned, completion):
         self.fn = fn
         self.on_late = on_late
         self.run_if_abandoned = run_if_abandoned
-        self.done = threading.Event()
+        self.done = threading.Event() if completion is None else completion
         self.lock = threading.Lock()
         self.abandoned = False
         self.result = None
@@ -84,16 +84,23 @@ class BoundedCallPool:
         self._idle = 0
         self._workers = 0
 
-    def run(self, fn, timeout, *, on_late=None, run_if_abandoned=False):
-        """Use run_if_abandoned only for mandatory cleanup of owned resources."""
+    def run(self, fn, timeout, *, on_late=None, on_timeout=None, run_if_abandoned=False,
+            completion=None):
+        """Allow an Event-compatible completion to enforce earlier, changing deadlines.
+
+        A completion with try_set() can reject publication at its deadline.
+        Use run_if_abandoned only for mandatory cleanup of owned resources.
+        """
         if not callable(fn):
             raise TypeError("Bounded call target must be callable")
+        if on_timeout is not None and not callable(on_timeout):
+            raise TypeError("Bounded timeout callback must be callable")
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                 or not math.isfinite(timeout) or timeout < 0):
             raise ValueError("Bounded call timeout must be finite and non-negative")
         if timeout == 0:
             raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
-        job = _Job(fn, on_late, run_if_abandoned)
+        job = _Job(fn, on_late, run_if_abandoned, completion)
         with self._condition:
             self._jobs.append(job)
             if len(self._jobs) > self._idle and self._workers < self._max_workers:
@@ -105,14 +112,38 @@ class BoundedCallPool:
                 )
                 worker.start()
             self._condition.notify()
-        if not job.done.wait(timeout):
+        def abandon():
             with job.lock:
-                if not job.done.is_set():
-                    job.abandoned = True
-                    raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
-        if job.error is not None:
-            raise job.error
-        return job.result
+                if job.done.is_set():
+                    return False
+                job.abandoned = True
+            if on_timeout is not None:
+                try:
+                    on_timeout()
+                except BaseException:
+                    pass
+            return True
+
+        try:
+            completed = job.done.wait(timeout)
+        except BaseException:
+            if completion is not None:
+                # The completion owner can be waiting for abandonment after
+                # its dynamic deadline. Release it even if the caller exits.
+                abandon()
+            raise
+        if not completed and abandon():
+            fn = on_late = on_timeout = job = None
+            raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+        result = job.result
+        error = job.error
+        fn = on_late = on_timeout = job = None
+        if error is not None:
+            try:
+                raise error
+            finally:
+                error = None
+        return result
 
     def _worker_loop(self):
         _block_worker_sigalrm()
@@ -125,33 +156,53 @@ class BoundedCallPool:
                     finally:
                         self._idle -= 1
                 job = self._jobs.popleft()
-            self._execute(job)
+            try:
+                self._execute(job)
+            finally:
+                # A completed job can carry a raw DBAPI cursor or connection.
+                # Drop it before the worker waits so idle workers never retain
+                # result resources (including Windows SQLite file handles).
+                job = None
 
     @staticmethod
     def _execute(job):
-        with job.lock:
-            skipped = job.abandoned and not job.run_if_abandoned
-        if skipped:
-            # Never start expired work (especially a commit), but release
-            # resources already owned by the caller when it queued the job.
-            result = None
-            failure = BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
-        else:
-            try:
-                result = job.fn()
-            except BaseException as error:  # propagate control signals unchanged
-                result = None
-                failure = error
+        result = None
+        failure = None
+        try:
+            with job.lock:
+                skipped = job.abandoned and not job.run_if_abandoned
+            if skipped:
+                # Never start expired work (especially a commit), but release
+                # resources already owned by the caller when it queued the job.
+                failure = BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
             else:
-                failure = None
-        with job.lock:
-            late = job.abandoned
-            if not late:
-                job.result = result
-                job.error = failure
-                job.done.set()
-        if late and job.on_late is not None:
-            try:
-                job.on_late(result, failure)
-            except BaseException:
-                pass
+                try:
+                    result = job.fn()
+                except BaseException as error:  # propagate control signals unchanged
+                    result = None
+                    failure = error
+            with job.lock:
+                late = job.abandoned
+                if not late:
+                    job.result = result
+                    job.error = failure
+                    try_set = getattr(job.done, "try_set", None)
+                    if try_set is None:
+                        job.done.set()
+                    elif not try_set():
+                        # The waiter still owns the timeout callback. Keep
+                        # the result available only to late cleanup.
+                        job.result = None
+                        job.error = None
+                        late = True
+            if late and job.on_late is not None:
+                try:
+                    job.on_late(result, failure)
+                except BaseException:
+                    pass
+        finally:
+            # Clear frame locals retained by exception tracebacks so a failed
+            # or late job cannot pin resources while the worker waits.
+            result = None
+            failure = None
+            job = None

@@ -814,7 +814,13 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     timestamp = now()
     started_monotonic = _monotonic_clock()
     adapter = None
-    try:
+    capabilities = None
+    source = None
+    bound = None
+    from services.company_discovery.ats_enrollment import bound_company_source
+
+    def begin_collection():
+        nonlocal adapter, bound, capabilities, source
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -825,7 +831,6 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 # Typed authority locks the company, profile, job and exact
                 # route pair before generic source binding takes domain/source locks.
                 _typed_import_authorization(import_guard, connection, source_id)
-            from services.company_discovery.ats_enrollment import bound_company_source
             bound = bound_company_source(store, connection, source, lock=True)
             source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id).with_for_update()).mappings().one())
             if _configured_company_source_disabled(connection, source, source_id):
@@ -852,6 +857,12 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     or parent_operation_id is None or profile is None):
                 raise SourceError("SOURCE_CHANGED")
             connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(last_attempt=timestamp, health_status="COLLECTING"))
+
+    try:
+        # This transaction spans source locks, authority reads, and state
+        # updates. Bound each database lifecycle call without applying a
+        # shorter arbitrary deadline to the full multi-statement block.
+        begin_collection()
     except BaseException:
         _close_source_adapter(adapter)
         raise

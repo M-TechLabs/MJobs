@@ -676,68 +676,76 @@ def _read_operation_control(store, operation_id):
 
     Store queue pools separately limit capacity waiting to one second, and
     Store lifecycle bounds cover connect/DNS, pre-ping, network, reset and
-    finalization. This read never changes the engine's shared configuration or
-    turns an unavailable read into cancellation authorization.
+    finalization. The owned dispatch budgets for checkout and all statements
+    together, while each lifecycle call retains its own limit. This read never
+    changes shared engine configuration or authorizes cancellation on failure.
     """
     try:
-        with store.engine.connect() as connection:
-            previous_busy_timeout = None
-            retry_budget = 0
-            try:
-                if connection.dialect.name == "postgresql":
-                    # pg_settings reports both limits in milliseconds. Preserve
-                    # a stricter configured value; zero means unlimited.
-                    connection.execute(text(
-                        "SELECT set_config(name, "
-                        "CAST(LEAST(NULLIF(setting, '0')::integer, :budget) AS text), true) "
-                        "FROM pg_settings WHERE name IN ('lock_timeout', 'statement_timeout')"
-                    ), {"budget": 100})
-                elif connection.dialect.name == "sqlite":
-                    # In-memory SingletonThreadPool checkouts may share an
-                    # already active DBAPI transaction. Reject before autobegin
-                    # or PRAGMA so closing this borrowed scope cannot roll back
-                    # another caller's uncommitted state.
-                    if connection.connection.driver_connection.in_transaction:
-                        raise OperationControlUnavailable()
-                    previous_busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
-                    # Share a single lock-wait budget between at most two reads.
-                    # Preserve immediate and 1 ms settings without a second poll.
-                    if previous_busy_timeout > 1:
-                        budget = min(previous_busy_timeout, 100)
-                        retry_budget = budget - budget // 2
-                        connection.exec_driver_sql(f"PRAGMA busy_timeout = {budget // 2}")
-                statement = select(
-                    m.operations.c.cancel_requested, m.operations.c.state,
-                    m.operations.c.attempt_count, m.operations.c.lease_expires_at,
-                    m.operations.c.kind, m.operations.c.params,
-                    m.operations.c.entity_id,
-                ).where(m.operations.c.id == operation_id)
-                try:
-                    row = connection.execute(statement).one()
-                except DBAPIError as error:
-                    code = getattr(error.orig, "sqlite_errorcode", None)
-                    if (not retry_budget or error.connection_invalidated or type(code) is not int
-                            or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)):
-                        raise
-                    connection.exec_driver_sql(f"PRAGMA busy_timeout = {retry_budget}")
-                    row = connection.execute(statement).one()
-                automation_mode = None
-                if row.kind == "APPLY_MOCK":
-                    automation_mode = connection.execute(select(
-                        m.application_automation_mode_changes.c.mode,
-                    ).where(
-                        m.application_automation_mode_changes.c.application_id == row.entity_id,
-                    ).order_by(
-                        m.application_automation_mode_changes.c.revision.desc(),
-                    ).limit(1)).scalar_one_or_none()
-                return SimpleNamespace(**dict(row._mapping), automation_mode=automation_mode)
-            finally:
-                if retry_budget and not connection.invalidated:
-                    # The value came from SQLite's integer PRAGMA, never input.
-                    connection.exec_driver_sql(f"PRAGMA busy_timeout = {int(previous_busy_timeout)}")
-                # PostgreSQL SET LOCAL is reverted by the owned rollback/close.
+        bounded = getattr(store, "run_bounded", None)
+        if callable(bounded):
+            return bounded(lambda: _read_operation_control_owned(store, operation_id))
+        return _read_operation_control_owned(store, operation_id)
     except (DBAPIError, PoolTimeoutError, DatabaseOperationTimeout):
         raise OperationControlUnavailable() from None
+
+
+def _read_operation_control_owned(store, operation_id):
+    with store.engine.connect() as connection:
+        previous_busy_timeout = None
+        retry_budget = 0
+        try:
+            if connection.dialect.name == "postgresql":
+                # pg_settings reports both limits in milliseconds. Preserve
+                # a stricter configured value; zero means unlimited.
+                connection.execute(text(
+                    "SELECT set_config(name, "
+                    "CAST(LEAST(NULLIF(setting, '0')::integer, :budget) AS text), true) "
+                    "FROM pg_settings WHERE name IN ('lock_timeout', 'statement_timeout')"
+                ), {"budget": 100})
+            elif connection.dialect.name == "sqlite":
+                # In-memory SingletonThreadPool checkouts may share an
+                # already active DBAPI transaction. Reject before autobegin
+                # or PRAGMA so closing this borrowed scope cannot roll back
+                # another caller's uncommitted state.
+                if connection.connection.driver_connection.in_transaction:
+                    raise OperationControlUnavailable()
+                previous_busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+                # Share a single lock-wait budget between at most two reads.
+                # Preserve immediate and 1 ms settings without a second poll.
+                if previous_busy_timeout > 1:
+                    budget = min(previous_busy_timeout, 100)
+                    retry_budget = budget - budget // 2
+                    connection.exec_driver_sql(f"PRAGMA busy_timeout = {budget // 2}")
+            statement = select(
+                m.operations.c.cancel_requested, m.operations.c.state,
+                m.operations.c.attempt_count, m.operations.c.lease_expires_at,
+                m.operations.c.kind, m.operations.c.params,
+                m.operations.c.entity_id,
+            ).where(m.operations.c.id == operation_id)
+            try:
+                row = connection.execute(statement).one()
+            except DBAPIError as error:
+                code = getattr(error.orig, "sqlite_errorcode", None)
+                if (not retry_budget or error.connection_invalidated or type(code) is not int
+                        or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)):
+                    raise
+                connection.exec_driver_sql(f"PRAGMA busy_timeout = {retry_budget}")
+                row = connection.execute(statement).one()
+            automation_mode = None
+            if row.kind == "APPLY_MOCK":
+                automation_mode = connection.execute(select(
+                    m.application_automation_mode_changes.c.mode,
+                ).where(
+                    m.application_automation_mode_changes.c.application_id == row.entity_id,
+                ).order_by(
+                    m.application_automation_mode_changes.c.revision.desc(),
+                ).limit(1)).scalar_one_or_none()
+            return SimpleNamespace(**dict(row._mapping), automation_mode=automation_mode)
+        finally:
+            if retry_budget and not connection.invalidated:
+                # The value came from SQLite's integer PRAGMA, never input.
+                connection.exec_driver_sql(f"PRAGMA busy_timeout = {int(previous_busy_timeout)}")
+            # PostgreSQL SET LOCAL is reverted by the owned rollback/close.
 
 
 def company_refresh_saved(connection, operation):
