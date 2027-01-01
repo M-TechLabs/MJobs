@@ -296,19 +296,19 @@ def _resolution_route(connection, company_id, keep_routes, drop_routes,
         all_routes[route_id] for route_id in sorted(preserved_route_ids)
         if route_id in all_routes
     ]
-    # A reviewed route preference applies to the employer's complete route set,
-    # including routes attached to the job that will be merged away. Keep the
-    # exact route object so existing application route choices remain valid.
-    candidates = preserved or [*keep_routes, *drop_routes]
+    candidates = preserved or list(keep_routes) or list(drop_routes)
     if not candidates:
         return None
     if not preserved:
         preferred = _preferred_route_identities(connection, company_id)
         matching = [
-            row for row in candidates
+            row for row in (*keep_routes, *drop_routes)
             if (row.get("provider"), row.get("tenant")) in preferred
         ]
         if matching:
+            # A reviewed preference may point at the job being merged away.
+            # Keep the exact route object so existing application choices stay
+            # valid when that route is attached to the surviving job.
             candidates = matching
     route_ids = [row["id"] for row in candidates]
     in_use = set(connection.execute(select(m.applications.c.route_id).where(
