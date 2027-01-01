@@ -319,12 +319,18 @@ class _DuplicateMergeFixture(unittest.TestCase):
         )
         legacy_route_key = "employer:company:req-123"
         with self.store.engine.begin() as connection:
-            legacy_choice_id = identity(
+            choice = dict(connection.execute(select(
+                m.application_route_choices,
+            ).where(m.application_route_choices.c.application_id == application_id)
+             ).mappings().one())
+            connection.execute(m.application_route_choices.delete().where(
+                m.application_route_choices.c.application_id == application_id,
+            ))
+            choice["id"] = identity(
                 "application-route-choice", application_id, legacy_route_key,
             )
-            connection.execute(m.application_route_choices.update().where(
-                m.application_route_choices.c.application_id == application_id,
-            ).values(id=legacy_choice_id, underlying_key=legacy_route_key))
+            choice["underlying_key"] = legacy_route_key
+            connection.execute(m.application_route_choices.insert().values(**choice))
         review = save_review_candidate(
             self.store, aggregator_job, employer_job, 0.87, {"reason": "POSSIBLE"},
         )
