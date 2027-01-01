@@ -234,6 +234,153 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return calls
 
+    def test_scope_expiry_before_first_statement_discards_raw_on_checkin(self):
+        engine = self.store.engine
+        bounds = self.store.database_bounds
+        release = threading.Event()
+        checked_out = []
+
+        def work():
+            with engine.connect() as connection:
+                checked_out.append(connection.connection.dbapi_connection)
+                release.wait(5)
+
+        try:
+            with self.assertRaises(DatabaseOperationTimeout):
+                self.store.run_bounded(work, timeout=.3)
+            self.assertEqual(len(checked_out), 1)
+        finally:
+            release.set()
+        self.assertTrue(self._wait_for_bounded_pool_quiescent(bounds._pool_worker))
+        self.assertEqual(self.control.close_count, 1)
+        with engine.connect() as peer:
+            self.assertIsNot(peer.connection.dbapi_connection, checked_out[0])
+            self.assertEqual(peer.execute(text("select 1")).scalar_one(), 1)
+
+    def test_expiry_between_scope_return_and_publication_discards_result_checkout(self):
+        engine = self.store.engine
+        bounds = self.store.database_bounds
+        pool = bounds._pool_worker
+        run = pool.run
+        publication = _OwnedLatch()
+        result = []
+
+        def delayed_publication(fn, timeout, **kwargs):
+            if not isinstance(kwargs.get("completion"), bounds_module._DatabaseScope):
+                return run(fn, timeout, **kwargs)
+
+            def delayed():
+                connection = fn()
+                result.append(connection)
+                publication.wait()
+                return connection
+
+            return run(delayed, timeout, **kwargs)
+
+        with mock.patch.object(pool, "run", side_effect=delayed_publication):
+            try:
+                with self.assertRaises(DatabaseOperationTimeout):
+                    self.store.run_bounded(engine.connect, timeout=.3)
+                self.assertTrue(publication.entered.is_set())
+                connection = result[0]
+                self.addCleanup(connection.close)
+                raw = connection.connection.dbapi_connection
+                self.assertTrue(bounds._is_abandoned(raw))
+            finally:
+                publication.release.set()
+            self.assertTrue(self._wait_for_bounded_pool_quiescent(pool))
+        self.assertEqual(self.control.close_count, 1)
+        with engine.connect() as peer:
+            self.assertIsNot(peer.connection.dbapi_connection, raw)
+
+    def test_late_unscoped_invalidation_retires_raw_epoch(self):
+        self._timeout_patch("DATABASE_FINALIZE_TIMEOUT_SECONDS", .1)
+        pool = self.store.database_bounds._pool_worker
+        connection = self.store.engine.connect()
+        self.addCleanup(connection.close)
+        raw = connection.connection.dbapi_connection
+        raw_id = id(raw)
+        weak_raw = weakref.ref(raw)
+        entered, release = self.control.stall("close")
+        try:
+            connection.invalidate()
+            self.assertTrue(entered.is_set())
+        finally:
+            release.set()
+        self.assertTrue(self._wait_for_bounded_pool_quiescent(pool))
+        self.assertNotIn(raw_id, self.store.database_bounds._raw_epochs)
+        del raw
+        gc.collect()
+        self.assertIsNone(weak_raw())
+
+    def test_scope_expiry_does_not_wait_for_invalidation_listener(self):
+        engine = self.store.engine
+        work_release = threading.Event()
+        listener = _OwnedLatch()
+        caller_done = threading.Event()
+        outcome = []
+
+        def on_invalidate(*_args):
+            listener.wait()
+
+        def work():
+            connection = engine.connect()
+            self.addCleanup(connection.close)
+            connection.exec_driver_sql("select 1").scalar_one()
+            work_release.wait(5)
+            return connection
+
+        def caller():
+            try:
+                self.store.run_bounded(work, timeout=.15)
+            except DatabaseOperationTimeout as error:
+                outcome.append(error.code)
+            finally:
+                caller_done.set()
+
+        event.listen(engine, "invalidate", on_invalidate)
+        thread = threading.Thread(target=caller, daemon=True)
+        thread.start()
+        try:
+            self.assertTrue(caller_done.wait(1), "invalidation listener delayed the caller")
+            self.assertEqual(len(outcome), 1)
+            work_release.set()
+            self.assertTrue(listener.entered.wait(2))
+            self.assertFalse(listener.release.is_set())
+        finally:
+            work_release.set()
+            listener.release.set()
+            thread.join(5)
+            self.assertTrue(self._wait_for_bounded_pool_quiescent(
+                self.store.database_bounds._pool_worker,
+            ))
+            event.remove(engine, "invalidate", on_invalidate)
+
+    def test_nested_explicit_timeout_is_rejected_before_inner_work(self):
+        inner = mock.Mock()
+        with self.assertRaisesRegex(ValueError, "Explicit timeout is unsupported"):
+            self.store.run_bounded(lambda: self.store.run_bounded(inner, timeout=.05))
+        inner.assert_not_called()
+
+    def test_idle_scope_expiry_after_ping_reports_scope_timeout(self):
+        engine = self.store.engine
+        with engine.connect():
+            pass
+        release = threading.Event()
+        checked_out = threading.Event()
+
+        def idle():
+            with engine.connect():
+                checked_out.set()
+                release.wait(5)
+
+        try:
+            with self.assertRaisesRegex(DatabaseOperationTimeout, "^DATABASE_SCOPE_TIMEOUT$"):
+                self.store.run_bounded(idle, timeout=.3)
+            self.assertTrue(checked_out.is_set())
+        finally:
+            release.set()
+
     def test_store_profile_uses_one_bounded_dispatch_for_its_lifecycle_work(self):
         self.store.migrate()
         calls = self._count_bounded_dispatches()
@@ -704,6 +851,8 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                     )
                     self.assertTrue(inner_timeout.wait(3), "inner bounded call did not time out")
                     outer_values.append(("recorded_while_inner_pending", before))
+                    with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_CONNECTION_BUSY"):
+                        outer_conn.exec_driver_sql("select 9")
                     self.control.unstall("fetchone")
                     release.set()
                     self.assertTrue(
@@ -724,7 +873,7 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                             raise sentinel
 
                     try:
-                        self.store.run_bounded(genuine_inner, timeout=2)
+                        self.store.run_bounded(genuine_inner)
                     except BaseException as error:
                         genuine_caught.append(error)
                     self.assertEqual(len(genuine_caught), 1)
@@ -1064,7 +1213,7 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                 ))
             self.assertEqual(
                 outcome,
-                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_SCOPE_TIMEOUT")],
             )
             self.assertEqual(
                 outer_values,
@@ -1075,9 +1224,9 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                     ("inner_late_resolved", 6),
                 ],
             )
-            self.assertTrue(
+            self.assertFalse(
                 outer_holder.get("peer_same_raw"),
-                "normal peer checkout must reuse the checked-in raw connection",
+                "peer checkout reused a raw whose borrower was still in the driver",
             )
             self.assertEqual(
                 inner_outcome,
@@ -1099,8 +1248,8 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                 self.fail("bounded pool did not finish stale scope cleanup")
             self.assertEqual(len(self.store.database_bounds._abandoned), 0)
             self.assertEqual(
-                self.control.close_count, close_count_before,
-                "stale owner cleanup closed a connection rechecked out by a peer",
+                self.control.close_count, close_count_before + 1,
+                "quarantined raw must close once after its borrower settles",
             )
             self.assertEqual(self.store.engine.pool.checkedout(), 1)
             peer_release.set()
@@ -1495,14 +1644,16 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                 [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
             )
             self.assertEqual(len(inner_errors), 1)
-            self.assertEqual(inner_errors[0][0], "ProgrammingError")
             self.assertEqual(
-                outer_holder.get("owners_after_invalidate"), 0,
-                "invalidation left stale scope ownership behind",
+                inner_errors[0], ("DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT"),
             )
             self.assertEqual(
-                outer_holder.get("epochs_after_invalidate"), 0,
-                "invalidation left a stale raw ownership epoch behind",
+                outer_holder.get("owners_after_invalidate"), 1,
+                "the raw must remain tracked while the borrower is in the driver",
+            )
+            self.assertEqual(
+                outer_holder.get("epochs_after_invalidate"), 1,
+                "late cleanup must retain the quarantined epoch until the borrower settles",
             )
             self.assertFalse(
                 outer_holder.get("peer_reused_old_raw"),
@@ -1781,11 +1932,11 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             self.assertTrue(scope_done.wait(3), "abandoned scope did not time out")
             self.assertEqual(
                 scope_outcome,
-                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_SCOPE_TIMEOUT")],
             )
             self.assertEqual(outer_holder.get("value"), 6)
-            outer_holder["invalidated_after_timeout"] = (
-                outer_holder["connection"].invalidated
+            outer_holder["fenced_after_timeout"] = (
+                self.store.database_bounds._is_abandoned(outer_holder["raw"])
             )
 
             allow_return.set()
@@ -1851,8 +2002,8 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             self.assertFalse(outer_holder.get("peer_reused_old_raw"))
             self.assertTrue(outer_holder.get("old_connection_closed"))
             self.assertTrue(
-                outer_holder.get("invalidated_after_timeout"),
-                "timed-out scope did not detach its checked-out connection",
+                outer_holder.get("fenced_after_timeout"),
+                "timed-out scope did not fence its checked-out connection",
             )
             self.assertEqual(len(self.store.database_bounds._abandoned), 0)
             self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
@@ -2255,9 +2406,10 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             check_cancelled(self.store, "missing-operation", 1)
         self._assert_bounded(started, .5)
         self.assertTrue(entered.is_set())
-        self.assertEqual(self.store.engine.pool.checkedout(), 0)
         release.set()
         self.assertTrue(self.control.close_event.wait(2))
+        self.assertTrue(self._wait_for_bounded_pool_quiescent(self.store.database_bounds._pool_worker))
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
 
     def test_pre_ping_stall_is_bounded_and_pool_recovers_without_waiting(self):
         self.store.migrate()

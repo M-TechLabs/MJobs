@@ -23,6 +23,8 @@ from __future__ import annotations
 import math
 import threading
 import time
+from contextlib import nullcontext
+from weakref import ref
 
 from sqlalchemy import event
 from sqlalchemy.pool import QueuePool, SingletonThreadPool
@@ -60,7 +62,7 @@ class _DatabaseScope:
     """One bounded dispatch owns all nested lifecycle work for a store block."""
 
     __slots__ = (
-        "lock", "deadline", "abandoned", "active_code", "active_raw", "active_owner", "raws",
+        "lock", "deadline", "abandoned", "active_code", "raws",
         "raw_epochs", "raw_owners", "call_deadline", "expired", "done", "abort_finished",
     )
 
@@ -69,8 +71,6 @@ class _DatabaseScope:
         self.deadline = deadline
         self.abandoned = False
         self.active_code = None
-        self.active_raw = None
-        self.active_owner = None
         self.raws = []
         self.raw_epochs = {}
         self.raw_owners = {}
@@ -79,10 +79,17 @@ class _DatabaseScope:
         self.done = False
         self.abort_finished = threading.Event()
 
-    def set(self):
+    def try_set(self):
         with self.lock:
+            if self.expired or time.monotonic() >= self.call_deadline:
+                self.expired = True
+                self.lock.notify_all()
+                return False
+            # The job lock excludes the caller's abandonment decision.
+            self.clear_tracking_locked()
             self.done = True
             self.lock.notify_all()
+            return True
 
     def is_set(self):
         with self.lock:
@@ -110,20 +117,23 @@ class _DatabaseScope:
         self.lock.wait_for(self.abort_finished.is_set)
         return False
 
-    def start_call_locked(self, timeout, code, raw=None, owner=None):
+    def start_call_locked(self, timeout, code):
         self.call_deadline = min(self.deadline, time.monotonic() + timeout)
         self.active_code = code
-        self.active_raw = raw
-        self.active_owner = owner
         self.lock.notify_all()
 
     def finish_call_locked(self):
         live = self.live_locked()
         if live:
             self.call_deadline = self.deadline
-            self.active_raw = None
-            self.active_owner = None
+            self.active_code = None
+            self.lock.notify_all()
         return live
+
+    def clear_tracking_locked(self):
+        self.raws.clear()
+        self.raw_epochs.clear()
+        self.raw_owners.clear()
 
     def track_locked(self, raw):
         if raw is not None and not any(item is raw for item in self.raws):
@@ -284,11 +294,15 @@ class DatabaseBounds:
         self._raw_epochs = {}
         self._epoch_counter = 0
         self._scope_owners = {}
+        self._scoped_driver_calls = {}
+        self._deferred_close = {}
+        self._closing = set()
         self._worker_state = threading.local()
         self._install_creator()
         self._install_dialect_methods()
         self._install_execution_context()
         engine._mjobs_database_bounds = self
+        event.listen(engine, "checkout", self._capture_checkout)
         event.listen(engine, "checkin", self._forget_scoped_checkin)
         event.listen(engine, "invalidate", self._forget_invalidated)
         event.listen(engine, "close", self._forget_invalidated)
@@ -297,42 +311,59 @@ class DatabaseBounds:
     def _active_scope(self):
         return getattr(self._worker_state, "scope", None)
 
-    def _forget_checked_raw(self, raw):
+    def _capture_checkout(self, dbapi_connection, _record, fairy):
+        raw = _raw_connection(dbapi_connection)
+        scope = self._active_scope()
+        if scope is not None:
+            with scope.lock:
+                self._claim_scope_raw_locked(scope, raw, fairy)
+                if scope.live_locked():
+                    return
+                # The waiter may already have taken its abandonment snapshot.
+                # Make this checkout part of the worker's late cleanup too.
+                self._abandon_owned(raw, scope, scope.raw_epochs.get(id(raw)))
+                raise DatabaseOperationTimeout(scope.active_code or "DATABASE_SCOPE_TIMEOUT")
+
+    def _forget_checked_raw(self, raw, record=None):
         if raw is None:
             return
         owner = self._scope_owner(raw)
-        if owner is not None:
-            with owner.lock:
+        with owner.lock if owner is not None else nullcontext():
+            if record is not None:
+                with self._lock:
+                    key = id(raw)
+                    if self._scoped_driver_calls.get(key):
+                        epoch = self._raw_epoch_locked(raw)
+                        self._mark_abandoned_locked(raw, epoch)
+                        self._deferred_close[key] = epoch
+                    if key in self._abandoned:
+                        # Checkin listeners run before the record is published
+                        # to the pool. Drop the raw without calling the driver.
+                        if record.dbapi_connection is raw:
+                            record.dbapi_connection = None
+                        return
+            if owner is not None:
                 owner.raws = [item for item in owner.raws if item is not raw]
                 owner.raw_epochs.pop(id(raw), None)
                 owner.raw_owners.pop(id(raw), None)
-                if owner.active_raw is raw:
-                    owner.active_raw = None
-                    owner.active_owner = None
-        scope = self._active_scope()
-        if scope is not None and scope is not owner:
-            with scope.lock:
-                scope.raws = [item for item in scope.raws if item is not raw]
-                scope.raw_epochs.pop(id(raw), None)
-                scope.raw_owners.pop(id(raw), None)
-                if scope.active_raw is raw:
-                    scope.active_raw = None
-                    scope.active_owner = None
-        self._forget_raw_ownership(raw, owner)
+            self._forget_raw_ownership(raw, owner)
 
-    def _forget_scoped_checkin(self, dbapi_connection, _connection_record):
+    def _forget_scoped_checkin(self, dbapi_connection, record):
         # A connection returned to the pool is no longer owned by the scope
         # that checked it out.  Later abandonment must never condemn or close
         # a connection now held by another caller.
-        self._forget_checked_raw(_raw_connection(dbapi_connection))
+        self._forget_checked_raw(_raw_connection(dbapi_connection), record)
 
     def _forget_invalidated(self, dbapi_connection, _connection_record, _exception=None):
         # SQLAlchemy invalidates/closes a raw before its checkin event runs
         # with a null connection, so clean ownership here too.  An abandoned
         # raw is kept tracked for its own fail-closed late close.
         raw = _raw_connection(dbapi_connection)
-        if raw is None or self._is_abandoned(raw):
+        if raw is None:
             return
+        with self._lock:
+            if id(raw) in self._abandoned or self._scoped_driver_calls.get(id(raw)):
+                return
         self._forget_checked_raw(raw)
 
     def run_bounded(self, fn, *, timeout=None):
@@ -346,10 +377,13 @@ class DatabaseBounds:
         and timed-out connections are abandoned and closed when they return.
         Pools that own per-thread connection state (for example SQLite
         SingletonThreadPool memory databases) stay on the caller thread.
+        Nested work inherits the current deadline and cannot set a timeout.
         """
         if not callable(fn):
             raise TypeError("Bounded scope target must be callable")
         if self._active_scope() is not None:
+            if timeout is not None:
+                raise ValueError("Explicit timeout is unsupported inside a bounded database scope")
             return fn()
         if not isinstance(self.engine.pool, QueuePool):
             # SingletonThreadPool owns thread-local connections (SQLite
@@ -382,59 +416,29 @@ class DatabaseBounds:
                     worker_thread.name = previous_name
                 with scope.lock:
                     live = scope.live_locked()
-                    if live:
-                        # A checked-out connection remains owned by this scope
-                        # until its checkin event, even after the scope work
-                        # itself has returned.  Late inner cleanup must not
-                        # reclaim or invalidate a connection the outer caller
-                        # still holds.
-                        scope.raws = []
-                        scope.raw_epochs.clear()
-                        scope.raw_owners.clear()
             if not live:
-                raise DatabaseOperationTimeout(scope.active_code or "DATABASE_NETWORK_TIMEOUT")
+                raise DatabaseOperationTimeout(scope.active_code or "DATABASE_SCOPE_TIMEOUT")
             return result
 
         def abort_scope():
-            detach_owners = []
+            # Mark under the same lock as checkin. No SQLAlchemy event or
+            # driver callback runs on the deadline waiter.
             with scope.lock:
                 scope.abandoned = True
-                raw = scope.active_raw
-                owner = scope.active_owner
-                tracked = list(scope.raws)
-                if raw is not None:
-                    epoch = scope.raw_epochs.get(id(raw))
-                    if epoch is not None and self._abandon_owned(raw, scope, epoch):
-                        active_owner = scope.raw_owners.get(id(raw)) or owner
-                        if active_owner is not None:
-                            detach_owners.append(active_owner)
-                for item in tracked:
-                    if item is raw:
-                        continue
+                for item in scope.raws:
                     epoch = scope.raw_epochs.get(id(item))
-                    if epoch is not None and self._abandon_owned(item, scope, epoch):
-                        item_owner = scope.raw_owners.get(id(item))
-                        if item_owner is not None:
-                            detach_owners.append(item_owner)
-            seen_owners = set()
-            for detach_owner in detach_owners:
-                if detach_owner is None or id(detach_owner) in seen_owners:
-                    continue
-                seen_owners.add(id(detach_owner))
-                self._detach_without_blocking_close(detach_owner)
+                    self._abandon_owned(item, scope, epoch)
 
         def late_cleanup(_result, _failure):
             scope.abort_finished.wait()
             with scope.lock:
                 abandoned = scope.abandoned
                 tracked = [
-                    (item, scope.raw_epochs.get(id(item)))
+                    (item, scope.raw_epochs.get(id(item)), scope.raw_owners.get(id(item)))
                     for item in scope.raws
                 ]
-                scope.raws = []
-                scope.raw_epochs.clear()
-                scope.raw_owners.clear()
-            for item, epoch in tracked:
+                scope.clear_tracking_locked()
+            for item, epoch, owner_ref in tracked:
                 try:
                     abandoned_item = (
                         epoch is not None and self._is_abandoned_epoch(item, epoch)
@@ -445,6 +449,10 @@ class DatabaseBounds:
                         and self._raw_epoch_matches(item, epoch)
                     )
                     if abandoned_item:
+                        owner = owner_ref() if owner_ref is not None else None
+                        fairy = getattr(owner, "_dbapi_connection", owner)
+                        if _raw_connection(fairy) is item:
+                            self._invalidate_checkout(owner)
                         self._late_close(item, epoch)
                     elif owned and not abandoned:
                         try:
@@ -452,10 +460,10 @@ class DatabaseBounds:
                         except BaseException:
                             pass
                 finally:
-                    if epoch is not None:
-                        self._finish_owned_raw(item, scope, epoch)
-                    else:
+                    if epoch is None:
                         self._release_scope_owner(item, scope)
+                    elif not self._is_abandoned_epoch(item, epoch):
+                        self._finish_owned_raw(item, scope, epoch)
 
         timed_out = False
 
@@ -481,7 +489,7 @@ class DatabaseBounds:
                 # scope as the timed-out owner.
                 raise
             raise DatabaseOperationTimeout(
-                scope.active_code or "DATABASE_NETWORK_TIMEOUT",
+                scope.active_code or "DATABASE_SCOPE_TIMEOUT",
             ) from None
 
     # -- abandoned connection ownership -----------------------------------
@@ -532,7 +540,7 @@ class DatabaseBounds:
             return
         scope.track_locked(raw)
         if owner is not None and callable(getattr(owner, "invalidate", None)):
-            scope.raw_owners[id(raw)] = owner
+            scope.raw_owners[id(raw)] = ref(owner)
         if id(raw) not in scope.raw_epochs:
             scope.raw_epochs[id(raw)] = self._raw_epoch(raw)
         self._register_scope_owner(raw, scope)
@@ -566,12 +574,14 @@ class DatabaseBounds:
         if raw is None or epoch is None:
             return
         with self._lock:
-            entry = self._raw_epochs.get(id(raw))
+            key = id(raw)
+            entry = self._raw_epochs.get(key)
             if entry is not None and entry[0] is raw and entry[1] == epoch:
-                self._raw_epochs.pop(id(raw), None)
-            if self._abandoned_epochs.get(id(raw)) == epoch:
-                self._abandoned.pop(id(raw), None)
-                self._abandoned_epochs.pop(id(raw), None)
+                self._raw_epochs.pop(key, None)
+                self._scope_owners.pop(key, None)
+            if self._abandoned_epochs.get(key) == epoch:
+                self._abandoned.pop(key, None)
+                self._abandoned_epochs.pop(key, None)
 
     def _mark_abandoned_locked(self, raw, epoch):
         self._abandoned[id(raw)] = raw
@@ -628,7 +638,8 @@ class DatabaseBounds:
         except Exception:
             return
         owner = self._scope_owner(raw)
-        if owner is not None and owner is not self._active_scope():
+        if (getattr(context.original_exception, "code", None) == "DATABASE_CONNECTION_BUSY"
+                or (owner is not None and owner is not self._active_scope())):
             context.is_disconnect = False
             context.invalidate_pool_on_disconnect = False
 
@@ -679,12 +690,20 @@ class DatabaseBounds:
     def _late_close(self, raw, epoch=None):
         if raw is None:
             return
-        if epoch is not None and not (
-            self._is_abandoned_epoch(raw, epoch)
-            and self._raw_epoch_matches(raw, epoch)
-        ):
-            self._release_abandoned(raw, epoch)
-            return
+        key = id(raw)
+        with self._lock:
+            if epoch is not None:
+                epoch_entry = self._raw_epochs.get(key)
+                if (self._abandoned_epochs.get(key) != epoch
+                        or epoch_entry is None
+                        or epoch_entry[0] is not raw or epoch_entry[1] != epoch):
+                    return
+                if self._scoped_driver_calls.get(key):
+                    self._deferred_close[key] = epoch
+                    return
+            if key in self._closing:
+                return
+            self._closing.add(key)
         try:
             raw.close()
         except BaseException:
@@ -694,15 +713,30 @@ class DatabaseBounds:
                 self._release_abandoned(raw)
             else:
                 self._forget_abandoned_epoch(raw, epoch)
+            with self._lock:
+                self._closing.discard(key)
 
-    def _detach_without_blocking_close(self, connection):
-        """Detach an acquired pool record before its blocked driver call ends."""
+    def _finish_scoped_driver(self, raw):
+        with self._lock:
+            self._scoped_driver_calls.pop(id(raw), None)
+            epoch = self._deferred_close.pop(id(raw), None)
+        if epoch is not None:
+            self._late_close(raw, epoch)
+
+    def _invalidate_checkout(self, connection):
+        fairy = getattr(connection, "_dbapi_connection", connection)
+        record = getattr(fairy, "_connection_record", None)
+        raw = _raw_connection(fairy)
         invalidate = getattr(connection, "invalidate", None)
         if callable(invalidate):
             try:
                 invalidate()
             except BaseException:
-                pass
+                # A user invalidation listener may raise before SQLAlchemy
+                # gets to discard the raw. Keep it out of the pool anyway.
+                with self._lock:
+                    if record is not None and record.dbapi_connection is raw:
+                        record.dbapi_connection = None
 
     # -- connection creation (connect/DNS/network) ------------------------
     def create_record(self, factory):
@@ -903,26 +937,58 @@ class DatabaseBounds:
         release_closed=False,
     ):
         scope = self._active_scope()
+        cleanup = (silent or scope_cleanup
+                   or code in {"DATABASE_RESET_TIMEOUT", "DATABASE_FINALIZE_TIMEOUT"})
+
+        def reserve_driver():
+            # Scoped raws can be used sequentially by another caller. During
+            # its driver call, neither the owner nor a peer may use the raw.
+            if raw is None:
+                return False, False, None
+            key = id(raw)
+            with self._lock:
+                if key in self._abandoned:
+                    if cleanup:
+                        return None
+                    raise DatabaseOperationTimeout(code)
+                if key in self._scoped_driver_calls:
+                    if silent and self._scoped_driver_calls[key]:
+                        epoch = self._raw_epoch_locked(raw)
+                        self._mark_abandoned_locked(raw, epoch)
+                        self._deferred_close[key] = epoch
+                    if cleanup:
+                        return None
+                    raise DatabaseOperationTimeout("DATABASE_CONNECTION_BUSY")
+                entry = self._scope_owners.get(key)
+                borrowed = entry is not None and entry[1] is not scope
+                guarded = scope is not None or borrowed
+                if guarded:
+                    self._scoped_driver_calls[key] = borrowed
+                epoch = None if guarded else self._raw_epoch_locked(raw)
+                return borrowed, guarded, epoch
+
         if scope is not None:
-            cleanup = (silent or scope_cleanup
-                       or code in {"DATABASE_RESET_TIMEOUT", "DATABASE_FINALIZE_TIMEOUT"})
             with scope.lock:
                 if not scope.live_locked():
                     if cleanup:
                         return None
-                    raise DatabaseOperationTimeout(scope.active_code or code)
-                owner_scope = self._scope_owner(raw)
-                borrowed = owner_scope is not None and owner_scope is not scope
-                if borrowed:
-                    scope.start_call_locked(timeout, code)
-                else:
-                    scope.start_call_locked(timeout, code, raw, owner)
+                    raise DatabaseOperationTimeout(scope.active_code or "DATABASE_SCOPE_TIMEOUT")
+                reservation = reserve_driver()
+                if reservation is None:
+                    return None
+                borrowed, guarded, _epoch = reservation
+                scope.start_call_locked(timeout, code)
+                if not borrowed:
                     self._claim_scope_raw_locked(scope, raw, owner)
             try:
-                result = invoke()
+                try:
+                    result = invoke()
+                finally:
+                    with scope.lock:
+                        live = scope.finish_call_locked()
             finally:
-                with scope.lock:
-                    live = scope.finish_call_locked()
+                if guarded:
+                    self._finish_scoped_driver(raw)
             if not live:
                 if cleanup:
                     return None
@@ -932,10 +998,20 @@ class DatabaseBounds:
             return result
 
         detached = threading.Event()
-        with self._lock:
-            borrowed = raw is not None and id(raw) in self._scope_owners
-            epoch = None if (borrowed or raw is None) else self._raw_epoch_locked(raw)
+        reservation = reserve_driver()
+        if reservation is None:
+            return None
+        borrowed, _guarded, epoch = reservation
         timed_out = False
+        borrow_started = False
+
+        def invoke_borrowed():
+            nonlocal borrow_started
+            borrow_started = True
+            try:
+                return invoke()
+            finally:
+                self._finish_scoped_driver(raw)
 
         def mark_timeout():
             nonlocal timed_out
@@ -946,20 +1022,24 @@ class DatabaseBounds:
             # release the marker before the caller has relinquished ownership.
             detached.wait()
             if borrowed:
+                if not borrow_started:
+                    self._finish_scoped_driver(raw)
                 return
-            if silent and failure is None:
-                self._release_abandoned(raw, epoch)  # close already completed
+            if release_closed and failure is None:
+                self._forget_abandoned_epoch(raw, epoch)  # close already completed
             else:
                 self._late_close(raw, epoch)
 
         try:
             result = self._pool_worker.run(
-                invoke, timeout, on_late=late_cleanup, on_timeout=mark_timeout,
+                invoke_borrowed if borrowed else invoke, timeout,
+                on_late=late_cleanup, on_timeout=mark_timeout,
+                completion=threading.Event() if borrowed else None,
             )
             if release_closed:
                 self._forget_checked_raw(raw)
             return result
-        except BoundedCallTimeout:
+        except BaseException as error:
             if not timed_out:
                 raise
             if borrowed:
@@ -973,9 +1053,11 @@ class DatabaseBounds:
                         and self._scope_owner(raw) is None
                         and self._raw_epoch_matches(raw, epoch)
                     ):
-                        self._detach_without_blocking_close(owner)
+                        self._invalidate_checkout(owner)
                 finally:
                     detached.set()
+            if not isinstance(error, BoundedCallTimeout):
+                raise
             if not silent:
                 raise DatabaseOperationTimeout(code) from None
 

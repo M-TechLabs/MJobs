@@ -88,6 +88,7 @@ class BoundedCallPool:
             completion=None):
         """Allow an Event-compatible completion to enforce earlier, changing deadlines.
 
+        A completion with try_set() can reject publication at its deadline.
         Use run_if_abandoned only for mandatory cleanup of owned resources.
         """
         if not callable(fn):
@@ -185,7 +186,15 @@ class BoundedCallPool:
                 if not late:
                     job.result = result
                     job.error = failure
-                    job.done.set()
+                    try_set = getattr(job.done, "try_set", None)
+                    if try_set is None:
+                        job.done.set()
+                    elif not try_set():
+                        # The waiter still owns the timeout callback. Keep
+                        # the result available only to late cleanup.
+                        job.result = None
+                        job.error = None
+                        late = True
             if late and job.on_late is not None:
                 try:
                     job.on_late(result, failure)
