@@ -55,6 +55,7 @@ const OCR_REASON_LABELS: Record<string, string> = {
   OCR_TEXT_UNCERTAIN: 'OCR text uncertain (low confidence); review manually',
   OCR_TEXT_REVIEW_REQUIRED: 'OCR text requires manual review',
   OCR_STORAGE_UNAVAILABLE: 'OCR storage unavailable',
+  OCR_STORAGE_TIMEOUT: 'OCR storage timed out; review the form manually',
 };
 
 const SAFE_FIELD_TYPES = new Set([

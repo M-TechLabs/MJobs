@@ -313,7 +313,9 @@ def run_fixture_job_observations(page, request, profile_id, navigate, observe, *
         assert refresh_request["profile_id"] == profile_id
         request_id = refresh_request.get("request_id")
         assert isinstance(request_id, str) and request_id
-        operation_id = response.json().get("operation_id")
+        from cli.compose_recovery import _response_json
+
+        operation_id = _response_json(response).get("operation_id")
         assert isinstance(operation_id, str) and operation_id
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:

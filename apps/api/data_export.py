@@ -125,7 +125,14 @@ def create_data_export_router(store, *, output_dir=None) -> APIRouter:
             ) from None
         except HTTPException:
             raise
-        except Exception:
+        except Exception as error:
+            from services.data_export import DataExportError
+            if (isinstance(error, DataExportError)
+                    and error.code == "EXPORT_TIMEOUT"):
+                raise HTTPException(
+                    status_code=504,
+                    detail={"code": "DATA_EXPORT_TIMEOUT"},
+                ) from None
             raise HTTPException(
                 status_code=500,
                 detail={"code": "DATA_EXPORT_FAILED"},
@@ -166,7 +173,14 @@ def create_data_export_router(store, *, output_dir=None) -> APIRouter:
             ) from None
         except HTTPException:
             raise
-        except Exception:
+        except Exception as error:
+            from services.data_export import DataExportError
+            if (isinstance(error, DataExportError)
+                    and error.code == "EXPORT_TIMEOUT"):
+                raise HTTPException(
+                    status_code=504,
+                    detail={"code": "DATA_EXPORT_TIMEOUT"},
+                ) from None
             raise HTTPException(
                 status_code=500,
                 detail={"code": "DATA_EXPORT_FAILED"},

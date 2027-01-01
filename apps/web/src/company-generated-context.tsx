@@ -54,6 +54,8 @@ export type GeneratedCompanyContextRevision = {
   created_at: string;
   profile_current?: boolean;
   source_support?: 'SUPPORTED' | 'UNSUPPORTED';
+  company_name_bound?: boolean;
+  user_approved?: boolean;
   replayed?: boolean;
 };
 
@@ -213,6 +215,10 @@ function parseRevision(
       ? {profile_current: value.profile_current} : {}),
     ...(value.source_support === 'SUPPORTED' || value.source_support === 'UNSUPPORTED'
       ? {source_support: value.source_support} : {}),
+    ...(typeof value.company_name_bound === 'boolean'
+      ? {company_name_bound: value.company_name_bound} : {}),
+    ...(typeof value.user_approved === 'boolean'
+      ? {user_approved: value.user_approved} : {}),
     ...(typeof value.replayed === 'boolean'
       ? {replayed: value.replayed} : {}),
   };
@@ -311,9 +317,12 @@ const ERROR_MESSAGES: Record<string, string> = {
     'The revision review state changed. Reload before reviewing again.',
 };
 
-function errorMessage(reason: unknown): string {
+function errorMessage(reason: unknown, operation?: 'review' | 'restore'): string {
   const code = isRecord(reason) && typeof reason.code === 'string'
     ? reason.code : '';
+  if (operation && code === 'COMPANY_CONTEXT_SUMMARY_INVALID') {
+    return 'The saved summary no longer matches the verified company name or a verified alias.';
+  }
   if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
   if (reason instanceof Error && reason.message.trim()) return reason.message;
   return 'Generated company context could not be updated.';
@@ -497,7 +506,9 @@ export function GeneratedCompanyContextPanel({
         item.id === updated.id ? updated : item));
       setAcknowledged(items => ({...items, [revision.id]: false}));
     } catch (reason) {
-      if (sequence.current === expected) setError(errorMessage(reason));
+      if (sequence.current === expected) {
+        setError(errorMessage(reason, approved ? 'review' : undefined));
+      }
     } finally {
       if (sequence.current === expected) setReviewing('');
     }
@@ -547,7 +558,7 @@ export function GeneratedCompanyContextPanel({
         }
       }
     } catch (reason) {
-      if (sequence.current === expected) setError(errorMessage(reason));
+      if (sequence.current === expected) setError(errorMessage(reason, 'restore'));
     } finally {
       if (sequence.current === expected) setRestoring('');
     }
@@ -603,22 +614,30 @@ export function GeneratedCompanyContextPanel({
         ? <p className="muted">No generated company context revisions for this profile and source.</p>
         : <ol className="company-generated-revisions">{revisions.map(revision => {
           const summary = summaryContent(revision.content);
-          const label = revision.review_state === 'APPROVED'
-            ? 'APPROVED' : revision.review_state === 'REJECTED'
-              ? 'REJECTED' : 'PENDING REVIEW';
-          const chipVariant = revision.review_state === 'APPROVED'
-            ? 'current' : revision.review_state === 'REJECTED'
-              ? 'degraded' : 'stale';
-          const chipIcon = revision.review_state === 'APPROVED'
-            ? 'check' : revision.review_state === 'REJECTED'
-              ? 'warning' : 'clock';
           const integrityMismatch = revision.content_integrity === 'MISMATCH'
             || revision.source_snapshot_integrity === 'MISMATCH';
+          const integrityValid = revision.content_integrity === 'VALID'
+            && revision.source_snapshot_integrity === 'VALID';
           const employerStatement = revision.source_snapshot.employer_statement;
-          const canRestore = revision.revision < latestRevision
-            && revision.profile_current !== false
+          const companyNameUnbound = revision.company_name_bound === false;
+          const evidenceBound = integrityValid
+            && revision.profile_current === true
+            && revision.profile_version === profileVersion
             && revision.identity_status === 'VERIFIED'
-            && !integrityMismatch;
+            && revision.source_support === 'SUPPORTED'
+            && revision.company_name_bound === true;
+          const approvalActive = revision.review_state === 'APPROVED'
+            && revision.user_approved === true
+            && evidenceBound;
+          const pending = revision.review_state === 'PENDING';
+          const label = approvalActive ? 'APPROVED' : {
+            APPROVED: 'Prior approval inactive',
+            REJECTED: 'REJECTED',
+            PENDING: 'PENDING REVIEW',
+          }[revision.review_state];
+          const chipVariant = approvalActive ? 'current' : pending ? 'stale' : 'degraded';
+          const chipIcon = approvalActive ? 'check' : pending ? 'clock' : 'warning';
+          const canRestore = revision.revision < latestRevision && evidenceBound;
           return <li key={revision.id} data-generated-revision={revision.revision} className="company-generated-revision">
             <div className="company-generated-revision-head">
               <strong>Generated revision {revision.revision}</strong>
@@ -632,6 +651,9 @@ export function GeneratedCompanyContextPanel({
                 )}
                 {integrityMismatch && (
                   <StatusChip variant="degraded" icon="warning">Integrity mismatch</StatusChip>
+                )}
+                {companyNameUnbound && (
+                  <StatusChip variant="degraded" icon="warning">Company name not current</StatusChip>
                 )}
                 {revision.replayed && (
                   <StatusChip variant="attribute">Replayed</StatusChip>
@@ -705,8 +727,12 @@ export function GeneratedCompanyContextPanel({
               This summary did not pass the source check, so it cannot be approved and is
               left out of cover letters. Refresh generated context to create a new proposal.
             </p>}
-            {revision.review_state === 'APPROVED'
-              && revision.source_support !== 'UNSUPPORTED' && <p role="status">
+            {companyNameUnbound && <p role="status">
+              This generated summary names an employer identity that is not the current verified
+              company name or a verified alias, so it cannot be approved and is left out of cover
+              letters. Refresh generated context to create a new proposal.
+            </p>}
+            {approvalActive && <p role="status">
               Reviewed and approved. {revision.reviewed_at
                 ? `Reviewed ${formatTimestamp(revision.reviewed_at)}.` : ''}
               Approval is recorded for this generated revision only and does not change the
@@ -729,7 +755,7 @@ export function GeneratedCompanyContextPanel({
             {revision.review_state === 'PENDING' && <div className="company-generated-review">
               <label className="company-source-checkbox-label">
                 <input type="checkbox" checked={!!acknowledged[revision.id]}
-                  disabled={busy || reviewing !== '' || restoring !== '' || integrityMismatch}
+                  disabled={busy || reviewing !== '' || restoring !== '' || !integrityValid}
                   onChange={event => setAcknowledged(current => ({
                     ...current, [revision.id]: event.target.checked,
                   }))}/>
@@ -738,8 +764,7 @@ export function GeneratedCompanyContextPanel({
               <div className="company-context-actions">
                 <Button type="button" variant="secondary" size="small"
                   disabled={busy || reviewing !== '' || restoring !== '' || !acknowledged[revision.id]
-                    || revision.identity_status !== 'VERIFIED' || integrityMismatch
-                    || revision.source_support === 'UNSUPPORTED'}
+                    || !evidenceBound}
                   onClick={() => void reviewRevision(revision, true)}>
                   Approve generated context
                 </Button>

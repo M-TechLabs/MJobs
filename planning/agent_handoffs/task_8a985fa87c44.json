@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "task_id": "task_8a985fa87c44",
+  "objective": "Issue #129 generic form engine heading scoping: preserve repeated and wrapped section heading context in static HTML analysis and fail closed on later rendered live DOM headings",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/sweep-1250-129",
+  "head_sha": "2503e34c917055bd95329f4dea1c4aa8d82a98aa",
+  "routing_state": "VERIFY",
+  "next_action": "Publish the non-force fast-forward to PR #2348 and request fresh independent exact-head review for new source candidate 2503e34c917055bd95329f4dea1c4aa8d82a98aa; existing GO covers only 22ace712cdd5482f5cdb8628ef7b8fc7af413e31; keep #129 OPEN/PARTIAL with Refs #129",
+  "created_at": "2026-12-28T13:15:02Z",
+  "requirements": [],
+  "tests": [
+    {
+      "command": "exact-head prepare-worker-python.ps1 with ExpectedHead 2503e34c917055bd95329f4dea1c4aa8d82a98aa; focused and affected unit/integration batch (29 files) -> 555 passed, 10 skipped, 763 subtests passed in 142.40s",
+      "result": "PASS"
+    },
+    {
+      "command": "exact-head locked web assets (npm ci + npm run build --prefix apps/web) and focused headless Chromium batch (4 files) -> 35 passed, 12 subtests passed in 112.74s",
+      "result": "PASS"
+    },
+    {
+      "command": "py_compile, git diff --check, tools.verification.catalogue, tools.verification.progress validate, tools.verification.progress_dashboard --check, tools.verification.commit_provenance --commit 2503e34c917055bd95329f4dea1c4aa8d82a98aa",
+      "result": "PASS"
+    },
+    {
+      "command": "hosted CI / required and PR CI secret scan on new head; fresh independent exact-head review; PostgreSQL/Redis/heavy fixtures; full local suites; real ATS/provider behavior; deployment; real application submission",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

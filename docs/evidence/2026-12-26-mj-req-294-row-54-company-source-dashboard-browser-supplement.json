@@ -1,0 +1,245 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_row_mounted_browser_receipt",
+  "recorded_at_utc": "2026-12-26T13:05:01Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "deliverable": {
+    "number": 54,
+    "title": "Company-source dashboard",
+    "requirements": ["MJ-REQ-074", "MJ-REQ-079", "MJ-REQ-081", "MJ-REQ-182"],
+    "disposition": "PARTIAL",
+    "promotion": "none",
+    "literal_manifest_path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+    "literal_manifest_git_blob": "91c15c615c61daa451d2e0dd2023b351b44edea4",
+    "literal_manifest_sha256": "74c657b571a9e24b222c98237645cc1c71a55e6d260e647facaa1c507b88c04e",
+    "exact_main_manifest_git_blob": "5017fd7f7791cbb659a8e75f8d15863321f2e836",
+    "checkpoint_open_gap_literal": "Local mapped tests passed 13 with 2 subtests on e35a5610b, but 4 PostgreSQL-only CompanySourceCapabilityPostgresTests were skipped because MJOBS_TEST_POSTGRES_URL is unset; exact-candidate PostgreSQL gate remains pending.",
+    "exact_main_open_gap_literal": "MJ-REQ-074 full source ranking and MJ-REQ-079 older unlinked provenance/learned-origin gaps remain PARTIAL.",
+    "checkpoint_owning_issues": [75, 80, 82, 183],
+    "gaps_preserved": [
+      "MJ-REQ-074 full source ranking across relevance, match score, new-job frequency, application success, interview outcomes, user preference and recency remains PARTIAL and multi-owner.",
+      "MJ-REQ-079 older unlinked legacy discovery provenance and unsupported learned-origin history breadth remain PARTIAL.",
+      "The 4 PostgreSQL-only CompanySourceCapabilityPostgresTests in tests/integration/test_company_source_view.py remain NOT_RUN because MJOBS_TEST_POSTGRES_URL is unset; the exact-candidate PostgreSQL gate remains pending."
+    ]
+  },
+  "base_and_scope": {
+    "reviewed_checkpoint_commit": "df2455e94237bd4a87e7e4344e13f4517952ed34",
+    "reviewed_checkpoint_tree": "ee43c4ac1154a1c38b500f7d5f71257d93d4aac0",
+    "reviewed_checkpoint_ref": "refs/heads/MulattoTech/package-295-row63-1226",
+    "reviewed_checkpoint_ref_unchanged": true,
+    "packaging_branch": "MulattoTech/mjobs-295-row54-dashboard-receipt-1226",
+    "source_revision_for_evidence": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_tree_for_evidence": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "local_origin_main_ref_at_packaging": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "ownership_reconciliation": "No other tracked ref or branch contains this dated row-54 evidence path; the reviewed df2455e94 ref and all original refs are preserved; local origin/main ref equals the exact tested source; no fetch, push or publication action occurred.",
+    "source_difference": "df2455e94 adds only prior supplemental evidence files and revised planning/acceptance/MJ-REQ-294-deliverables.json rows relative to 03f41d965; every hashed product source, browser test, support test, fixture and build input is the same git blob at both revisions.",
+    "packaging_commit_scope": "one new dated supplemental docs/evidence receipt only; no manifest, canonical matrix, index, source, test, issue, PR, hosted workflow, provider, or release change",
+    "publication": "unpublished local docs-only commit; not pushed",
+    "browser_tests_rerun_during_packaging": false
+  },
+  "exact_main_mounted_browser_receipt": {
+    "receipt_type": "local_pinned_mounted_browser_single_node",
+    "authorization": {
+      "executed_task_id": "task_aef76b5001a7",
+      "executed_dispatch_id": "ctx_ac5ed3668a64",
+      "packaging_task_id": "task_8a7ee9ffd9ad",
+      "packaging_dispatch_id": "ctx_82a226838fd6",
+      "reuse_note": "Exact-source receipt executed once on 03f41d965 and reused for this packaging; no browser rerun during packaging."
+    },
+    "result": "PASS",
+    "revision": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "execution_mode": "single synthetic PERSONAL mounted node; temporary SQLite database plus owned loopback API and headless Chromium; all non-origin browser requests aborted and asserted empty; MJOBS_OPERATION_MODE=PERSONAL; external submission OFF",
+    "worktree_tracked_state_at_execution": "clean (only ignored apps/web/node_modules and apps/web/dist build outputs from pinned npm ci/build)",
+    "command_template": "python -B -m pytest -p no:cacheprovider -q -ra --tb=short -o faulthandler_timeout=55 --junitxml=<private-local-receipt> tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+    "environment": {
+      "node": "v24.24.0",
+      "npm": "11.21.3",
+      "npm_install": "npm ci --offline --no-audit --no-fund (workdir apps/web; 232 locked packages; offline cache only)",
+      "web_build": "npm run build (workdir apps/web; tsc --noEmit; vite 8.4.4; PASS with existing large-chunk warning only)",
+      "web_build_assets": {
+        "apps/web/dist/index.html": {
+          "sha256": "1638f32a774d5b286264a10bdce55517c39596adb3ccf36c75d4a7910b1e2ba2",
+          "bytes": 411
+        },
+        "apps/web/dist/assets/index-CQcYaQye.css": {
+          "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d",
+          "bytes": 266940
+        },
+        "apps/web/dist/assets/index-m9WMXJ5T.js": {
+          "sha256": "86d00b03768c83cb00e32c8703e76eb40d0cad35112d3c82b4027e6e38f30464",
+          "bytes": 1835465
+        }
+      },
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "playwright": "1.63.0",
+      "chromium_revision": "chromium-1243",
+      "sqlalchemy": "2.1.1",
+      "fastapi": "0.142.1",
+      "uvicorn": "0.54.0",
+      "httpx": "0.28.1"
+    },
+    "node": {
+      "requirement_ids": ["MJ-REQ-079", "MJ-REQ-081", "MJ-REQ-182"],
+      "test_file": "tests/browser/test_company_source_view.py",
+      "test_file_git_blob": "6d475f3d95a9b519dfff442c870321d3a4efed7c",
+      "test_file_sha256": "8a2479b3f94b7b6e907e9a85e72b203b84d4d1a845b08455e07ccff2c0871820",
+      "test_id": "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+      "result": "PASS",
+      "summary": "1 passed in 6.29s",
+      "junit_receipt": {
+        "tests": 1,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0,
+        "time_seconds": 6.288,
+        "node_time_seconds": 4.657,
+        "timestamp_utc": "2026-12-26T13:02:30.383165Z",
+        "sha256": "03e34945a20266b8975216e208b99c69f51197cc6cb4360a3ec5542a4874f65e"
+      },
+      "inputs": {
+        "fixture_profiles": ["fixture", "other-fixture"],
+        "fixture_sources": [
+          "browser-fixture RSS employer source with two imported synthetic jobs for profile fixture",
+          "aggregator-bootstrap learned greenhouse source from persist_aggregator_origin_fixture with a synthetic Remotive origin job"
+        ],
+        "api_app": "create_app(store, mock_origin=http://127.0.0.1:1, root=<temp>, redis_url=redis://127.0.0.1:1/0, operation_mode=PERSONAL)",
+        "server": "owned uvicorn server bound to an ephemeral 127.0.0.1 loopback port; temporary SQLite database with PERSONAL workspace mode",
+        "browser": "Playwright Chromium headless; viewport 1365x1000 with mobile 390x844 assertion; every non-origin browser request aborted and external list asserted empty",
+        "submission_policy": "external_submissions_enabled=false by configured_submission_policy; no submit-to-mock button present in PERSONAL mode"
+      },
+      "criteria_covered": [
+        "mounted Companies/Sources screen renders the persisted 12-field projection: Company, Domain, Career Site, ATS, Source Type, Confidence, Source Priority, Status, Jobs Found, Relevant Jobs, Last Checked, Next Check",
+        "capabilities supported/unsupported labels, recent feed import summary, source quality and freshness notes, monitoring disclosure, disabled/unavailable Run now, Rediscover, Verify and Edit controls, and Watch control",
+        "learned-origin provenance: Recent discovery and company notes shows 'Discovered from Remotive job <synthetic origin job id>.'; View Evidence exposes Remotive and the public job id while excluding discovery_request_id, discovery_operation_id and the aggregator endpoint URL",
+        "cross-profile isolation: other-fixture evidence does not contain the fixture origin job id; returning to fixture restores fixture readback",
+        "Pin, Disable/Enable and Watch persist across reload and reset; 390x844 page has no horizontal overflow; relationship graph scroll and selection work; layout operation mode is PERSONAL; zero page errors; zero external requests; saved DB priority NORMAL, enabled true, origin AUTO_DISCOVERED"
+      ],
+      "uncovered_cases": [
+        "4 PostgreSQL-only CompanySourceCapabilityPostgresTests in tests/integration/test_company_source_view.py remain NOT_RUN (MJOBS_TEST_POSTGRES_URL unset; no Docker or hosted PostgreSQL run authorized)",
+        "MJ-REQ-074 full source ranking across relevance/match/recency/outcomes remains unproven and spans other owners",
+        "MJ-REQ-079 older unlinked legacy provenance and unsupported learned-origin history breadth remain unproven",
+        "MJ-REQ-182 Last Validation, Last Collection and Consecutive Failures columns are not asserted by this node; separate source-health browser/Vitest evidence remains the canonical MJ-REQ-182 basis",
+        "no live provider, deployment, hosted CI, Docker, full suite or other browser node was run"
+      ]
+    }
+  },
+  "hash_bindings": {
+    "product_source_files_same_blob_at_03f41d965": {
+      "apps/web/src/company-sources.tsx": {"git_blob_sha1": "a5e0ad9a0df91b49f13da4019006e2f812507e59", "sha256": "08a25c6152d8a3478b55c1aa4213abf92f4dc7e6920d6ded6c639734addf1557", "bytes": 34209},
+      "apps/web/src/company-activity.ts": {"git_blob_sha1": "2f1d72442806d81a9446475a218e51c8635c9713", "sha256": "129343cc2131479236850847c4278f65d55ec5d4ce9a04c3da305a0ef236c87b", "bytes": 10352},
+      "apps/web/src/company-source-monitoring.tsx": {"git_blob_sha1": "f0a5a687f1565cec6a1e3bd7cbb268e17ddc87e9", "sha256": "4049b2ad6b0e3f2899e8388bc3fcf3b6c8161eb209388b975fee43e275d79f3e", "bytes": 7366},
+      "apps/web/src/company-source-verify.tsx": {"git_blob_sha1": "5cf290ab062090a477cafa3c2e46f7c71dc8bb83", "sha256": "45d71715db38680a3793fe38a226335e079c3a27f09bc2e449bf3024c1504bee", "bytes": 10000},
+      "apps/web/src/source-quality.tsx": {"git_blob_sha1": "da4fcb84c28852545b803d4aa8633811308c2964", "sha256": "7be836726a10fbf1c4d1414fd5f0d36ce6802b74f1d3bae15cedc2e32d99e8e1", "bytes": 1476},
+      "apps/web/src/company-sources.css": {"git_blob_sha1": "e94cef8bbbc6429a0af0bd88771fda7ccf6878de", "sha256": "1590e42016948b63321d7efd9780cf0c6fcaee60006475aeb43fac1562be3bd0", "bytes": 18614},
+      "apps/web/src/main.tsx": {"git_blob_sha1": "08a3598d4159dc2f63e3a73a85ece4b6d213222c", "sha256": "e0233fa5f41db47a0f383450343746bbd3d53312746cbed56070d492cfd58e4e", "bytes": 359862},
+      "apps/api/main.py": {"git_blob_sha1": "bc097e58704304e4522edfc8aacf5e79528de897", "sha256": "2088a2bb6923cbbeccece84657b2d331eb59ee325b94a67c085848728577275d", "bytes": 224812},
+      "services/company_discovery/sources.py": {"git_blob_sha1": "23061ebb8ed93a3aaedd9687c1a1231a6eade5dc", "sha256": "f04b1dce440bc3ecab00f9cf99506ee6815195bf0fb567aeb5044a1d8a78400c", "bytes": 66450},
+      "services/company_discovery/monitoring.py": {"git_blob_sha1": "f08b02c2daaf47ea42c12f31a423957e3013729b", "sha256": "92375d39ed442318490e9f0ce3dfdbdb6b52cb7bdb44ea20851f56924ab2ede0", "bytes": 129596}
+    },
+    "browser_test_and_support_files_same_blob_at_03f41d965": {
+      "tests/browser/test_company_source_view.py": {"git_blob_sha1": "6d475f3d95a9b519dfff442c870321d3a4efed7c", "sha256": "8a2479b3f94b7b6e907e9a85e72b203b84d4d1a845b08455e07ccff2c0871820", "bytes": 14385},
+      "tests/browser/conftest.py": {"git_blob_sha1": "1efe41577a0282c469f988ebde1b35ac6d801418", "sha256": "a4555a71367dbfd7e227978bdda51cbbee7c717e51f4506e33c5e396155f9d98", "bytes": 1663},
+      "fixtures/browser_ports.py": {"git_blob_sha1": "832ba4376e017a729b3b08f1bdda39565ec5b61e", "sha256": "5fa0fafe9e449060f63269505a8efdab609515417da0205a5035e7b3d6895a09", "bytes": 1298},
+      "tests/integration/test_employer_discovery_provenance.py": {"git_blob_sha1": "5782472ae58a71a94a15c70ed1df5b68c0db7a9d", "sha256": "6da348e040cfbb839e62d4b4b9ef76fa2bac6ff268bc557c563b2c80ddc3cee6", "bytes": 64497},
+      "tests/integration/test_spine.py": {"git_blob_sha1": "fc7cc135f4c05df692868b4e4e650d15a3daf699", "sha256": "c9bfda0309ec5add04b0c7bf53f5853dfed09ad0e161d99bf996d5f5ebb5d576", "bytes": 6284},
+      "tests/integration/test_company_source_view.py": {"git_blob_sha1": "32e725250135cf36529718023a9f5c8ce7be0880", "sha256": "df4bde05d25aee6819785de5affb948ffd45877519dc307f83af5c7b86b30e68", "bytes": 32565},
+      "apps/web/package.json": {"git_blob_sha1": "ffc92958acc72afa276cfb03c5fbc6e62d4c1fb3", "sha256": "caef49288653a5c97609af2aa02452a5ff8a4e2f50a654a59abff9e655ed542c", "bytes": 1244},
+      "apps/web/package-lock.json": {"git_blob_sha1": "f2bb5eb404a1f3cca9f47ce1fdb4d4b235ea3e67", "sha256": "c6a6f03dbf4b10754b65b8f00434d753a45acbe3fad37a588c8ecb8a4d96a866", "bytes": 138477}
+    },
+    "submission_policy_configuration_same_blob_at_03f41d965": {
+      "services/applications/configuration.py": {"git_blob_sha1": "36d3aa88b3d4c1b3894b0b5abeb739bc035da0d2", "sha256": "f6a12ffcb78689be035f61ae7309e5262feccc906ba6c2589ea7054824b0fb4e", "bytes": 1553},
+      "apps/api/source_submission_policy.py": {"git_blob_sha1": "9ecd09e7a565ded33ba16840a2476fe18bace481", "sha256": "92eaea81f96f98196056d06be19f0ec2bd13036cd227c3e39d700ca193a6b6e0", "bytes": 5232},
+      "packages/domain/safety.py": {"git_blob_sha1": "67010991d8180b8277102e3df79420e6763c48a4", "sha256": "de573d2f9a394b54cc93304a44165e78a92d8856de605379f0108e5ec159481c", "bytes": 7553}
+    },
+    "historical_static_design_screenshots_at_exact_main": {
+      "docs/design/screenshots/80/README.md": {"git_blob_sha1": "bcf6c33ac2833e078cd03a3c9863778a38ed1b2b", "sha256": "9e2ad4b026fa9ff68c8d3f4c7045a5be932b3fd6c02cad407adf8bfb5229c517", "bytes": 915},
+      "docs/design/screenshots/80/after/company-source-origin-card-desktop.png": {"git_blob_sha1": "5617498912ba50373a1caeb1aeeed4f90fdd7e71", "sha256": "5b49dd6c86f176d085b6185a93e8e4664d46ded9ea2f62bda9155443db9c7113", "bytes": 81720},
+      "docs/design/screenshots/80/after/company-source-origin-card-mobile.png": {"git_blob_sha1": "f8eafc99a6ced5ac1189c70a743c3d72cf601302", "sha256": "12893b1dfc4401103c4419d088fa6c83c8aeda39bd25428eba1e6f78d02eabd7", "bytes": 90301},
+      "docs/design/screenshots/80/before/company-source-origin-card-desktop.png": {"git_blob_sha1": "11fb3a015e31c8372beb4644981aa7fbe998197d", "sha256": "3b634a43de69372fa1b14b1873f09ad173725e9a5757d4850e9bb9205a2b10d9", "bytes": 79918},
+      "docs/design/screenshots/80/before/company-source-origin-card-mobile.png": {"git_blob_sha1": "f85f5e15092dfe4c576a2365fed029877602dde3", "sha256": "b3542a5901351a71195557eb9a563b0654e00c2520afaac081b2f68554127fc5", "bytes": 89075}
+    },
+    "prior_checkpoint_evidence_files": {
+      "docs/evidence/2026-12-26-mj-req-294-row-provenance-supplement.md": {"git_blob_sha1": "70077c4c7f8527cf7353d6f35a84d9db5aa99003", "sha256": "eb59ba04efc50a4d79ed5a574a56cdc1e24f0d50530e34cf0da99a722ab9c662", "bytes": 15210},
+      "docs/evidence/2026-12-26-mj-req-294-row-63-browser-coverage-supplement.json": {"git_blob_sha1": "9f19df924cd199ce104f0e44b8e1f884dd753793", "sha256": "224b56d44054e88e1f2bf29f07f02b084055556d6a6d9a788241d15cf1733b30", "bytes": 21218},
+      "docs/evidence/2026-12-14-mj-req-081-company-sources.json": {"git_blob_sha1": "277db1bca43f33bde6da165189ae492a6dbac44e", "sha256": "1a269e48600470098819380f29c3ef223886a517639cb0d8508b5bbb9398de2d", "bytes": 5239}
+    },
+    "literal_manifests": {
+      "checkpoint": {"path": "planning/acceptance/MJ-REQ-294-deliverables.json", "git_blob_sha1": "91c15c615c61daa451d2e0dd2023b351b44edea4", "sha256": "74c657b571a9e24b222c98237645cc1c71a55e6d260e647facaa1c507b88c04e", "bytes": 28518},
+      "exact_main": {"path": "planning/acceptance/MJ-REQ-294-deliverables.json", "git_blob_sha1": "5017fd7f7791cbb659a8e75f8d15863321f2e836"}
+    }
+  },
+  "prior_evidence_distinguished": {
+    "older_static_design_screenshot": {
+      "path": "docs/design/screenshots/80/README.md",
+      "git_blob_sha1": "bcf6c33ac2833e078cd03a3c9863778a38ed1b2b",
+      "sha256": "9e2ad4b026fa9ff68c8d3f4c7045a5be932b3fd6c02cad407adf8bfb5229c517",
+      "product_origin_provenance_commit": "3910afd60486333c5aae393ce6116e802fb92d19",
+      "screenshot_commit": "ab810f61aa4fd5c9ebcf781504941a61301fb7c1",
+      "nature": "Tracked static before/after PNG captures from a synthetic loopback fixture showing 'Discovered from Remotive job 1001.' and the mounted field layout; historical design documentation only, not an executed receipt on 03f41d965 and not used as execution proof."
+    },
+    "earlier_e35a5610_integration_evidence": {
+      "recorded_in_checkpoint_commit": "df2455e94237bd4a87e7e4344e13f4517952ed34",
+      "supplement_path": "docs/evidence/2026-12-26-mj-req-294-row-provenance-supplement.md",
+      "supplement_git_blob": "70077c4c7f8527cf7353d6f35a84d9db5aa99003",
+      "supplement_sha256": "eb59ba04efc50a4d79ed5a574a56cdc1e24f0d50530e34cf0da99a722ab9c662",
+      "tested_source": "e35a5610b0bd4492066a10ce5c0d396f96056193",
+      "test_file": "tests/integration/test_company_source_view.py",
+      "test_file_git_blob": "32e725250135cf36529718023a9f5c8ce7be0880",
+      "recorded_result": "13 passed, 4 skipped, 2 subtests passed",
+      "skipped_class": "4 PostgreSQL-only CompanySourceCapabilityPostgresTests because MJOBS_TEST_POSTGRES_URL is unset",
+      "scope": "Local SQLite/API subset; no mounted browser screen; not rerun during packaging."
+    },
+    "earlier_mounted_browser_evidence_before_origin_provenance_update": {
+      "path": "docs/evidence/2026-12-14-mj-req-081-company-sources.json",
+      "git_blob_sha1": "277db1bca43f33bde6da165189ae492a6dbac44e",
+      "sha256": "1a269e48600470098819380f29c3ef223886a517639cb0d8508b5bbb9398de2d",
+      "recorded_test_file_git_blob": "66ae7cb319c4bd404ee57d95b3ed3386c09acaef",
+      "recorded_revision": "b05a31869b0ed2d1d7780c688f1ddbbe8a654448",
+      "note": "Predates 3910afd60 which added the mounted learned-origin assertion and allowlisted origin label projection; its six recorded browser nodes do not supply the exact-main receipt for the updated test blob and are not reused as execution proof for this node."
+    },
+    "excluded_ui67_checks": {
+      "included": false,
+      "reason": "Company/Career/Contacts UI67 checks were performed on a different unpublished redesign and do not prove exact-main row 54 scope."
+    }
+  },
+  "status_boundaries": {
+    "row_54_status": "PARTIAL",
+    "canonical_changed": false,
+    "manifest_changed": false,
+    "product_or_test_files_changed": false,
+    "acceptance_promotion": "none",
+    "postgresql_only_tests": {
+      "status": "NOT_RUN",
+      "count": 4,
+      "class": "CompanySourceCapabilityPostgresTests",
+      "file": "tests/integration/test_company_source_view.py",
+      "reason": "MJOBS_TEST_POSTGRES_URL is unset; no PostgreSQL, Docker or hosted run authorized"
+    },
+    "remaining_gaps": [
+      "MJ-REQ-074 full source ranking remains PARTIAL",
+      "MJ-REQ-079 older unlinked legacy provenance and unsupported learned-origin breadth remain PARTIAL",
+      "PostgreSQL-only mapped tests remain NOT_RUN and exact-candidate PostgreSQL gate is pending"
+    ],
+    "live_provider": "NOT_RUN",
+    "deployment": "NOT_RUN",
+    "hosted_ci": "NOT_RUN",
+    "docker": "NOT_RUN",
+    "other_browser_nodes": "NOT_RUN"
+  },
+  "verification": {
+    "json_parse": "PASS",
+    "source_paths_and_hashes_verified": true,
+    "junit_receipt_sha256_verified": "PASS: 03e34945a20266b8975216e208b99c69f51197cc6cb4360a3ec5542a4874f65e",
+    "browser_tests_not_rerun_for_packaging": true,
+    "commands": [
+      {"command": "python -m tools.verification.deliverables", "result": "PASS: MJ-REQ-294 deliverables valid, PASS=26 PARTIAL=44 NOT_RUN=0 (tests not executed); row 54 remains PARTIAL"},
+      {"command": "python -m tools.ci.check_repository", "result": "PASS: Public repository policy 0 errors"},
+      {"command": "python -m tools.verification.commit_provenance --commit HEAD", "result": "PASS: no source-code changes in this commit"},
+      {"command": "git diff --check", "result": "PASS"}
+    ]
+  }
+}

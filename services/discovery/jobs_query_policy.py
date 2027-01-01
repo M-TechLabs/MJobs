@@ -28,8 +28,10 @@ class JobsMembershipQuery(BaseModel):
     company: str = Field(default="", max_length=200)
     location: str = Field(default="", max_length=200)
     remote_type: str | None = Field(default=None, max_length=32)
-    provider: Literal["mock-ats", "greenhouse", "lever", "recruitee", "workable"] | None = None
-    ats_provider: Literal["mock-ats", "greenhouse", "lever", "recruitee", "workable"] | None = None
+    provider: Literal["mock-ats", "greenhouse", "lever", "recruitee", "workable",
+                      "smartrecruiters"] | None = None
+    ats_provider: Literal["mock-ats", "greenhouse", "lever", "recruitee", "workable",
+                          "smartrecruiters"] | None = None
     salary_min: float | None = Field(default=None, ge=0, le=100000000)
     salary_max: float | None = Field(default=None, ge=0, le=100000000)
     salary_period: Literal["HOUR", "YEAR"] = "YEAR"

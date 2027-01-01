@@ -4,10 +4,10 @@
 > Only the integration owner refreshes this at accepted batches/session closeout. See [tracker policy](PROGRESS_TRACKING.md).
 
 Original requirements: **325 PASS / 27 PARTIAL / 14 NOT_RUN** (366 total; 88.8% fully accepted).
-Additional reference gaps: **41 PASS / 14 PARTIAL / 4 NOT_RUN** (59 total; 69.5% fully accepted).
+Additional reference gaps: **42 PASS / 14 PARTIAL / 3 NOT_RUN** (59 total; 71.2% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-25T22:26:00Z`. Reference matrix as of: `2026-12-25T16:43:23Z`.
+Original matrix as of: `2026-12-25T22:26:00Z`. Reference matrix as of: `2026-12-28T11:15:00Z`.
 Latest recorded implementation milestone: `20261223-mj-req-234-rate-gate-slice`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.

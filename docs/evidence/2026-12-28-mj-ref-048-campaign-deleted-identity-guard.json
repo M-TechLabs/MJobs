@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "Repair after independent exact-head NO-GO on PR #2381 at e9ddc098aeab82f9a038fa47167d1895b45d4b85: settings import historical identity recovery must never resurrect a saved-search ID carrying a SEARCH_PROFILE_DELETION_REQUESTED tombstone. Real external submission remains OFF.",
+  "base_commit": "e9ddc098aeab82f9a038fa47167d1895b45d4b85",
+  "protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "reproduced_defect": "Independent review on e9ddc098a deleted an imported saved search (SEARCH_PROFILE_DELETION_REQUESTED tombstone) and re-imported the same settings payload; import_settings recovered the tombstoned ID from the prior SETTINGS_IMPORTED owned_search_identities record, and a later PUT for the restored search failed with 'Deleted search profile IDs cannot be reused' (services/discovery/search_profiles.py).",
+  "implemented": [
+    "When historical identity recovery evaluates candidate saved-search IDs, exclude every candidate carrying a SEARCH_PROFILE_DELETION_REQUESTED audit tombstone, preserving newest-first ordering among non-tombstoned candidates so an older live ownership identity can still be recovered and otherwise a fresh editable ID is allocated.",
+    "Add a delete-then-import regression: import a saved search identity, delete it through the search-profile API, re-import the same payload, assert the restored row gets a different ID and a subsequent PUT update succeeds.",
+    "Document that deleted saved-search identities are never reused during restored-name recovery."
+  ],
+  "files_changed": [
+    "services/settings_transfer.py",
+    "tests/integration/test_campaign_settings_transfer_459.py",
+    "docs/SETTINGS_TRANSFER.md",
+    "docs/evidence/2026-12-28-mj-ref-048-campaign-deleted-identity-guard.json"
+  ],
+  "source_sha256": {
+    "services/settings_transfer.py": "bd8e86c17f64129efdaea137a413b57c18c01c65d656da2cd92fd9d4dbf73edc",
+    "tests/integration/test_campaign_settings_transfer_459.py": "6265c4946c7fd6c6c19042784909ec383830c6e6ea69d7821f2be67871464df3",
+    "docs/SETTINGS_TRANSFER.md": "48b3a97a54fc7a61a84760862fdcb976f9695e21c3000591bb863ca09fd8c0bc"
+  },
+  "validation": {
+    "utc": "2026-12-28T18:31:50Z",
+    "interpreter": "H:/DEV/Orca/workspaces/MJobs/sweep-1447-459-campaign/.venv/Scripts/python.exe (Python 3.12.10; lockfile installed by prepare-worker-python.ps1)",
+    "focused_regression": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py::CampaignSettingsTransferTests::test_reimport_after_delete_does_not_resurrect_tombstoned_search_id",
+      "result": "PASS: 1 passed in 3.48s."
+    },
+    "focused_after_fix": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py",
+      "result": "PASS: 11 passed, 15 subtests passed in 37.80s."
+    },
+    "affected_campaign_settings_suite": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py tests/unit/test_campaign_configuration.py tests/unit/test_campaign_policy.py tests/integration/test_campaign_configuration_snapshot.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_campaign_profile_pause_isolation_459.py tests/integration/test_campaign_resume_reopen_459.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_campaign_daily_limit_scheduler.py tests/unit/test_settings_transfer.py tests/integration/test_settings_transfer_flow.py tests/integration/test_settings_transfer_portable.py tests/integration/test_search_history_api.py tests/unit/test_search_history_events.py tests/integration/test_fixture_saved_search_discovery.py tests/integration/test_prefilter_discover_worker.py tests/integration/test_first_run_search.py",
+      "result": "PASS: 153 passed, 10 skipped, 160 subtests passed in 155.13s. Skips are PostgreSQL-gated tests, not passes."
+    },
+    "checks": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "CURRENT",
+      "py_compile_changed_files": "PASS",
+      "ruff_changed_files": "test file clean; services/settings_transfer.py retains the same 1 pre-existing baseline I001 finding as HEAD with no new findings.",
+      "git_diff_check": "PASS",
+      "commit_provenance": "PASS after commit"
+    }
+  },
+  "not_run": [
+    "PostgreSQL-gated suites: NOT_RUN locally (MJOBS_TEST_POSTGRES_URL unset; no named slot lease was held); skipped tests remain NOT_RUN, not passes.",
+    "Browser/settings-recovery and mounted campaign workflows: NOT_RUN; no heavy synthetic fixture, Docker stack or browser lease was started.",
+    "Full local suites: NOT_RUN by policy; only focused and affected suites above were executed.",
+    "Hosted CI / required, CI secret scan, fresh independent non-author exact-head review, review-thread resolution, queue/owner holds, merge and issue closure: NOT_RUN by this worker; Lead owns these external gates.",
+    "Live providers, real application submission, production, deployment, settings changes and force push: NOT_RUN; external submission remains OFF."
+  ],
+  "remaining_gaps": [
+    "Issue #459 and MJ-REF-048 remain OPEN/PARTIAL; canonical planning and settings were not changed.",
+    "Prerequisite acceptance for MJ-REQ-124, MJ-REQ-149, MJ-REQ-150 and MJ-REQ-155 and the full browser campaign workflow remain open.",
+    "PR #2381 remains the single canonical PR; fresh exact-head CI/scan/review and Lead-handled queue/owner gates remain after the new commit."
+  ],
+  "publication": "Local repair commit before ordinary non-force fast-forward update of existing canonical PR #2381; no labels, readiness change, queue, merge, CI rerun or issue state change was performed by this evidence file."
+}

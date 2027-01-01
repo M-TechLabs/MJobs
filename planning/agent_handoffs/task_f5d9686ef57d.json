@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "task_id": "task_f5d9686ef57d",
+  "objective": "Issue #129 retained focused integration test for stale rehearsal receipt readback after restart and acknowledgement retries; scoped commit and handoff with preserved prior-owner edits",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/sweep-1250-129",
+  "head_sha": "cec0531540d09432606b2ccb6ac9ac2c67b105e8",
+  "routing_state": "VERIFY",
+  "next_action": "Verify integration-owner publication and independent review of tested candidate cec0531540d09432606b2ccb6ac9ac2c67b105e8; keep #129 OPEN/PARTIAL with Refs #129 only, GET /rehearsal response shape, external steps and held #2299/#391 routes unchanged",
+  "created_at": "2026-12-27T21:59:05.692288+00:00",
+  "requirements": [],
+  "tests": [
+    {
+      "command": "pytest -q -p no:cacheprovider tests/unit/test_application_rehearsal.py tests/integration/test_application_rehearsal.py on exact commit cec0531540d09432606b2ccb6ac9ac2c67b105e8 with pinned H:\\DEV\\MJobs\\.venv Python 3.12.10 and process-local pypdf 7.2.0 wheel overlay via PYTHONPATH: 19 passed, 4 subtests passed in 14.03s; 48/48 requirement pins exact; py_compile PASS; git diff --check PASS; commit provenance PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "Retained prior-owner dirty file preserved unchanged and committed: tests/integration/test_application_rehearsal.py SHA-256 0A727D97B5F7DDB09DD6CE47FDB53FEB345751C64D5311D5479823D8197B4B62, git blob 93f00e381ecc2feb420a63e88b8d7c76c0d1edc3, 14933 bytes; HEAD^..HEAD changes only this file (+36 lines); committed blob hash equals preserved working candidate",
+      "result": "PASS"
+    },
+    {
+      "command": "Memory gate via Win32_PerfFormattedData_PerfOS_Memory: pre (24137 MiB available, 61% committed) post (24780 MiB available, 60% committed); thresholds >=8192 MiB and <=90% satisfied",
+      "result": "PASS"
+    },
+    {
+      "command": "Full test suite, browser/Chromium, PostgreSQL/Redis integration, hosted CI, secret scan, remote publication and independent review",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

@@ -11,6 +11,8 @@ reviewers never receive a partial classification as if it were complete.
 """
 from __future__ import annotations
 
+from html.parser import HTMLParser
+
 MAX_CONTEXT_LENGTH = 500
 MAX_CONTEXT_FRAMES = 10_000
 MAX_CONTEXT_DEPTH = 256
@@ -37,6 +39,133 @@ def _normalize_segments(segments) -> str:
     return " ".join(" ".join(segments).split())
 
 
+class FormDisabledTracker:
+    """Track disabled fieldset inheritance and the first-legend exception."""
+
+    def __init__(self):
+        self._root = {
+            "tag": None,
+            "parent": None,
+            "disabled": False,
+            "first_legend": None,
+        }
+        self._frames = [self._root]
+
+    def start_tag(self, tag, attrs=None):
+        tag = str(tag).casefold()
+        parent = self._frames[-1]
+        frame = {
+            "tag": tag,
+            "parent": parent,
+            "disabled": (
+                tag == "fieldset" and isinstance(attrs, dict)
+                and "disabled" in attrs
+            ),
+            "first_legend": None,
+        }
+        if (tag == "legend" and parent["tag"] == "fieldset"
+                and parent["first_legend"] is None):
+            parent["first_legend"] = frame
+        if tag not in _VOID_TAGS:
+            self._frames.append(frame)
+
+    def end_tag(self, tag):
+        tag = str(tag).casefold()
+        if tag in _VOID_TAGS:
+            return
+        for index in range(len(self._frames) - 1, 0, -1):
+            if self._frames[index]["tag"] == tag:
+                del self._frames[index:]
+                return
+
+    def is_disabled(self, attrs=None):
+        if isinstance(attrs, dict) and "disabled" in attrs:
+            return True
+        current = self._frames[-1]
+        frame = current
+        while frame is not None:
+            if frame["tag"] == "fieldset" and frame["disabled"]:
+                first_legend = frame["first_legend"]
+                if first_legend is not None:
+                    ancestor = current
+                    while ancestor is not None and ancestor is not first_legend:
+                        ancestor = ancestor["parent"]
+                    if ancestor is first_legend:
+                        frame = frame["parent"]
+                        continue
+                return True
+            frame = frame["parent"]
+        return False
+
+
+_FORM_SCAN_RAW_TEXT_TAGS = frozenset({"option", "script", "style", "textarea"})
+_FORM_SCAN_IGNORED_TAGS = frozenset({"template", "noscript"})
+
+
+class _FormBoundaryScanner(HTMLParser):
+    """Discover top-level form boundaries with the shared static HTML rules."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.raw_text_tag = None
+        self.ignored_tag = None
+        self.ignored_depth = 0
+        self.forms = []
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.casefold()
+        if self.raw_text_tag is not None:
+            return
+        if self.ignored_tag is not None:
+            if tag == self.ignored_tag:
+                self.ignored_depth += 1
+            return
+        if tag in _FORM_SCAN_IGNORED_TAGS:
+            self.ignored_tag = tag
+            self.ignored_depth = 1
+            return
+        if tag in _FORM_SCAN_RAW_TEXT_TAGS:
+            self.raw_text_tag = tag
+        if tag != "form":
+            return
+        form_id = None
+        for name, value in attrs:
+            if str(name).casefold() == "id":
+                form_id = str(value or "")
+                break
+        self.forms.append(form_id)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        tag = tag.casefold()
+        if self.raw_text_tag is not None:
+            if tag == self.raw_text_tag:
+                self.raw_text_tag = None
+            return
+        if self.ignored_tag is not None and tag == self.ignored_tag:
+            self.ignored_depth -= 1
+            if self.ignored_depth == 0:
+                self.ignored_tag = None
+
+
+def discover_single_form_id(source) -> str | None:
+    """Return the sole form id when one inert form boundary is unambiguous."""
+    if not isinstance(source, str):
+        return None
+    scanner = _FormBoundaryScanner()
+    try:
+        scanner.feed(source)
+        scanner.close()
+    except Exception:
+        return None
+    if scanner.raw_text_tag is not None or len(scanner.forms) != 1:
+        return None
+    form_id = scanner.forms[0]
+    return form_id if isinstance(form_id, str) and form_id else None
+
+
 class StaticFormContext:
     """Collect bounded context metadata for controls in one static HTML form."""
 
@@ -61,6 +190,7 @@ class StaticFormContext:
             "skip_nearby": False,
             "heading": None,
             "legend": None,
+            "legend_count": 0,
         }
         self._frames = [self._root]
         self._active = True
@@ -79,6 +209,7 @@ class StaticFormContext:
             "skip_nearby": skip_nearby,
             "heading": None,
             "legend": None,
+            "legend_count": 0,
         }
         return frame
 
@@ -159,30 +290,47 @@ class StaticFormContext:
             raise ValueError("CONTEXT_METADATA_TOO_LONG")
         return text
 
-    def _assign_context(self, frame, ancestors):
+    def _assign_context(self):
         """Walk the frame tree in document order to bind headings and legends."""
-        for entry in frame["children"]:
-            if entry["kind"] != "node":
-                continue
-            child = entry["frame"]
-            path = (*ancestors, frame)
-            if child["tag"] in _HEADING_TAGS:
-                text = self._frame_text(child, skip_nearby_children=False)
-                if text:
-                    for ancestor in reversed(path):
-                        if ancestor["tag"] in _CONTAINER_TAGS:
-                            if ancestor["heading"] is None:
-                                ancestor["heading"] = text
-                            break
-            elif child["tag"] == "legend":
-                text = self._frame_text(child, skip_nearby_children=False)
-                if text:
-                    for ancestor in reversed(path):
-                        if ancestor["tag"] == "fieldset":
-                            if ancestor["legend"] is None:
-                                ancestor["legend"] = text
-                            break
-            self._assign_context(child, path)
+        scopes = []
+
+        def walk(frame):
+            scope = None
+            if frame["tag"] in _CONTAINER_TAGS:
+                scope = {"heading": None}
+                scopes.append(scope)
+            try:
+                for entry in frame["children"]:
+                    if entry["kind"] == "control":
+                        headings = [active["heading"] for active in scopes
+                                    if active["heading"] is not None]
+                        entry["section_heading"] = (
+                            " ".join(headings) if headings else None
+                        )
+                        continue
+                    if entry["kind"] != "node":
+                        continue
+                    child = entry["frame"]
+                    if child["tag"] in _HEADING_TAGS:
+                        text = self._frame_text(child, skip_nearby_children=False)
+                        if text and scopes:
+                            scopes[-1]["heading"] = text
+                    elif child["tag"] == "legend":
+                        text = self._frame_text(child, skip_nearby_children=False)
+                        target = frame
+                        while target is not None and target["tag"] != "fieldset":
+                            target = target["parent"]
+                        if target is not None:
+                            target["legend_count"] += 1
+                            if target["legend_count"] > 1:
+                                raise ValueError("AMBIGUOUS_CONTEXT_METADATA")
+                            target["legend"] = text or None
+                    walk(child)
+            finally:
+                if scope is not None:
+                    scopes.pop()
+
+        walk(self._root)
 
     def _contains_control(self, frame):
         stack = [frame]
@@ -267,24 +415,21 @@ class StaticFormContext:
         if self._root is None:
             return True, None
         try:
-            self._assign_context(self._root, ())
+            self._assign_context()
             metadata = {}
             for control, parent, entry in self._controls:
-                heading = None
+                heading = entry.get("section_heading")
+                if heading is not None and len(heading) > MAX_CONTEXT_LENGTH:
+                    raise ValueError("CONTEXT_METADATA_TOO_LONG")
+                legends = []
                 frame = parent
                 while frame is not None:
-                    if (frame["tag"] in _CONTAINER_TAGS
-                            and frame["heading"] is not None):
-                        heading = frame["heading"]
-                        break
+                    if frame["tag"] == "fieldset" and frame["legend"] is not None:
+                        legends.append(frame["legend"])
                     frame = frame["parent"]
-                legend = None
-                frame = parent
-                while frame is not None:
-                    if frame["tag"] == "fieldset":
-                        legend = frame["legend"]
-                        break
-                    frame = frame["parent"]
+                legend = " ".join(reversed(legends)) if legends else None
+                if legend is not None and len(legend) > MAX_CONTEXT_LENGTH:
+                    raise ValueError("CONTEXT_METADATA_TOO_LONG")
                 before = self._sibling_text(parent, entry, -1)
                 after = self._sibling_text(parent, entry, 1)
                 nearby = _normalize_segments([before, after])

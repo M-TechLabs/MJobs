@@ -1,4 +1,5 @@
 import React, { useSyncExternalStore } from 'react';
+import { useLocale } from './i18n/locale-context';
 import { ResumeWorkspaceClientError } from './resume-workspace-client';
 import type { ResumeWorkspaceClient, ResumeWorkspacePreviewInput, ResumeWorkspaceRevision, ResumeWorkspaceSaveInput, ResumeWorkspaceSection } from './resume-workspace-client';
 export type { ResumeWorkspaceClient } from './resume-workspace-client';
@@ -54,6 +55,26 @@ function keywordCoverage(preview: Preview) {
   return { rows, incomplete };
 }
 
+const DECLARED_LANGUAGE_TAG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+
+function declaredLanguageTag(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 64 || !DECLARED_LANGUAGE_TAG.test(value)) return null;
+  return value.toLowerCase();
+}
+
+function RevisionLanguage({ revision }: { revision: ResumeWorkspaceRevision }) {
+  const { t } = useLocale();
+  const documentLanguage = declaredLanguageTag(revision.document_language);
+  const sourceLanguage = declaredLanguageTag(revision.source_language);
+  if (!documentLanguage && !sourceLanguage) return null;
+  return <p className="documents-language-readback">
+    {documentLanguage && <span>{t.documents.documentLanguage}: <code>{documentLanguage}</code></span>}
+    {documentLanguage && sourceLanguage && <span> · </span>}
+    {sourceLanguage && <span>{t.documents.sourceLanguage}: <code>{sourceLanguage}</code></span>}
+    <span> · {t.documents.preserveSource}</span>
+  </p>;
+}
+
 export function createResumeWorkspaceController(options: ResumeWorkspaceContext & { sections: ResumeWorkspaceSectionSource[]; client: ResumeWorkspaceClient }) {
   let generation = 0;
   let pendingSave: { key: string; requestId: string } | null = null;
@@ -78,6 +99,7 @@ export function createResumeWorkspaceController(options: ResumeWorkspaceContext 
 
 export function ResumeWorkspace({ controller }: { controller: ReturnType<typeof createResumeWorkspaceController> }) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const { t } = useLocale();
   const coverage = state.preview ? keywordCoverage(state.preview) : null;
   return <section className="panel" aria-label="Resume workspace"><h2>Resume workspace</h2><p>Arrange only your current approved facts for this job. Keyword coverage is analysis only and never adds content.</p>
     {state.error && <div role="alert"><p>{state.error}</p><button type="button" onClick={() => void controller.load()}>Reload workspace</button></div>}
@@ -87,6 +109,6 @@ export function ResumeWorkspace({ controller }: { controller: ReturnType<typeof 
     <button type="button" disabled={state.loading || state.previewStale || !state.context.profileId || !state.context.jobId} onClick={() => void controller.preview()}>Preview this resume</button>
     {state.preview && coverage && <><h3>Preview</h3><pre>{state.preview.rendered_text}</pre><section aria-label="Keyword coverage analysis"><h4>Keyword coverage analysis</h4><p>Analysis only; no keywords are inserted automatically.</p>{coverage.incomplete && <p role="status">Some keyword coverage could not be verified.</p>}{coverage.rows.map(row => <p key={row.key}>{row.factIds.length ? <><strong>{row.term}: SUPPORTED</strong> · approved fact {row.factIds.join(', ')}</> : <>{row.term}: UNKNOWN</>}</p>)}</section><label><input type="checkbox" aria-label="I reviewed this resume workspace preview" checked={state.reviewed} onChange={event => controller.setReviewed(event.target.checked)} /> I reviewed this resume workspace preview</label></>}
     <button type="button" disabled={!state.canSave} onClick={() => void controller.save()}>Save reviewed version</button>
-    <h3>Saved versions</h3><ol>{state.versions.map((version, index) => { const previous = state.versions[index - 1]; const before = previous?.rendered_text?.split('\n') ?? []; const after = version.rendered_text?.split('\n') ?? []; const removed = before.filter(line => !after.includes(line)); const added = after.filter(line => !before.includes(line)); return <li key={version.id}>Version {version.version} · {version.template_id} · <a href={`/profiles/${encodeURIComponent(state.context.profileId)}/jobs/${encodeURIComponent(state.context.jobId)}/resume-workspace/versions/${version.version}/docx`} download={`resume-workspace-v${version.version}.docx`}>Download DOCX</a>{' · '}<a href={`/profiles/${encodeURIComponent(state.context.profileId)}/jobs/${encodeURIComponent(state.context.jobId)}/resume-workspace/versions/${version.version}/pdf`} download={`resume-workspace-v${version.version}.pdf`}>Download PDF</a>{' · '}<a href={`/profiles/${encodeURIComponent(state.context.profileId)}/jobs/${encodeURIComponent(state.context.jobId)}/resume-workspace/versions/${version.version}/txt`} download={`resume-workspace-v${version.version}.txt`}>Download TXT</a>{previous&&<details><summary>Compare with version {previous.version}</summary><pre>{[...removed.map(line => `− ${line}`), ...added.map(line => `+ ${line}`)].join('\n') || 'No text changes; the layout or template metadata changed.'}</pre></details>}</li>; })}</ol>
+    <h3>{t.resumeWorkspace.savedVersions}</h3><ol>{state.versions.map((version, index) => { const previous = state.versions[index - 1]; const before = previous?.rendered_text?.split('\n') ?? []; const after = version.rendered_text?.split('\n') ?? []; const removed = before.filter(line => !after.includes(line)); const added = after.filter(line => !before.includes(line)); return <li key={version.id}>{t.resumeWorkspace.version} {version.version} · {version.template_id} · <a href={`/profiles/${encodeURIComponent(state.context.profileId)}/jobs/${encodeURIComponent(state.context.jobId)}/resume-workspace/versions/${version.version}/docx`} download={`resume-workspace-v${version.version}.docx`}>{t.resumeWorkspace.downloadDocx}</a>{' · '}<a href={`/profiles/${encodeURIComponent(state.context.profileId)}/jobs/${encodeURIComponent(state.context.jobId)}/resume-workspace/versions/${version.version}/pdf`} download={`resume-workspace-v${version.version}.pdf`}>{t.resumeWorkspace.downloadPdf}</a>{' · '}<a href={`/profiles/${encodeURIComponent(state.context.profileId)}/jobs/${encodeURIComponent(state.context.jobId)}/resume-workspace/versions/${version.version}/txt`} download={`resume-workspace-v${version.version}.txt`}>{t.resumeWorkspace.downloadTxt}</a><RevisionLanguage revision={version}/>{previous&&<details><summary>{t.resumeWorkspace.compareWithVersion} {previous.version}</summary><pre>{[...removed.map(line => `− ${line}`), ...added.map(line => `+ ${line}`)].join('\n') || t.resumeWorkspace.noTextChanges}</pre></details>}</li>; })}</ol>
   </section>;
 }

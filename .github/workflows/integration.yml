@@ -68,7 +68,7 @@ jobs:
     runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'merge_group') && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       max-parallel: 12
       matrix:
         shard: ${{ fromJSON(inputs.shards == '3' && '[0,1,2]' || inputs.shards == '4' && '[0,1,2,3]' || inputs.shards == '6' && '[0,1,2,3,4,5]' || inputs.shards == '10' && '[0,1,2,3,4,5,6,7,8,9]' || inputs.shards == '12' && '[0,1,2,3,4,5,6,7,8,9,10,11]' || '[0,1,2,3,4,5,6,7]') }}
@@ -186,7 +186,7 @@ jobs:
             outputs/ci/integration-*-collection.json
             outputs/ci/postgres-template-proof.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ${{ github.event_name == 'merge_group' && job.status == 'cancelled' && 'ignore' || 'error' }}
   required:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]

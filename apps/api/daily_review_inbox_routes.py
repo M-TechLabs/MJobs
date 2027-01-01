@@ -2,11 +2,12 @@
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
+from urllib.parse import unquote_to_bytes
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
@@ -18,11 +19,15 @@ from apps.api.daily_review_inbox import (
     record_review_decision,
 )
 from services.applications.review_queue import TERMINAL_STATES, derive_review_blockers
+from services.discovery.search_semantics import parse_timestamp
 
 
 _ATTENTION_STATES = frozenset({
     "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "SUBMISSION_UNCONFIRMED",
 })
+_CANDIDATE_SCAN_LIMIT = 500
+_TRUNCATION_LOOKAHEAD_ROWS = 500
+_SCAN_QUERY_LIMIT = _CANDIDATE_SCAN_LIMIT + _TRUNCATION_LOOKAHEAD_ROWS + 2
 
 
 class DailyReviewDecisionInput(BaseModel):
@@ -36,26 +41,213 @@ class DailyReviewDecisionInput(BaseModel):
     snooze_until: str | None = Field(default=None, max_length=64)
 
 
+def _source_posted_at(posting: dict, raw: dict, detail: dict) -> str | None:
+    """Pick the first usable source-reported date, trimming display text."""
+    reference_at = None
+    for candidate in (
+        posting.get("fetched_at"),
+        detail.get("first_seen_at"),
+        detail.get("last_collected_at"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            reference_at = candidate.strip()
+            break
+    for candidate in (
+        raw.get("posted_at"),
+        raw.get("date_posted"),
+        raw.get("datePosted"),
+        detail.get("reported_posted_at"),
+    ):
+        if not isinstance(candidate, str):
+            continue
+        value = candidate.strip()
+        if not value:
+            continue
+        if parse_timestamp(value, reference_at=reference_at) is None:
+            continue
+        return value
+    return None
+
+
 def _source_evidence(store, row: dict, profile_id: str) -> list[dict]:
     """Project original posting source/date evidence from a canonical job."""
     try:
-        detail = store.job(row["id"], profile_id)
+        # Canonical job detail is profile-scoped only by the unused match row;
+        # avoid failing on a canonical group with duplicate current matches.
+        detail = store.job(row["id"])
     except (NoResultFound, ValueError):
         return []
     result = []
-    for posting in detail.get("postings", []):
+    postings = detail.get("postings", [])
+    if not isinstance(postings, list):
+        postings = []
+    for posting in postings:
+        if not isinstance(posting, dict):
+            continue
         raw = posting.get("raw")
         raw = raw if isinstance(raw, dict) else {}
-        posted_at = (raw.get("posted_at") or raw.get("date_posted") or raw.get("datePosted")
-                     or detail.get("reported_posted_at"))
         source = posting.get("source")
-        if isinstance(source, str) and source.strip():
-            result.append({
-                "source": source,
-                "url": posting.get("source_url"),
-                "posted_at": posted_at if isinstance(posted_at, str) else None,
-            })
+        if not isinstance(source, str) or not source.strip():
+            continue
+        url = posting.get("source_url")
+        url = url.strip() or None if isinstance(url, str) else None
+        result.append({
+            "source": source.strip(),
+            "url": url,
+            "posted_at": _source_posted_at(posting, raw, detail),
+        })
     return result
+
+
+def _trimmed_text_list(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [
+        item.strip() for item in value
+        if isinstance(item, str) and item.strip()
+    ]
+
+
+def _valid_document_claim_validation(value) -> bool:
+    if not isinstance(value, dict):
+        return False
+    strategy = value.get("strategy")
+    if not isinstance(strategy, str) or not strategy.strip():
+        return False
+    claims = value.get("claims")
+    return isinstance(claims, list) and bool(claims) and all(
+        isinstance(row, dict) for row in claims)
+
+
+def _document_has_validation_problem(document: dict, stored_facts: set[str]) -> bool:
+    context = document.get("generation_context")
+    claim = context.get("claim_validation") if isinstance(context, dict) else None
+    if not _valid_document_claim_validation(claim):
+        return True
+    fact_ids = document.get("fact_ids")
+    return isinstance(fact_ids, list) and any(
+        isinstance(fact_id, str) and fact_id not in stored_facts
+        for fact_id in fact_ids
+    )
+
+
+def _decoded_request_path(request: Request) -> str | None:
+    raw = request.scope.get("raw_path")
+    path = request.scope.get("path")
+    if isinstance(raw, (bytes, bytearray)):
+        value = bytes(raw).split(b"?", 1)[0]
+        try:
+            raw_text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            raw_text = None
+        # Some ASGI servers populate raw_path after decoding. When it already
+        # equals the decoded scope path, use it unchanged rather than decoding
+        # literal percent text in a legitimate profile or job identifier again.
+        if isinstance(path, str) and raw_text == path:
+            return path
+        try:
+            return unquote_to_bytes(value).decode("utf-8")
+        except (UnicodeDecodeError, ValueError):
+            return path if isinstance(path, str) else None
+    if isinstance(path, str):
+        return path
+    return None
+
+
+def _raw_inbox_profile_id(request: Request) -> str | None:
+    raw = _decoded_request_path(request)
+    suffix = "/daily-review-inbox"
+    if raw is None or not raw.endswith(suffix):
+        return None
+    before = raw[:-len(suffix)]
+    prefix, separator, value = before.rpartition("/")
+    if not separator or not value or not prefix.endswith("/profiles"):
+        return None
+    return value
+
+
+def _raw_inbox_decision_ids(request: Request) -> tuple[str, str] | None:
+    raw = _decoded_request_path(request)
+    marker = "/daily-review-inbox/"
+    suffix = "/decision"
+    if raw is None or not raw.endswith(suffix):
+        return None
+    middle = raw[:-len(suffix)]
+    search = 0
+    while True:
+        index = middle.find(marker, search)
+        if index < 0:
+            return None
+        before = middle[:index]
+        job_value = middle[index + len(marker):]
+        prefix, separator, profile_value = before.rpartition("/")
+        if (separator and profile_value and job_value
+                and prefix.endswith("/profiles")):
+            return profile_value, job_value
+        search = index + 1
+
+
+def _current_match_groups(store, profile_id: str, profile_version: str,
+                          job_ids: list[str]) -> dict[str, list[dict]]:
+    """Read all current match rows grouped by canonical job id."""
+    if not job_ids:
+        return {}
+    groups: dict[str, list[dict]] = {}
+    with store.engine.connect() as connection:
+        for start in range(0, len(job_ids), 400):
+            chunk = job_ids[start:start + 400]
+            rows = connection.execute(select(
+                m.matches.c.id, m.matches.c.job_id, m.matches.c.score,
+                m.matches.c.components, m.matches.c.missing,
+            ).where(
+                m.matches.c.profile_id == profile_id,
+                m.matches.c.profile_version == profile_version,
+                m.matches.c.job_id.in_(chunk),
+            ).order_by(m.matches.c.job_id, m.matches.c.id)).mappings().all()
+            for row in rows:
+                groups.setdefault(row["job_id"], []).append(dict(row))
+    return groups
+
+
+def _match_group_context(group: list[dict]) -> tuple[list[str], list[str]] | None:
+    """Return deterministic rationale/unknowns for one canonical match group."""
+    if not group:
+        return None
+    rationale: list[str] = []
+    unknowns: list[str] = []
+    any_scored = False
+    any_withheld = False
+    any_missing_rationale = False
+    for match_row in group:
+        score = match_row.get("score")
+        if score is None:
+            any_withheld = True
+        else:
+            any_scored = True
+        components = match_row.get("components")
+        components = components if isinstance(components, dict) else {}
+        reasons = _trimmed_text_list(components.get("matched"))
+        if reasons:
+            for reason in reasons:
+                if reason not in rationale:
+                    rationale.append(reason)
+        else:
+            any_missing_rationale = True
+        for value in _trimmed_text_list(match_row.get("missing")):
+            if value not in unknowns:
+                unknowns.append(value)
+    if not any_scored and not rationale:
+        return None
+    if not rationale:
+        unknowns.append("Match rationale is unavailable.")
+    elif any_missing_rationale:
+        unknowns.append("Match rationale is unavailable for some match evidence.")
+    if any_withheld:
+        unknowns.append(
+            "Match score is withheld for some match evidence."
+            if any_scored else "Match score is withheld.",
+        )
+    return rationale, unknowns
 
 
 def _event_time(value) -> datetime | None:
@@ -65,7 +257,12 @@ def _event_time(value) -> datetime | None:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+    if parsed.tzinfo is None:
+        return None
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 def _is_sha256(value) -> bool:
@@ -106,59 +303,94 @@ def _current_match_times(store, profile_id: str, profile_version: str,
 
 def _material_change_times(store, job_ids: list[str], *, start: datetime,
                            end: datetime, matched_at: dict[str, datetime]) -> dict[str, datetime]:
-    """Read latest in-window durable revisions and verify their exact predecessor."""
+    """Read latest valid in-window durable revisions and verify their exact predecessor."""
     if not job_ids or not matched_at or end <= start:
         return {}
     revisions = m.job_description_revisions
-    rank = func.row_number().over(
-        partition_by=revisions.c.job_id,
-        order_by=(revisions.c.recorded_at.desc(), revisions.c.sequence.desc()),
-    ).label("window_rank")
-    ranked = select(
-        revisions.c.id, revisions.c.job_id, revisions.c.sequence,
-        revisions.c.material_hash, revisions.c.recorded_at, rank,
-    ).where(
-        revisions.c.job_id.in_(job_ids),
-        revisions.c.recorded_at >= start.isoformat(),
-        revisions.c.recorded_at < end.isoformat(),
-        revisions.c.sequence >= 2,
-    ).subquery()
+    # Widen the SQL prefilter by one day on each side so non-UTC ISO-8601
+    # offsets (within +/-24h of UTC) are not dropped by lexicographical order.
+    # Page completely over (job_id, sequence) so higher-sequence invalid or
+    # out-of-window rows never mask an earlier valid in-window revision.
+    # At the minimum representable UTC day there is no earlier ISO year;
+    # its date prefix is a conservative lexical lower bound for stored times.
+    padded_start = ("0001-01-01" if start.date() == date.min
+                    else (start - timedelta(days=1)).isoformat())
+    # Lexical sentinel after the last representable ISO date.
+    padded_end = ("9999-12-32" if end.date() == date.max
+                  else (end + timedelta(days=1)).isoformat())
+    page_size = 500
+    candidates_by_job: dict[str, list[tuple[datetime, int, dict]]] = {}
+    last_job_id: str | None = None
+    last_sequence: int | None = None
     with store.engine.connect() as connection:
-        current_rows = connection.execute(select(
-            ranked.c.id, ranked.c.job_id, ranked.c.sequence,
-            ranked.c.material_hash, ranked.c.recorded_at,
-        ).where(ranked.c.window_rank == 1).limit(len(job_ids))).mappings().all()
-        expected_previous_ids = [
-            identity("job-description", row["job_id"], row["sequence"] - 1)
-            for row in current_rows
-            if row["job_id"] in matched_at and type(row["sequence"]) is int and row["sequence"] >= 2
-        ]
-        previous_rows = connection.execute(select(
-            revisions.c.id, revisions.c.job_id, revisions.c.sequence,
-            revisions.c.material_hash, revisions.c.recorded_at,
-        ).where(revisions.c.id.in_(expected_previous_ids)).limit(len(expected_previous_ids))).mappings().all() if expected_previous_ids else []
-    previous_by_id = {row["id"]: row for row in previous_rows}
+        while True:
+            query = select(
+                revisions.c.id, revisions.c.job_id, revisions.c.sequence,
+                revisions.c.material_hash, revisions.c.recorded_at,
+            ).where(
+                revisions.c.job_id.in_(job_ids),
+                revisions.c.recorded_at >= padded_start,
+                revisions.c.recorded_at < padded_end,
+                revisions.c.sequence >= 2,
+            )
+            if last_job_id is not None and last_sequence is not None:
+                query = query.where(or_(
+                    revisions.c.job_id > last_job_id,
+                    and_(revisions.c.job_id == last_job_id,
+                         revisions.c.sequence > last_sequence),
+                ))
+            page = connection.execute(
+                query.order_by(revisions.c.job_id.asc(), revisions.c.sequence.asc())
+                .limit(page_size)
+            ).mappings().all()
+            if not page:
+                break
+            for row in page:
+                job_id, sequence = row["job_id"], row["sequence"]
+                if type(sequence) is not int or sequence < 2 or job_id not in matched_at:
+                    continue
+                if row["id"] != identity("job-description", job_id, sequence):
+                    continue
+                if not _is_sha256(row["material_hash"]):
+                    continue
+                occurred = _event_time(row["recorded_at"])
+                if occurred is None or not (start <= occurred < end):
+                    continue
+                candidates_by_job.setdefault(job_id, []).append((occurred, sequence, row))
+            if len(page) < page_size:
+                break
+            last_row = page[-1]
+            last_job_id = last_row["job_id"]
+            last_sequence = last_row["sequence"]
+        predecessor_ids = sorted({
+            identity("job-description", row["job_id"], sequence - 1)
+            for entries in candidates_by_job.values()
+            for _, sequence, row in entries
+        })
+        previous_by_id: dict[str, dict] = {}
+        for offset in range(0, len(predecessor_ids), 400):
+            for row in connection.execute(select(
+                revisions.c.id, revisions.c.job_id, revisions.c.sequence,
+                revisions.c.material_hash, revisions.c.recorded_at,
+            ).where(revisions.c.id.in_(predecessor_ids[offset:offset + 400]))).mappings().all():
+                previous_by_id[row["id"]] = row
     result = {}
-    for row in current_rows:
-        job_id, sequence = row["job_id"], row["sequence"]
-        if type(sequence) is not int or sequence < 2 or job_id not in matched_at:
-            continue
-        if row["id"] != identity("job-description", job_id, sequence):
-            continue
-        previous_id = identity("job-description", job_id, sequence - 1)
-        previous = previous_by_id.get(previous_id)
-        if (previous is None or previous["job_id"] != job_id
-                or type(previous["sequence"]) is not int
-                or previous["sequence"] != sequence - 1
-                or not _is_sha256(row["material_hash"])
-                or not _is_sha256(previous["material_hash"])
-                or row["material_hash"] == previous["material_hash"]):
-            continue
-        occurred = _event_time(row["recorded_at"])
-        previous_at = _event_time(previous["recorded_at"])
-        if (occurred is not None and previous_at is not None and occurred > previous_at
-                and occurred > matched_at[job_id] and start <= occurred < end):
-            result[job_id] = occurred
+    for job_id, entries in candidates_by_job.items():
+        for occurred, sequence, row in sorted(
+                entries, key=lambda entry: (entry[0], entry[1]), reverse=True):
+            previous = previous_by_id.get(
+                identity("job-description", job_id, sequence - 1))
+            if (previous is None or previous["job_id"] != job_id
+                    or type(previous["sequence"]) is not int
+                    or previous["sequence"] != sequence - 1
+                    or not _is_sha256(previous["material_hash"])
+                    or row["material_hash"] == previous["material_hash"]):
+                continue
+            previous_at = _event_time(previous["recorded_at"])
+            if (previous_at is not None and occurred > previous_at
+                    and occurred > matched_at[job_id]):
+                result[job_id] = occurred
+                break
     return result
 
 
@@ -169,8 +401,8 @@ def _current_application_attention_times(store, profile_id: str, profile_version
     Use the canonical review-queue blocker contract: persisted application state,
     the latest current question preflight, and current document validation. Rank
     state transitions and preflights first so stale or superseded records never
-    resurrect an older attention item. The current application row supplies the
-    authoritative profile/job scope.
+    resurrect an older attention item. The current profile-version application
+    row supplies the authoritative profile/job scope.
     """
     if not job_ids:
         return {}
@@ -188,6 +420,7 @@ def _current_application_attention_times(store, profile_id: str, profile_version
             applications.c.document_version,
         ).where(
             applications.c.profile_id == profile_id,
+            applications.c.profile_version == profile_version,
             applications.c.job_id.in_(job_ids),
         )).mappings().all()
         active = [row for row in application_rows if row["state"] not in TERMINAL_STATES]
@@ -240,19 +473,53 @@ def _current_application_attention_times(store, profile_id: str, profile_version
 
         document_rows = connection.execute(select(
             m.documents.c.application_id,
+            m.documents.c.fact_ids,
+            m.documents.c.generation_context,
             m.documents.c.created_at,
         ).select_from(m.documents.join(
             applications, applications.c.id == m.documents.c.application_id,
         )).where(
             applications.c.id.in_(application_ids),
             m.documents.c.version == applications.c.document_version,
+            m.documents.c.profile_version == profile_version,
         )).mappings().all()
+        needed_fact_ids = sorted({
+            fact_id
+            for document in document_rows
+            if isinstance(document["fact_ids"], list)
+            for fact_id in document["fact_ids"]
+            if isinstance(fact_id, str)
+        })
+        stored_facts: set[str] = set()
+        for start in range(0, len(needed_fact_ids), 400):
+            stored_facts.update(connection.execute(select(m.facts.c.fact_id).where(
+                m.facts.c.profile_id == profile_id,
+                m.facts.c.version == profile_version,
+                m.facts.c.fact_id.in_(needed_fact_ids[start:start + 400]),
+            )).scalars())
+    current_document_applications = {row["application_id"] for row in document_rows}
     document_times: dict[str, datetime] = {}
+    fallback_document_times: dict[str, datetime] = {}
+    problem_document_applications: set[str] = set()
     for document in document_rows:
+        application_id = document["application_id"]
         occurred = _event_time(document["created_at"])
-        if occurred and (document["application_id"] not in document_times
-                         or occurred > document_times[document["application_id"]]):
-            document_times[document["application_id"]] = occurred
+        if occurred:
+            previous = fallback_document_times.get(application_id)
+            if previous is None or occurred > previous:
+                fallback_document_times[application_id] = occurred
+        if _document_has_validation_problem(document, stored_facts):
+            problem_document_applications.add(application_id)
+            if occurred:
+                previous = document_times.get(application_id)
+                if previous is None or occurred > previous:
+                    document_times[application_id] = occurred
+    for application_id, occurred in fallback_document_times.items():
+        # Preserve attention if a future validation rule flags a document
+        # without matching one of the current problem shapes; a known
+        # blocking document must never borrow another document's timestamp.
+        if application_id not in problem_document_applications:
+            document_times.setdefault(application_id, occurred)
 
     result: dict[str, datetime] = {}
     for row in active:
@@ -271,7 +538,12 @@ def _current_application_attention_times(store, profile_id: str, profile_version
             }
         else:
             application["question_preflight"] = None
-        blockers = derive_review_blockers(store, application, None)
+        blocker_application = application
+        if application["id"] not in current_document_applications:
+            # Documents generated for an older profile revision are stale even
+            # when the application row was reopened under the current revision.
+            blocker_application = {**application, "document_version": 0}
+        blockers = derive_review_blockers(store, blocker_application, None)
         if not blockers:
             continue
         sources = {blocker["source"] for blocker in blockers}
@@ -302,40 +574,68 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
                     as_of: datetime) -> tuple[dict, list[dict], bool]:
     """Use a bounded current profile-scoped canonical-job scan."""
     profile = store.profile(profile_id)
-    scan_rows = store.jobs(profile_id=profile_id, sort="score", limit=501)
-    # Store.jobs sorts scored rows ahead of null scores. One extra scored row
-    # proves the scan was truncated; an unscored tail does not. Never treat the
-    # probe row as a candidate or as proof that an eligible item exists.
-    candidate_scan_truncated = (
-        len(scan_rows) > 500 and scan_rows[500].get("match_score") is not None
+    scan_rows = store.jobs(
+        profile_id=profile_id, sort="score", limit=_SCAN_QUERY_LIMIT,
     )
-    rows = scan_rows[:500]
+    rows = scan_rows[:_CANDIDATE_SCAN_LIMIT]
     selected = []
     seen = set()
+    candidate_rows = []
     for source_row in rows:
         row = dict(source_row)
         job_id = row.get("id")
-        if (not isinstance(job_id, str) or not job_id or job_id in seen
-                or row.get("match_score") is None):
+        if not isinstance(job_id, str) or not job_id or job_id in seen:
             continue
         seen.add(job_id)
+        candidate_rows.append(row)
+    probe_rows = scan_rows[_CANDIDATE_SCAN_LIMIT:]
+    group_ids = [row["id"] for row in candidate_rows]
+    seen_group_ids = set(group_ids)
+    for probe_row in probe_rows:
+        probe_id = probe_row.get("id")
+        if isinstance(probe_id, str) and probe_id and probe_id not in seen_group_ids:
+            seen_group_ids.add(probe_id)
+            group_ids.append(probe_id)
+    match_groups = _current_match_groups(
+        store, profile_id, profile["version"], group_ids,
+    )
+    # Store.jobs sorts scored rows ahead of null scores. One extra scored row
+    # or an unscored lookahead row with a usable current-profile match group
+    # proves the scan was truncated; an exhausted empty unscored tail does not.
+    # Never treat lookahead rows as candidates or as proof an item exists.
+    candidate_scan_truncated = False
+    if probe_rows:
+        for probe_row in probe_rows:
+            probe_id = probe_row.get("id")
+            probe_group = (
+                match_groups.get(probe_id, []) if isinstance(probe_id, str) else []
+            )
+            if (
+                probe_row.get("match_score") is not None
+                or _match_group_context(probe_group) is not None
+            ):
+                candidate_scan_truncated = True
+                break
+        if not candidate_scan_truncated and len(scan_rows) >= _SCAN_QUERY_LIMIT:
+            # The bounded lookahead window was full; unseen rows may contain
+            # another eligible group even if all inspected lookahead rows did not.
+            candidate_scan_truncated = True
+    for row in candidate_rows:
+        job_id = row["id"]
+        context = _match_group_context(match_groups.get(job_id, []))
+        if context is None:
+            continue
+        rationale, unknowns = context
         evidence = _source_evidence(store, row, profile_id)
-        components = row.get("match_components")
-        components = components if isinstance(components, dict) else {}
-        rationale = components.get("matched")
-        if not isinstance(rationale, list):
-            rationale = []
-        missing = row.get("missing")
-        unknowns = [value for value in missing if isinstance(value, str)] if isinstance(missing, list) else []
         if not evidence:
             unknowns.append("Source posting evidence is unavailable.")
-        elif not any(item.get("posted_at") for item in evidence):
+        elif any(not item.get("posted_at") for item in evidence):
             unknowns.append("The source-reported posted date is unknown.")
         selected.append({
             "id": job_id,
             "title": row.get("title") or "",
             "company": row.get("company") or "",
-            "match_rationale": [value for value in rationale if isinstance(value, str)],
+            "match_rationale": rationale,
             "source_evidence": evidence,
             "unknowns": unknowns,
             "first_matched_at": None,
@@ -349,10 +649,13 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
         raise ValueError("A valid IANA timezone is required") from error
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ValueError("as_of must include a timezone")
-    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
-    end = min(datetime.combine(day + timedelta(days=1), time.min,
-                               tzinfo=zone).astimezone(timezone.utc),
-              as_of.astimezone(timezone.utc))
+    try:
+        start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
+        end = min(datetime.combine(day + timedelta(days=1), time.min,
+                                   tzinfo=zone).astimezone(timezone.utc),
+                  as_of.astimezone(timezone.utc))
+    except OverflowError as error:
+        raise ValueError("The requested date window is outside supported bounds") from error
     material_times = _material_change_times(store, [row["id"] for row in selected],
                                             start=start, end=end, matched_at=matched_at)
     attention_times = _current_application_attention_times(
@@ -402,9 +705,13 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
     def daily_review_inbox(
         profile_id: str,
         day: date,
+        request: Request,
         timezone: str = Query(min_length=1, max_length=128),
         limit: int = Query(default=25, ge=1, le=MAX_BATCH_SIZE),
     ):
+        raw_profile_id = _raw_inbox_profile_id(request)
+        if raw_profile_id is not None:
+            profile_id = raw_profile_id
         try:
             batch, _ = _build_batch(store, profile_id, day=day, timezone_name=timezone,
                                     limit=limit, as_of=request_clock())
@@ -414,8 +721,12 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
         except ValueError as error:
             raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID", "message": str(error)}) from None
 
-    @router.put("/profiles/{profile_id}/daily-review-inbox/{job_id}/decision")
-    def daily_review_decision(profile_id: str, job_id: str, value: DailyReviewDecisionInput):
+    @router.put("/profiles/{profile_id}/daily-review-inbox/{job_id:path}/decision")
+    def daily_review_decision(profile_id: str, job_id: str,
+                              value: DailyReviewDecisionInput, request: Request):
+        raw_ids = _raw_inbox_decision_ids(request)
+        if raw_ids is not None:
+            profile_id, job_id = raw_ids
         try:
             day = date.fromisoformat(value.day)
         except ValueError:
@@ -428,12 +739,17 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
                                                timezone_name=value.timezone,
                                                limit=MAX_BATCH_SIZE,
                                                as_of=request_clock())
-            if job_id not in eligible_ids:
-                raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_ELIGIBLE"})
-            selected_now = any(item["job_id"] == job_id for item in batch["items"])
+            # An idempotent replay of a durable decision reads back that decision
+            # even if the canonical job has since left the bounded candidate scan
+            # (for example, its current match was removed or rescored below the
+            # scan bound). New decisions still require current eligibility and
+            # selection; conflict content is refused inside the write helper.
             replay = _request_exists(store, profile_id, job_id, value.request_id)
-            if not selected_now and not replay:
-                raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_SELECTED"})
+            if not replay:
+                if job_id not in eligible_ids:
+                    raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_ELIGIBLE"})
+                if not any(item["job_id"] == job_id for item in batch["items"]):
+                    raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_SELECTED"})
             if value.status == "SNOOZED" and not value.snooze_until:
                 raise HTTPException(422, detail={"code": "DAILY_REVIEW_SNOOZE_REQUIRED"})
             if value.status == "REVIEWED" and value.snooze_until is not None:

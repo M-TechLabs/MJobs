@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "task_id": "task_546dfd7dc2d8",
+  "dispatch_id": "ctx_2313e328c2fc",
+  "orca_session_id": "orca_session_id:252c31bb-cd6b-4a15-8236-74076bc3fee9",
+  "objective": "Finish issue #379 through existing PR #2368: every acceptance item that can be acted on is implemented, tested and committed, and remaining gates are recorded with the exact head and handed to Lead.",
+  "owner": "DeepSeek Harness worker",
+  "branch": "MulattoTech/dsh-0155-379",
+  "worktree": "H:/DEV/Orca/workspaces/MJobs/dsh-0210-379-review",
+  "base_sha": "8cdb6f40857610f7ea06def7b647aec585210f02",
+  "branch_base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "tested_code_sha": "8a21b21170895e027a8b1e1a7677dc01e7eba419",
+  "tested_code_tree": "341827f474f677a9706fdc3ee150e9bc33a0c81e",
+  "live_protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "live_protected_main_projection_tree": "ba30abbd955713d2cb732a213e21e4b5abf57d39",
+  "routing_state": "LOCAL_TESTED_COMPLETE_LEAD_GATES_PENDING",
+  "created_at": "2026-12-28T12:52:00Z",
+  "requirements": [
+    {
+      "id": "MJ-REF-009",
+      "issue": 379,
+      "status": "PASS",
+      "tested_revision": "8a21b21170895e027a8b1e1a7677dc01e7eba419",
+      "note": "Exact code head preserves the multilingual UI, explicit source/document language metadata and resume-workspace saved-revision language readback/export slice, plus NFC normalization before casefolding in deterministic search semantics and the cheap search prefilter. Acceptance evidence, reference-gap matrix note and feature-completeness report now name exact code head 8a21b2117 and live protected main fd49c00a projection tree ba30abbd. Issue #379 remains OPEN with Refs #379; no queue, rerun, audit action, merge or closure was performed."
+    }
+  ],
+  "per_criterion_evidence": [
+    {
+      "criterion": "Introduce locale-aware UI string boundary without rewriting core domain models.",
+      "status": "PASS",
+      "evidence": "Shared en/es catalogFor/useLocale boundary localizes shell, Documents, navigation, dashboard, automation and resume-workspace saved-revision/export/compare copy; locked web Vitest 7 files/151 tests passed on exact head 8a21b2117; core domain models unchanged."
+    },
+    {
+      "criterion": "Store source language and generated-document language explicitly.",
+      "status": "PASS",
+      "evidence": "Explicit validated lowercase source_language/document_language persist in generation_context, per-revision resume source_refs, DOCX w:lang and PDF catalog /Lang; resume-workspace saved revisions read back only explicit valid normalized tags in the localized UI without inference."
+    },
+    {
+      "criterion": "Unicode-safe parsing/search/export tests.",
+      "status": "PASS",
+      "evidence": "Focused #379 Python 26 passed, 12 guarded PostgreSQL skips, 25 subtests; cheap prefilter unit/contract/integration 31 passed, 14 subtests; affected Unicode/search unit suite 231 passed, 564 subtests; affected resume-workspace Python 54 passed, 151 subtests; NFC/NFD canonical equivalence matches required, exact, optional, excluded, title and alias criteria in both directions in search semantics and the cheap prefilter without mutating stored postings or source fields."
+    },
+    {
+      "criterion": "At least one non-English UI locale and one non-English document path verified end-to-end.",
+      "status": "PASS_PRIOR_UNCHANGED_TREE",
+      "evidence": "es-MX headless Chromium evidence on unchanged web/workspace Python tree 3056e77b3 passed 5 tests with 6 subtests (Spanish Documents locale/reload/fallback, Spanish generated-document download readback, es-MX resume-workspace saved-revision readback/export/failed-PDF, English connected flow). NOT_RUN on 8a21b2117 because no named heavy lease was admitted."
+    },
+    {
+      "criterion": "Do not silently translate authoritative source text without preserving original.",
+      "status": "PASS",
+      "evidence": "No machine translation or translated generated prose is implemented or claimed; authoritative Spanish/Unicode source facts, saved revision text, job fields and artifact bytes remain verbatim across locale changes, reopen, export and failed PDF; explicit metadata/tags annotate artifacts only."
+    }
+  ],
+  "tests": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0210-379-review -ExpectedHead 8a21b21170895e027a8b1e1a7677dc01e7eba419",
+      "result": "PASS: lock-matched isolated Python 3.12.10 .venv; pip check No broken requirements found"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/integration/test_resume_workspace_language_379.py tests/integration/test_document_language_e2e_379.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py",
+      "result": "PASS: 26 passed, 12 skipped (guarded PostgreSQL subclass NOT_RUN: MJOBS_TEST_POSTGRES_URL unset), 25 subtests passed in 29.76s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_cheap_prefilter.py tests/unit/test_cheap_prefilter_boundary_contract.py tests/integration/test_cheap_prefilter_pipeline.py tests/integration/test_cheap_prefilter_pipeline_recovery.py tests/integration/test_cheap_prefilter_api.py tests/integration/test_cheap_prefilter_api_scope_security.py tests/integration/test_cheap_prefilter_collection_lineage.py tests/integration/test_prefilter_search_profile_contract.py",
+      "result": "PASS: 31 passed, 14 subtests passed in 11.96s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_multilingual_unicode_379.py tests/unit/test_search_semantics.py tests/unit/test_job_filters.py tests/unit/test_negative_filters.py tests/unit/test_search_locality_ambiguity.py tests/unit/test_search_timezone_scope.py tests/unit/test_relative_posted_timestamp.py tests/unit/test_requirement_parsers.py",
+      "result": "PASS: 231 passed, 564 subtests passed in 5.96s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_resume_workspace_export.py tests/unit/test_resume_workspace.py tests/unit/test_resume_workspace_preview.py tests/integration/test_resume_workspace_api.py tests/integration/test_resume_workspace_editor_api.py tests/integration/test_resume_workspace_editor_error_privacy.py tests/integration/test_resume_workspace_editor_expected_version.py tests/integration/test_resume_workspace_preview_api.py tests/integration/test_resume_workspace_preview_error_privacy.py tests/integration/test_resume_workspace_revision_preview_mounted.py tests/integration/test_resume_workspace_store_migrate.py",
+      "result": "PASS: 54 passed, 151 subtests passed in 61.81s"
+    },
+    {
+      "command": "npm --prefix apps/web test -- src/resume-workspace-language-379.test.tsx src/resume-workspace.test.tsx src/resume-workspace-client.test.ts src/i18n/catalog.test.ts src/documents-screen.test.tsx src/document-history.test.tsx src/document-library.test.tsx",
+      "result": "PASS: 7 files, 151 tests passed in 2.57s on exact head 8a21b2117 unchanged web tree"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.verification.reference_provenance; .venv\\Scripts\\python.exe -m tools.ci.check_repository; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit 8a21b21170895e027a8b1e1a7677dc01e7eba419; git diff --check c90cb6d0a..8a21b2117",
+      "result": "PASS on 8a21b2117: catalogue PASS, progress validate PASS, progress_dashboard CURRENT, reference_provenance PASS, check_repository PASS (0 errors), commit provenance PASS for 3 files, git diff --check PASS"
+    }
+  ],
+  "hosted_validation_observed": {
+    "pr": 2368,
+    "head": "8a21b21170895e027a8b1e1a7677dc01e7eba419",
+    "ci_run": 52295769482,
+    "result": "CI / required PASS; Python / unit and integrity PASS; Repository / policy and docs PASS; Web / Vitest and production build PASS; Dependency review PASS; Scope / heavy jobs needed PASS; Secret scan worker / Security / secret scan PASS (observed via gh pr checks; no manual rerun or queue action performed)"
+  },
+  "skipped_or_pending": [
+    "Guarded PostgreSQL resume-workspace subclass: NOT_RUN (MJOBS_TEST_POSTGRES_URL unset; not admitted).",
+    "Headless Chromium on 8a21b2117: NOT_RUN (no named heavy lease admitted); prior evidence on unchanged web/workspace Python tree 3056e77b3 passed 5 tests, 6 subtests.",
+    "Fresh independent non-author exact-head review GO on the published head after this evidence commit: PENDING Lead gate.",
+    "Merge queue, merge and integration-owner closure of issue #379: NOT_RUN/PENDING Lead; no queue, rerun or audit action performed.",
+    "Full local suites, Docker/Redis/Compose fixtures, live providers/employers, external submission, production/settings/secrets/paid features: NOT_RUN by scope; external submission stays OFF."
+  ],
+  "scope_check": {
+    "held_redesign_pr": 2299,
+    "held_redesign_untouched": true,
+    "truthfulness_pr_2377_untouched": true,
+    "feed_parsing_pr_2370_untouched": true,
+    "no_ui_redesign_or_kit_manifest_edits": true,
+    "preserved_prior_work": true,
+    "no_full_local_suites": true,
+    "no_nested_workers": true,
+    "no_gui_window_or_dialog": true,
+    "no_local_secret_scan_binary": true
+  },
+  "next_action": "Lead may use exact tested code head 8a21b21170895e027a8b1e1a7677dc01e7eba419 (plus the docs-only evidence commit on top) for fresh independent non-author exact-head review and integration admission; normal PR CI runs from the non-force same-branch push. Issue #379 remains OPEN with Refs #379."
+}

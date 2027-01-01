@@ -6,6 +6,7 @@ from docx import Document
 from pypdf import PdfReader
 
 from services.documents.errors import PreparationError
+from services.documents.fact_eligibility import approved_fact_row
 from services.documents.templates import (CONTRACTS, REPHRASE_TEMPLATE, LEGACY_REPHRASE_TEMPLATE,
     CONTACT_PAIRS, LEGACY_CONTACT_PAIRS, contact_header, contract_role, resume_layout)
 from services.documents.cover_letter import (
@@ -75,7 +76,8 @@ def pdf_tokens_match(actual, expected):
 
 
 def _claim_evidence(fact_ids, eligible, profile_facts):
-    by_id = {row['fact_id']: row for row in profile_facts}
+    by_id = {row['fact_id']: row for row in profile_facts
+             if isinstance(row, dict) and isinstance(row.get('fact_id'), str)}
     claims = []
     for fact_id in fact_ids:
         text = eligible[fact_id]
@@ -114,11 +116,71 @@ def _reject_novel_tokens(actual_texts, source_texts):
                                    f'Document adds a {claim_name} claim absent from approved facts')
 
 
+def _approved_profile_facts(profile):
+    """Index only strictly approved, sourced facts from one profile snapshot."""
+    facts = profile.get('facts') if isinstance(profile, Mapping) else None
+    if not isinstance(facts, (list, tuple)):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Profile career facts are unavailable')
+    indexed = {}
+    for row in facts:
+        approved = approved_fact_row(row)
+        if approved is None:
+            continue
+        identifier = approved['fact_id']
+        if identifier in indexed:
+            raise PreparationError('UNSUPPORTED_CLAIM', 'Profile career facts are ambiguous')
+        indexed[identifier] = approved
+    return indexed
+
+
+def _profile_identity(profile):
+    name = profile.get('name') if isinstance(profile, Mapping) else None
+    email = profile.get('email') if isinstance(profile, Mapping) else None
+    if not isinstance(name, str) or not isinstance(email, str):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Profile identity is unavailable')
+    return name, email
+
+
+def _layout_resume(profile, rows, template):
+    try:
+        return resume_layout(profile, rows, template)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Resume evidence is unsupported') from error
+
+
+def _contact_header(profile, template):
+    _profile_identity(profile)
+    try:
+        return contact_header(profile, template)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Profile identity is unavailable') from error
+
+
+def expected_source_fact_fingerprints(profile, fact_ids):
+    """Return employer-independent fact fingerprints retained by a document."""
+    approved = _approved_profile_facts(profile)
+    if (not isinstance(fact_ids, (list, tuple)) or not fact_ids
+            or any(not isinstance(identifier, str) for identifier in fact_ids)
+            or len(set(fact_ids)) != len(fact_ids)
+            or any(identifier not in approved for identifier in fact_ids)):
+        raise PreparationError(
+            'UNSUPPORTED_CLAIM',
+            'Document references unapproved or missing career facts',
+        )
+    from services.documents.tailor import source_fact_fingerprint
+    return {
+        identifier: source_fact_fingerprint(approved[identifier])
+        for identifier in fact_ids
+    }
+
+
 def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, template='verified-facts-v1', generation_context=None, selected_stories=None):
-    profile_facts = profile['facts']
-    eligible = {row['fact_id']: row['text'] for row in profile_facts
-                if row['verified'] and row['user_approved'] and row['confidence'] >= 80 and row['source'].strip()}
-    if len(set(fact_ids)) != len(fact_ids) or any(identifier not in eligible for identifier in fact_ids):
+    approved_facts = _approved_profile_facts(profile)
+    eligible = {identifier: row['text'] for identifier, row in approved_facts.items()}
+    if (not isinstance(fact_ids, (list, tuple))
+            or any(not isinstance(identifier, str) for identifier in fact_ids)
+            or len(set(fact_ids)) != len(fact_ids)
+            or any(identifier not in eligible for identifier in fact_ids)):
         raise PreparationError('UNSUPPORTED_CLAIM', 'Document references unapproved or missing career facts')
     if kind == 'resume':
         if template not in CONTRACTS:
@@ -135,22 +197,21 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
                     set(context.get('selected_fact_ids', [])) != set(fact_ids)):
                 raise PreparationError('RESUME_REPHRASE_CONTEXT_INVALID', 'Rewritten resume facts lack an explicit saved selection')
             from services.documents.tailor import apply_saved_user_rephrases, apply_saved_user_rewrites
-            by_id = {row['fact_id']:row for row in profile_facts}
-            rows = [dict(by_id[identifier]) for identifier in fact_ids]
+            rows = [dict(approved_facts[identifier]) for identifier in fact_ids]
             if template in current_rewrite_templates:
                 rewritten = apply_saved_user_rewrites(rows, fact_ids, context.get('fact_rephrases'))
             else:
                 rewritten = apply_saved_user_rephrases(rows, fact_ids, context.get('fact_rephrases'))
-            expected, heading_indices = resume_layout(profile, rewritten, template)
+            expected, heading_indices = _layout_resume(profile, rewritten, template)
             base_length, heading_indices = _resume_story_context(
                 profile, paragraphs, expected, heading_indices, context, selected_stories)
-            header = len(contact_header(profile, template))
+            header = len(_contact_header(profile, template))
             headings = {expected[index] for index in heading_indices}
             actual_facts = [value for value in paragraphs[header:base_length] if value not in headings]
             _reject_novel_tokens(actual_facts, [eligible[identifier] for identifier in fact_ids])
             if paragraphs != expected:
                 raise PreparationError('UNSUPPORTED_CLAIM', 'Rewritten resume differs from its reviewed source-fact context')
-            claims = _claim_evidence(fact_ids, eligible, profile_facts)
+            claims = _claim_evidence(fact_ids, eligible, list(approved_facts.values()))
             changed = {row['fact_id'] for row in context['fact_rephrases']}
             for claim in claims['claims']:
                 if claim['fact_id'] in changed:
@@ -159,18 +220,19 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
             claims['strategy'] = 'USER_REVIEWED_FACTUAL_PARAPHRASE_WITH_EXACT_NUMERIC_PRESERVATION'
             return claims
         if CONTRACTS[template][2]:
-            by_id = {row['fact_id']:row for row in profile['facts']}
-            expected, heading_indices = resume_layout(profile, [by_id[i] for i in fact_ids], template)
+            expected, heading_indices = _layout_resume(
+                profile, [dict(approved_facts[i]) for i in fact_ids], template)
             base_length, heading_indices = _resume_story_context(
                 profile, paragraphs, expected, heading_indices, context, selected_stories)
-            header = len(contact_header(profile, template))
+            header = len(_contact_header(profile, template))
             headings = {expected[index] for index in heading_indices}
             actual_facts = [value for value in paragraphs[header:base_length] if value not in headings]
             _reject_novel_tokens(actual_facts, [eligible[identifier] for identifier in fact_ids])
             if paragraphs != expected:
                 raise PreparationError('UNSUPPORTED_CLAIM', 'Document assertions differ from the approved factual inputs and template structure')
-            return _claim_evidence(fact_ids, eligible, profile_facts)
-        header = [profile['name'], profile['email']]
+            return _claim_evidence(fact_ids, eligible, list(approved_facts.values()))
+        name, email = _profile_identity(profile)
+        header = [name, email]
     elif kind == 'cover-letter' and template == COVER_LETTER_TEMPLATE:
         context = generation_context if isinstance(generation_context, dict) else {}
         snapshot = context.get('job_snapshot')
@@ -187,13 +249,16 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
                     or len(set(preferred_fact_ids)) != len(preferred_fact_ids)):
                 raise PreparationError('UNSUPPORTED_CLAIM',
                     'Cover letter AI fact selection is invalid')
-            expected, expected_context = build_cover_letter(profile, snapshot, profile['facts'],
+            expected, expected_context = build_cover_letter(
+                profile, snapshot, list(approved_facts.values()),
                 context.get('style'), context.get('length'),
                 selected_stories=selected_stories,
                 preferred_fact_ids=preferred_fact_ids)
         except PreparationError as error:
             if error.code == 'UNSUPPORTED_CLAIM':
                 raise
+            raise PreparationError('UNSUPPORTED_CLAIM', 'Cover letter evidence is no longer valid') from error
+        except (KeyError, TypeError, AttributeError) as error:
             raise PreparationError('UNSUPPORTED_CLAIM', 'Cover letter evidence is no longer valid') from error
         fact_paragraphs = [value for value in paragraphs
                            if value.startswith('Approved career facts relevant to these details:')]
@@ -204,23 +269,25 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
                 or context.get('story_refs', []) != expected_context.get('story_refs', [])
                 or context.get('review_required', False) != expected_context.get('review_required', False)):
             raise PreparationError('UNSUPPORTED_CLAIM', 'Cover letter differs from the approved facts or saved job evidence')
-        return _claim_evidence(fact_ids, eligible, profile_facts)
+        return _claim_evidence(fact_ids, eligible, list(approved_facts.values()))
     elif kind == 'cover-letter' and template == 'verified-facts-v1':
         prefix = 'Application for '
-        if (len(paragraphs) < 2 or paragraphs[0] != profile['name']
+        name, _email = _profile_identity(profile)
+        if (len(paragraphs) < 2 or paragraphs[0] != name
                 or not paragraphs[1].startswith(prefix) or not paragraphs[1][len(prefix):].strip()):
             raise PreparationError('UNSUPPORTED_CLAIM', 'Legacy cover-letter identity header is invalid')
         # Legacy rows have no immutable job snapshot. Validate the title embedded
         # in the hash-checked artifact, not today's mutable canonical job title.
         header = paragraphs[:2]
     elif kind == 'cover-letter' and job_title is not None:
-        header = [profile['name'], f'Application for {job_title}']
+        name, _email = _profile_identity(profile)
+        header = [name, f'Application for {job_title}']
     else:
         raise PreparationError('UNSUPPORTED_CLAIM', 'Document template has no assertion validation contract')
     _reject_novel_tokens(paragraphs[2:], [eligible[identifier] for identifier in fact_ids])
     if paragraphs[:2] != header or Counter(paragraphs[2:]) != Counter(eligible[i] for i in fact_ids):
         raise PreparationError('UNSUPPORTED_CLAIM', 'Document assertions differ from the approved factual inputs')
-    return _claim_evidence(fact_ids, eligible, profile_facts)
+    return _claim_evidence(fact_ids, eligible, list(approved_facts.values()))
 
 
 def validate_reviewed_cover_letter_edit(
@@ -229,9 +296,11 @@ def validate_reviewed_cover_letter_edit(
     """Validate an explicitly user-edited letter against retained provenance.
 
     Freeform wording is user-authored, while its source fact set and every
-    company claim remain bound to the checked generated preview. Every sentence
-    added or changed from that preview must quote whole words from a current
-    approved fact or a source sentence attached to a verified company claim.
+    company claim remain bound to the checked generated preview. Applicant
+    wording added or changed from that preview must quote whole words from an
+    approved career fact, so it can never be grounded in employer-supplied
+    job-page text. An added company statement is accepted only when it repeats
+    the exact cited source sentence of a declared company claim.
     """
     if (not isinstance(paragraphs, list) or not paragraphs or len(paragraphs) > 100
             or any(not isinstance(text, str) or len(text) > 4000
@@ -244,14 +313,12 @@ def validate_reviewed_cover_letter_edit(
     profile_facts = profile.get('facts') if isinstance(profile, dict) else None
     if not isinstance(profile_facts, list):
         raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter facts are unavailable')
-    eligible = {}
+    approved_facts = {}
     for row in profile_facts:
-        if (isinstance(row, dict) and isinstance(row.get('fact_id'), str)
-                and row.get('verified') is True and row.get('user_approved') is True
-                and type(row.get('confidence')) in (int, float) and row['confidence'] >= 80
-                and isinstance(row.get('source'), str) and row['source'].strip()
-                and isinstance(row.get('text'), str) and row['text'].strip()):
-            eligible[row['fact_id']] = row['text']
+        approved = approved_fact_row(row)
+        if approved is not None:
+            approved_facts[approved['fact_id']] = approved
+    eligible = {identifier: row['text'] for identifier, row in approved_facts.items()}
     if (not isinstance(fact_ids, list) or not fact_ids
             or any(not isinstance(identifier, str) for identifier in fact_ids)
             or len(set(fact_ids)) != len(fact_ids)
@@ -259,13 +326,25 @@ def validate_reviewed_cover_letter_edit(
         raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter references unapproved or missing career facts')
     if not isinstance(company_claims, list):
         raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company claims are unavailable')
+    from services.company_discovery.company_context_refresh import (
+        _normalize_support_text,
+        _quotes_whole_words,
+    )
+    from services.documents.company_claim_sources import _sentences
     full_text = '\n\n'.join(paragraphs)
-    trusted_source_texts = [eligible[identifier] for identifier in fact_ids]
+    fact_source_texts = [eligible[identifier] for identifier in fact_ids]
+    token_source_texts = list(fact_source_texts)
+    claim_texts = []
+    claim_source_sentences = set()
     for claim in company_claims:
         if (not isinstance(claim, dict) or not isinstance(claim.get('text'), str)
                 or not claim['text'].strip() or not isinstance(claim.get('sources'), list)
                 or not claim['sources'] or claim['text'] not in full_text):
             raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter removed or ungrounded a company claim')
+        claim_normalized = _normalize_support_text(claim['text'])
+        if not claim_normalized:
+            raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company claim is invalid')
+        claim_texts.append(claim_normalized)
         for source in claim['sources']:
             if (not isinstance(source, dict) or not isinstance(source.get('sentence'), str)
                     or not source['sentence'].strip()):
@@ -274,13 +353,15 @@ def validate_reviewed_cover_letter_edit(
             if (not isinstance(preceding, list)
                     or any(not isinstance(value, str) for value in preceding)):
                 raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company source evidence is invalid')
-            trusted_source_texts.append(source['sentence'])
-            trusted_source_texts.extend(value for value in preceding if value.strip())
-    from services.company_discovery.company_context_refresh import (
-        _normalize_support_text,
-        _quotes_whole_words,
-    )
-    from services.documents.company_claim_sources import _sentences
+            sentence_normalized = _normalize_support_text(source['sentence'])
+            if (not sentence_normalized
+                    or not _quotes_whole_words(claim_normalized, sentence_normalized)):
+                raise PreparationError(
+                    'UNSUPPORTED_CLAIM',
+                    'Edited cover letter company source does not quote its claim',
+                )
+            claim_source_sentences.add(sentence_normalized)
+            token_source_texts.append(source['sentence'])
 
     def sentence_texts(value):
         return [sentence for block in value.splitlines()
@@ -289,22 +370,27 @@ def validate_reviewed_cover_letter_edit(
     baseline_sentences = {
         _normalize_support_text(sentence) for sentence in sentence_texts(baseline_text)
     }
-    normalized_sources = [
-        _normalize_support_text(source) for source in trusted_source_texts
-        if isinstance(source, str) and _normalize_support_text(source)
+    normalized_fact_sources = [
+        _normalize_support_text(source) for source in fact_source_texts
+        if _normalize_support_text(source)
     ]
     for sentence in sentence_texts('\n'.join(paragraphs)):
         normalized = _normalize_support_text(sentence)
         if normalized in baseline_sentences:
             continue
-        if not any(_quotes_whole_words(normalized, source) for source in normalized_sources):
-            raise PreparationError(
-                'UNSUPPORTED_CLAIM',
-                'Edited cover letter adds wording without approved fact or company source support',
-            )
-    _reject_novel_tokens(paragraphs, trusted_source_texts)
+        if any(_quotes_whole_words(normalized, source)
+               for source in normalized_fact_sources):
+            continue
+        if (normalized in claim_source_sentences
+                and any(claim_text in normalized for claim_text in claim_texts)):
+            continue
+        raise PreparationError(
+            'UNSUPPORTED_CLAIM',
+            'Edited cover letter adds applicant wording without approved fact support',
+        )
+    _reject_novel_tokens(paragraphs, token_source_texts)
     return {
-        **_claim_evidence(fact_ids, eligible, profile_facts),
+        **_claim_evidence(fact_ids, eligible, list(approved_facts.values())),
         'strategy': 'USER_REVIEWED_TEXT_BOUND_TO_APPROVED_FACTS_AND_SOURCE_GROUNDED_COMPANY_CLAIMS',
         'company_claims_preserved': len(company_claims),
     }

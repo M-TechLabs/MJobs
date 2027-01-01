@@ -507,13 +507,16 @@ def _company_name_bound(connection, row):
         m.companies.c.id == row["company_id"])).scalar_one_or_none()
     if not isinstance(current, str) or not current.strip():
         return False
-    # Only the current name and explicit verified aliases count. A former name
-    # does not make a summary about it current again.
-    allowed = {normalize_company_name(current)}
-    allowed.update(normalize_company_name(value)
-                   for value in _binding_aliases(connection, row["company_id"]))
-    allowed.discard("")
-    return normalize_company_name(generated) in allowed
+    # Match generation's accepted names exactly: the current name plus verified
+    # aliases that are uniquely owned by this company and are not former names.
+    verified = _verified_aliases(connection, row["company_id"], current)
+    name_aliases = _binding_aliases(connection, row["company_id"])
+    names = [current, *(alias for alias in verified if alias in name_aliases)]
+    return any(
+        normalize(generated) and normalize(generated) == normalize(value)
+        for value in names
+        for normalize in (_normalize_support_text, normalize_company_name)
+    )
 
 
 def _display(connection, row, *, replayed=False):
@@ -730,6 +733,11 @@ def refresh_company_context(store, company_source_id, *, profile_id,
         latest = _latest_revision(connection, profile_id, source_id)
         if latest != expected_revision:
             raise ValueError("COMPANY_CONTEXT_REVISION_STALE")
+        if not _company_name_bound(connection, {
+            "company_id": current_source["company_id"],
+            "content": content,
+        }):
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
         revision = latest + 1
         row = {
             "id": revision_id,
@@ -872,6 +880,7 @@ def restore_generated_company_context(store, revision_id, *, profile_id,
                     == target["source_snapshot_sha256"]
                     and prior["approved_facts_sha256"]
                     == target["approved_facts_sha256"]
+                    and prior["profile_version"] == expected_profile_version
                     and prior["profile_version"] == target["profile_version"]
                     and prior["source_url"] == target["source_url"]
                     and prior["company_id"] == target["company_id"]):
@@ -900,6 +909,10 @@ def restore_generated_company_context(store, revision_id, *, profile_id,
                 or [fact["fact_id"] for fact in facts]
                 != list(target["approved_fact_ids"])):
             raise ValueError("COMPANY_CONTEXT_PROFILE_STALE")
+        if not _stored_summary_has_source_support(target):
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
+        if not _company_name_bound(connection, target):
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
         latest = _latest_revision(connection, profile_id, source_id)
         revision = latest + 1
         restored_id = identity(

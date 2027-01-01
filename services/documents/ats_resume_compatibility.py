@@ -34,6 +34,10 @@ _EVALUATORS = frozenset({
 TRUSTED_APPLICABILITY_BASIS_VERIFIED_ATS_ROUTE = "VERIFIED_ATS_ROUTE"
 
 
+class AtsProfileIntegrityError(LookupError):
+    """A stored compatibility profile failed application-owned readback checks."""
+
+
 def _unknown(reason: str, *, signals: list | None = None, document_sha256=None) -> dict:
     return {
         "schema_version": 1,
@@ -142,6 +146,7 @@ def evaluate_ats_resume_compatibility(
     detected_ats: object = None,
     parser_observation: object = None,
     applicability_authority: object = None,
+    requested_provider: object = None,
 ) -> dict:
     """Evaluate a byte snapshot against a trusted registry profile and local parse.
 
@@ -152,6 +157,8 @@ def evaluate_ats_resume_compatibility(
     raw detector dictionaries cannot verify ATS identity or tenant applicability.
     Only an application-owned ``applicability_authority`` injected by the local
     caller can establish trusted employer/tenant provider applicability.
+    A requested ATS provider never overrides that authority: an explicit
+    provider selection conflicting with verified applicability fails closed.
     """
     if type(document_bytes) is not bytes:
         return _unknown("DOCUMENT_BYTES_MISSING_OR_INVALID")
@@ -175,6 +182,8 @@ def evaluate_ats_resume_compatibility(
         return _unknown("TRUSTED_PROFILE_AUTHORITY_MISSING", document_sha256=digest)
     try:
         resolved = registry_authority.resolve_profile(profile_id)
+    except AtsProfileIntegrityError:
+        return _unknown("PROFILE_EVIDENCE_MISMATCH_OR_INVALID", document_sha256=digest)
     except Exception:
         return _unknown("TRUSTED_PROFILE_UNAVAILABLE", document_sha256=digest)
     if (type(resolved) is not dict
@@ -232,6 +241,14 @@ def evaluate_ats_resume_compatibility(
                     document_sha256=digest,
                 )
             if provider is not None and trusted["provider"] != provider:
+                return _unknown(
+                    "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH",
+                    document_sha256=digest,
+                )
+            if (requested_provider is not None
+                    and (type(requested_provider) is not str
+                         or requested_provider not in _PROVIDERS
+                         or trusted["provider"] != requested_provider)):
                 return _unknown(
                     "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH",
                     document_sha256=digest,

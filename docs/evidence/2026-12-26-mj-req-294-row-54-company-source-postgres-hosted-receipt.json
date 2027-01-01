@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_row_postgres_hosted_receipt",
+  "recorded_at_utc": "2026-12-26T14:39:20Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "deliverable": {
+    "number": 54,
+    "title": "Company-source dashboard",
+    "requirements": ["MJ-REQ-074", "MJ-REQ-079", "MJ-REQ-081", "MJ-REQ-182"],
+    "disposition": "PARTIAL",
+    "promotion": "none",
+    "literal_manifest_path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+    "literal_manifest_git_blob": "a367f8900775471a3430d6e4262ebfa0030694b4",
+    "literal_manifest_sha256": "125b435f274ce9ab1c2158edf5f378d738ce0b15d48253ace151766d59c4d5c5",
+    "manifest_unchanged_by_this_receipt": true,
+    "manifest_row_54_open_gap_literal": "Local mapped tests passed 13 with 2 subtests on e35a5610b, but 4 PostgreSQL-only CompanySourceCapabilityPostgresTests were skipped because MJOBS_TEST_POSTGRES_URL is unset; exact-candidate PostgreSQL gate remains pending.",
+    "owning_issues": [75, 80, 82, 183],
+    "open_gaps_preserved": [
+      "MJ-REQ-074 full source ranking across relevance, match score, new-job frequency, application success, interview outcomes, user preference and recency remains PARTIAL and multi-owner.",
+      "MJ-REQ-079 older unlinked legacy discovery provenance and unsupported learned-origin history breadth remain PARTIAL.",
+      "The manifest row 54 open-gap text is preserved unchanged and still records the earlier local SQLite skip and pending PostgreSQL gate; this addendum records the exact-main hosted PostgreSQL PASS for the four nodes without editing the manifest."
+    ]
+  },
+  "base_and_scope": {
+    "reviewed_parent_commit": "72df8c894d7bdd898dd993c315b583e045800265",
+    "reviewed_parent_tree": "e9dec1a233f31a6f4e37fd8c87b8eb3248672601",
+    "reviewed_parent_ref": "refs/heads/MulattoTech/accept-295-smartrecruiters-receipt-basename-1226",
+    "reviewed_parent_ref_unchanged": true,
+    "packaging_branch": "MulattoTech/mjobs-295-row54-postgres-hosted-receipt-1226",
+    "source_revision_for_evidence": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_tree_for_evidence": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "local_origin_main_ref_at_packaging": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "ownership_reconciliation": "No other tracked ref or branch contains this evidence path; reviewed candidate 72df8c894d7bdd898dd993c315b583e045800265, prior row 54/61/62/63 receipts, d0139609 branch and all original refs are preserved.",
+    "source_difference": "72df8c894 adds prior docs/evidence receipts, row evidence, test additions and manifest/matrix updates on top of protected main 03f41d965; every referenced workflow, test, fixture and product blob is identical at both revisions.",
+    "packaging_commit_scope": "one new dated supplemental docs/evidence JSON only; no old receipt, manifest, canonical matrix, index, source, test, workflow, issue, PR, provider, Docker, settings, alert or release change",
+    "publication": "unpublished local docs-only commit on fresh isolated child branch; not pushed",
+    "test_or_browser_reruns_during_packaging": false
+  },
+  "hosted_exact_main_receipt": {
+    "receipt_type": "hosted_exact_main_merge_group_postgresql_integration_shard",
+    "authorization": {
+      "verified_task_id": "task_83caed0ec922",
+      "verified_dispatch_id": "ctx_db931fcb8cc3",
+      "packaging_task_id": "task_3c9eeb17edcd",
+      "packaging_dispatch_id": "ctx_57915d326948",
+      "reuse_note": "Existing exact-main GitHub Actions run and artifact were verified read-only and reused; no fresh CI, test rerun or Docker run occurred."
+    },
+    "result": "PASS",
+    "source_revision": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "run": {
+      "hosting": "GitHub-managed GitHub Actions workflow run",
+      "repository": "M-TechLabs/MJobs",
+      "workflow_run_id": 51942623519,
+      "workflow_name": "CI - fast",
+      "workflow_path": ".github/workflows/ci.yml",
+      "workflow_id": 371504422,
+      "event": "merge_group",
+      "run_attempt": 1,
+      "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "head_branch": "gh-readonly-queue/main/pr-2297-65bfc9c23da0b01493f626bbbf0acc207d07ecfa",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at_utc": "2026-12-26T11:41:39Z",
+      "updated_at_utc": "2026-12-26T11:57:25Z",
+      "html_url": "https://github.com/M-TechLabs/MJobs/actions/runs/51942623519",
+      "required_check": {
+        "name": "CI / required",
+        "job_id": 160601618821,
+        "conclusion": "success"
+      }
+    },
+    "job": {
+      "job_id": 160596513410,
+      "name": "Integration worker / Integration / shard 0",
+      "workflow_call_path": ".github/workflows/integration.yml",
+      "matrix_shard": 0,
+      "shard_count": 8,
+      "status": "completed",
+      "conclusion": "success",
+      "started_at_utc": "2026-12-26T11:42:01Z",
+      "completed_at_utc": "2026-12-26T11:53:04Z",
+      "html_url": "https://github.com/M-TechLabs/MJobs/actions/runs/51942623519/job/160596513410",
+      "runtime_topology": {
+        "run_hosting": "GitHub-managed workflow run; job execution dispatched to a self-hosted runner",
+        "runner_group_name": "default",
+        "runner_labels": ["self-hosted", "linux", "x64", "mtl-local-large"],
+        "github_hosted_runner": false,
+        "postgresql_service": "isolated per-job GitHub Actions service container postgres:17 on 127.0.0.1:5432 with synthetic-only MJOBS_TEST_POSTGRES_URL; job initialized and stopped its service containers",
+        "operation_mode": "FIXTURE"
+      },
+      "step_evidence": {
+        "initialize_containers": "success",
+        "execute_each_integration_test_file_in_exactly_one_isolated_shard": "success",
+        "test_summary": "success",
+        "upload_artifact": "success",
+        "stop_containers": "success"
+      }
+    },
+    "workflow_bindings": {
+      "ci_workflow": {
+        "path": ".github/workflows/ci.yml",
+        "git_blob_sha1": "37cbfb0310efe8f9635cf43b670ed28bde88577f",
+        "blob_sha256": "30c081b5836004f43b1caaf3542c3a2308f952e28cd1fdd60c05cab3ba203c0d",
+        "bytes": 13733,
+        "same_blob_at_03f41d965": true
+      },
+      "integration_workflow": {
+        "path": ".github/workflows/integration.yml",
+        "git_blob_sha1": "3e00542786a7f6688c077fa4ec156bd8c3f9d5dd",
+        "blob_sha256": "b5b67d26448a6c99fc1f133a03c1dc85bd4e90608b9d601871c2c5f6c305df99",
+        "bytes": 13066,
+        "same_blob_at_03f41d965": true
+      },
+      "shard_environment": {
+        "postgres_service_image": "postgres:17",
+        "postgres_service_binding": "127.0.0.1:5432",
+        "MJOBS_TEST_POSTGRES_URL": "postgresql+psycopg://mjobs:synthetic-test-only@127.0.0.1:5432/mjobs_test",
+        "MJOBS_OPERATION_MODE": "FIXTURE",
+        "test_command": "python -m tools.ci.run_shard --suite integration --index \"$SHARD\" --count \"$SHARD_COUNT\" --hosted"
+      }
+    },
+    "test_binding": {
+      "test_file": "tests/integration/test_company_source_view.py",
+      "test_file_git_blob": "32e725250135cf36529718023a9f5c8ce7be0880",
+      "test_file_blob_sha256": "df4bde05d25aee6819785de5affb948ffd45877519dc307f83af5c7b86b30e68",
+      "test_file_bytes": 32565,
+      "same_blob_at_03f41d965": true,
+      "test_class": "tests.integration.test_company_source_view.CompanySourceCapabilityPostgresTests",
+      "skip_guard": "class-level unittest.skipUnless(os.environ.get('MJOBS_TEST_POSTGRES_URL'), ...); hosted workflow sets MJOBS_TEST_POSTGRES_URL so all four class nodes are collected and executed"
+    },
+    "artifact": {
+      "artifact_id": 17910582274,
+      "name": "integration-results-0",
+      "size_in_bytes": 72676,
+      "digest": "sha256:a8a3e827c3f2e0dbb59ff0b9cedd5b7f7b5f029c98795ed3d45b66ba37499a34",
+      "downloaded_archive_sha256": "a8a3e827c3f2e0dbb59ff0b9cedd5b7f7b5f029c98795ed3d45b66ba37499a34",
+      "downloaded_archive_bytes": 72676,
+      "expired": false,
+      "created_at_utc": "2026-12-26T11:53:00Z",
+      "members": {
+        "integration-0.xml": {
+          "bytes": 150680,
+          "sha256": "3d88c05516ce9a9e43f4e03bdc0d8fcf43c81aaab93abda8d667717a52264167"
+        },
+        "integration-0-collection.json": {
+          "bytes": 397658,
+          "sha256": "8841883d4646050929eb1c330faab3f12b1c17032d2e8225bfb7eb741308d0c3",
+          "suite": "integration",
+          "index": 0,
+          "count": 8
+        }
+      },
+      "xml_testsuite": {
+        "name": "pytest",
+        "tests": 628,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 4,
+        "time_seconds": 694.215
+      }
+    },
+    "target_nodes": [
+      {
+        "node_id": "tests/integration/test_company_source_view.py::CompanySourceCapabilityPostgresTests::test_feed_capabilities_survive_api_readback_and_disabled_legacy_sources",
+        "classname": "tests.integration.test_company_source_view.CompanySourceCapabilityPostgresTests",
+        "name": "test_feed_capabilities_survive_api_readback_and_disabled_legacy_sources",
+        "present_in_xml": true,
+        "outcome": "PASS",
+        "xml_children": [],
+        "time_seconds": 1.421,
+        "in_collection_selected": true,
+        "in_collection_completed": true,
+        "artifact_ref": "integration-results-0"
+      },
+      {
+        "node_id": "tests/integration/test_company_source_view.py::CompanySourceCapabilityPostgresTests::test_linked_builtin_and_extension_declarations_reopen_without_factories",
+        "classname": "tests.integration.test_company_source_view.CompanySourceCapabilityPostgresTests",
+        "name": "test_linked_builtin_and_extension_declarations_reopen_without_factories",
+        "present_in_xml": true,
+        "outcome": "PASS",
+        "xml_children": [],
+        "time_seconds": 1.142,
+        "in_collection_selected": true,
+        "in_collection_completed": true,
+        "artifact_ref": "integration-results-0"
+      },
+      {
+        "node_id": "tests/integration/test_company_source_view.py::CompanySourceCapabilityPostgresTests::test_local_fixture_discovery_declares_its_actual_source_and_read_only_scope",
+        "classname": "tests.integration.test_company_source_view.CompanySourceCapabilityPostgresTests",
+        "name": "test_local_fixture_discovery_declares_its_actual_source_and_read_only_scope",
+        "present_in_xml": true,
+        "outcome": "PASS",
+        "xml_children": [],
+        "time_seconds": 1.628,
+        "in_collection_selected": true,
+        "in_collection_completed": true,
+        "artifact_ref": "integration-results-0"
+      },
+      {
+        "node_id": "tests/integration/test_company_source_view.py::CompanySourceCapabilityPostgresTests::test_real_feed_imports_record_the_declaration_and_supported_job_fields",
+        "classname": "tests.integration.test_company_source_view.CompanySourceCapabilityPostgresTests",
+        "name": "test_real_feed_imports_record_the_declaration_and_supported_job_fields",
+        "present_in_xml": true,
+        "outcome": "PASS",
+        "xml_children": [],
+        "time_seconds": 0.727,
+        "in_collection_selected": true,
+        "in_collection_completed": true,
+        "artifact_ref": "integration-results-0"
+      }
+    ],
+    "target_class_summary": {
+      "matched_xml_testcases": 4,
+      "passed": 4,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "absent": 0,
+      "collection_target_file_present": true,
+      "collection_selected_matches": 4,
+      "collection_completed_matches": 4,
+      "shard_skipped_tests_are_unrelated": true,
+      "unrelated_shard_skipped_nodes": [
+        {"classname": "tests.integration.test_answer_export_privacy.AnswerExportPrivacyTests", "name": "test_prepare_creates_private_app_root_before_reviewed_export_under_broad_parent", "message": "Windows ACL admission required"},
+        {"classname": "tests.integration.test_answer_export_privacy.AnswerExportPrivacyTests", "name": "test_windows_answer_download_refuses_before_path_read_and_redacts_details", "message": "Windows ACL admission required"},
+        {"classname": "tests.integration.test_answer_export_privacy.AnswerExportPrivacyTests", "name": "test_windows_directory_acl_refusal_precedes_answer_staging", "message": "Windows ACL admission required"},
+        {"classname": "tests.integration.test_answer_export_privacy.AnswerExportPrivacyTests", "name": "test_windows_file_acl_refusal_precedes_answer_bytes_and_metadata", "message": "Windows ACL admission required"}
+      ],
+      "pass_evidence": "Each of the four target nodes appears as a self-closing <testcase classname=... name=... time=... /> element in integration-0.xml with no <skipped>, <failure> or <error> child; all four nodeids appear in integration-0-collection.json selected and completed arrays; the workflow environment sets MJOBS_TEST_POSTGRES_URL, satisfying the class skip guard."
+    }
+  },
+  "current_source_and_product_bindings": {
+    "exact_main": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "rebased_parent": "72df8c894d7bdd898dd993c315b583e045800265",
+    "all_referenced_files_same_blob_at_both_revisions": true,
+    "hash_definition": "git_blob_sha1 identifies the Git blob object; blob_sha256 is SHA-256 of the raw Git blob bytes as stored at both revisions.",
+    "files": {
+      "tests/integration/test_company_source_view.py": {"git_blob_sha1": "32e725250135cf36529718023a9f5c8ce7be0880", "blob_sha256": "df4bde05d25aee6819785de5affb948ffd45877519dc307f83af5c7b86b30e68", "bytes": 32565},
+      "services/company_discovery/sources.py": {"git_blob_sha1": "23061ebb8ed93a3aaedd9687c1a1231a6eade5dc", "blob_sha256": "f04b1dce440bc3ecab00f9cf99506ee6815195bf0fb567aeb5044a1d8a78400c", "bytes": 66450},
+      "services/company_discovery/monitoring.py": {"git_blob_sha1": "f08b02c2daaf47ea42c12f31a423957e3013729b", "blob_sha256": "92375d39ed442318490e9f0ce3dfdbdb6b52cb7bdb44ea20851f56924ab2ede0", "bytes": 129596},
+      "services/discovery/company_feed.py": {"git_blob_sha1": "eac3d701e4f000e9c2a8a3bb1ac3a3879345ab74", "blob_sha256": "be08e13eba626ca0e41534dcd8114061ac25111d3190bc340a1dcebb19e25c96", "bytes": 19556},
+      "apps/api/main.py": {"git_blob_sha1": "bc097e58704304e4522edfc8aacf5e79528de897", "blob_sha256": "2088a2bb6923cbbeccece84657b2d331eb59ee325b94a67c085848728577275d", "bytes": 224812},
+      "packages/persistence/store.py": {"git_blob_sha1": "8ec2c3b5b21a8bf8e8665f28d0aa94f292014c01", "blob_sha256": "bb64bdf7fea3f1aa3587b334d1197c00882d4730edba20fa0b893877103c3c54", "bytes": 109949},
+      "packages/persistence/models.py": {"git_blob_sha1": "659fa02cec797533c1c9625f2c0e914d18a16a20", "blob_sha256": "b889500027f26af6e37527c1c7b6b6c6887b334bf13054b04d4c871facec8046", "bytes": 77927},
+      "apps/web/src/company-sources.tsx": {"git_blob_sha1": "a5e0ad9a0df91b49f13da4019006e2f812507e59", "blob_sha256": "575ee0ec4917d90949cc1e19e53b16f73ee203ad23f9978b4d558f73d7b0e871", "bytes": 33601},
+      "apps/web/src/company-activity.ts": {"git_blob_sha1": "2f1d72442806d81a9446475a218e51c8635c9713", "blob_sha256": "cc8e7c6af488785b71ff070f13cfa31a300940fd7bd7eedaa8467229e9dd333a", "bytes": 10147},
+      ".github/workflows/ci.yml": {"git_blob_sha1": "37cbfb0310efe8f9635cf43b670ed28bde88577f", "blob_sha256": "30c081b5836004f43b1caaf3542c3a2308f952e28cd1fdd60c05cab3ba203c0d", "bytes": 13733},
+      ".github/workflows/integration.yml": {"git_blob_sha1": "3e00542786a7f6688c077fa4ec156bd8c3f9d5dd", "blob_sha256": "b5b67d26448a6c99fc1f133a03c1dc85bd4e90608b9d601871c2c5f6c305df99", "bytes": 13066}
+    }
+  },
+  "prior_local_evidence_preserved": {
+    "local_sqlite_browser_supplement": {
+      "path": "docs/evidence/2026-12-26-mj-req-294-row-54-company-source-dashboard-browser-supplement.json",
+      "git_blob_sha1": "963bd7baec404d4d7e72334804cbac07af52cbf1",
+      "blob_sha256": "d6621c576f12e82d101d3b999f96df48ee164a8c20ba73b99fa142cf1eb1db00",
+      "bytes": 20657,
+      "edited_by_this_receipt": false,
+      "recorded_local_facts_preserved": "That local SQLite-focused receipt remains unchanged and still records the mounted browser node PASS plus the four PostgreSQL-only CompanySourceCapabilityPostgresTests as NOT_RUN because MJOBS_TEST_POSTGRES_URL was unset in that local run; this hosted addendum does not rewrite those historical local facts."
+    },
+    "earlier_e35a5610_local_integration_evidence": {
+      "path": "docs/evidence/2026-12-26-mj-req-294-row-provenance-supplement.md",
+      "git_blob_sha1": "70077c4c7f8527cf7353d6f35a84d9db5aa99003",
+      "blob_sha256": "eb59ba04efc50a4d79ed5a574a56cdc1e24f0d50530e34cf0da99a722ab9c662",
+      "bytes": 15210,
+      "edited_by_this_receipt": false,
+      "recorded_result_at_e35a5610b": "tests/integration/test_company_source_view.py: 13 passed, 4 skipped (CompanySourceCapabilityPostgresTests because MJOBS_TEST_POSTGRES_URL was unset), 2 subtests passed"
+    },
+    "distinction": "The earlier local SQLite and e35a5610b receipts remain the record of their local runs. This newer exact-main merge_group hosted shard 0 receipt shows all four PostgreSQL nodes present and PASS; no old receipt, manifest or canonical status is edited."
+  },
+  "links_and_unchanged_files": {
+    "manifest": {
+      "path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+      "git_blob_sha1": "a367f8900775471a3430d6e4262ebfa0030694b4",
+      "blob_sha256": "125b435f274ce9ab1c2158edf5f378d738ce0b15d48253ace151766d59c4d5c5",
+      "bytes": 28903,
+      "changed": false,
+      "row_54_disposition": "PARTIAL",
+      "row_54_manifest_open_gap_unchanged": true,
+      "rows_61_62_63_status_unchanged": true
+    },
+    "canonical_capability_matrix": {
+      "path": "planning/CAPABILITY_MATRIX.json",
+      "git_blob_sha1": "841b139b94061265294aabbde8bebc2a21e963a8",
+      "blob_sha256": "4325bff9b21413c26365bf73d5f377abb9fd54b60f9ed0d6a34d243a6405781e",
+      "bytes": 350892,
+      "changed": false
+    },
+    "existing_receipts_referenced_unchanged": {
+      "docs/evidence/2026-12-26-mj-req-294-row-54-company-source-dashboard-browser-supplement.json": {"git_blob_sha1": "963bd7baec404d4d7e72334804cbac07af52cbf1", "blob_sha256": "d6621c576f12e82d101d3b999f96df48ee164a8c20ba73b99fa142cf1eb1db00", "bytes": 20657},
+      "docs/evidence/2026-12-26-mj-req-294-row-provenance-supplement.md": {"git_blob_sha1": "70077c4c7f8527cf7353d6f35a84d9db5aa99003", "blob_sha256": "eb59ba04efc50a4d79ed5a574a56cdc1e24f0d50530e34cf0da99a722ab9c662", "bytes": 15210},
+      "docs/evidence/2026-12-26-mj-req-294-row-62-exact-main-integration-receipt.json": {"git_blob_sha1": "4a60777eb4ac943800e34e9f432e0c4bdcb59bd4", "blob_sha256": "8e436c306a606429ccebdf58921cc598c816fd07ac1fb7984424fdeefd37728f", "bytes": 31647},
+      "docs/evidence/2026-12-26-mj-req-294-row-63-browser-coverage-supplement.json": {"git_blob_sha1": "9f19df924cd199ce104f0e44b8e1f884dd753793", "blob_sha256": "224b56d44054e88e1f2bf29f07f02b084055556d6a6d9a788241d15cf1733b30", "bytes": 21218},
+      "docs/evidence/2026-12-26-mj-req-294-row-61-unit-evidence-supplement.json": {"git_blob_sha1": "fac204adc18f038d8056a3a6f62f415e611530ba", "blob_sha256": "61bb2989bab92a68838fa7ab4d1bdbc11cf27df5954f23aeb4d3f617700d9754", "bytes": 53917}
+    }
+  },
+  "status_boundaries": {
+    "row_54_status": "PARTIAL",
+    "promotion": "none",
+    "canonical_changed": false,
+    "manifest_changed": false,
+    "old_receipts_changed": false,
+    "rows_61_62_63_changed": false,
+    "product_or_test_or_workflow_files_changed": false,
+    "hosted_postgresql_gate_for_four_nodes": "PASS on exact protected main 03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842 in workflow run 51942623519 shard 0 artifact 17910582274",
+    "remaining_gaps": [
+      "MJ-REQ-074 full source ranking remains PARTIAL and multi-owner",
+      "MJ-REQ-079 older unlinked legacy discovery provenance and unsupported learned-origin breadth remain PARTIAL",
+      "Manifest row 54 open-gap text remains intentionally untouched and records the earlier local SQLite skip/pending PostgreSQL gate"
+    ],
+    "reruns": "none",
+    "docker": "none",
+    "provider": "none",
+    "settings_or_alert_or_issue_or_pr": "none",
+    "publication": "none"
+  },
+  "verification": {
+    "json_parse": "PASS",
+    "links_and_blob_hashes_verified": true,
+    "archive_digest_and_xml_hashes_verified": true,
+    "target_node_outcomes_verified": true,
+    "test_or_browser_reruns_for_packaging": false,
+    "commands": [
+      {"command": "python -m tools.verification.deliverables", "result": "PASS: MJ-REQ-294 deliverables valid, PASS=26 PARTIAL=44 NOT_RUN=0 (tests not executed); rows 54/61/62/63 remain PARTIAL"},
+      {"command": "python -m tools.ci.check_repository", "result": "PASS: Public repository policy 0 errors"},
+      {"command": "python -m tools.verification.commit_provenance --commit HEAD", "result": "PASS: no source-code changes in this commit"},
+      {"command": "git diff --check", "result": "PASS"}
+    ]
+  }
+}
