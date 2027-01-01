@@ -1,3 +1,4 @@
+import unicodedata
 import unittest
 
 from services.discovery.cheap_prefilter import prefilter_postings
@@ -164,6 +165,74 @@ class CheapPrefilterTests(unittest.TestCase):
             with self.subTest(criteria=criteria):
                 with self.assertRaises(ValueError):
                     prefilter_postings(rows, criteria)
+
+    def test_canonically_equivalent_nfc_and_nfd_terms_match_without_mutating_postings(self):
+        def nfd(value):
+            return unicodedata.normalize("NFD", value)
+
+        def nfc(value):
+            return unicodedata.normalize("NFC", value)
+
+        nfd_row = {
+            "id": "nfd",
+            "title": nfd("Ingeniera de Datos — Análisis"),
+            "company": nfd("Compañía Ñandú"),
+            "description": nfd("Buscamos análisis de datos y soporte técnico."),
+            "skills": [nfd("Análisis de datos")],
+            "location": nfd("Remoto — España"),
+        }
+        nfc_row = {
+            "id": "nfc",
+            "title": nfc("Ingeniera de Datos — Análisis"),
+            "company": nfc("Compañía Ñandú"),
+            "description": nfc("Buscamos análisis de datos y soporte técnico."),
+            "skills": [nfc("Análisis de datos")],
+            "location": nfc("Remoto — España"),
+        }
+        snapshot = [
+            dict(nfd_row, skills=list(nfd_row["skills"])),
+            dict(nfc_row, skills=list(nfc_row["skills"])),
+        ]
+        nfc_criteria = {
+            "include_titles": [nfc("Ingeniera de Datos — Análisis")],
+            "exclude_titles": [nfc("Soporte Técnico")],
+            "required_keywords": [
+                nfc("ANÁLISIS DE DATOS"),
+                nfc("SOPORTE TÉCNICO ESPECIALIZADO"),
+            ],
+            "exact_phrases": [nfc("Compañía Ñandú")],
+            "technology_aliases": {
+                nfc("SOPORTE TÉCNICO ESPECIALIZADO"): [nfc("SOPORTE TÉCNICO")],
+            },
+        }
+
+        result = prefilter_postings([nfd_row], nfc_criteria)
+        self.assertEqual(result["candidates"], [nfd_row])
+        self.assertEqual(result["rejected"], [])
+
+        nfd_criteria = {
+            "include_titles": [nfd("Ingeniera de Datos — Análisis")],
+            "required_keywords": [nfd("ANÁLISIS DE DATOS")],
+            "exact_phrases": [nfd("Compañía Ñandú")],
+        }
+        result = prefilter_postings([nfc_row], nfd_criteria)
+        self.assertEqual(result["candidates"], [nfc_row])
+        self.assertEqual(result["rejected"], [])
+
+        excluded = prefilter_postings(
+            [nfd_row],
+            {**nfc_criteria, "excluded_keywords": [nfc("COMPAÑÍA ÑANDÚ")]},
+        )
+        self.assertEqual(excluded["candidates"], [])
+        self.assertEqual(excluded["rejected"], [nfd_row])
+
+        title_excluded = prefilter_postings(
+            [nfd_row],
+            {"exclude_titles": [nfc("INGENIERA DE DATOS — ANÁLISIS")]},
+        )
+        self.assertEqual(title_excluded["candidates"], [])
+        self.assertEqual(title_excluded["rejected"], [nfd_row])
+        self.assertEqual([nfd_row, nfc_row], snapshot)
 
 
 if __name__ == "__main__":

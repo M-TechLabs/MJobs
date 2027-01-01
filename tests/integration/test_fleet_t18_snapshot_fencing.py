@@ -14,6 +14,7 @@ from tests.integration.test_spine import PROFILE
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from packages.persistence.bounds import install_database_bounds
 
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 
@@ -27,6 +28,7 @@ class BoundedPostgresSnapshotStore(Store):
             url, pool_size=2, max_overflow=0, pool_timeout=3,
             pool_pre_ping=True, connect_args={"connect_timeout": 3},
         )
+        self.database_bounds = install_database_bounds(self.engine)
 
 
 class ProfileReadSnapshotTests(unittest.TestCase):

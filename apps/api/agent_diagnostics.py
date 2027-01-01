@@ -4,7 +4,7 @@ from __future__ import annotations
 import multiprocessing
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -88,8 +88,13 @@ def _default_registry_factory(store):
     return build_default_registry(store)
 
 
+def _now(clock: Callable[[], float] | None) -> float:
+    return time.monotonic() if clock is None else clock()
+
+
 def _diagnostic_worker(connection, store_url: str, registry_factory,
-                       request_data: dict[str, Any]) -> None:
+                       request_data: dict[str, Any],
+                       clock: Callable[[], float] | None = None) -> None:
     """Run a diagnostic in a killable child process; only metadata crosses IPC."""
     from packages.persistence.store import Store
 
@@ -114,6 +119,7 @@ def _diagnostic_worker(connection, store_url: str, registry_factory,
         runtime = AgentRuntime(
             store, registry, profile_id=request.profile_id, task=request.task,
             _on_run_started=report_started, _on_page_consumed=report_page_consumed,
+            _monotonic=clock,
         )
         contract = (request.collection_contract.to_contract()
                     if request.collection_contract is not None else None)
@@ -139,10 +145,11 @@ def _diagnostic_worker(connection, store_url: str, registry_factory,
 
 
 def _read_started_runs(connection, started_runs, *, wait_seconds: float,
-                       worker_ready: dict[str, float] | None = None) -> dict[str, Any] | None:
+                       worker_ready: dict[str, float] | None = None,
+                       clock: Callable[[], float] | None = None) -> dict[str, Any] | None:
     result = None
-    deadline = time.monotonic() + max(0.0, wait_seconds)
-    while connection.poll(max(0.0, deadline - time.monotonic())):
+    deadline = _now(clock) + max(0.0, wait_seconds)
+    while connection.poll(max(0.0, deadline - _now(clock))):
         try:
             message = connection.recv()
         except EOFError:
@@ -152,12 +159,12 @@ def _read_started_runs(connection, started_runs, *, wait_seconds: float,
                 "run_id": message["run_id"],
                 "diagnostic_id": message.get("diagnostic_id"),
                 "attempt": message.get("attempt"),
-                "observed_at": time.monotonic(),
+                "observed_at": _now(clock),
                 "pages_consumed": 0,
             })
         elif message.get("type") == "worker_ready":
             if worker_ready is not None:
-                worker_ready.setdefault("at", time.monotonic())
+                worker_ready.setdefault("at", _now(clock))
         elif message.get("type") == "page_consumed":
             started = next((item for item in reversed(started_runs)
                             if item["run_id"] == message.get("run_id")), None)
@@ -172,7 +179,8 @@ def _read_started_runs(connection, started_runs, *, wait_seconds: float,
 
 def _append_preempted_terminal(store, run_id: str, *, diagnostic_id: str,
                                attempt: int, started_at: float,
-                               max_pages: int | None, pages_consumed: int) -> dict[str, Any]:
+                               max_pages: int | None, pages_consumed: int,
+                               clock: Callable[[], float] | None = None) -> dict[str, Any]:
     trace = read_agent_trace(store, run_id)
     terminal = trace.get("terminal")
     if terminal is None:
@@ -183,7 +191,7 @@ def _append_preempted_terminal(store, run_id: str, *, diagnostic_id: str,
             "input_tokens": None,
             "output_tokens": None,
             "stop_reason": "TIME_BUDGET_EXHAUSTED",
-            "budget_consumed_ms": max(0, int(round((time.monotonic() - started_at) * 1000))),
+            "budget_consumed_ms": max(0, int(round((_now(clock) - started_at) * 1000))),
             "max_pages": max_pages,
             "pages_consumed": pages_consumed,
             "collection_result": None,
@@ -195,7 +203,8 @@ def _append_preempted_terminal(store, run_id: str, *, diagnostic_id: str,
     return trace
 
 
-def _preempted_result(store, started_runs, request: DiagnosticRequest) -> dict[str, Any] | None:
+def _preempted_result(store, started_runs, request: DiagnosticRequest,
+                      clock: Callable[[], float] | None = None) -> dict[str, Any] | None:
     if not started_runs:
         return None
     attempts = []
@@ -208,6 +217,7 @@ def _preempted_result(store, started_runs, request: DiagnosticRequest) -> dict[s
                 attempt=started["attempt"], started_at=started["observed_at"],
                 max_pages=request.max_pages,
                 pages_consumed=started["pages_consumed"],
+                clock=clock,
             )
         terminal = trace["terminal"]
         attempts.append({
@@ -238,8 +248,15 @@ def _is_memory_database(store_url: str) -> bool:
     return parsed.get_backend_name() == "sqlite" and parsed.database in (None, "", ":memory:")
 
 
-def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRouter:
-    """Expose bounded read-only diagnostic slices behind an external process deadline."""
+def create_agent_diagnostics_router(store, *, registry_factory=None, clock=None) -> APIRouter:
+    """Expose bounded read-only diagnostic slices behind an external process deadline.
+
+    ``clock`` is an optional monotonic-seconds callable used for startup and
+    execution deadlines; it defaults to ``time.monotonic`` and exists so tests
+    can control elapsed time deterministically across the worker process.
+    """
+    if clock is not None and not callable(clock):
+        raise TypeError("Diagnostic clock must be callable")
     router = APIRouter(tags=["agent-diagnostics"])
     registry_factory = registry_factory or _default_registry_factory
 
@@ -272,13 +289,13 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
         parent_connection, child_connection = context.Pipe(duplex=False)
         worker = context.Process(
             target=_diagnostic_worker,
-            args=(child_connection, store_url, registry_factory, request_data),
+            args=(child_connection, store_url, registry_factory, request_data, clock),
             name="mjobs-agent-diagnostic",
             daemon=True,
         )
         started_runs: list[dict[str, Any]] = []
         worker_ready: dict[str, float] = {}
-        startup_deadline = time.monotonic() + MAX_DIAGNOSTIC_STARTUP_MS / 1000
+        startup_deadline = _now(clock) + MAX_DIAGNOSTIC_STARTUP_MS / 1000
         total_deadline = None
         attempt_deadline = None
         if not _DIAGNOSTIC_WORKER_SLOTS.acquire(blocking=False):
@@ -291,13 +308,13 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
                 deadline = startup_deadline if total_deadline is None else total_deadline
                 if attempt_deadline is not None:
                     deadline = min(deadline, attempt_deadline)
-                remaining = deadline - time.monotonic()
+                remaining = deadline - _now(clock)
                 if remaining <= 0:
                     break
                 previous_run_count = len(started_runs)
                 result = _read_started_runs(
                     parent_connection, started_runs, wait_seconds=min(.05, remaining),
-                    worker_ready=worker_ready,
+                    worker_ready=worker_ready, clock=clock,
                 )
                 if "at" in worker_ready and total_deadline is None:
                     total_deadline = worker_ready["at"] + (
@@ -309,7 +326,7 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
             if result is None:
                 result = _read_started_runs(
                     parent_connection, started_runs, wait_seconds=0,
-                    worker_ready=worker_ready,
+                    worker_ready=worker_ready, clock=clock,
                 )
             if result is not None:
                 worker.join(timeout=.25)
@@ -327,12 +344,14 @@ def create_agent_diagnostics_router(store, *, registry_factory=None) -> APIRoute
                 if worker.is_alive():
                     worker.kill()
                     worker.join(timeout=1)
-                result = _preempted_result(store, started_runs, request)
+                result = _preempted_result(store, started_runs, request, clock=clock)
                 if result is None:
                     raise HTTPException(status_code=504, detail="TIME_BUDGET_EXHAUSTED")
                 return result
             if result is None:
-                result = _read_started_runs(parent_connection, started_runs, wait_seconds=.1)
+                result = _read_started_runs(
+                    parent_connection, started_runs, wait_seconds=.1, clock=clock,
+                )
             if not isinstance(result, dict) or result.get("worker_failed"):
                 raise HTTPException(status_code=503, detail="DIAGNOSTIC_WORKER_UNAVAILABLE")
             return result

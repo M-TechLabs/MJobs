@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-REGENERATED-INVALID-ARTIFACT-LINEAGE-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T14:26:37Z",
+  "scope": "Regeneration of a formerly selected invalid kit artifact into a new immutable manifest version after reopen while reviewed-answer edits, still-valid selected artifacts, old partial version readback and strict follow-up gating remain trustworthy, on exact tested source 092a5992658b0e779a6b3a50c673c029e91b814d. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "bceb7d49610a2c2b75b05e2fe69711981e149c12",
+    "tested_source_commit": "092a5992658b0e779a6b3a50c673c029e91b814d",
+    "tested_source_tree": "d51020cd4a4bda7471e67b1046a5fbf1b0412996",
+    "live_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "remote_branch_before_update": "bceb7d49610a2c2b75b05e2fe69711981e149c12",
+    "clean_merge_projection_tree": "d4a35daa411cea0eb749dd5b274c46e54c7398b5",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-D6XKLzkD.js": {
+        "bytes": 1842522,
+        "sha256": "a9e70b49769a91c2e5488ccd6244b1fdb5ae968dceb5839d21baa4b4c7d78220"
+      }
+    }
+  },
+  "implemented_behavior": {
+    "service": "Kit-local preparation after reopen reads the latest persisted manifest with strict identity/profile/job lineage validation, then keeps any artifact-level invalid names. When the candidate manifest is itself strict-valid and bound-resolves every formerly invalid artifact to a non-missing verified artifact, it may append a new immutable manifest version; identity tampering or a candidate that leaves any formerly invalid artifact missing/invalid still raises 409 APPLICATION_KIT_MANIFEST_CHANGED and appends nothing. Identical retries of a valid latest manifest still reuse that version; an invalid latest manifest is never returned as an idempotent success. Old invalid manifest versions remain immutable, partial-readback readable and non-downloadable for invalid follow-up while still-valid selected artifacts and follow-up gating stay intact.",
+    "ui": "No UI component change was needed: the kit-local UI consumes the regenerated 200 manifest response, replaces the partial invalid readback with the new version, clears the integrity-check failure marker, enables exact artifact downloads from the regenerated version, and retains the operator's unsubmitted question/answer text and reviewed state.",
+    "tests": "Added a new SQLite reopened reviewed-answer regeneration regression in test_application_kit_binding_integrity_465.py and advanced existing route/binding/PostgreSQL corruption tests so manifest-only corruption or valid changed document digests append a repaired immutable version while identity tampering, malformed document digests and unresolved/missing artifacts remain 409 refusals. Kept the existing mounted browser partial-refusal test on an unresolvable malformed cover digest, added a mounted browser regeneration test and added a web component regeneration test."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_invalid_answer_artifact_regenerated_by_reviewed_edit_advances_lineage",
+      "before_fix": "FAIL: reopened partial draft_answers invalid readback returned 200, but reviewed-answer preparation returned 409 APPLICATION_KIT_MANIFEST_CHANGED instead of appending a repaired version",
+      "after_fix": "PASS: reopened partial readback reports invalid_artifacts ['draft_answers'] preserving still-valid resume/cover/follow_up; reviewed-answer prepare returns 200 manifest version 2 with bound draft_answers version 2 exact bytes/download, unchanged still-valid artifacts and lineage; old version 1 stays immutable partial; follow-up download for versions 1 and 2 returns exact bytes before job change and 409 APPLICATION_KIT_FOLLOW_UP_CHANGED after job title change; manifests [1,2], application PREPARED with no operations/attempts"
+    },
+    {
+      "test": "existing safety tests advanced in tests/unit/test_application_kit_manifest_route_465.py, tests/unit/test_application_kit_binding_integrity_465.py and tests/integration/test_application_kit_manifest_postgres_465.py",
+      "before_fix": "Strict latest-manifest validation blocked every append when any artifact was invalid; new regeneration expectations failed against baseline 409",
+      "after_fix": "PASS: identity tampering, malformed document digests and unresolved/missing formerly invalid artifacts remain 409 refusals; valid changed document digest or manifest-only corruption appends a strict-valid repaired immutable version while preserving the older corrupt/invalid revision partial readback, non-normalized invalid entries, still-valid selected artifacts and lineage; corrupt follow-up regenerates valid download in version 2 while version 1 follow-up remains 409 MANIFEST_CHANGED and version 2 becomes 409 FOLLOW_UP_CHANGED after job change"
+    },
+    {
+      "test": "apps/web/src/application-kit-review.test.tsx::replaces a partial invalid readback with the regenerated version and keeps reviewed text",
+      "before_fix": "New UI regression written with the behavior change (backend baseline red reproduced above)",
+      "after_fix": "PASS: partial draft_answers integrity failure initially hides Draft answers download; reviewed edit POST with expected_manifest_version 1 returns manifest version 2, clears the integrity-check marker, enables Draft answers download, and retains operator question/answer text, checked review and 1 reviewed answer"
+    },
+    {
+      "test": "tests/browser/test_application_kit_reviewed_answers_465.py::test_reopened_invalid_answer_artifact_regenerated_by_reviewed_edit_advances_lineage",
+      "before_fix": "New mounted witness written with the behavior change (backend baseline red reproduced above)",
+      "after_fix": "PASS: reopened partial UI shows Draft answers integrity failure and hides draft download while Tailored resume/Cover letter/Follow-up downloads work; reviewed-answer Prepare returns 200 manifest version 2, UI shows Saved kit version 2 without integrity failure, Draft answers download matches exact edited bytes, question/answer fields and checked review are retained; old version 1 partial readback stays intact; follow-up downloads v1/v2 exact then 409 APPLICATION_KIT_FOLLOW_UP_CHANGED after job title change; only one POST write, no submission controls, manifests [1,2], application PREPARED with no operations/attempts"
+    },
+    {
+      "test": "tests/browser/test_application_kit_reviewed_answers_465.py::test_reopened_partial_invalid_artifact_readback_retains_valid_artifacts_and_edits",
+      "before_fix": "Previously used a valid changed cover digest; under regeneration semantics that would succeed instead of refusing",
+      "after_fix": "PASS: corruption changed to an unresolvable malformed cover digest so candidate cover artifact stays missing/generation_failed and reviewed Prepare still refuses 409 APPLICATION_KIT_MANIFEST_CHANGED while retaining valid artifacts, bytes, version lineage and operator text"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead 092a5992658b0e779a6b3a50c673c029e91b814d",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_invalid_answer_artifact_regenerated_by_reviewed_edit_advances_lineage (before fix)",
+      "result": "FAIL: AssertionError 409 == 200, response code APPLICATION_KIT_MANIFEST_CHANGED (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "63 passed in 67.30s (includes new regeneration regression and advanced route/binding safety tests)"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 67 tests passed in 31.11s"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 420 ms: typecheck + Vite; dist/assets/index-D6XKLzkD.js 1,842.52 kB (sha256 a9e70b49769a91c2e5488ccd6244b1fdb5ae968dceb5839d21baa4b4c7d78220); existing >500 kB advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 14.09s"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease (11 tests: manifest, downloads, download failures, prepare recovery, readback recovery, durable reopen, reviewed answers x5 including reopened partial refusal and reopened reviewed-answer regeneration)",
+      "result": "11 passed in 100.67s on exact head; slot-1 claimed 2026-12-28T14:20:01Z and released test_exit=0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider; log H:/DEV/MJobs-campaign/handoffs/pr2350-092a5992-browser.txt"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "4 passed, 6 subtests passed in 9.64s; named slot-1 claimed 2026-12-28T14:23:42Z; fixture mjobs-fixture-e1dd338ec9bf container 487191ecda005bfb52c5c64d807c01051af7b5b13ebec7b9b96d063b0e6632aa image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:35871; Disposed; guard audit exit 0 and 0 bytes; slot released test_exit=0; logs under H:/DEV/MJobs-campaign/handoffs/pr2350-092a5992-pg*.txt"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit 092a5992658b0e779a6b3a50c673c029e91b814d",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 6 source files"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "apps/web/src/application-kit-review.test.tsx",
+      "services/applications/kit_manifest.py",
+      "tests/browser/test_application_kit_reviewed_answers_465.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py",
+      "tests/unit/test_application_kit_manifest_route_465.py"
+    ],
+    "prior_ui_component_reused_unchanged": "apps/web/src/application-kit-review.tsx remains at the prior committed partial-readback UI behavior; no UI component bytes changed in this slice.",
+    "excluded_paths_touched": [],
+    "excluded_note": "No #148 generator, #1 readback, supporting-documents, shared discovery, supporting-document, shared endpoint or unrelated inherited path changed.",
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "observed_hold_heads": {
+      "2299": "05117977e308b805777bc0f51481da30f3c80196",
+      "2269": "a22be4973abbca424adfd6c38a4ade6c6cfe6077",
+      "2019": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "2205": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5"
+    },
+    "open_prs_before_update": 52,
+    "publication_capacity": 64,
+    "pr_2205_ordering_boundary": "Held PR #2205 and its answer-approval ordering were left untouched; kit_manifest changed only kit-local manifest preparation/regeneration eligibility."
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

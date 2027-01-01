@@ -2341,6 +2341,10 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             if settle_thread is not None:
                 settle_thread.join(5)
             self.control.close_event.wait(2)
+        # The released worker still opens the database file. Let it finish before
+        # cleanup removes the temporary directory.
+        self.assertTrue(self.control.close_event.wait(10),
+                        "late-created connection was not closed")
 
     def test_database_timeout_has_fixed_safe_classification(self):
         error = DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT")

@@ -209,7 +209,7 @@ class EmployerVerificationOptInHarnessBrowserTests(unittest.TestCase):
                             "/profiles/" + profile_id + "/job-inventory"})
                         response = context.request.get(origin + path)
                         self.assertEqual(response.status, 200)
-                        return response.json()
+                        return ui_e2e._response_json(response)
 
                     def normal_save():
                         page.get_by_role("button", name="Save profile", exact=True).click()

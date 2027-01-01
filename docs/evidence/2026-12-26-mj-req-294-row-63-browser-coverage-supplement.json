@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_row_browser_coverage_receipt",
+  "recorded_at_utc": "2026-12-26T12:48:34Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "deliverable": {
+    "number": 63,
+    "title": "Browser tests",
+    "requirements": ["MJ-REQ-133", "MJ-REQ-213", "MJ-REQ-224", "MJ-REQ-255", "MJ-REQ-256"],
+    "disposition": "PARTIAL",
+    "promotion": "none",
+    "literal_manifest_path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+    "literal_manifest_git_blob": "91c15c615c61daa451d2e0dd2023b351b44edea4",
+    "open_gaps_preserved": "MJ-REQ-133 browser recovery/breadth and MJ-REQ-224 provider/browser contract coverage remain PARTIAL; item-level browser-test criteria are not proved on one exact candidate."
+  },
+  "base_and_scope": {
+    "reviewed_checkpoint_commit": "c45462b4f97dcbf48491a61bb4157c4aa988f49d",
+    "reviewed_checkpoint_tree": "c493c0552afeedf0896f4c99e49ae38cf75375c7",
+    "reviewed_checkpoint_ref_unchanged": true,
+    "source_revision_for_evidence": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "live_origin_main_at_packaging": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_difference": "c454 adds only prior supplemental evidence files and planning/acceptance/MJ-REQ-294-deliverables.json rows relative to 03f41d965; product source and test files are unchanged.",
+    "packaging_commit_scope": "one new dated supplemental docs/evidence receipt only; no manifest, canonical matrix, index, source, test, issue, PR, hosted workflow, provider, or release change",
+    "publication": "unpublished local docs-only commit; not pushed",
+    "browser_tests_rerun_during_packaging": false
+  },
+  "existing_213_protected_ci_proof_citation": {
+    "cited_path": "docs/evidence/2026-12-26-mj-req-294-deliverable-63-browser-proof.md",
+    "cited_path_git_blob": "e0945504de2a51b1856f857294794c437fe8a4b1",
+    "cited_path_sha256": "bd1be9c954318ead26c339a99f71a34f7bb86c310b5fb9629b32aec08b2d1aa6",
+    "note_changed_or_duplicated": false,
+    "proof_summary": {
+      "run_id": 51942623519,
+      "event": "merge_group",
+      "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "job_id": 160596524556,
+      "artifact_id": 17909539697,
+      "artifact_name": "settings-browser-results",
+      "artifact_digest": "sha256:c3d3c1a99d09a27eaced19355c08c110117495bd00330c9059b058c0c2510bdf",
+      "junit_sha256": "93e24e844bf385820ccc697d170e0043d624c33e66a52eed303c69d2ba407458",
+      "test_node": "tests/browser/test_full_application_e2e_213.py::FullApplicationE2EBrowserTests::test_job_b_to_reviewed_single_mock_confirmation_survives_reopen",
+      "testcase_time_seconds": 19.643,
+      "result": "PASS"
+    }
+  },
+  "local_pinned_mounted_pass_receipt": {
+    "receipt_type": "local_pinned_mounted_browser_nodes",
+    "result": "PASS",
+    "revision": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "execution_mode": "serial targeted headless Chromium nodes; synthetic loopback SQLite/API/mock fixtures; non-local requests aborted; MJOBS_OPERATION_MODE=FIXTURE; external submission OFF",
+    "worktree_tracked_state": "clean",
+    "command_template": "python -m pytest -q -p no:cacheprovider --tb=short --junitxml=<private-local-receipt> <test_id>",
+    "toolchain": {
+      "python": "3.12.10",
+      "playwright": "1.63.0",
+      "pytest": "9.0.3",
+      "sqlalchemy": "2.1.1",
+      "fastapi": "0.142.1",
+      "uvicorn": "0.54.0",
+      "node": "v24.21.0",
+      "npm": "11.19.0",
+      "npm_install": "npm ci --offline --no-audit --no-fund --prefix apps/web (232 locked packages)",
+      "web_build": "npm run build --prefix apps/web (tsc --noEmit; vite 8.4.4)",
+      "web_build_assets": {
+        "apps/web/dist/index.html": "built non-empty",
+        "apps/web/dist/assets/index-CQcYaQye.css": "sha256:ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d",
+        "apps/web/dist/assets/index-m9WMXJ5T.js": "sha256:86d00b03768c83cb00e32c8703e76eb40d0cad35112d3c82b4027e6e38f30464"
+      }
+    },
+    "nodes": [
+      {
+        "requirement_id": "MJ-REQ-133",
+        "test_file": "tests/browser/test_dynamic_application_fields_root_flow.py",
+        "test_file_git_blob": "3e66c64fe3686c8bf20340fc7175c7d438484fb8",
+        "test_file_sha256": "7d7befe00f61dd4993a460cf8a02d015c107fd74dc0ad30147b8b54f451f8388",
+        "test_id": "tests/browser/test_dynamic_application_fields_root_flow.py::DynamicApplicationFieldsRootFlowTests::test_prepared_mock_application_supports_local_dynamic_review_and_reload",
+        "result": "PASS",
+        "summary": "1 passed in 8.76s",
+        "junit_receipt": {
+          "tests": 1,
+          "errors": 0,
+          "failures": 0,
+          "skipped": 0,
+          "time_seconds": 8.766,
+          "node_time_seconds": 7.686,
+          "sha256": "b6b40137eedd8534ad17d0c16039566e0bd63afabbb6a0ccb3f4e603c7b14539"
+        },
+        "criteria_covered": [
+          "conditional questions: State or province is hidden until Country is set to United States, then appears",
+          "dependent dropdowns: State or province options are derived from Country (two options for United States) and Oklahoma is selectable",
+          "new fields appearing after answers: selecting Country reveals the conditional field in the mounted review form",
+          "optional sections: Show optional section reveals Additional details, saves a reviewed note, and restores it after browser reopen",
+          "repeatable experience rows: Add Work history creates and reviews a repeatable row before device-draft save, with review state pruned after reopen",
+          "local review safety: only GET requests to the loopback API, external requests rejected, sensitive/manual-review handling and cleared device draft verified"
+        ],
+        "uncovered_cases": [
+          "tests/browser/test_dynamic_application_fields_root_flow.py::test_repeatable_selects_require_current_choices_and_fresh_reviews is a separate tracked mounted node and was not run under the two-focused-node cap",
+          "tests/browser/test_dynamic_form_134_review.py::DynamicForm134MountedTests::test_interactive_country_shapes_stay_read_only_and_bounded and test_mounted_known_rows_require_explicit_ordered_scoped_consent were not run",
+          "live ATS/provider dynamic forms and broader dynamic-form browser recovery/breadth remain unproven"
+        ]
+      },
+      {
+        "requirement_id": "MJ-REQ-255",
+        "test_file": "tests/browser/test_responsive_design_sustain_256.py",
+        "test_file_git_blob": "52e635a3ba4f48d80d4ad5cbdad69dd567296c94",
+        "test_file_sha256": "4b3227c64da104f2384c0a3b283413ef90d141c24f2dfc1f10db27c953fe50e3",
+        "test_id": "tests/browser/test_responsive_design_sustain_256.py::ResponsiveJobsBrowserTests::test_jobs_fit_desktop_tablet_and_mobile_with_keyboard_selection",
+        "result": "PASS",
+        "summary": "1 passed, 6 subtests passed in 10.45s",
+        "junit_receipt": {
+          "tests": 7,
+          "errors": 0,
+          "failures": 0,
+          "skipped": 0,
+          "time_seconds": 10.447,
+          "node_time_seconds": 9.105,
+          "sha256": "e990c99615ec50b5fae8893ecf6646608e20a90a9e677b3b231cdd563544d897"
+        },
+        "criteria_covered": [
+          "desktop primary target: two columns at 1440x1000 and 1101x1112, with both synthetic jobs and detail visible",
+          "basic tablet/mobile usability: one column at 1100x1112, 860x1112, 834x1112, and 390x844",
+          "responsive containment: document scrollWidth never exceeds viewport width at any tested viewport",
+          "list/detail selection and keyboard focus/activation via Tab, Shift+Tab, Enter, and Space at every tested viewport",
+          "request guard: only local reads and the two exact read-only resume-alignment-preview POST routes are admitted; no submission"
+        ],
+        "uncovered_cases": [
+          "synthetic Jobs list/detail and shared shell only; other routes and broader device/OS/browser matrices were not rerun",
+          "whole hosted browser-regression suite success remains unproven"
+        ]
+      },
+      {
+        "requirement_id": "MJ-REQ-256",
+        "test_file": "tests/browser/test_first_run_wizard.py",
+        "test_file_git_blob": "acc0b4a1a21707fb85d4e93a6fcbe08b5b5a4b41",
+        "test_file_sha256": "d8d331c230dfdecef0d1c94b83c506366fcd652c9a30d7e881fb7aa958509661",
+        "test_id": "tests/browser/test_first_run_wizard.py::FirstRunWizardBrowserTests::test_wizard_runs_profile_scoped_saved_search_and_reads_back_history",
+        "result": "PASS",
+        "summary": "1 passed in 34.93s",
+        "junit_receipt": {
+          "tests": 1,
+          "errors": 0,
+          "failures": 0,
+          "skipped": 0,
+          "time_seconds": 34.930,
+          "node_time_seconds": 33.738,
+          "sha256": "37a24becf9085cf9bebe9cf0d4d005e1c62714a39fc64d44e10f11369e64bf2d"
+        },
+        "criteria_covered": [
+          "semantic HTML: visible main and level-1 heading, named First-run setup region with 10 listitems, native form controls and status roles",
+          "proper labels: labelled profile, search, source, board-token, resume and employer controls exercised through accessible get_by_label queries",
+          "keyboard access: real Tab traversal reaches controls with :focus-visible and positive computed outlineWidth; Tab, Shift+Tab, Arrow, Home, Enter and Space operate selects/buttons; Enter on wizard actions does not navigate or submit",
+          "ARIA where appropriate: aria-current=page on Profile and Sources navigation and named/status/group roles asserted",
+          "synthetic loopback fixture workflow with FIXTURE operation mode and external_submission_enabled false"
+        ],
+        "uncovered_cases": [
+          "first-run wizard flow only; no WCAG certification, screen-reader interoperability, or exhaustive accessibility audit is claimed",
+          "component accessibility tests apps/web/src/selectable-card.test.tsx, apps/web/src/search-profile-suggestions.accessibility.test.tsx and apps/web/src/first-run-wizard.test.tsx were not rerun during packaging",
+          "the already proven MJ-REQ-255 responsive/keyboard node was not repeated",
+          "whole hosted browser-regression suite success remains unproven"
+        ]
+      }
+    ]
+  },
+  "hosted_224_unit_integration_receipt": {
+    "receipt_type": "hosted_exact_main_unit_integration",
+    "requirement_id": "MJ-REQ-224",
+    "issue": 225,
+    "result": "PASS_FOR_ACCEPTED_UNIT_INTEGRATION_SCOPE_ONLY",
+    "scope_amendment_path": "docs/evidence/2026-12-25-mj-req-224-scope-amendment.md",
+    "scope_amendment_git_blob": "e328b20c61e93bbe33fcf0fa38e92bafb9add1b1",
+    "source_revision": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "run_id": 51942623519,
+    "event": "merge_group",
+    "conclusion": "success",
+    "ci_required": "success",
+    "totals": {
+      "files": 26,
+      "tests": 364,
+      "passed": 364,
+      "failed": 0,
+      "skipped": 0
+    },
+    "artifacts": [
+      {"id": 17909683042, "name": "unit-results", "digest": "sha256:8845b446e62f0268d6ac4b17156bd9f41e5e8c26fbc312a55305381fd3b9d50e", "extracted_xml": "unit-results/unit.xml", "extracted_xml_sha256": "ee4c5bcdb4c8f67887473feba423fb31b94efa8c838fb882437065cfe3626909"},
+      {"id": 17910582274, "name": "integration-results-0", "digest": "sha256:a8a3e827c3f2e0dbb59ff0b9cedd5b7f7b5f029c98795ed3d45b66ba37499a34", "extracted_xml": "integration-results-0/integration-0.xml", "extracted_xml_sha256": "3d88c05516ce9a9e43f4e03bdc0d8fcf43c81aaab93abda8d667717a52264167"},
+      {"id": 17910207883, "name": "integration-results-1", "digest": "sha256:45e07d379b861d66a6ec89a132e1410e7f22a029a2ab57632b9356a6ef881557", "extracted_xml": "integration-results-1/integration-1.xml", "extracted_xml_sha256": "6ff5391ab8637e54af9dd38927ef90c241d9a549db9b768888087a37b2985cd7"},
+      {"id": 17910127376, "name": "integration-results-2", "digest": "sha256:6dad81e2fb09c20cdad3faff586f0fd937f63f67ed69e2a47af65bbd48f5e58e", "extracted_xml": "integration-results-2/integration-2.xml", "extracted_xml_sha256": "a87c674359dde8f4ca249047642a074fbfbf03a3e908a2c70f70259d691635f8"},
+      {"id": 17911205074, "name": "integration-results-3", "digest": "sha256:75b043036ffecfb30b4f00761fee1641516b73fb00c47a7d86428fb56080936a", "extracted_xml": "integration-results-3/integration-3.xml", "extracted_xml_sha256": "5580fe5ad8f76011ddef3f7df9a4fd40ea6c74dcbbf01c6a5c8699f411321970"},
+      {"id": 17910875527, "name": "integration-results-4", "digest": "sha256:7e978eb2fb00c2e6cd48c025ece4e3c5db932ea3a2aa6bf150b6fe13273bda6c", "extracted_xml": "integration-results-4/integration-4.xml", "extracted_xml_sha256": "0adf6bc17aa1ee5cd38bfe3a9c840cb6d54d368ffdf58e495fe28cafff888ea6"},
+      {"id": 17910626578, "name": "integration-results-5", "digest": "sha256:633340219229911980dd9731aeb495629cb4fd22bd8b9abf900028cfb14b1d12", "extracted_xml": "integration-results-5/integration-5.xml", "extracted_xml_sha256": "8e0fc5af0729de37faf6a3101cf6e8b3c6ec44596c22a52a1e9e07e682479ec9"},
+      {"id": 17910193271, "name": "integration-results-6", "digest": "sha256:ece86d81b9828469a8a01eea6d1c76d3077ad0afd4ca0e1f5b4e4b5595440c32", "extracted_xml": "integration-results-6/integration-6.xml", "extracted_xml_sha256": "78b9f95349435a8947a94cbdb427e635a257b66b5b83461e1565e2d567734722"},
+      {"id": 17910282795, "name": "integration-results-7", "digest": "sha256:b1bed8253a6b7280b87c91a560001b025192e33959a6cb5d5c8a8e96214b0056", "extracted_xml": "integration-results-7/integration-7.xml", "extracted_xml_sha256": "b12c1adb1b19bfec01bbcaca0a5af6c984f1e6f7782cbd8abf146b8186f1e706"}
+    ],
+    "files": [
+      {"path": "tests/unit/test_application_adapter_contract.py", "tests": 75, "passed": 75, "failed": 0, "skipped": 0, "git_blob_sha1": "60f1b73e9c8f8bd8efc20a27e593cb2415085947"},
+      {"path": "tests/unit/test_application_adapter_contract_matrix_225.py", "tests": 99, "passed": 99, "failed": 0, "skipped": 0, "git_blob_sha1": "923e6851c05b6b3556ad1561f045eca9cc6e7458"},
+      {"path": "tests/unit/test_application_adapter_contract_sustain_225.py", "tests": 4, "passed": 4, "failed": 0, "skipped": 0, "git_blob_sha1": "8f27373b9f37ec8b89b4b3b88ddaf2b32f8d38d4"},
+      {"path": "tests/unit/test_adapter_capability_225.py", "tests": 2, "passed": 2, "failed": 0, "skipped": 0, "git_blob_sha1": "eca76ec192139a59368905e17b77d07dace455d4"},
+      {"path": "tests/unit/test_application_adapter_fill_confirmation_225.py", "tests": 25, "passed": 25, "failed": 0, "skipped": 0, "git_blob_sha1": "db9cbfa3ac85d50b92840dbe5f8659101d827eca"},
+      {"path": "tests/unit/test_application_adapter_inspection_failure_225.py", "tests": 1, "passed": 1, "failed": 0, "skipped": 0, "git_blob_sha1": "5d1f27f8fc0a6a04f7daad319820b13cefd2b808"},
+      {"path": "tests/unit/test_application_adapter_registry_parity_225.py", "tests": 24, "passed": 24, "failed": 0, "skipped": 0, "git_blob_sha1": "a37b79eed4d52d1ccb333215cf93a01b7b5df4fd"},
+      {"path": "tests/unit/test_application_adapter_safety_225.py", "tests": 2, "passed": 2, "failed": 0, "skipped": 0, "git_blob_sha1": "c3c654ed0419568abff68e5b1f0e837e8331a1c6"},
+      {"path": "tests/unit/test_dayforce_adapter_contract_361.py", "tests": 11, "passed": 11, "failed": 0, "skipped": 0, "git_blob_sha1": "cfa4a8884459f25f89b3bc414825bf13d6e4af2a"},
+      {"path": "tests/unit/test_jobvite_adapter_contract_358.py", "tests": 12, "passed": 12, "failed": 0, "skipped": 0, "git_blob_sha1": "9f1fe902bdc6f6edc126acb7a360c94da072886d"},
+      {"path": "tests/unit/test_taleo_adapter_contract_360.py", "tests": 12, "passed": 12, "failed": 0, "skipped": 0, "git_blob_sha1": "ddb8f7dcf9549041d4be305ca895f375da23eea3"},
+      {"path": "tests/unit/test_successfactors_adapter_contract_359.py", "tests": 12, "passed": 12, "failed": 0, "skipped": 0, "git_blob_sha1": "cc6beea22758c75ad5630e51884ed4d7d987e7a1"},
+      {"path": "tests/unit/test_bamboohr_adapter_354_contract.py", "tests": 5, "passed": 5, "failed": 0, "skipped": 0, "git_blob_sha1": "1e86aa1c1a0f61ff71ded18eb83d5bf562cc9684"},
+      {"path": "tests/unit/test_generic_html_adapter_355_contract.py", "tests": 8, "passed": 8, "failed": 0, "skipped": 0, "git_blob_sha1": "32ece030082ba4185fe102f0d84900b912992f31"},
+      {"path": "tests/unit/test_icims_adapter_357.py", "tests": 8, "passed": 8, "failed": 0, "skipped": 0, "git_blob_sha1": "c43ca1d075c2c76c874cd6a98d64d9bbdc975407"},
+      {"path": "tests/unit/test_teamtailor_adapter_contract_352.py", "tests": 7, "passed": 7, "failed": 0, "skipped": 0, "git_blob_sha1": "28d171920988711f9cae862d91f8cbcb258e78dd"},
+      {"path": "tests/unit/test_workday_application_adapter.py", "tests": 21, "passed": 21, "failed": 0, "skipped": 0, "git_blob_sha1": "ee3e56c5bf19a425fa560a482ae02664610db313"},
+      {"path": "tests/integration/test_adapter_contract_gap_225.py", "tests": 5, "passed": 5, "failed": 0, "skipped": 0, "git_blob_sha1": "dcf7e34f5a83aed63cbfa237cc7f203c9074dd05"},
+      {"path": "tests/integration/test_recruitee_controlled_fill_confirmation_225.py", "tests": 7, "passed": 7, "failed": 0, "skipped": 0, "git_blob_sha1": "81a53fbf2cea1ea265665705413c727774347051"},
+      {"path": "tests/integration/test_smartrecruiters_controlled_flow_225.py", "tests": 3, "passed": 3, "failed": 0, "skipped": 0, "git_blob_sha1": "2cb5240de911a5ff8defe17ddae9aef4efa5d13e"},
+      {"path": "tests/integration/test_workable_controlled_flow_225.py", "tests": 2, "passed": 2, "failed": 0, "skipped": 0, "git_blob_sha1": "734f88e68a716af7c8a98d88c28fe74b4b9dbbde"},
+      {"path": "tests/integration/test_breezy_controlled_flow_225.py", "tests": 2, "passed": 2, "failed": 0, "skipped": 0, "git_blob_sha1": "55453a3b0ca64803b4d76fbe1937bf72864ecd90"},
+      {"path": "tests/integration/test_greenhouse_controlled_flow_225.py", "tests": 1, "passed": 1, "failed": 0, "skipped": 0, "git_blob_sha1": "0717783fce19b002ca5ebbeb5d73c0293a50b470"},
+      {"path": "tests/integration/test_ashby_owned_dry_run_225.py", "tests": 13, "passed": 13, "failed": 0, "skipped": 0, "git_blob_sha1": "a220ed9faea17a53df3f0610d1b054edbc6a5067"},
+      {"path": "tests/integration/test_smartrecruiters_durable_review_225.py", "tests": 1, "passed": 1, "failed": 0, "skipped": 0, "git_blob_sha1": "84c166f90393d51cf1a8fb84fdff310be40213b0"},
+      {"path": "tests/integration/test_confirmation_readback_225.py", "tests": 2, "passed": 2, "failed": 0, "skipped": 0, "git_blob_sha1": "0f0cae3c8c05d1bc928fa01f1f27980f0247f594"}
+    ],
+    "seven_full_stage_adapters": ["Ashby", "Breezy", "Greenhouse", "Lever", "Recruitee", "SmartRecruiters", "Workable"],
+    "nine_review_handoff_adapters": ["BambooHR", "Dayforce", "generic HTML", "iCIMS", "Jobvite", "Oracle Taleo", "SuccessFactors", "Teamtailor", "Workday"],
+    "missing_mounted_journey": "No exact-head mounted SPA seven-adapter seven-stage browser journey exists in the authorized artifacts. The 364 tests are unit/integration scope-amendment proofs (including controlled-fixture headless Chromium integration flows); exact-head artifacts contain no tests/browser adapter nodes. Tracked tests/browser adapter files are direct adapter DOM/fixture tests rather than app-mounted journeys, and mounted adapter-adjacent SPA tests such as generic controlled-dry-run or Lever form review cover only a subset of providers/review paths, were not run, and are not accepted MJ-REQ-224 seven-adapter proof.",
+    "uncovered_cases": [
+      "seven full-stage adapters require mounted browser coverage of ATS detection, navigation, field fill, upload, question handling, validation and confirmation; the mounted journey is missing",
+      "all nine review-handoff adapters lack a mounted SPA review-handoff browser journey on the exact head",
+      "live ATS/provider behavior remains NOT_RUN and outside the accepted 1.0 scope"
+    ]
+  },
+  "hosted_browser_regression_and_row_status": {
+    "hosted_browser_regression_success_unproven": true,
+    "exact_head_browser_regression_run_found": false,
+    "latest_observed_main_browser_regression_runs": [
+      {"run_id": 51811238704, "head_sha": "675e8e782833f5fb48f2507a3105e423653c1509", "event": "workflow_dispatch", "conclusion": "failure"},
+      {"run_id": 51804995142, "head_sha": "604da263c73f6e74f97b1679608726329f7ed5ec", "event": "schedule", "conclusion": "failure"},
+      {"run_id": 51776728468, "head_sha": "a40008ad9c02ae963a396c5986ba6bb03a037868", "event": "workflow_dispatch", "conclusion": "failure"}
+    ],
+    "row_63_status": "PARTIAL",
+    "row_63_canonical_changed": false,
+    "whole_browser_test_requirement_unproven": true
+  },
+  "verification": {
+    "source_paths_verified_at_checkpoint": true,
+    "artifact_and_junit_hashes_verified": true,
+    "browser_tests_not_rerun_for_packaging": true,
+    "commands": [
+      {"command": "python -m tools.verification.deliverables", "result": "PASS: MJ-REQ-294 deliverables valid, PASS=26 PARTIAL=44 NOT_RUN=0 (tests not executed); row 63 remains PARTIAL"},
+      {"command": "python -m tools.ci.check_repository", "result": "PASS: Public repository policy 0 errors"},
+      {"command": "git diff --check", "result": "PASS"}
+    ]
+  }
+}

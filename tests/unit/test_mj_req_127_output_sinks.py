@@ -95,8 +95,10 @@ def test_gmail_marker_requires_unmodified_message_listing(caplog, change):
     mailbox = gmail.GmailReadonlyMailbox(
         client_id=CANARY, client_secret=CANARY, refresh_token=CANARY, client_factory=factory,
     )
+    unrelated_message = "unrelated gmail.googleapis.com probe"
     with caplog.at_level(logging.DEBUG):
         assert mailbox.scan() == {"headers_scanned": 0, "candidates": []}
+        logging.getLogger("synthetic.unrelated").info(unrelated_message)
     assert len(seen) == 2 and seen[1].method == "GET"
     assert seen[1].headers["Authorization"] == "Bearer " + CANARY
     expected_url = httpx.URL(
@@ -128,7 +130,7 @@ def test_gmail_marker_requires_unmodified_message_listing(caplog, change):
     expected_messages = [
         "Private HTTP POST HTTP/1.1 200 OK",
         "Private HTTP GET HTTP/1.1 200 OK",
-    ] + ([] if change else [marker])
+    ] + ([] if change else [marker]) + [unrelated_message]
     assert sorted(record.getMessage() for record in caplog.records) == sorted(expected_messages)
 
 

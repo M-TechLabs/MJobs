@@ -1,14 +1,141 @@
 """Safe, profile-scoped summaries of append-only audit history."""
 
+from datetime import datetime, timedelta, timezone
 import re
 
-from sqlalchemy import literal, or_, select
+from sqlalchemy import TIMESTAMP, and_, case, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.sql import Executable
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+
+
+def history_timestamp(value) -> datetime | None:
+    """Parse a stored ISO timestamp for truthful chronological ordering."""
+    if not isinstance(value, str) or not value:
+        return None
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def history_order_key(timestamp, event_id) -> tuple:
+    """Order recorded history by parsed UTC instant then stable event ID.
+
+    Undated or malformed timestamps sort before dated events in oldest-first
+    listings and after dated events in newest-first listings, with ties broken
+    by the stable event ID rather than raw timestamp text.
+    """
+    parsed = history_timestamp(timestamp)
+    if parsed is None:
+        return (0, datetime.min.replace(tzinfo=timezone.utc), event_id)
+    return (1, parsed, event_id)
+
+
+_HISTORY_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_HISTORY_SQL_FUNCTION = "mjobs_history_epoch_microseconds"
+_HISTORY_TZ_SUFFIX = (
+    r"(?:Z|[+-][0-9]{2}(?::[0-9]{2}(?::[0-9]{2})?|[0-9]{2}(?:[0-9]{2})?)?)$"
+)
+
+
+def _history_epoch_microseconds(value):
+    parsed = history_timestamp(value)
+    if parsed is None:
+        return None
+    return (parsed - _HISTORY_EPOCH) // timedelta(microseconds=1)
+
+
+def _history_key_expression(connection):
+    """Build a dialect expression matching history_order_key parsed ordering."""
+    timestamp = m.audit.c.timestamp
+    if connection.dialect.name == "sqlite":
+        raw = connection.connection.driver_connection
+        raw.create_function(
+            _HISTORY_SQL_FUNCTION, 1, _history_epoch_microseconds, deterministic=True)
+        return getattr(func, _HISTORY_SQL_FUNCTION)(timestamp)
+    if connection.dialect.name == "postgresql":
+        truncated = func.regexp_replace(
+            timestamp, r"(\.[0-9]{6})[0-9]+", r"\1")
+        normalized = case(
+            (truncated.op("~")(r"[+-][0-9]{6}$"),
+             func.regexp_replace(
+                 truncated, r"([+-][0-9]{2})([0-9]{2})([0-9]{2})$",
+                 r"\1:\2:\3")),
+            (truncated.op("~")(r"[+-][0-9]{4}$"),
+             func.regexp_replace(
+                 truncated, r"([+-][0-9]{2})([0-9]{2})$",
+                 r"\1:\2")),
+            else_=truncated,
+        )
+        parsed = case(
+            (func.pg_input_is_valid(normalized, literal("timestamptz")),
+             cast(normalized, TIMESTAMP(timezone=True))),
+            else_=None,
+        )
+        min_instant = literal(
+            datetime(1, 1, 1, tzinfo=timezone.utc),
+            type_=TIMESTAMP(timezone=True),
+        )
+        max_instant = literal(
+            datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc),
+            type_=TIMESTAMP(timezone=True),
+        )
+        valid = and_(
+            timestamp.op("~")(_HISTORY_TZ_SUFFIX),
+            parsed.is_not(None),
+            parsed >= min_instant,
+            parsed <= max_instant,
+        )
+        return case(
+            (valid, parsed),
+            else_=None,
+        )
+    raise ValueError("Unsupported persistence backend")
+
+
+def _bounded_audit_rows(connection, where_clause, limit, history_key):
+    """Yield parsed-order audit rows in bounded pages without full materialization."""
+    key_is_unknown = history_key.is_(None)
+    base = select(
+        m.audit.c.id, m.audit.c.entity_id, m.audit.c.action,
+        m.audit.c.timestamp, m.audit.c.payload,
+        history_key.label("history_key"),
+    ).where(where_clause)
+    page_size = max(1, limit)
+    last_key = None
+    last_id = None
+    while True:
+        page = base.order_by(
+            case((key_is_unknown, 1), else_=0),
+            history_key.desc(),
+            m.audit.c.id.desc(),
+        ).limit(page_size)
+        if last_id is not None:
+            if last_key is None:
+                page = page.where(and_(key_is_unknown, m.audit.c.id < last_id))
+            else:
+                page = page.where(or_(
+                    key_is_unknown,
+                    history_key < last_key,
+                    and_(history_key == last_key, m.audit.c.id < last_id),
+                ))
+        rows = connection.execute(page).mappings().all()
+        if not rows:
+            return
+        yield from rows
+        if len(rows) < page_size:
+            return
+        last_key = rows[-1]["history_key"]
+        last_id = rows[-1]["id"]
+
 
 _PROFILE_EVENTS = {
     "PROFILE_SAVED": ("PROFILE_UPDATED", "Profile details updated"),
@@ -27,6 +154,30 @@ _APPLICATION_PREPARATION_EVENTS = {
     "APPLICATION_QUEUED", "APPLICATION_STARTED", "APPLICATION_FAILED",
 }
 _COMPANY_EVENTS = {"COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED"}
+_FEEDBACK_EVENTS = {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}
+_FEEDBACK_SUMMARIES = {
+    "GOOD_MATCH": "Match feedback recorded: good match",
+    "BAD_MATCH": "Match feedback recorded: bad match",
+    "TOO_SENIOR": "Match feedback recorded: too senior",
+    "WRONG_TECHNOLOGY": "Match feedback recorded: wrong technology",
+    "WRONG_LOCATION": "Match feedback recorded: wrong location",
+    "BAD_SALARY": "Match feedback recorded: bad salary",
+    "BAD_COMPANY": "Match feedback recorded: bad company",
+    "NOT_INTERESTED": "Match feedback recorded: not interested",
+}
+_FEEDBACK_DIMENSION_LABELS = {
+    "overall": "overall match",
+    "overall_fit": "overall match",
+    "seniority": "seniority",
+    "technology": "technology",
+    "location": "location",
+    "salary": "salary",
+    "company": "company",
+}
+_FEEDBACK_DIRECTION_LABELS = {
+    "INCREASE": "more weight on",
+    "DECREASE": "less weight on",
+}
 _DOCUMENT_EVENTS = {
     "resume": ("RESUME_GENERATED", "Resume prepared", "RESUME"),
     "cover-letter": ("COVER_LETTER_GENERATED", "Cover letter prepared", "COVER_LETTER"),
@@ -241,6 +392,18 @@ def _append_once(connection, profile_id: str, action: str, job_id: str,
     connection.execute(statement)
 
 
+def job_subject_snapshot(connection, job_id: str) -> dict:
+    """Capture bounded, sanitized job labels inside the event transaction."""
+    job = connection.execute(select(m.jobs.c.title, m.companies.c.name).select_from(
+        m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)).where(
+        m.jobs.c.id == job_id)).first()
+    subject, company = job if job else (None, None)
+    return {
+        "subject": _display_label(subject, "Details withheld"),
+        "company": _display_label(company, ""),
+    }
+
+
 def _snapshot_payload(connection, action: str, payload: dict) -> dict:
     """Capture only safe labels in the same transaction as their audit event."""
     if action in _COMPANY_EVENTS:
@@ -249,10 +412,8 @@ def _snapshot_payload(connection, action: str, payload: dict) -> dict:
         company: str | None = ""
     elif action in {"JOB_DISCOVERED", "JOB_MERGED", "MATCH_SCORED",
                     *_APPLICATION_PREPARATION_EVENTS}:
-        job = connection.execute(select(m.jobs.c.title, m.companies.c.name).select_from(
-            m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)).where(
-                m.jobs.c.id == payload["job_id"])).first()
-        subject, company = job if job else (None, None)
+        return {**payload, "subject_snapshot": job_subject_snapshot(
+            connection, payload["job_id"])}
     else:
         return payload
     return {**payload, "subject_snapshot": {
@@ -322,21 +483,31 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
     """Return a bounded timeline without exposing stored audit payloads."""
     store.profile(profile_id)
     limit = max(1, min(int(limit), 200))
-    events = []
+    profile_events = []
+    application_events = []
     with store.engine.connect() as connection:
-        profile_rows = list(connection.execute(select(
-            m.audit.c.id, m.audit.c.action, m.audit.c.timestamp, m.audit.c.payload,
-        ).where(m.audit.c.entity_id == profile_id,
-               m.audit.c.action.in_(_PROFILE_EVENTS)).order_by(
-            m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(limit)).mappings())
-        for row in profile_rows:
-            event_type, summary = _PROFILE_EVENTS[row["action"]]
-            if row["action"] in {"JOB_DISCOVERED", "JOB_MERGED", "MATCH_SCORED",
-                                  *_APPLICATION_PREPARATION_EVENTS, *_COMPANY_EVENTS}:
-                subject, company = _historical_labels(row["payload"])
+        history_key = _history_key_expression(connection)
+        profile_where = and_(
+            m.audit.c.entity_id == profile_id,
+            m.audit.c.action.in_([*_PROFILE_EVENTS, *_FEEDBACK_EVENTS]),
+        )
+        for row in _bounded_audit_rows(
+                connection, profile_where, limit, history_key):
+            if row["action"] in _FEEDBACK_EVENTS:
+                feedback_event = _feedback_event(row)
+                if feedback_event is not None:
+                    profile_events.append(feedback_event)
             else:
-                subject, company = "Profile", ""
-            events.append(_event(row, event_type, summary, subject, company))
+                event_type, summary = _PROFILE_EVENTS[row["action"]]
+                if row["action"] in {"JOB_DISCOVERED", "JOB_MERGED", "MATCH_SCORED",
+                                      *_APPLICATION_PREPARATION_EVENTS, *_COMPANY_EVENTS}:
+                    subject, company = _historical_labels(row["payload"])
+                else:
+                    subject, company = "Profile", ""
+                profile_events.append(
+                    _event(row, event_type, summary, subject, company))
+            if len(profile_events) >= limit:
+                break
 
         application_rows = connection.execute(select(
             m.applications.c.id, m.applications.c.target,
@@ -348,46 +519,59 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
             identity("application-tracking", profile_id, application_id): application_id
             for application_id in applications
         }
-        application_audits = connection.execute(select(
-            m.audit.c.id, m.audit.c.entity_id, m.audit.c.action, m.audit.c.timestamp,
-            m.audit.c.payload,
-        ).where(or_(m.audit.c.entity_id.in_([*applications, *tracking_entities]),
-                    m.audit.c.payload["application_context"]["profile_id"].as_string() == profile_id),
-                m.audit.c.action.in_([*_APPLICATION_EVENTS, "DOCUMENTS_PREPARED"])).order_by(
-            m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(limit)).mappings().all()
-        context_ids = {row["payload"]["application_context"].get("application_id")
-                       for row in application_audits if isinstance(row["payload"], dict)
-                       and isinstance(row["payload"].get("application_context"), dict)
-                       and isinstance(row["payload"]["application_context"].get("application_id"), str)}
-        owners = dict(connection.execute(select(m.applications.c.id, m.applications.c.profile_id).where(
-            m.applications.c.id.in_(context_ids))).all()) if context_ids else {}
-        for row in application_audits:
-            application = _application_context(row, profile_id, applications, tracking_entities, owners)
+        application_where = and_(
+            or_(
+                m.audit.c.entity_id.in_([*applications, *tracking_entities]),
+                m.audit.c.payload["application_context"]["profile_id"].as_string() == profile_id,
+            ),
+            m.audit.c.action.in_([*_APPLICATION_EVENTS, "DOCUMENTS_PREPARED"]),
+        )
+        owners = {}
+        owner_cache = {}
+        for row in _bounded_audit_rows(
+                connection, application_where, limit, history_key):
+            payload = row["payload"]
+            context = (payload.get("application_context")
+                       if isinstance(payload, dict) else None)
+            if isinstance(context, dict):
+                context_application_id = context.get("application_id")
+                if isinstance(context_application_id, str):
+                    if context_application_id not in owner_cache:
+                        owner_cache[context_application_id] = connection.execute(
+                            select(m.applications.c.profile_id).where(
+                                m.applications.c.id == context_application_id)
+                        ).scalar_one_or_none()
+                    owner = owner_cache.get(context_application_id)
+                    if owner is not None:
+                        owners[context_application_id] = owner
+            application = _application_context(
+                row, profile_id, applications, tracking_entities, owners)
             if application is None:
                 continue
             # Expose only the identity already admitted by the ownership check.
             # Legacy rows may use their current owned application, never labels.
             application_id = application.get("application_id", application.get("id"))
             action = row["action"]
-            subject, company = _historical_labels(row["payload"])
+            subject, company = _historical_labels(payload)
             mapped = _APPLICATION_EVENTS.get(action)
             if action == "DOCUMENTS_PREPARED":
-                payload = row["payload"]
                 kinds = payload.get("document_kinds") if isinstance(payload, dict) else None
                 if (isinstance(kinds, list) and 0 < len(kinds) <= len(_DOCUMENT_EVENTS)
                         and all(isinstance(kind, str) and kind in _DOCUMENT_EVENTS for kind in kinds)):
                     for kind in sorted(set(kinds)):
                         event_type, summary, suffix = _DOCUMENT_EVENTS[kind]
-                        events.append(_event(row, event_type, summary, subject, company, suffix,
-                                             application_id=application_id))
+                        application_events.append(_event(
+                            row, event_type, summary, subject, company, suffix,
+                            application_id=application_id))
                 else:
                     # Older rows did not record kinds. Current artifacts cannot
                     # establish what was generated at a historical timestamp.
                     detail = ("not recorded" if isinstance(payload, dict)
                               and "document_kinds" not in payload else "unavailable")
-                    events.append(_event(row, "DOCUMENTS_PREPARED",
-                                         f"Documents prepared (document types {detail})",
-                                         subject, company, application_id=application_id))
+                    application_events.append(_event(
+                        row, "DOCUMENTS_PREPARED",
+                        f"Documents prepared (document types {detail})",
+                        subject, company, application_id=application_id))
             elif mapped:
                 event_type, summary = mapped
                 if action == "CONFIRMED" and application["target"] == "MOCK":
@@ -396,33 +580,67 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
                     # A persisted state alone is not evidence of employer receipt.
                     continue
                 elif action == "APPLICATION_CONFIRMATION_CHECKED_V1":
-                    payload = row["payload"]
                     result = payload.get("result") if isinstance(payload, dict) else None
                     status = result.get("status") if isinstance(result, dict) else None
                     if isinstance(status, str):
                         summary = _CONFIRMATION_CHECK_SUMMARIES.get(status, summary)
-                events.append(_event(row, event_type, summary, subject, company,
-                                     application_id=application_id))
+                application_events.append(_event(
+                    row, event_type, summary, subject, company,
+                    application_id=application_id))
+            if len(application_events) >= limit:
+                break
 
-    events.sort(key=lambda event: (event["timestamp"], event["id"]), reverse=True)
+    events = profile_events + application_events
+    events.sort(key=lambda event: history_order_key(
+        event["timestamp"], event["id"]), reverse=True)
     return {"profile_id": profile_id, "events": events[:limit]}
 
 
 def _event(row, event_type: str, summary: str, subject: str, company: str,
            event_suffix: str = "", *, application_id: str | None = None) -> dict:
+    timestamp = row["timestamp"] if isinstance(row["timestamp"], str) else ""
     event = {
         "id": f"{row['id']}:{event_suffix}" if event_suffix else row["id"],
         "type": event_type,
         "summary": summary,
         "subject": _display_label(subject, "Details withheld"),
         "company": _display_label(company, ""),
-        "timestamp": row["timestamp"],
+        "timestamp": timestamp,
     }
     if (isinstance(application_id, str)
             and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", application_id)
             and not _PRIVATE_LABEL.search(application_id)):
         event["application_id"] = application_id
     return event
+
+
+def _feedback_event(row) -> dict | None:
+    """Read one profile-owned learning event without trusting its payload text."""
+    payload = row["payload"]
+    if not isinstance(payload, dict):
+        return None
+    action = row["action"]
+    if action == "MATCH_FEEDBACK":
+        category = payload.get("category")
+        if not isinstance(category, str) or category not in _FEEDBACK_SUMMARIES:
+            return None
+        summary = _FEEDBACK_SUMMARIES[category]
+    elif action == "MATCH_PREFERENCE_APPLIED":
+        dimension = payload.get("dimension")
+        direction = payload.get("direction")
+        dimension_label = (_FEEDBACK_DIMENSION_LABELS.get(dimension)
+                           if isinstance(dimension, str) else None)
+        if dimension_label is None or not isinstance(direction, str) \
+                or direction not in _FEEDBACK_DIRECTION_LABELS:
+            return None
+        summary = (
+            f"Reviewed preference applied: {_FEEDBACK_DIRECTION_LABELS[direction]} "
+            f"{dimension_label}"
+        )
+    else:
+        return None
+    subject, company = _historical_labels(payload)
+    return _event(row, action, summary, subject, company)
 
 
 def _display_label(value, fallback: str) -> str:

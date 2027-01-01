@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-021-COMPANY-WORKSPACE-POSTGRES-READBACK-20261228",
+  "recorded_at_utc": "2026-12-28T13:13:20Z",
+  "requirement_id": "MJ-REF-021",
+  "github_issue": 391,
+  "issue_title": "[MJ-REF-021] Company intelligence and advisor workspace with revision history",
+  "issue_state": "OPEN",
+  "result": "PARTIAL",
+  "scope": "Continuation of canonical PR #2367 from exact starting head bf103c4b515d581c616d5e28f6b9b3592ad9281a in the exclusive workspace H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish. Reconfirmed live base and ownership, preserved prior work, and verified the previously added in-transaction company name/alias binding and cross-profile-version restore replay assertions. Added disposable PostgreSQL 17 integration coverage in test-only commit d760f89ace27d2f7407b8af28e6983519a50c579 proving persisted generated company-context refresh, review, append-only restore, idempotent replay and reopened-store readback, plus the in-transaction company rename and shared verified alias fences and idempotent restore version conflict, all on PostgreSQL. The source implementation bytes in services/company_discovery/company_context_refresh.py are unchanged from 23ebcc326c89b5bc194d66a782d6738741397010. All five supported MJ-REF-021 company-workspace criteria remain PASS_LOCAL_SYNTHETIC with synthetic sources only; overall MJ-REF-021 remains PARTIAL because fresh independent non-author review of the changed head, hosted CI / required and PR CI secret scan on the new head, full PostgreSQL/Redis/workers connected workspace acceptance, live-deployment acceptance, and owner admission remain NOT_RUN.",
+  "reconciled_live_state": {
+    "starting_head": "bf103c4b515d581c616d5e28f6b9b3592ad9281a",
+    "protected_base_requested": "8cdb6f40857610f7ea06def7b647aec585210f02",
+    "live_origin_main_at_checks": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "protected_base_still_present": true,
+    "protected_base_is_ancestor_of_live_main": true,
+    "merge_base": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "merge_projection_at_test_head_against_live_origin_main": {
+      "command": "git merge-tree --write-tree --no-messages origin/main HEAD",
+      "live_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+      "head": "bf103c4b515d581c616d5e28f6b9b3592ad9281a",
+      "tree": "b76242cc855e57edc1d011c507c76221ecbd548b",
+      "exit_code": 0,
+      "clean": true,
+      "note": "Projection recorded at session start before the test-only commit; test-only commit adds one new file under tests/integration and does not overlap main."
+    },
+    "pr": 2367,
+    "pr_branch": "MulattoTech/dsh-0445-391-finish",
+    "pr_head_before_update": "bf103c4b515d581c616d5e28f6b9b3592ad9281a",
+    "pr_state": "OPEN, ready, Refs #391 only, no Closes",
+    "worktree_branch": "MulattoTech/dsh-0505-2367-finish",
+    "active_owner": "Exclusive Orca dispatch ctx_8b03ef8b024a / task_b04d67f6cb71 in H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish; no helper workers started."
+  },
+  "change": {
+    "commit": "d760f89ace27d2f7407b8af28e6983519a50c579",
+    "kind": "test-only",
+    "files": [
+      "tests/integration/test_company_context_refresh_postgres.py"
+    ],
+    "source_implementation_unchanged_from": "23ebcc326c89b5bc194d66a782d6738741397010",
+    "web_bytes_unchanged_since": "cfa2a5bbbd1c673749ad950c634a696ceb62fb79",
+    "tests_added": [
+      "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_persisted_revision_review_restore_and_readback_after_reopen",
+      "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_rename_during_generation_rejects_without_writing",
+      "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_shared_verified_alias_during_generation_rejects_without_writing",
+      "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_restore_replay_rejects_a_different_profile_version",
+      "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgresFixtureSafetyTests::test_rejects_non_disposable_targets_before_connecting"
+    ],
+    "coverage_summary": "Refresh persists content/source-snapshot hashes, profile version and review state on PostgreSQL; explicit review approves; restore appends a pending revision with identical content/snapshot hashes; idempotent restore replay returns the same row with rows unchanged; a reopened Store reads back full history and approved context with valid integrity, support, name binding and profile currency. The in-transaction rename and shared verified alias fences reject with COMPANY_CONTEXT_SUMMARY_INVALID without writing rows, and cross-profile-version restore replay rejects with COMPANY_CONTEXT_REQUEST_CONFLICT without changing rows. The fixture safety test rejects non-loopback and query-overriding PostgreSQL URLs before connecting."
+  },
+  "tested_revision": {
+    "source_commit": "d760f89ace27d2f7407b8af28e6983519a50c579",
+    "tested_commit": "d760f89ace27d2f7407b8af28e6983519a50c579",
+    "evidence_only_commit_on_top": true,
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish",
+    "branch": "MulattoTech/dsh-0505-2367-finish",
+    "owned_changed_files": [
+      "tests/integration/test_company_context_refresh_postgres.py"
+    ],
+    "blob_ids": {
+      "services/company_discovery/company_context_refresh.py": "6f28468d963bcb985dbb56469975cbd8e9505d01",
+      "tests/integration/test_company_context_refresh_postgres.py": "d67913c797c3f2897a8719dda3b288ce99dfe900",
+      "tests/integration/test_company_context_refresh.py": "d401a7d166428de60d306d6069f986cf3a92d4a7"
+    }
+  },
+  "executed_validation": {
+    "resource_gate": "Every targeted run was preceded by at least 8 GiB free physical memory and at most 90 percent committed memory. Observed freeGiB/committedPct pairs: 20.9/81 (focused), 22.28/80 (Vitest), 20.4/81 (build/lint), 21.3/80 (affected), 21.05/77 (additional), 19.29/74 (workspace Python preparation). The guarded PostgreSQL run used a live named slot lease with host CPU samples 68,67,67, freeGiB 19.45 and committedPct 75 at claim; after cleanup freeGiB 19.04 and committedPct 74. No desktop windows/dialogs, GUI browser, WSL action, real provider traffic, or nested workers were used.",
+    "commands": [
+      {
+        "command": "H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish -ExpectedHead d760f89ace27d2f7407b8af28e6983519a50c579",
+        "gate": {"free_physical_gb": 19.29, "committed_percent": 74},
+        "result": "PASS",
+        "details": "Lock-matched isolated Python 3.12.10 workspace venv resolved from requirements.lock and .github/test-requirements.txt; dry-run resolved no missing packages and pip check reported no broken requirements."
+      },
+      {
+        "command": "pytest -q -rs -p no:cacheprovider tests/integration/test_company_context_refresh.py tests/integration/test_company_context_refresh_postgres.py -k \"rename_during_generation or shared_verified_alias_during_generation or restore_replay_rejects or CompanyContextRefreshPostgresFixtureSafetyTests\"",
+        "gate": {"free_physical_gb": 20.9, "committed_percent": 81},
+        "result": "PASS",
+        "details": "4 passed, 3 skipped, 23 deselected, 5 subtests passed in 6.78s on exact head d760f89ace27d2f7407b8af28e6983519a50c579. The three skipped cases are the PostgreSQL cases that require a disposable MJOBS_TEST_POSTGRES_URL and were run separately under the guarded fixture below."
+      },
+      {
+        "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 15 --max-fixtures 2 -- python -m pytest -q -rs -p no:cacheprovider tests/integration/test_company_context_refresh_postgres.py",
+        "gate": {
+          "slot_lease": "H:/DEV/MJobs-campaign/slots/slot-2.lock",
+          "dispatch": "ctx_8b03ef8b024a",
+          "task": "task_b04d67f6cb71",
+          "head": "d760f89ace27d2f7407b8af28e6983519a50c579",
+          "host_cpu_samples": [68, 67, 67],
+          "free_physical_gb": 19.45,
+          "committed_percent": 75,
+          "claimed_utc": "2026-12-28T13:12:42.7122233Z",
+          "expires_utc": "2026-12-28T13:27:42.7122233Z",
+          "released_utc": "2026-12-28T13:12:53.8747832Z"
+        },
+        "result": "PASS",
+        "details": "5 passed, 5 subtests passed in 6.04s on exact head d760f89ace27d2f7407b8af28e6983519a50c579. Guarded disposable loopback PostgreSQL 17 container fabd130eaf33fc205daa9327db8e54fe66f653728488d57bc1a3fd6039fc7c0b from pinned image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:63620; per-test private schema; container disposed by guard; slot released with test_exit 0; no Redis container or full-stack Compose fixture was started."
+      },
+      {
+        "command": "pytest -q -rs -p no:cacheprovider tests/integration/test_company_context_refresh.py tests/integration/test_company_context_refresh_mount.py tests/integration/test_advisor_company_report.py tests/integration/test_company_context.py tests/integration/test_company_workspace.py",
+        "gate": {"free_physical_gb": 21.3, "committed_percent": 80},
+        "result": "PASS",
+        "details": "76 passed, 19 subtests passed in 116.14s on exact head d760f89ace27d2f7407b8af28e6983519a50c579; 0 failed, 0 skipped."
+      },
+      {
+        "command": "pytest -q -rs -p no:cacheprovider tests/unit/test_company_context_refresh_origin.py tests/unit/test_company_summary_support_101.py tests/unit/test_employer_statement_391.py tests/unit/test_company_claim_sources.py tests/integration/test_company_context_documents.py tests/integration/test_company_claim_line_breaks.py tests/integration/test_cover_letter_preview_api.py tests/integration/test_reviewed_cover_letter_prepare_binding.py",
+        "gate": {"free_physical_gb": 21.05, "committed_percent": 77},
+        "result": "PASS",
+        "details": "121 passed, 1 skipped, 1008 subtests passed in 173.01s on exact head d760f89ace27d2f7407b8af28e6983519a50c579; 0 failed. The single skip is the existing POSIX-only descriptor-relative open test in test_reviewed_cover_letter_prepare_binding.py and is reported as skipped, not passed."
+      },
+      {
+        "command": "npx vitest run src/company-generated-context.test.tsx src/company-intelligence-workspace.test.tsx src/company-advisor-report.test.tsx src/company-context-history.test.tsx --maxWorkers=1",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 22.28, "committed_percent": 80},
+        "result": "PASS",
+        "details": "4 test files passed; 61 tests passed (44 in company-generated-context.test.tsx, 5 advisor report, 10 company intelligence workspace, 2 company context history), 0 failed, 0 skipped in 23.70s on exact head d760f89ace27d2f7407b8af28e6983519a50c579; existing locked apps/web/node_modules used with no install."
+      },
+      {
+        "command": "npm run build && npm run lint",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 20.4, "committed_percent": 81},
+        "result": "PASS",
+        "details": "tsc --noEmit and locked Vite 8.4.4 production build succeeded with 253 modules transformed; existing >500 kB chunk advisory only; frontend lint PASS (515 files) on exact head d760f89ace27d2f7407b8af28e6983519a50c579."
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "PASS_ON_EVIDENCE_COMMIT",
+        "details": "Locked workspace Python validators, whitespace check and commit provenance were run on the final evidence commit on top of exact tested source head d760f89ace27d2f7407b8af28e6983519a50c579; see final handoff/receipt."
+      },
+      {
+        "command": "Full PostgreSQL/Redis/workers connected workspace acceptance (guarded full Compose fixture or deployed stack)",
+        "result": "NOT_RUN",
+        "details": "No guarded full multi-service Compose fixture or deployed PostgreSQL/Redis/workers stack was started or authorized. The synchronous generated company-context path uses only PostgreSQL and no Redis; its guarded PostgreSQL 17 persisted readback passed above. Redis/queue/scheduler/all-five-workers connected workspace acceptance remains NOT_RUN."
+      },
+      {
+        "command": "Real live-deployment acceptance",
+        "result": "NOT_RUN",
+        "details": "No deployment, production change, settings change, or live origin journey was authorized or performed; local synthetic tests are not deployment acceptance."
+      },
+      {
+        "command": "Fresh independent non-author review GO on changed exact head",
+        "result": "NOT_RUN",
+        "details": "Test commit d760f89ace27d2f7407b8af28e6983519a50c579 changed candidate bytes after prior GO bf103c4b515d581c616d5e28f6b9b3592ad9281a; another independent non-author review GO is required on the exact published head including the evidence-only commit. No self-GO is claimed."
+      },
+      {
+        "command": "Hosted CI / required and normal PR CI secret scan on changed exact head",
+        "result": "PENDING_AT_HANDOFF",
+        "details": "Ordinary non-force push of the owner branch triggers normal PR CI, including CI / required and the normal PR CI secret-scan path. No audit label, manual workflow trigger, rerun, merge queue action, or local gitleaks binary/image scan was used."
+      },
+      {
+        "command": "Owner admission and full local suite",
+        "result": "NOT_RUN",
+        "details": "Owner decision 2026-12-24 keeps issue #391 OPEN/PARTIAL after 1.0 pending owner access/credentials; canonical planning matrices remain unchanged. Full local suites are forbidden by task policy."
+      }
+    ]
+  },
+  "criteria_coverage": "All five supported MJ-REF-021 company-workspace criteria remain PASS_LOCAL_SYNTHETIC on exact tested head d760f89ace27d2f7407b8af28e6983519a50c579 with synthetic sources only. Criterion 1 remains covered by company workspace integration and Vitest tests; criterion 2 grounding/validation is additionally proven on persisted PostgreSQL generated context; criterion 3 snapshot/hash/profile-version storage and failed-refresh prior-row preservation are additionally proven on PostgreSQL plus reopened-store readback; criterion 4 undo/history/restore and 'why this fits' provenance are additionally proven on PostgreSQL including append-only restore, idempotent replay, and cross-profile-version replay rejection; criterion 5 advisor report coverage remains unchanged in affected tests. Web bytes are unchanged since cfa2a5bbbd1c673749ad950c634a696ceb62fb79. Overall MJ-REF-021 remains PARTIAL pending full PostgreSQL/Redis/workers connected workspace acceptance, live deployment, fresh exact-head independent review, hosted CI/required and PR secret scan, and owner admission.",
+  "remaining_gates": {
+    "fresh_independent_review_of_changed_head": "NOT_RUN - test-only commit d760f89ace27d2f7407b8af28e6983519a50c579 and the evidence-only commit on top changed candidate bytes after prior GO bf103c4b515d581c616d5e28f6b9b3592ad9281a; request another independent non-author reviewer on the exact published head.",
+    "hosted_ci_required_and_pr_secret_scan": "PENDING_AT_HANDOFF - observe normal PR CI / required and the normal PR CI secret-scan path on the exact non-force-pushed head; no audit/rerun/queue action.",
+    "full_postgres_redis_connected_workspace_acceptance": "NOT_RUN - guarded PostgreSQL 17 persisted company-context readback passed; full multi-service PostgreSQL/Redis/workers connected workspace fixture or deployed stack has not run.",
+    "live_deployment_acceptance": "NOT_RUN - requires an authorized deployment of the exact reviewed commit with healthy deployment identity/readiness and synthetic company-workspace journey.",
+    "owner_admission": "NOT_RUN - owner decision 2026-12-24 keeps issue #391 open after 1.0; canonical matrix remains PARTIAL and Refs #391 is used with no Closes.",
+    "full_suite": "NOT_RUN - forbidden by task policy; only focused and affected checks were run."
+  },
+  "guardrails": {
+    "synthetic_only": true,
+    "no_real_provider_calls_or_external_submission": true,
+    "no_secrets_or_settings_changes": true,
+    "no_desktop_window_or_dialog": true,
+    "no_local_gitleaks_binary_or_docker_scan": true,
+    "no_audit_rerun_or_queue_action": true,
+    "no_canonical_matrix_changes": true,
+    "owned_paths_only": [
+      "tests/integration/test_company_context_refresh_postgres.py",
+      "docs/evidence/2026-12-28-mj-ref-021-company-workspace-postgres-readback.json",
+      "planning/agent_handoffs/task_b04d67f6cb71.json"
+    ],
+    "untouched": [
+      "services/company_discovery/company_context_refresh.py (unchanged from 23ebcc326c89b5bc194d66a782d6738741397010)",
+      "#465 Application Kit paths and PR #2350",
+      "held shared UI paths and prior held 391 branches/worktrees",
+      "canonical planning/acceptance matrices",
+      "legacy C:/Tools/Diagnostics and old evidence folders"
+    ]
+  }
+}

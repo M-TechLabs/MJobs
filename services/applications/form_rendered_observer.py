@@ -274,6 +274,7 @@ def classify_accessibility_observation(snapshot) -> tuple[str | None, str]:
         return None, "OBSERVER_AX_INVALID"
     if len(snapshot) > MAX_ARIA_SNAPSHOT_CHARS:
         return None, "OBSERVER_AX_TOO_LARGE"
+    usable_reason = None
     for raw_line in snapshot.splitlines():
         line = raw_line.strip()
         if not line:
@@ -284,23 +285,30 @@ def classify_accessibility_observation(snapshot) -> tuple[str | None, str]:
         if not entry:
             return None, "OBSERVER_AX_UNCERTAIN"
         if entry.startswith("text:"):
-            if entry[5:].strip():
-                return AVAILABLE_USABLE, "AX_TEXT_PRESENT"
-            return None, "OBSERVER_AX_UNCERTAIN"
-        match = _AX_LINE_PATTERN.fullmatch(entry)
-        if match is None:
-            return None, "OBSERVER_AX_UNCERTAIN"
-        role = match.group("role")
-        name = match.group("name")
-        inline_text = match.group("text")
-        if inline_text is not None and inline_text.strip():
-            return AVAILABLE_USABLE, "AX_TEXT_PRESENT"
-        if role in _INTERACTIVE_AX_ROLES:
-            return AVAILABLE_USABLE, "AX_INTERACTIVE_ROLE_PRESENT"
-        if name is not None and name != '""':
-            return AVAILABLE_USABLE, "AX_ACCESSIBLE_NAME_PRESENT"
-        if role not in _STRUCTURAL_AX_ROLES:
-            return None, "OBSERVER_AX_UNCERTAIN"
+            if not entry[5:].strip():
+                return None, "OBSERVER_AX_UNCERTAIN"
+            reason = "AX_TEXT_PRESENT"
+        else:
+            match = _AX_LINE_PATTERN.fullmatch(entry)
+            if match is None:
+                return None, "OBSERVER_AX_UNCERTAIN"
+            role = match.group("role")
+            if role not in _STRUCTURAL_AX_ROLES and role not in _INTERACTIVE_AX_ROLES:
+                return None, "OBSERVER_AX_UNCERTAIN"
+            name = match.group("name")
+            inline_text = match.group("text")
+            if inline_text is not None and inline_text.strip():
+                reason = "AX_TEXT_PRESENT"
+            elif role in _INTERACTIVE_AX_ROLES:
+                reason = "AX_INTERACTIVE_ROLE_PRESENT"
+            elif name is not None and name != '""':
+                reason = "AX_ACCESSIBLE_NAME_PRESENT"
+            else:
+                reason = None
+        if usable_reason is None and reason is not None:
+            usable_reason = reason
+    if usable_reason is not None:
+        return AVAILABLE_USABLE, usable_reason
     return AVAILABLE_ABSENT, "AX_TREE_ABSENT"
 
 

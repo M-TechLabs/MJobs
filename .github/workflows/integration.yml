@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
+    if: github.event_name != 'pull_request'
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -60,14 +60,15 @@ jobs:
   shard:
     name: Integration / shard ${{ matrix.shard }}
     needs: changes
-    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
-    # PR runs may use the local Docker runners. Merge groups use them only when the changes job
-    # proves the group's queue is fork-free and no older live queue run routed local, and only for
-    # two shards so concurrent groups stay bounded.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
+    if: github.event_name != 'pull_request'
+    # Heavy integration never runs on pull requests. Manual main runs and merge groups may use the
+    # local Docker runners; a merge group routes all eight shards locally only when the changes job
+    # certifies the existing Docker heartbeat, a fork-free queue entry bound to this merge commit
+    # and no older live local wave. Any missing/failed certification keeps every shard hosted.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'merge_group') && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       max-parallel: 12
       matrix:
         shard: ${{ fromJSON(inputs.shards == '3' && '[0,1,2]' || inputs.shards == '4' && '[0,1,2,3]' || inputs.shards == '6' && '[0,1,2,3,4,5]' || inputs.shards == '10' && '[0,1,2,3,4,5,6,7,8,9]' || inputs.shards == '12' && '[0,1,2,3,4,5,6,7,8,9,10,11]' || '[0,1,2,3,4,5,6,7]') }}
@@ -185,46 +186,33 @@ jobs:
             outputs/ci/integration-*-collection.json
             outputs/ci/postgres-template-proof.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ${{ github.event_name == 'merge_group' && job.status == 'cancelled' && 'ignore' || 'error' }}
   required:
     name: Integration / PostgreSQL and Redis
     needs: [changes, shard]
-    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RESULT: ${{ needs.shard.result }}
-      HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}
       SHARD_COUNT: ${{ inputs.shards || '8' }}
       POSTGRES_TEMPLATE: ${{ inputs.postgres_template && '1' || '0' }}
-      DRAFT: ${{ github.event.pull_request.draft }}
     steps:
       - name: Require all integration shards to have passed
         run: |
-          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
-            echo 'Draft PR: integration shards are deferred until ready_for_review.'
-            exit 0
-          fi
-          if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
-            echo 'Documentation-only change: integration shards legitimately skipped.'
-            exit 0
-          fi
           if [ "$RESULT" != success ]; then
             echo "Integration shards did not all succeed: $RESULT"
             exit 1
           fi
           echo 'Every integration shard passed with isolated PostgreSQL and Redis.'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: env.HEAVY == 'true' && env.DRAFT != 'true'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.HEAVY == 'true' && env.DRAFT != 'true'
         with:
           pattern: integration-results-*
           path: outputs/ci/matrix
       - name: Reconcile every exact integration test identity and requested template proof
-        if: env.HEAVY == 'true' && env.DRAFT != 'true'
         run: |
           proof=()
           if [ "$POSTGRES_TEMPLATE" = 1 ]; then proof+=(--postgres-template); fi

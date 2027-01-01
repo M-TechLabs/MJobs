@@ -16,9 +16,12 @@ to the comparison. Tied timestamps remain ties, and median lag is measured from
 the earliest observation. This metric describes local observation history; it
 does not claim the employer publication time.
 
-The API response is bounded to 5,000 canonical jobs and reports the sample size
-when truncated. Application attribution requires a real profile and reads only
-that profile's saved application route.
+The API response is bounded to 5,000 canonical jobs, 50,000 sampled posting
+candidates, 100 deterministic discovery-speed source rows per response and 20
+tied source labels per job. Existing consumer keys stay unchanged; candidate
+sample counts, discovery-speed source totals and tied-source totals each report
+their own sample and truncation metadata. Application attribution requires a
+real profile and reads only that profile's saved application route.
 
 Validation:
 

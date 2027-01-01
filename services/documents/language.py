@@ -13,6 +13,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 
 _LANGUAGE_TAG = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+MAX_LANGUAGE_TAG_LENGTH = 64
 
 
 def document_language_metadata(
@@ -26,9 +27,31 @@ def document_language_metadata(
         "document_language": document_language,
     }
     for field, value in values.items():
-        if not isinstance(value, str) or not _LANGUAGE_TAG.fullmatch(value):
+        if (not isinstance(value, str)
+                or len(value) > MAX_LANGUAGE_TAG_LENGTH
+                or not _LANGUAGE_TAG.fullmatch(value)):
             raise ValueError(f"{field} must be a valid language tag")
     return {field: value.lower() for field, value in values.items()}
+
+
+def stored_language_tag(value: object) -> str | None:
+    """Read one explicit valid stored language tag without inference or translation."""
+    try:
+        return document_language_metadata(value, value)["document_language"]
+    except ValueError:
+        return None
+
+
+def stored_document_language(value: object) -> str | None:
+    """Read one explicit stored document language tag without inference or translation."""
+    return stored_language_tag(value)
+
+
+def stored_generation_document_language(generation_context: object) -> str | None:
+    """Return only the explicit document_language stored in generation_context."""
+    if not isinstance(generation_context, dict):
+        return None
+    return stored_document_language(generation_context.get("document_language"))
 
 
 def declared_application_language_metadata(

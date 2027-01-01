@@ -1,0 +1,161 @@
+{
+  "issue": 524,
+  "issue_title": "[Security] Triage CodeQL findings before public release",
+  "recorded_at_utc": "2026-12-28T20:07:10Z",
+  "status": "PARTIAL",
+  "issue_state": "OPEN",
+  "pr_linkage": "Refs #524 (stays open; Closes not used)",
+  "base": {
+    "dispatch_base_sha": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+    "verified_live_main_sha": "467b6131b74d1247d3c0bea6b0b9deae3541d88e",
+    "verification_endpoint": "GET /repos/M-TechLabs/MJobs/branches/main",
+    "protected": true,
+    "branch": "MulattoTech/sweep-2000-524",
+    "branch_base": "467b6131b74d1247d3c0bea6b0b9deae3541d88e",
+    "main_advanced_since_dispatch": "PR #2364 merged issue #78 discovery/migration files only; no overlap with issue #524 paths. Branch was fast-forwarded from 69c77d8e to verified live main before editing."
+  },
+  "scan_configuration": {
+    "default_setup": {
+      "state": "not-configured",
+      "languages": ["actions", "javascript", "javascript-typescript", "python", "typescript"],
+      "query_suite": "default",
+      "threat_model": "remote"
+    },
+    "repository_codeql_workflow": "absent under .github/workflows/",
+    "uploaded_analysis_category": "mjobs-524-local-python",
+    "codeql_version": "2.27.6",
+    "rules_count": 43,
+    "ruleset_or_security_settings_changed": false,
+    "required_status": "CI / required",
+    "release_gate_behavior": "tools/ci/release_gate.py rejects any open high/critical CodeQL finding"
+  },
+  "latest_analysis": {
+    "id": 2490371708,
+    "ref": "refs/heads/main",
+    "commit_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "created_at_utc": "2026-12-26T14:11:50Z",
+    "results_count": 7,
+    "rules_count": 43,
+    "error": null,
+    "result_alert_numbers": [45, 46, 47, 122, 137, 160, 161],
+    "commits_behind_verified_main": 217,
+    "post_remediation_scan_attached": false
+  },
+  "live_alert_inventory": {
+    "queried_state": "all",
+    "total": 130,
+    "open": 2,
+    "fixed": 121,
+    "dismissed": 7,
+    "open_alert_numbers": [160, 161]
+  },
+  "open_alert_triage": [
+    {
+      "number": 160,
+      "state": "open",
+      "rule": "py/full-ssrf",
+      "security_severity_level": "critical",
+      "created_at_utc": "2026-12-26T07:08:02Z",
+      "most_recent_instance_commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "source": "apps/api/company_context_refresh.py:274",
+      "sink": "services/discovery/sources/http_client.py:499",
+      "assessment": "NO_CONFIRMED_VULNERABILITY_IN_REVIEWED_BOUNDARY; defense-in-depth remediation merged on main in PR #2302 (merge 5693941fcb598bff12d7a61b4169022bd026b499)",
+      "reason": "On analyzed commit 03f41d96 the route called _require_origin(source_url) and _identity_for_source_url before provider or client creation, then reused the raw request value. PR #2302 propagates the guard-returned URL to identity verification, client_factory and refresh_company_context. The _website/_parse_url guard requires https, non-empty host, no user information, no fragment, port 443, no backslash/control/whitespace, rejects local/internal hostnames, aggregator hosts and shared ATS hosts; _identity_for_source_url requires the host within the verified company domain and rejects IP literals; refresh_company_context revalidates identity before fetch and before persist; the production default client is PublicCompanyClient with DNS-pinned globally routable address validation and same-origin/redirect/robots limits. Custom client_factory is test/worker injection only and receives only the guard-returned URL after identity and capability checks. No exploit was reproduced with synthetic data.",
+      "deterministic_tests": [
+        "tests/unit/test_company_context_refresh_origin.py::test_refresh_uses_origin_guard_result_for_identity_and_both_consumers",
+        "tests/unit/test_company_context_refresh_origin.py::test_refresh_uses_origin_guard_result_without_client_factory",
+        "tests/unit/test_company_context_refresh_origin.py::test_refresh_refuses_non_first_party_origin_before_client_creation",
+        "tests/unit/test_company_context_refresh_origin.py::test_refresh_refuses_hostile_source_urls_before_identity_or_side_effects",
+        "tests/unit/test_company_context_refresh_origin.py::test_refresh_refuses_unverified_source_host_before_client_creation",
+        "tests/integration/test_company_context_refresh_mount.py::CompanyContextRefreshMountTests::test_shared_ats_origin_and_capability_disabled_source_leave_rows_untouched"
+      ],
+      "failing_first_evidence": "Both guard-propagation tests fail against the 03f41d96 version of apps/api/company_context_refresh.py (raw request URL reaches identity and consumers) and pass on the current base.",
+      "residual_limits": [
+        "Fresh CodeQL analysis of a commit containing PR #2302 is required before provider alert closure.",
+        "Maintainer disposition is required if the scanner does not recognize the custom guard as a sanitizer.",
+        "No assessment of a separate local actor controlling the runtime or DNS beyond existing controls."
+      ],
+      "alert_state_changed": false
+    },
+    {
+      "number": 161,
+      "state": "open",
+      "rule": "py/incomplete-url-substring-sanitization",
+      "security_severity_level": "high",
+      "classifications": ["test"],
+      "created_at_utc": "2026-12-26T14:11:50Z",
+      "most_recent_instance_commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "location": "tests/unit/test_mj_req_127_output_sinks.py:106",
+      "assessment": "TEST_ONLY_CORRECTNESS_HARDENED; not a production sanitizer; remediated on main in PR #2302",
+      "reason": "The analyzed line filtered log records with a gmail.googleapis.com substring check. Current main compares exact logger name, message template and empty args; compares full parsed URL component tuples for eight parametrized URL mutations; asserts exact expected log messages; and includes an unrelated-logger substring probe so a substring-filter regression fails.",
+      "deterministic_tests": [
+        "tests/unit/test_mj_req_127_output_sinks.py::test_gmail_marker_requires_unmodified_message_listing"
+      ],
+      "residual_limits": [
+        "Fresh CodeQL analysis confirmation is the remaining scanner gate.",
+        "Alert state and dismissal were not changed."
+      ],
+      "alert_state_changed": false
+    }
+  ],
+  "dismissed_alerts": [
+    {"number": 45, "reason": "false positive", "comment": "Review at 14f1c99d: supervisor writes to a fixed configuration path beneath the operator-selected, trusted dashboard runtime root; supported API cannot supply a write destination."},
+    {"number": 46, "reason": "false positive", "comment": "Review at 14f1c99d: supervisor log paths are fixed under the trusted dashboard runtime root and the API accepts only predefined lanes."},
+    {"number": 47, "reason": "false positive", "comment": "Review at 14f1c99d: supervisor log paths are fixed under the trusted dashboard runtime root and the API accepts only predefined lanes."},
+    {"number": 122, "reason": "false positive", "comment": "Review at 14f1c99d: fixture-only flow verifies stored profile and attempt identity; reconstructs fixed-format application path and checks configured-root confinement and reparse points."},
+    {"number": 137, "reason": "used in tests", "comment": "Review at 14f1c99d: pytest temporary fixture with synthetic identities and synthetic project root; real checkout path read only for an exclusion assertion."}
+  ],
+  "recently_resolved_alerts": {
+    "145_148": {
+      "rule": "py/path-injection",
+      "state": "fixed",
+      "evidence": "Absent from analyses 2391922121 and 2489175646 after merged PR #1830 (bd09fc785924a5f8666d4002277c3822e48c4011) and PR #2260 (a263ff6cc25d9c5417b69d033fcae06da0fbf989)."
+    },
+    "149_157": {
+      "rule": "py/incomplete-url-substring-sanitization",
+      "state": "fixed",
+      "evidence": "Merged PR #2288 (314493fc3c07a72aaadb08bd3df4900b2ca739b7) hardened URL/host checks; absent from analysis 2490371708 at 03f41d96."
+    },
+    "158_159": {
+      "rule": "py/polynomial-redos",
+      "state": "fixed",
+      "evidence": "Merged PR #2288 hardened regular expressions in services/documents/company_claim_sources.py and services/dedupe/route_redirects.py; absent from analysis 2490371708 at 03f41d96."
+    }
+  },
+  "source_blobs_at_verified_base": {
+    "apps/api/company_context_refresh.py": "e4177dc89e3116afb4e03d0bd927556ee04dc25e",
+    "services/discovery/sources/http_client.py": "460ed8570cce17ddbed7d950dece5c384610ccaf",
+    "services/company_discovery/requests.py": "b6bf99d8d8abfcb9e69c448766cba42d49fb463f",
+    "services/company_discovery/company_context.py": "0e5afa995e171244ce3f11de5af3da279ac38423",
+    "services/company_discovery/company_context_refresh.py": "320e688178ab9f15a9ab5178997c0535ac129334",
+    "services/company_discovery/public_client.py": "e6a52e38172b5fac4d32b7cdd6315fb63dc777e0",
+    "tests/unit/test_company_context_refresh_origin.py": "5cb59d4f5b4399d3f0a8f062582533884a119f7c",
+    "tests/unit/test_mj_req_127_output_sinks.py": "85e8fec6722b50fb10e170c5a398004e122f31d5"
+  },
+  "acceptance_mapping": {
+    "alerts_individually_triaged": "Documented for live open alerts #160 and #161; five dismissed alerts retain recorded comments; 121 fixed. Provider state remains open pending fresh scan.",
+    "deterministic_tests_and_independent_hosted_ci": "Deterministic targeted local tests passed; hosted CI/independent review NOT_RUN and handed to lead.",
+    "remaining_accepted_risks_documented": "Documented in docs/security/codeql-issue-524-triage.md and this record; owner disposition pending; no silent dismissal.",
+    "no_external_application_submission": "Satisfied; external submission remains OFF and no submission code was exercised."
+  },
+  "gates": {
+    "fresh_codeql_one_use_scan": "NOT_RUN; required on exact PR/merged head to confirm #160 and #161 no longer reported",
+    "independent_non_author_review": "NOT_RUN",
+    "hosted_CI_required": "NOT_RUN",
+    "secret_scan_ci": "NOT_RUN; no local gitleaks binary or Docker invocation used",
+    "maintainer_alert_disposition_or_issue_close": "PENDING; no alert dismissals, labels, merges, or issue closure performed"
+  },
+  "validation": {
+    "commands": [
+      {"command": "python -m pytest -q tests/unit/test_company_context_refresh_origin.py tests/unit/test_mj_req_127_output_sinks.py", "result": "41 passed"},
+      {"command": "python -m pytest -q tests/integration/test_company_context_refresh_mount.py", "result": "6 passed"},
+      {"command": "python -m pytest -q tests/integration/test_mj_req_127_secret_category_logs.py", "result": "12 passed"},
+      {"command": "python -m pytest -q (guard-propagation tests against 03f41d96 company_context_refresh.py in exclusive worktree)", "result": "2 failed as expected; current revision restored and passes"},
+      {"command": "git diff --check", "result": "PASS"},
+      {"command": "python -m ruff check tests/unit/test_company_context_refresh_origin.py tests/unit/test_mj_req_127_output_sinks.py", "result": "NOT_RUN (No module named ruff)"}
+    ],
+    "full_local_suite": "NOT_RUN (task requires targeted tests only)",
+    "synthetic_only": true,
+    "private_paths_or_secrets": false
+  }
+}

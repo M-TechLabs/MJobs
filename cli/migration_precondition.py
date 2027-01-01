@@ -32,6 +32,14 @@ class MigrationRefused(ValueError):
     """Only fixed, nonsecret messages may cross the CLI boundary."""
 
 
+class _ReceiptInterruptedRefusal(MigrationRefused):
+    """Retryable refusal after marker creation but before ready replacement."""
+
+
+class _ReceiptFailClosedRefusal(MigrationRefused):
+    """Non-retryable refusal when interrupted marker cleanup is unsafe."""
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -242,11 +250,13 @@ def observed_signature(connection, required):
     return result
 
 
-def validate_database(connection, target, anchor):
+def validate_database(connection, target, anchor, *, expected_identity=None):
     connection.exec_driver_sql('SET TRANSACTION READ ONLY')
     connection.execute(text("SET LOCAL statement_timeout='15s'"))
     connection.execute(text("SET LOCAL lock_timeout='3s'"))
     if current_heads(connection) != [target]: raise MigrationRefused('Migration target not reached')
+    if expected_identity is not None and database_identity(connection) != expected_identity:
+        raise MigrationRefused('Database identity changed')
     required = required_signature()
     validate_signature(required, observed_signature(connection, required))
     if workspace_anchor(connection) != anchor: raise MigrationRefused('Workspace identity changed')
@@ -300,7 +310,7 @@ $rows=@(); while($null -ne $p) {
         process = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],
                                  env=environment, capture_output=True, timeout=10, check=True)
         if len(process.stdout)>65536: raise ValueError()
-        data=json.loads(process.stdout); trusted={data['user'],'S-1-5-18','S-1-5-32-544'}
+        data=strict_json(process.stdout); trusted={data['user'],'S-1-5-18','S-1-5-32-544'}
         ancestor_owners=trusted | {TRUSTED_INSTALLER_OWNER}
         if data['rows'][0]['owner'] != data['user']: raise ValueError()
         # Include unmapped GENERIC_ALL as well as concrete replacement rights.
@@ -358,11 +368,27 @@ def require_private_archive(path):
 def require_private_run(directory):
     if os.name!='posix' or os.geteuid()!=10001:
         raise MigrationRefused('Migration receipt requires the protected Linux runtime')
-    for node, mode in ((directory,0o700),(directory/'database.dump',0o600),(directory/'receipt.ready',0o600)):
+    for node, mode in ((directory,0o700),(directory/'database.dump',0o600)):
         info=node.lstat()
         if _link(node) or info.st_uid!=10001 or stat.S_IMODE(info.st_mode)!=mode:
             raise MigrationRefused('Unsafe migration receipt ownership')
         if (node==directory and not stat.S_ISDIR(info.st_mode)) or (node!=directory and not stat.S_ISREG(info.st_mode)):
+            raise MigrationRefused('Unsafe migration receipt node')
+    for name in ('receipt.ready','receipt.pending','receipt.consumed'):
+        node=directory/name
+        if not (node.is_symlink() or node.exists()): continue
+        try: info=node.lstat()
+        except OSError: raise MigrationRefused('Unsafe migration receipt ownership') from None
+        if name=='receipt.consumed':
+            # consume_receipt reports non-regular markers; never trust a regular
+            # consumed marker whose ownership or mode changed.
+            if stat.S_ISREG(info.st_mode) and not _link(node):
+                if info.st_uid!=10001 or stat.S_IMODE(info.st_mode)!=0o600:
+                    raise MigrationRefused('Unsafe migration receipt ownership')
+            continue
+        if _link(node) or info.st_uid!=10001 or stat.S_IMODE(info.st_mode)!=0o600:
+            raise MigrationRefused('Unsafe migration receipt ownership')
+        if not stat.S_ISREG(info.st_mode):
             raise MigrationRefused('Unsafe migration receipt node')
     if any(_link(p) for p in directory.parents): raise MigrationRefused('Unsafe migration root')
 
@@ -374,7 +400,36 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
     try:
         require_private_run(directory)
         ready=directory/'receipt.ready'; consumed=directory/'receipt.consumed'
-        if consumed.exists() or ready.stat().st_size>16384: raise ValueError()
+        pending=directory/'receipt.pending'
+        pending_present=pending.exists() or pending.is_symlink()
+        consumed_present=consumed.exists() or consumed.is_symlink()
+        if pending_present and consumed_present:
+            raise MigrationRefused(
+                'Migration authorization receipt markers are ambiguous; operator inspection required')
+        if pending_present:
+            raise MigrationRefused(
+                'Migration authorization receipt is in pending (withdrawn) state; operator inspection required')
+        if consumed_present:
+            try:
+                marker=consumed.lstat()
+                regular=stat.S_ISREG(marker.st_mode) and not _link(consumed)
+            except OSError:
+                marker=None; regular=False
+            if not regular:
+                raise MigrationRefused(
+                    'Migration authorization consumed marker is not a regular file; operator inspection required')
+            if marker.st_size==0:
+                if ready.is_file() and not _link(ready):
+                    raise MigrationRefused(
+                        'Migration authorization interrupted marker remains with ready receipt preserved; operator inspection required')
+                raise MigrationRefused(
+                    'Migration authorization interrupted marker remains without ready receipt; operator inspection required')
+            if pending.exists() or pending.is_symlink() or ready.exists() or ready.is_symlink():
+                raise MigrationRefused(
+                    'Migration authorization receipt markers are ambiguous; operator inspection required')
+            raise MigrationRefused(
+                'Migration authorization receipt is already consumed; operator inspection required')
+        if ready.stat().st_size>16384: raise ValueError()
         receipt=strict_json(ready.read_text(encoding='utf8'))
         keys=set(expected)|{'version','run_id','nonce_hash','issued_at','expires_at','dump_sha256','dump_size',
                             'archive_sha256','project','postgres_container','database_volume'}
@@ -393,12 +448,83 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         from cli.local_backup import checksum
         dump=directory/'database.dump'
         if dump.stat().st_size!=receipt['dump_size'] or checksum(dump)!=receipt['dump_sha256']: raise ValueError()
-        os.rename(ready,consumed)  # second consumer finds no ready file; never rearm on failure
+        # Claim the one-use receipt exclusively before removing ready; concurrent
+        # Windows renames can otherwise both succeed. If replacement fails before
+        # ready moves, remove only our empty marker so a safe retry can consume it.
+        claimed=False; replaced=False; marker_identity=None
+        try:
+            descriptor=os.open(consumed,os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,'O_BINARY',0),0o600)
+            claimed=True
+            try: marker_identity=os.fstat(descriptor)
+            finally: os.close(descriptor)
+            os.replace(ready,consumed)
+            replaced=True
+        except OSError:
+            if claimed and not replaced:
+                cleaned=False
+                ready_preserved=False
+                try:
+                    ready_preserved=ready.exists() and ready.is_file() and not _link(ready)
+                except OSError:
+                    ready_preserved=False
+                if ready_preserved and marker_identity is not None:
+                    try:
+                        info=consumed.lstat()
+                        if (stat.S_ISREG(info.st_mode) and info.st_size==0
+                                and info.st_dev==marker_identity.st_dev
+                                and info.st_ino==marker_identity.st_ino
+                                and info.st_mode==marker_identity.st_mode
+                                and info.st_uid==marker_identity.st_uid
+                                and info.st_nlink==marker_identity.st_nlink
+                                and info.st_mtime_ns==marker_identity.st_mtime_ns
+                                and info.st_ctime_ns==marker_identity.st_ctime_ns):
+                            consumed.unlink()
+                            cleaned=True
+                    except OSError:
+                        cleaned=False
+                if cleaned:
+                    raise _ReceiptInterruptedRefusal(
+                        'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
+                raise _ReceiptFailClosedRefusal(
+                    'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
+            raise
+        except (KeyboardInterrupt,SystemExit):
+            try:
+                ready_present=ready.exists() or ready.is_symlink()
+                consumed_present=consumed.exists() or consumed.is_symlink()
+                marker=consumed.lstat() if consumed_present else None
+                regular=marker is not None and stat.S_ISREG(marker.st_mode) and not _link(consumed)
+                ready_regular=ready_present and ready.is_file() and not _link(ready)
+            except (OSError,KeyboardInterrupt,SystemExit):
+                raise _ReceiptFailClosedRefusal(
+                    'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
+            if regular and marker.st_size>0:
+                if ready_present:
+                    raise MigrationRefused(
+                        'Migration authorization receipt markers are ambiguous; operator inspection required') from None
+                raise MigrationRefused(
+                    'Migration authorization receipt is already consumed; operator inspection required') from None
+            if regular and marker.st_size==0:
+                if ready_regular:
+                    raise MigrationRefused(
+                        'Migration authorization interrupted marker remains with ready receipt preserved; operator inspection required') from None
+                if not ready_present:
+                    raise MigrationRefused(
+                        'Migration authorization interrupted marker remains without ready receipt; operator inspection required') from None
+                raise _ReceiptFailClosedRefusal(
+                    'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
+            if not consumed_present and ready_regular:
+                raise _ReceiptInterruptedRefusal(
+                    'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
+            raise _ReceiptFailClosedRefusal(
+                'Migration authorization consumption interrupted; marker cleanup or ownership check failed; preserve the archive and inspect the migration run') from None
         if os.name=='posix':
             descriptor=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
             try: os.fsync(descriptor)
             finally: os.close(descriptor)
         return receipt
+    except MigrationRefused:
+        raise
     except (OSError, ValueError, KeyError, TypeError):
         raise MigrationRefused('Migration authorization missing, stale, consumed or invalid') from None
 
@@ -417,15 +543,19 @@ def migrate_guarded(admin_url, config, *, run_id=None, nonce=None):
             if source and (len(source)!=1 or script.get_revision(source[0]) is None
                            or source[0] not in {r.revision for r in script.walk_revisions()}):
                 raise MigrationRefused('Unknown migration source')
+            expected_identity=None
             if run_id is not None:
-                expected={'source_identity':database_identity(lock),'source_heads':source,'target_head':target,
+                expected_identity=database_identity(lock)
+                expected={'source_identity':expected_identity,'source_heads':source,'target_head':target,
                           'code_hash':code_hash(),'schema_hash':digest(required_signature()),'anchor':anchor}
                 consume_receipt(RUN_ROOT,run_id,nonce,expected)
             elif source!=[target] and (source or not fresh_empty(lock)):
                 raise MigrationRefused('Use the offline guarded migration command for this database')
+            if expected_identity is None:
+                expected_identity=database_identity(lock)
             lock.commit()
             if source!=[target]: command.upgrade(config,'head')
             with engine.connect() as check:
-                validate_database(check,target,anchor)
+                validate_database(check,target,anchor,expected_identity=expected_identity)
     finally:
         engine.dispose()

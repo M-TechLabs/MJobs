@@ -1,0 +1,356 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_current_head_workspace_assessment",
+  "status": "CURRENT_HEAD_ASSESSMENT_RECORDED",
+  "recorded_at_utc": "2026-12-26T11:19:03Z",
+  "repository": "M-TechLabs/MJobs",
+  "requirement_id": "MJ-REQ-006",
+  "requirement_title": "Current Workspace Inspection",
+  "parent_requirement_id": "MJ-REQ-294",
+  "parent_issue": 295,
+  "deliverable": {
+    "number": 1,
+    "title": "Workspace assessment",
+    "mapped_requirements": [
+      "MJ-REQ-006"
+    ],
+    "manifest_paths": [
+      "docs/ARCHITECTURE.md",
+      "docs/IMPLEMENTATION_REPORT.md"
+    ],
+    "manifest_tests": [],
+    "preserved_manifest_open_gap": "No executable test is mapped and no current-head acceptance record supersedes the historical 2026-10-06 workspace inspection at bd00c331.",
+    "owning_issues": [
+      7
+    ]
+  },
+  "scope": "Supplemental current-head workspace assessment for MJ-REQ-294 deliverable row 1, mapped to MJ-REQ-006 (Current Workspace Inspection). Read-only inspection of the tracked Git tree at the exact originating revision; preserves the historical 2026-10-06 assessment unchanged. This receipt records current-head evidence only and does not change canonical acceptance, issue state, manifest rows, policy, code, or tests.",
+  "provenance": {
+    "prior_assessment": {
+      "path": "docs/evidence/2026-10-06-current-workspace-inspection.json",
+      "recorded_commit": "124b084925a807079cce78c168211f73b7bf97fb",
+      "assessed_main": "bd00c331d503009189a83481ba62a56a66acb75c",
+      "observed_at_utc": "2026-10-06T09:10:21Z",
+      "canonical_requirement_result": "PASS",
+      "owning_issue": 7,
+      "preserved": true,
+      "note": "The earlier assessment is retained without modification. Its host-specific path and local environment observations are not copied into this receipt."
+    },
+    "literal_manifest_row": {
+      "number": 1,
+      "title": "Workspace assessment",
+      "requirements": [
+        "MJ-REQ-006"
+      ],
+      "paths": [
+        "docs/ARCHITECTURE.md",
+        "docs/IMPLEMENTATION_REPORT.md"
+      ],
+      "tests": [],
+      "open_gaps": [
+        "No executable test is mapped and no current-head acceptance record supersedes the historical 2026-10-06 workspace inspection at bd00c331."
+      ],
+      "owning_issues": [
+        7
+      ]
+    },
+    "ownership": {
+      "deliverable_owning_issues": [
+        7
+      ],
+      "mapped_requirement_issue": 7,
+      "mapped_requirement_area": "governance_safety",
+      "canonical_requirement_status": "PASS",
+      "canonical_umbrella_status": "PARTIAL",
+      "control_plane_owner_contract": "tools/verification/AREA.md lists MJ-REQ-294 under control-plane verification; manifest row 1 names issue #7 as its owning issue."
+    }
+  },
+  "originating_tree": {
+    "revision": "b0853817af8afbe12412b7c3ab9f24caf2f84899",
+    "tree": "af62d34a74bea47965376b8ea228e832d33bfc33",
+    "base_ref": "origin/main",
+    "local_origin_main_equals_revision": true,
+    "worktree_clean_before_receipt": true,
+    "remote_fetch_performed": false,
+    "note": "All assessment facts and the pinned audit below were observed on the clean originating tree before adding this receipt file."
+  },
+  "competing_writer_and_equivalent_evidence_check": {
+    "equivalent_current_evidence_found": false,
+    "current_head_tracked_evidence": "No tracked file under docs/evidence at the originating tree records a current-head workspace assessment superseding the historical 2026-10-06 inspection; the historical file remains the only MJ-REQ-006 workspace inspection evidence linked from the canonical matrix.",
+    "local_ref_check": "Local tracked refs and pending MJ-REQ-294 deliverable changes at record time did not modify deliverable row 1 and did not add an equivalent current-head workspace assessment receipt; pending changes target other deliverable rows.",
+    "historical_assessment_preserved": "docs/evidence/2026-10-06-current-workspace-inspection.json"
+  },
+  "pinned_local_audit": {
+    "tool": "tools/verification/repository_architecture_audit.py",
+    "command": "python tools/verification/repository_architecture_audit.py inventory --revision b0853817af8afbe12412b7c3ab9f24caf2f84899 --output <temporary-directory>",
+    "result": "PASS",
+    "exit_code": 0,
+    "resolved_revision": "b0853817af8afbe12412b7c3ab9f24caf2f84899",
+    "summary": {
+      "pinned_revision": "b0853817af8afbe12412b7c3ab9f24caf2f84899",
+      "tracked_file_count": 6069,
+      "blob_count": 6030,
+      "submodule_count": 0,
+      "semantically_reviewed_by_inventory": 0,
+      "counts_by_category": {
+        "application_documents_tracking": 55,
+        "backend_cli_and_verification": 614,
+        "deployment_configuration": 47,
+        "docs_specs_and_runbooks": 593,
+        "evidence_generated_assets": 1567,
+        "fleet_boundary": 2,
+        "job_source_adapters": 77,
+        "mission_control_dashboard": 50,
+        "planning_and_acceptance": 125,
+        "root_and_other": 306,
+        "tests_and_fixtures": 2090,
+        "web_frontend": 543
+      },
+      "read_status_counts": {
+        "BINARY_BYTES_HASHED_ONLY": 400,
+        "BYTES_READ_UTF8_NOT_SEMANTICALLY_REVIEWED": 5669
+      }
+    },
+    "inventory_check": {
+      "current": true,
+      "stale_reasons": [],
+      "tracked_files": 6069
+    },
+    "limitation": "Read-only hashed Git blob inventory; it is not semantic review, test execution, or acceptance evidence."
+  },
+  "assessment_facts": {
+    "repository": {
+      "exists": true,
+      "tracked_root_entries": {
+        "directories": 21,
+        "files": 53
+      },
+      "top_level_directories": [
+        ".agents",
+        ".devcontainer",
+        ".github",
+        ".vscode",
+        "apps",
+        "bootstrap-tools",
+        "cli",
+        "contracts",
+        "docs",
+        "fixtures",
+        "infra",
+        "migrations",
+        "ops",
+        "packages",
+        "planning",
+        "prompts",
+        "services",
+        "skills",
+        "tests",
+        "tools",
+        "workers"
+      ],
+      "key_path_tracked_file_counts": {
+        "apps/api": 92,
+        "apps/web": 543,
+        "apps/web/src": 531,
+        "apps/browser-companion": 16,
+        "packages": 27,
+        "services": 435,
+        "workers": 12,
+        "migrations": 94,
+        "migrations/versions": 91,
+        "tests": 2090,
+        "docs": 2182
+      },
+      "counts_meaning": "Tracked path counts at the originating tree, not executed or passing test counts."
+    },
+    "language_and_framework": {
+      "python": {
+        "tracked_requirement": ">=3.12 in pyproject.toml; .python-version is 3.12",
+        "backend_libraries_from_requirements_txt": {
+          "fastapi": "0.142.1",
+          "pydantic": "2.13.5",
+          "SQLAlchemy": "2.1.1",
+          "alembic": "1.20.0",
+          "psycopg": "3.3.6",
+          "redis": "8.1.0",
+          "rq": "2.12.0",
+          "playwright": "1.63.0"
+        }
+      },
+      "frontend": {
+        "manifest": "apps/web/package.json",
+        "framework": "React 19.3.0",
+        "language": "TypeScript 7.0.2",
+        "build": "Vite 8.4.4",
+        "test_runner": "Vitest 5.0.3",
+        "source_path": "apps/web/src",
+        "browser_companion_path": "apps/browser-companion"
+      },
+      "persistence_and_workers": {
+        "database_image": "postgres:17",
+        "queue_image": "redis:7",
+        "persistence_code": [
+          "packages/persistence/models.py",
+          "packages/persistence/store.py"
+        ],
+        "database_docs": "docs/DATABASE.md",
+        "migration_environment": "migrations/env.py",
+        "migration_version_files": 91,
+        "database_cli": [
+          "cli/provision_database.py",
+          "cli/runtime_database.py",
+          "cli/init_env.py"
+        ],
+        "worker_entry_paths": [
+          "workers/main.py",
+          "workers/dispatch.py",
+          "workers/operations.py",
+          "workers/tasks.py",
+          "workers/company_discovery_worker.py"
+        ]
+      },
+      "browser_automation": {
+        "pinned_library": "playwright 1.63.0 in requirements.txt",
+        "browser_test_python_files": 304,
+        "browser_test_directory": "tests/browser",
+        "browser_companion_directory": "apps/browser-companion"
+      },
+      "docker_configuration": {
+        "compose_file": "compose.yml",
+        "compose_services": [
+          "postgres",
+          "redis",
+          "migrate",
+          "api",
+          "mock",
+          "worker",
+          "scheduler",
+          "source-worker",
+          "company-discovery-worker",
+          "ai-worker",
+          "document-worker"
+        ],
+        "additional_compose_files": [
+          "compose.dev-fixture.yml",
+          "compose.dev-fixture-recovery.yml",
+          "compose.notifications.yml"
+        ],
+        "runtime_dockerfile": "infra/docker/Dockerfile",
+        "additional_dockerfiles": [
+          ".devcontainer/Dockerfile",
+          "infra/local-runner/jit-runner/Dockerfile",
+          "ops/local-runners/deploy/dind-image-27-2/Dockerfile",
+          "ops/local-runners/image/Dockerfile"
+        ]
+      },
+      "environment_files": {
+        "tracked_example": ".env.example",
+        "ignored_or_private_environment_files_inspected": false,
+        "note": "Only the tracked example path is recorded; no private values or environment contents are read or included."
+      },
+      "continuous_integration": {
+        "workflow_directory": ".github/workflows",
+        "workflow_file_count": 20,
+        "key_workflows": [
+          ".github/workflows/ci.yml",
+          ".github/workflows/integration.yml",
+          ".github/workflows/browser-regression.yml",
+          ".github/workflows/connected-acceptance.yml",
+          ".github/workflows/secret-scan.yml"
+        ],
+        "workflows_triggered": false
+      }
+    },
+    "existing_work_classification": [
+      {
+        "area": "Git repository, source layout, repository map and documentation",
+        "disposition": "KEEP",
+        "reason": "Populated tracked repository with apps, services, workers, packages, migrations, tests, docs, planning and operational tooling present at the exact tree."
+      },
+      {
+        "area": "Python backend, services and durable workers",
+        "disposition": "KEEP",
+        "reason": "FastAPI API, domain services, persistence and worker entry paths are present and tracked; no replacement or removal is indicated by this workspace-presence assessment."
+      },
+      {
+        "area": "PostgreSQL schema and Alembic migrations",
+        "disposition": "KEEP",
+        "reason": "SQLAlchemy models, stores, Alembic configuration and 91 migration version files are tracked."
+      },
+      {
+        "area": "React/TypeScript web frontend and browser companion",
+        "disposition": "KEEP",
+        "reason": "React, TypeScript, Vite and Vitest configuration plus source tree and browser companion are tracked."
+      },
+      {
+        "area": "Python unit, integration and browser test trees",
+        "disposition": "KEEP",
+        "reason": "Tracked tests directory contains 2,090 paths including 790 unit Python files, 774 integration Python files and 304 browser Python files."
+      },
+      {
+        "area": "Docker Compose configuration and container definitions",
+        "disposition": "KEEP",
+        "reason": "Current tracked Compose topology and Dockerfiles are present; this assessment did not start, rebuild, or reconfigure containers."
+      },
+      {
+        "area": "Tracked environment example and repository configuration",
+        "disposition": "KEEP",
+        "reason": "Tracked .env.example and repository configuration are preserved without reading private or ignored environment files."
+      },
+      {
+        "area": "CI workflow definitions",
+        "disposition": "KEEP",
+        "reason": "Tracked workflow definitions are present for reference; no workflow, hosted check, or external job was triggered."
+      }
+    ],
+    "dispositions_not_selected": {
+      "REFACTOR": "Not selected by this read-only workspace-presence assessment; unresolved product requirements are tracked separately and do not authorize workspace refactoring here.",
+      "REPLACE": "No replacement of the existing application or framework is indicated.",
+      "REMOVE": "No removal is authorized or required; historical and private material was not inspected or changed."
+    },
+    "not_applicable": {
+      "create_from_scratch": "Existing application present; creation from scratch is not applicable."
+    }
+  },
+  "executed_checks": [
+    {
+      "name": "pinned_repository_inventory_audit",
+      "command": "python tools/verification/repository_architecture_audit.py inventory --revision b0853817af8afbe12412b7c3ab9f24caf2f84899 --output <temporary-directory>",
+      "result": "PASS",
+      "exit_code": 0,
+      "detail": "Resolved revision matched b0853817af8afbe12412b7c3ab9f24caf2f84899; inventory check current=true with 6069 tracked files and 6030 blobs."
+    },
+    {
+      "name": "deliverables_map_validator",
+      "command": "python -m tools.verification.deliverables",
+      "result": "MAP_VALID",
+      "exit_code": 0,
+      "detail": "PASS=20, PARTIAL=50, NOT_RUN=0 (tests not executed by validator); row 1 remains PARTIAL with its existing open gap and empty tests list because this receipt does not modify the manifest."
+    },
+    {
+      "name": "targeted_pytest_nodes",
+      "result": "NOT_RUN",
+      "reason": "No executable test is mapped to deliverable row 1 (tests: []) and no targeted pytest node for MJ-REQ-006 or current workspace inspection exists in the mapped scope. Only the applicable read-only pinned inventory audit and the deliverables map validator were run."
+    }
+  ],
+  "preserved_and_unchanged": [
+    "docs/evidence/2026-10-06-current-workspace-inspection.json",
+    "planning/acceptance/MJ-REQ-294-deliverables.json row 1",
+    "docs/ARCHITECTURE.md",
+    "docs/IMPLEMENTATION_REPORT.md",
+    "canonical matrices, index, issue state, policy, code and tests"
+  ],
+  "limitations": [
+    "This is a supplemental current-head workspace assessment record only; canonical MJ-REQ-006 PASS and MJ-REQ-294 PARTIAL are unchanged, and no acceptance, issue, merge, or publication state is claimed.",
+    "No executable test is mapped to MJ-REQ-294 deliverable row 1; the deliverables map validator therefore still reports row 1 PARTIAL and the manifest's existing open gap remains until the manifest/test owner updates it. This receipt supplies the missing current-head workspace assessment record only.",
+    "docs/IMPLEMENTATION_REPORT.md is a historical developer-preview report with technical inventory revision 1350f398386d0be8c9555aa8ec565daf186b2b84; it was not rewritten and its historical inventory facts are not presented as current-head facts.",
+    "The pinned repository inventory hashes Git blobs and records metadata and counts only; it does not semantically review files or execute tests.",
+    "Assessment facts are limited to the tracked Git tree at the originating revision. Ignored or private files, host paths, host runtime or software state, running services, containers, live GitHub state, hosted CI, external providers, Docker, GUI, publication and full test suites were not inspected or used and remain NOT_RUN or out of scope.",
+    "No private host paths, credentials, private environment values, or host environment details are recorded in this receipt."
+  ],
+  "remaining_gaps": [
+    "MJ-REQ-294 deliverable row 1 still maps no executable test (tests: []) and its manifest open_gap entry is unchanged; the manifest row owner must decide whether a supported test can be mapped or keep the row non-PASS.",
+    "This worker did not edit manifest rows, canonical matrices, derived index, issue state, policy, code, or tests; those remain with their existing owners.",
+    "The broader MJ-REQ-294 umbrella remains PARTIAL with other deliverable rows and canonical non-PASS requirements outside this single-row evidence task."
+  ]
+}

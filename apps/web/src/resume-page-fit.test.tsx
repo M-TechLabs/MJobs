@@ -38,4 +38,25 @@ describe('resume PDF page fit review',()=>{
     expect(canGeneratePageFit(preview,'profile-a','job-b',1,true)).toBe(false);
     expect(canGeneratePageFit(preview,'profile-a','job-a',2,true)).toBe(false);
   });
+
+  it.each([
+    'https://example.com/resume.pdf',
+    '/profiles/profile-b/jobs/job-a/resume-page-fit-previews/preview-1/resume.pdf',
+    '/profiles/profile-a/jobs/job-a/resume-page-fit-previews/preview-2/resume.pdf',
+    '/profiles/profile-a/jobs/job-a/resume-page-fit-previews/preview-1/resume.pdf?download=1',
+    '/profiles/profile%/jobs/job-a/resume-page-fit-previews/preview-1/resume.pdf',
+    '',
+  ])('does not offer review or generation for an unrelated preview URL: %s',(url)=>{
+    const invalid={...preview,preview_pdf_url:url};
+    const html=renderToStaticMarkup(<ResumePageFit profileId="profile-a" jobId="job-a" preview={invalid} onPreview={vi.fn()} onGenerate={vi.fn()}/>);
+    expect(html).not.toContain('Open measured PDF preview');
+    expect(html).toContain('PDF preview link unavailable');
+    expect(html).not.toContain('I reviewed the measured PDF page-fit preview and omissions');
+    expect(canGeneratePageFit(invalid,'profile-a','job-a',1,true)).toBe(false);
+  });
+
+  it('accepts a correctly encoded identifier in a scoped preview URL',()=>{
+    const encoded={...preview,profile_id:'profile a',preview_pdf_url:'/profiles/profile%20a/jobs/job-a/resume-page-fit-previews/preview-1/resume.pdf'};
+    expect(canGeneratePageFit(encoded,'profile a','job-a',1,true)).toBe(true);
+  });
 });

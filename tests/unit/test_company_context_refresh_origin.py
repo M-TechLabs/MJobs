@@ -1,5 +1,5 @@
 """Exercise the refresh route in process without a database or outbound client."""
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 from fastapi import FastAPI
@@ -67,6 +67,23 @@ def test_refresh_uses_origin_guard_result_for_identity_and_both_consumers(refres
     assert service.call_args.kwargs["source_url"] == SOURCE_URL
 
 
+def test_refresh_uses_origin_guard_result_without_client_factory(refresh, monkeypatch):
+    post, _, identity, provider, factory, service = refresh
+    # Model a guard returning a canonical spelling of an approved employer URL.
+    guard = Mock(side_effect=[CAREER_URL, SOURCE_URL])
+    monkeypatch.setattr(api, "_website", guard)
+    assert post("https://CAREERS.acme.example/about?lang=en",
+                use_factory=False).status_code == 201
+    assert guard.call_args_list == [
+        call(CAREER_URL), call("https://CAREERS.acme.example/about?lang=en"),
+    ]
+    assert identity.call_args.args[2] == SOURCE_URL
+    assert service.call_args.kwargs["source_url"] == SOURCE_URL
+    assert service.call_args.kwargs["client"] is None
+    factory.assert_not_called()
+    provider.assert_called_once()
+
+
 @pytest.mark.parametrize("field", ["career_url", "source_url"])
 def test_refresh_refuses_non_first_party_origin_before_client_creation(refresh, field):
     post, source, identity, provider, factory, service = refresh
@@ -77,6 +94,49 @@ def test_refresh_refuses_non_first_party_origin_before_client_creation(refresh, 
     assert response.status_code == 409
     assert response.json() == {"detail": {"code": "COMPANY_CONTEXT_SOURCE_ORIGIN_NOT_FIRST_PARTY"}}
     identity.assert_not_called()
+    provider.assert_not_called()
+    factory.assert_not_called()
+    service.assert_not_called()
+
+
+@pytest.mark.parametrize("hostile", [
+    "http://careers.acme.example/about",
+    "https://careers.acme.example:8443/about",
+    "https://user:pass@careers.acme.example/about",
+    "https://careers.acme.example/about#fragment",
+    "https://careers.acme.example\\@evil.example/about",
+    "https://www.linkedin.com/jobs/acme",
+    "https://localhost/about",
+    "https://careers.acme.example/about\n",
+])
+def test_refresh_refuses_hostile_source_urls_before_identity_or_side_effects(
+        refresh, hostile):
+    post, _, identity, provider, factory, service = refresh
+    response = post(hostile)
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": {"code": "COMPANY_CONTEXT_SOURCE_ORIGIN_NOT_FIRST_PARTY"},
+    }
+    identity.assert_not_called()
+    provider.assert_not_called()
+    factory.assert_not_called()
+    service.assert_not_called()
+
+
+@pytest.mark.parametrize("source_url", [
+    "https://169.254.169.254/latest/meta-data/",
+    "https://careers.acme.example.evil.example/about",
+])
+def test_refresh_refuses_unverified_source_host_before_client_creation(
+        refresh, source_url):
+    post, _, identity, provider, factory, service = refresh
+    identity.return_value = None
+    response = post(source_url)
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": {"code": "COMPANY_CONTEXT_SOURCE_UNVERIFIED"},
+    }
+    identity.assert_called_once()
     provider.assert_not_called()
     factory.assert_not_called()
     service.assert_not_called()

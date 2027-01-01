@@ -3,13 +3,13 @@ import base64
 import importlib.util
 import os
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
 from cli import protected_config_backup as backup
 from services.credentials.vault import CredentialCipher
+from tests.integration.protected_config_fixture import ProtectedConfigTemporaryDirectory
 
 
 DEPENDENCIES = all(importlib.util.find_spec(name) is not None for name in ("sqlalchemy", "alembic"))
@@ -23,7 +23,7 @@ class ProtectedConfigCredentialRecoverySQLiteTests(unittest.TestCase):
         from packages.persistence import models
         from packages.persistence.store import Store
 
-        temporary = tempfile.TemporaryDirectory()
+        temporary = ProtectedConfigTemporaryDirectory(prefix="mjobs-protected-config-recovery-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         for name in ("source", "keys", "archives", "recovery"):

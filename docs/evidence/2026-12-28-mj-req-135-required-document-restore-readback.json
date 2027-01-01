@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-135-REQUIRED-DOCUMENT-RESTORE-READBACK-20261228",
+  "recorded_at_utc": "2026-12-28T16:50:53Z",
+  "requirement_id": "MJ-REQ-135",
+  "github_issue": 136,
+  "issue_title": "[MJ-REQ-135] Application Validation",
+  "repository": "MulattoTech/MJobs",
+  "status": "PARTIAL",
+  "canonical_pr": 2382,
+  "scope": "Complete supported normal dynamic-field validation readback when target values are refreshed after old legacy evidence, but a required generated document target or the supporting-selection context becomes temporarily unavailable and is later restored. Current application document target records now exclude archived generated documents, so archiving the required resume document after refreshed target values fails closed to scoped REVIEW_REQUIRED empty fields/null fingerprint instead of READY; restoring the document recovers the refreshed fingerprint while the earlier superseded fingerprint remains invalid with 409 DYNAMIC_FIELDS_STALE. The selected supporting-document context remains a separately checked temporary authority. Real automation-switch API edits that preserve the profile version and required target values keep the refreshed fingerprint valid across reopen, and all refusals remain read-only with progress, supporting selection and preflight receipts preserved. Real external submission remains OFF.",
+  "source": {
+    "branch": "MulattoTech/sweep-1447-136-validation",
+    "verified_protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "prior_exact_head": "694bf717d9fc96901fb8946b4c3543f07758f78d",
+    "tested_commit": "e0a1c989fbc92ad664552031e6f10a4f58547ee5",
+    "tested_tree": "2e34fb9f8e817ce96d6582c6d4e1b5336d2e6fa8",
+    "source_change_paths": [
+      "apps/api/dynamic_application_fields.py",
+      "tests/integration/test_dynamic_application_fields_supporting_selection_136.py"
+    ],
+    "source_sha256": {
+      "apps/api/dynamic_application_fields.py": "f720fa1c6877278143a3638cf217b28ceb2e6995f64f9bcf3135ad210dd8eb19",
+      "tests/integration/test_dynamic_application_fields_supporting_selection_136.py": "8532a452f71cf59a34d2ceabdd2d975b9565bc6a81f5ab586595dc5b7f1c93f2"
+    }
+  },
+  "delivered_behavior": {
+    "archived_required_document_unavailable": "Current application document target records used to resolve required document_kinds mappings now exclude documents whose latest archive event is DOCUMENT_ARCHIVED in the exact profile/application scope. Archiving a required generated resume/cover-letter after refinement of stored target values makes the refreshed readback fail closed to scoped 200 REVIEW_REQUIRED with empty fields and null fingerprint for both bare and expected-fingerprint reads; the unavailable state survives store reopen without mutating application progress, documents, attempts, operations, supporting selection or earlier preflight receipts.",
+    "restored_required_document_recovery": "Restoring the archived required document makes the active document record available again, so the same refreshed current-form readback recovers 200 READY with the exact refreshed fingerprint. The earlier superseded fingerprint remains invalid with 409 DYNAMIC_FIELDS_STALE before and after the temporary unavailability and restore, across store reopen.",
+    "supporting_selection_context_unavailable_restore": "Archiving the selected supporting-document revision after refreshed legacy target values returns 409 DYNAMIC_FIELDS_STALE; the refusal persists across store reopen; restoring the revision recovers the same refreshed READY fingerprint while the earlier fingerprint remains refused 409.",
+    "real_allowed_automation_switches": "A real PUT to the profile automation-switches API toggling discovery_enabled (all six switches supplied with the current automation version) preserves the profile version and the refreshed dynamic-field fingerprint. After store reopen the updated switch value is read back and the refreshed fingerprint remains valid while the earlier fingerprint remains 409.",
+    "legacy_and_current_evidence": "The regression persists old legacy evidence without dynamic_form_metadata, then persists refreshed legacy target values (name mapping target changed while question IDs, stored target lists and supporting selection stay the same), verifies old fingerprint refusal/refreshed fingerprint readiness, exercises temporary required document and context unavailability/restoration, then validates allowed automation switch persistence and progress preservation across reopen."
+  },
+  "executed_checks": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/sweep-1447-136-validation -ExpectedHead e0a1c989fbc92ad664552031e6f10a4f58547ee5",
+      "result": "PASS",
+      "details": "Lock-matched workspace Python 3.12.10 verified on exact tested commit; pip check reported 'No broken requirements found.'; exit 0."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py -k refreshed_legacy_targets_and_required_document_context_restore -p no:cacheprovider (baseline 694bf717d source before fix)",
+      "result": "FAIL_AS_EXPECTED",
+      "details": "Deterministic baseline failure on prior head: 1 new regression test failed with 3 failed archived-phase subtests, because archiving the required generated resume document after refreshed target values still returned 200 READY with field rows instead of fail-closed REVIEW_REQUIRED empty fields, and remained READY after reopen. All pass after the source fix."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "e0a1c989fbc92ad664552031e6f10a4f58547ee5",
+      "tests": 10,
+      "subtests": 13,
+      "duration_seconds": 35.28,
+      "details": "Focused supporting-selection, superseded-required-mapping, legacy target-value, unavailable-target, allowed-edit, current-form refresh and temporary required document/context unavailability/restore regressions on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py tests/integration/test_dynamic_application_fields_preflight_136.py tests/integration/test_dynamic_application_fields_preflight_malformed_136.py tests/integration/test_dynamic_application_fields_preflight_readback_136.py tests/integration/test_dynamic_application_fields_preflight_unavailable_136.py tests/integration/test_dynamic_application_fields_stale_withdrawn_136.py tests/unit/test_application_validation_preflight_metadata_136.py tests/unit/test_preflight_metadata_readback_136.py tests/unit/test_preflight_review_restart_136.py tests/integration/test_dynamic_application_fields_api.py tests/integration/test_dynamic_application_fields_app_mount.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "e0a1c989fbc92ad664552031e6f10a4f58547ee5",
+      "tests": 49,
+      "subtests": 117,
+      "duration_seconds": 114.58,
+      "details": "All issue-136 validation/readback fixtures plus existing dynamic-fields API/app-mount suites on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_application_supporting_documents.py tests/integration/test_fleet_t04_b_supporting_documents.py tests/integration/test_application_preflight.py tests/unit/test_application_preflight_dynamic_metadata.py tests/integration/test_fleet_t02_workday_dynamic_review.py tests/integration/test_fleet_t02_lead_dynamic_review.py tests/integration/test_application_form_review_flow.py tests/integration/test_mock_dynamic_review.py tests/unit/test_mock_dynamic_review.py tests/integration/test_fleet_t13_a_preflight_review.py tests/integration/test_legal_question_preflight.py tests/unit/test_application_validation_required_identity_136.py tests/integration/test_application_validation_135.py tests/unit/test_application_review_queue.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "e0a1c989fbc92ad664552031e6f10a4f58547ee5",
+      "tests": 120,
+      "subtests": 204,
+      "duration_seconds": 159.19,
+      "details": "Existing affected supporting-document, preflight, dynamic-review, Workday, form-review, legal-question, validation and review-queue unit/integration suites on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m py_compile apps/api/dynamic_application_fields.py tests/integration/test_dynamic_application_fields_supporting_selection_136.py ; .venv\\Scripts\\python.exe -m tools.verification.catalogue ; .venv\\Scripts\\python.exe -m tools.verification.progress validate ; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check ; .venv\\Scripts\\python.exe -m tools.ci.check_repository ; .venv\\Scripts\\python.exe -m tools.ownership_index --check ; git diff --check fd49c00a234553d2323cedbd53c5517cadf2f7a0..HEAD ; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "result": "PASS",
+      "revision": "e0a1c989fbc92ad664552031e6f10a4f58547ee5",
+      "details": "Compile PASS; catalogue PASS; progress journal PASS; dashboard CURRENT; public repository policy PASS (0 errors); ownership index current; diff whitespace clean; commit provenance PASS for 2 source files. Ruff count unchanged from baseline (7 pre-existing style findings in these files, no new findings)."
+    }
+  ],
+  "not_run_or_limited": {
+    "hosted_ci_required": "NOT_RUN until updated branch head is pushed and PR #2382 checks run",
+    "independent_non_author_review": "NOT_RUN; Lead owns fresh exact-head review GO",
+    "one_use_secret_scan_gitleaks": "NOT_RUN; normal CI secret scan or pinned Docker image only under separate exact authority",
+    "postgresql": "NOT_RUN",
+    "redis": "NOT_RUN",
+    "live_native_ats_or_external_network": "NOT_RUN; local loopback synthetic fixtures only",
+    "external_application_submission": "OFF",
+    "full_repository_suites": "NOT_RUN",
+    "mounted_web_ui_build": "NOT_RUN; apps/web unchanged and apps/web/dist absent; browser root-flow requires a built UI and was not run",
+    "canonical_acceptance_matrix_update": "NOT_RUN; canonical planning files single-writer and left for integration owner",
+    "real_adapter_live_validation": "NOT_RUN; unsupported real adapter/live-ATS scope remains owner/integration acceptance decision"
+  },
+  "acceptance_gates_handed_to_lead": [
+    "Push exact head e0a1c989fbc92ad664552031e6f10a4f58547ee5 to existing canonical ready PR #2382 and observe hosted CI / required plus normal secret scan on the exact pushed head.",
+    "Fresh independent non-author exact-head review GO on the pushed head and resolution of any review threads.",
+    "Owner/integration decision on MJ-REQ-135 acceptance and universal real/live-ATS validation scope; issue #136 remains OPEN/PARTIAL and only Refs #136 is used.",
+    "Canonical CAPABILITY_MATRIX/REQUIREMENT_INDEX/IMPLEMENTATION_STATE/PR_QUEUE updates and issue closure remain with authorized integration owner.",
+    "Pinned Docker Gitleaks or normal CI secret scan only under separate exact authority; no local gitleaks binary used."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_external_network": "NONE; local loopback fixture only",
+    "personal_data": "NOT_USED; explicit fictional synthetic fixtures only",
+    "real_accounts_or_captcha_workarounds": "NONE",
+    "gui_or_desktop_window": "NONE; no browser launched in this slice",
+    "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
+    "settings_or_worktree_changes": "NONE; no production/settings/credentials/fixture-guard changes; existing worktrees preserved",
+    "holds_respected": [
+      "#108 run_requests",
+      "#141 policy",
+      "#465 kits",
+      "#2019",
+      "#2205",
+      "#2299",
+      "#2269",
+      "#2249 parked"
+    ]
+  }
+}

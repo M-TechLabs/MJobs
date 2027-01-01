@@ -80,6 +80,7 @@ def distinct_route_options(routes):
     rows = []
     parents = []
     owners = {}
+    proof_owners = {}
     underlying_groups = {}
 
     def find(index):
@@ -113,6 +114,19 @@ def distinct_route_options(routes):
                 union(index, owners[token])
             else:
                 owners[token] = index
+        proof = (
+            route_channel_proof(rows[index])
+            if (ats_key is None
+                and str(rows[index].get("authority") or "").upper()
+                == "VERIFIED_EMPLOYER")
+            else None
+        )
+        if proof is not None:
+            token = ("proof", proof)
+            if token in proof_owners:
+                union(index, proof_owners[token])
+            else:
+                proof_owners[token] = index
     for members in underlying_groups.values():
         ats_keys = {key for _, key in members if key is not None}
         if len(ats_keys) <= 1:
@@ -134,14 +148,17 @@ def distinct_route_options(routes):
         has_unverified = any(
             _qualified_ats_identity(row) is None for row in group
         )
-        if len(underlying_keys) == 1 and (has_unverified or not ats_keys):
+        preferred = max(group, key=lambda row: (
+            rank[row["authority"]], bool(row.get("preferred_by_profile")), str(row.get("id"))))
+        if (str(preferred.get("authority") or "").upper() == "VERIFIED_EMPLOYER"
+                and route_channel_proof(preferred) is not None):
+            key = canonical_destination_key(preferred)
+        elif len(underlying_keys) == 1 and (has_unverified or not ats_keys):
             key = next(iter(underlying_keys))
         elif ats_keys:
             key = ats_keys[0]
         else:
             key = min(underlying_keys)
-        preferred = max(group, key=lambda row: (
-            rank[row["authority"]], bool(row.get("preferred_by_profile")), str(row.get("id"))))
         result.append({
             "underlying_key": key,
             "preferred_route": preferred,
@@ -456,6 +473,38 @@ def persist_route_choices(connection, application_id, route_plan):
         state = ("PREPARATION_" + resolution["status"]
                  if isinstance(resolution, dict) else "PLANNED")
         identifier = identity("application-route-choice", application_id, key)
+        legacy_keys = _legacy_employer_route_keys(option)
+        if legacy_keys:
+            rows = list(connection.execute(select(
+                m.application_route_choices.c.id,
+                m.application_route_choices.c.underlying_key,
+            ).where(
+                m.application_route_choices.c.application_id == application_id,
+                m.application_route_choices.c.underlying_key.in_(
+                    sorted(legacy_keys | {key})
+                ),
+            ).order_by(
+                m.application_route_choices.c.created_at,
+                m.application_route_choices.c.id,
+            )).mappings())
+            canonical = [row for row in rows if row["underlying_key"] == key]
+            legacy = [row for row in rows if row["underlying_key"] in legacy_keys]
+            if canonical:
+                for row in legacy:
+                    connection.execute(
+                        m.application_route_choices.delete().where(
+                            m.application_route_choices.c.id == row["id"],
+                        ),
+                    )
+                continue
+            if legacy:
+                for row in legacy[1:]:
+                    connection.execute(
+                        m.application_route_choices.delete().where(
+                            m.application_route_choices.c.id == row["id"],
+                        ),
+                    )
+                continue
         upsert(connection, m.application_route_choices, {
             "id": identifier,
             "application_id": application_id,
@@ -466,6 +515,43 @@ def persist_route_choices(connection, application_id, route_plan):
             "created_at": now(),
         })
     return [option["preferred_route"]["id"] for option in selected]
+
+
+def _legacy_employer_route_keys(option):
+    """Return legacy stored employer keys equivalent to a canonical option."""
+    if not isinstance(option, Mapping):
+        return set()
+    preferred = option.get("preferred_route")
+    key = option.get("underlying_key")
+    if (not isinstance(preferred, Mapping)
+            or not isinstance(key, str)
+            or str(preferred.get("authority") or "").upper()
+            != "VERIFIED_EMPLOYER"):
+        return set()
+    try:
+        if canonical_destination_key(preferred) != key:
+            return set()
+    except (TypeError, ValueError):
+        return set()
+    aliases = option.get("aliases")
+    if not isinstance(aliases, (list, tuple)):
+        aliases = [preferred]
+    keys = set()
+    for alias in aliases:
+        if not isinstance(alias, Mapping):
+            continue
+        try:
+            legacy = route_underlying_key(alias)
+        except (TypeError, ValueError):
+            legacy = None
+        if isinstance(legacy, str) and legacy and legacy != key:
+            keys.add(legacy)
+        canonical_url = canonical_application_url(alias.get("url"))
+        if canonical_url:
+            url_key = "url:" + canonical_url
+            if url_key != key:
+                keys.add(url_key)
+    return keys
 
 
 def list_route_choices(store, application_id):
@@ -745,6 +831,16 @@ def canonical_destination_key(route):
     identity = _qualified_ats_identity(route)
     if identity is not None:
         return _ats_destination_key(identity)
+    if str(route.get("authority") or "").upper() == "VERIFIED_EMPLOYER":
+        company_id = route.get("company_id")
+        canonical = canonical_application_url(route.get("url"))
+        if (isinstance(company_id, str) and company_id.strip()
+                and len(company_id) <= 128
+                and isinstance(canonical, str) and canonical
+                and len(canonical) <= 2000):
+            return "employer:" + json.dumps(
+                [company_id, canonical], separators=(",", ":"), ensure_ascii=True,
+            )
     return route_underlying_key(route)
 
 

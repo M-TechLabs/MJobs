@@ -83,6 +83,15 @@ RUNTIME_SETTING_NAMES_BY_VERSION = {
 WORKER_LOG_LEVELS = frozenset(("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"))
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError()
+        result[key] = value
+    return result
+
+
 def require_stopped_writers(states: dict[str, str]) -> None:
     """Require a quiescent application before pairing a dump with document files."""
     if states.get("postgres") != "running":
@@ -103,7 +112,7 @@ def _required_receipt_ids(project: str, environment: dict[str, str]) -> set[str]
                "WHERE target='MOCK' AND state='CONFIRMED'",
                environment)
     try:
-        values = json.loads(raw)
+        values = json.loads(raw, object_pairs_hook=_unique_json_object)
         if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
             raise ValueError()
         return set(values)
@@ -115,7 +124,7 @@ def _read_receipts(path: Path) -> dict:
     if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_RECEIPT_SNAPSHOT_BYTES:
         raise BackupError("Fixture receipt snapshot is missing, unsafe or exceeds its size limit")
     try:
-        receipts = json.loads(path.read_text(encoding="utf-8"))
+        receipts = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
         if not isinstance(receipts, dict):
             raise ValueError()
         fields = {"application_id", "requisition", "receipt", "timestamp", "confirmation_url",
@@ -235,8 +244,9 @@ def _read_runtime_configuration(path: Path, operation_mode: str) -> dict:
     if path.stat().st_size > MAX_RUNTIME_SNAPSHOT_BYTES:
         raise BackupError("Backup runtime configuration exceeds its size limit")
     try:
-        snapshot = json.loads(path.read_text(encoding="utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
+        snapshot = json.loads(path.read_text(encoding="utf-8"),
+                              object_pairs_hook=_unique_json_object)
+    except (UnicodeError, ValueError):
         raise BackupError("Backup runtime configuration is not valid JSON") from None
     _validate_runtime_configuration(snapshot, operation_mode)
     return snapshot
@@ -546,9 +556,9 @@ def verify_backup(archive: Path) -> dict:
     if _is_reparse_point(manifest_path) or not manifest_path.is_file():
         raise BackupError("Backup manifest is missing or is a symbolic link")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise BackupError("Backup manifest is not valid JSON") from exc
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
+    except (UnicodeError, ValueError):
+        raise BackupError("Backup manifest is not valid JSON") from None
     if (not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int
             or manifest.get("schema_version") not in (1, 2, 3)):
         raise BackupError("Unsupported backup manifest version")
@@ -734,7 +744,13 @@ def _service_states(project: str, environment: dict[str, str]) -> dict[str, str]
     for line in raw.splitlines():
         if not line.strip():
             continue
-        row = json.loads(line)
+        try:
+            row = json.loads(line, object_pairs_hook=_unique_json_object)
+        except (UnicodeError, ValueError):
+            raise BackupError("Project services could not be inspected") from None
+        if (not isinstance(row, dict) or not isinstance(row.get("Service"), str)
+                or not isinstance(row.get("State"), str)):
+            raise BackupError("Project services could not be inspected")
         service, state = row["Service"], row["State"]
         if service not in states or state == "running":
             states[service] = state
@@ -897,10 +913,10 @@ def _wait_ready(port: int) -> None:
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/readiness", timeout=5) as response:
-                status = json.load(response)
+                status = json.load(response, object_pairs_hook=_unique_json_object)
             if status.get("status") == "ready":
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/settings", timeout=5) as response:
-                    settings = json.load(response)
+                    settings = json.load(response, object_pairs_hook=_unique_json_object)
                 if settings.get("external_submission_enabled") is False:
                     return
                 raise BackupError("Restored application did not keep external submission disabled")
@@ -1164,19 +1180,29 @@ def prepare_restored_upload_permissions(manifest: dict, root: Path) -> None:
         raise BackupError(error) from None
 
 
+def _read_manifest_from_stdin(error: str) -> dict:
+    """Parse the restore manifest without accepting ambiguous JSON metadata."""
+    try:
+        manifest = json.load(sys.stdin, object_pairs_hook=_unique_json_object)
+    except (UnicodeError, ValueError, TypeError):
+        raise BackupError(error) from None
+    if (not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict)
+            or any(not isinstance(name, str) or not isinstance(value, str)
+                   for name, value in manifest["files"].items())):
+        raise BackupError(error) from None
+    return manifest
+
+
 def prepare_upload_permissions_from_stdin() -> None:
     """Explicit mutating step in the fresh application volume, as its API UID."""
-    try:
-        manifest = json.load(sys.stdin)
-    except (ValueError, TypeError):
-        raise BackupError("Restored upload permissions could not be prepared") from None
+    manifest = _read_manifest_from_stdin("Restored upload permissions could not be prepared")
     prepare_restored_upload_permissions(manifest, Path("/data"))
     print("Restored upload permissions prepared")
 
 
 def verify_documents_from_stdin() -> None:
     """Run in the application image against its mounted document volume."""
-    manifest = json.load(sys.stdin)
+    manifest = _read_manifest_from_stdin("Restored documents could not be verified")
     verify_document_tree(manifest, Path("/data"))
     print("Restored documents verified")
 

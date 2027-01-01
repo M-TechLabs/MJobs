@@ -25,6 +25,15 @@ SOURCE_FIELDS = ('id', 'company_id', 'provider', 'tenant', 'endpoint', 'origin',
                  'enabled', 'priority', 'collection_strategy')
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key in persistence readback")
+        result[key] = value
+    return result
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
                                      ensure_ascii=True).encode()).hexdigest()
@@ -179,7 +188,8 @@ def observe_http(client, baseline):
         result = client.get(path)
         result.raise_for_status()
         return result
-    return collect(lambda path: response(path).json(), lambda path: response(path).content,
+    return collect(lambda path: response(path).json(object_pairs_hook=_unique_json_object),
+                   lambda path: response(path).content,
                    baseline['profile_id'], baseline['application_id'])
 
 

@@ -22,6 +22,7 @@ from packages.persistence.ats_compatibility import (
 )
 from packages.persistence.store import identity
 from services.documents.ats_resume_compatibility import (
+    AtsProfileIntegrityError,
     MAX_EVIDENCE_BYTES,
     MAX_EVIDENCE_TOTAL_BYTES,
     MAX_PROFILE_EVIDENCE,
@@ -561,8 +562,9 @@ def list_ats_compatibility_profiles(store, profile_id: object, *, as_of: object 
 class AtsCompatibilityRegistry:
     """Application-owned registry authority consumed by the pure evaluator."""
 
-    def __init__(self, store):
+    def __init__(self, store, *, verify_integrity: bool = False):
         self.store = store
+        self.verify_integrity = verify_integrity
 
     def resolve_profile(self, profile_id: str) -> dict:
         if not _valid_text(profile_id, max_chars=MAX_PROFILE_ID_CHARS):
@@ -583,6 +585,11 @@ class AtsCompatibilityRegistry:
                     .where(ats_compatibility_profile_evidence.c.profile_id == profile_id)
                     .order_by(ats_compatibility_profile_evidence.c.evidence_id)
                 ).mappings())
+        if (
+            self.verify_integrity
+            and _readback_integrity(row, evidence_rows) != PROFILE_INTEGRITY_VERIFIED
+        ):
+            raise AtsProfileIntegrityError("PROFILE_EVIDENCE_MISMATCH_OR_INVALID")
         return {
             "profile_id": profile_id,
             "profile": {
@@ -857,19 +864,27 @@ def evaluate_document_compatibility(
         document_bytes,
         record.get("format"),
         profile_id=selected_profile_id,
-        registry_authority=AtsCompatibilityRegistry(store),
+        registry_authority=AtsCompatibilityRegistry(store, verify_integrity=True),
         selected_document_sha256=record.get("sha256"),
         as_of=checked_as_of,
         applicability_authority=applicability_authority,
+        requested_provider=requested_provider,
     )
     result = dict(evaluation)
     if provider_applicability is not None:
         if result.get("reason") == "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH":
-            extra_limitations += (
-                "The verified employer/tenant ATS provider for the selected "
-                "application does not match the selected compatibility profile; "
-                "no provider-specific compatibility signals are reported.",
-            )
+            if profile_scope == "GENERIC_FALLBACK":
+                extra_limitations += (
+                    "The verified employer/tenant ATS provider for the selected "
+                    "application does not match the selected ATS provider; no "
+                    "provider-specific compatibility signals are reported.",
+                )
+            else:
+                extra_limitations += (
+                    "The verified employer/tenant ATS provider for the selected "
+                    "application does not match the selected compatibility profile; "
+                    "no provider-specific compatibility signals are reported.",
+                )
         result["provider_applicability"] = provider_applicability
     input_sha256_after = result.get("input_sha256_after")
     document_unchanged = (

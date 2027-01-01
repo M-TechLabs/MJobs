@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "task_id": "task_d6b2f061a955",
+  "objective": "Finish PR #2339 to a ready PR: every acceptance item that can be acted on locally is implemented, tested and committed, and any gate that cannot be passed under this restart handoff is recorded with the exact head and handed to the lead.",
+  "owner": "DeepSeek Harness / deepseek-account/deepseek-flash",
+  "branch": "MulattoTech/dsh-0215-2339",
+  "head_sha": "33c1b22969f9cf6cf4e9cdde6873ec6014537e00",
+  "tested_source_commit": "33c1b22969f9cf6cf4e9cdde6873ec6014537e00",
+  "routing_state": "VERIFY",
+  "next_action": "Lead review of exact source head 33c1b22969f9cf6cf4e9cdde6873ec6014537e00 plus this docs-only handoff commit. Publication requires fresh independent non-author exact-head review, a fresh unspent exact-head Gitleaks scan or authorized CI secret scan, publication approval, and fresh runner conditions. The ordinary fast-forward successor to remote draft MulattoTech/paced-1102-148-atomic-guard (f7e951130) can then be pushed without force-push and hosted CI / required rerun on the exact published head. Keep draft, Refs #148, no Closes, and no acceptance promotion.",
+  "created_at": "2026-12-28T10:40:00Z",
+  "requirements": [
+    "MJ-REQ-147"
+  ],
+  "base_main_commit": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "preserved_previous_branch": "MulattoTech/paced-1102-148-atomic-guard",
+  "preserved_previous_head": "f7e951130007f160eb73e2432b5ceda7aaa2296b",
+  "preserved_candidate_branch": "MulattoTech/dsh-0155-2339",
+  "preserved_candidate_head": "2e15a6e3e03bfddb11a503f6e137575c8a4f00d8",
+  "preserved_reconcile_branch": "MulattoTech/reconcile-0215-2339-148",
+  "preserved_reconcile_head": "33c1b22969f9cf6cf4e9cdde6873ec6014537e00",
+  "files_modified": [
+    "tests/integration/all_sources_fixture_147.py",
+    "tests/integration/test_all_sources_admission_147.py",
+    "tests/integration/test_all_sources_refusal_retention_147.py",
+    "planning/agent_handoffs/task_d6b2f061a955.json"
+  ],
+  "evaluation_findings": [
+    "Rechecked live ownership scope, clean worktree, ancestry, issue #148 acceptance, and PR #2339 head. Local worktree HEAD began c90cb6d0a014fa2e704ddd369671bdc349fe8265, matching remote main; remote draft branch MulattoTech/paced-1102-148-atomic-guard and PR #2339 head were f7e951130007f160eb73e2432b5ceda7aaa2296b; PR #2339 was OPEN, draft, base main, mergeable/clean. Issue #148 is OPEN with MJ-REQ-147, P4/governance/application_automation/bookkeeping, comments recording that PR #2252 proved submit-once against the local fake system only and the issue stays open.",
+    "Located the first unmet locally testable criterion in the draft: the original refusal regression imported DistinctApplicationsFixture from tests/integration/test_distinct_application_channels_148.py, owned by held PR #2205, and collided add/add with prior candidate commit 2e15a6e3e. Prior candidate 2e15a6e3e already replaced that dependency with a self-contained SQLite fixture and strengthened all-sources refusal/admission proof while preserving the draft test method and adding no production changes. Reproduced the reconciled result rather than duplicating work.",
+    "Fast-forwarded the assigned branch MulattoTech/dsh-0215-2339 from c90cb6d0a to existing ordinary merge successor 33c1b22969f9cf6cf4e9cdde6873ec6014537e00. That commit has first parent f7e951130007f160eb73e2432b5ceda7aaa2296b (draft) and second parent 2e15a6e3e03bfddb11a503f6e137575c8a4f00d8 (candidate), so a push to the draft branch is a fast-forward with no force-push. The merge resolved the add/add conflict in tests/integration/test_all_sources_refusal_retention_147.py to the candidate version, which preserves the draft test name and assertions while extending snapshots to applications, route choices, operations, attempts, documents, and audit rows.",
+    "Relative to protected main c90cb6d0a, source head 33c1b2296 changes only three #148 integration test files; production code, held fixtures #2205/#2019/#2168, acceptance matrices, PR queue, and dashboard are untouched. No further unmet locally testable acceptance item was found on exact head 33c1b2296.",
+    "This follow-up commit adds only this task handoff record under planning/agent_handoffs/. Focused refusal and admission tests were rerun on the final head after this docs-only commit."
+  ],
+  "criteria_evidence": [
+    {
+      "criterion": "All-sources request with an unproven destination returns 409 and preserves the confirmed application record, route choice, operations, attempts, documents and audit rows.",
+      "result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "tests/integration/test_all_sources_refusal_retention_147.py::TestAllSourcesRefusalRetention::test_unproven_destination_refuses_without_altering_record_or_queuing_work passes on exact head; asserts 409 APPLICATION_CHANNEL_EVIDENCE_REQUIRED, CONFIRMED readback with original ROUTE_GH, complete before/after table snapshots equal, external_submission_enabled false, apply_mock not called, and no outside network attempt."
+    },
+    {
+      "criterion": "All-sources denial queues no operation and does not mutate the existing application.",
+      "result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Refusal snapshot has zero operations/attempts/documents and preserves one existing CONFIRMED application and one PLANNED route choice; exact head snapshot equality holds."
+    },
+    {
+      "criterion": "Four source listings resolve to one verified destination before ALL_DISTINCT admission, and alias groups fan out only proven distinct channels.",
+      "result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "tests/integration/test_all_sources_admission_147.py passes 2 tests on exact head: four aliases explain as 1 destination / 4 listings and admit one route, one application, one route choice with idempotent replay; GH and Lever groups admit two proven separate channels with two persisted choices and no submission."
+    },
+    {
+      "criterion": "Regression fixture is self-contained, isolated SQLite, and revalidated against current protected main.",
+      "result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "tests/integration/all_sources_fixture_147.py imports only app/persistence modules and blocks non-loopback sockets; exact head 33c1b2296 tree vs c90cb6d0a adds only the three #148 integration test files; no import or edit of held PR #2205 fixture."
+    },
+    {
+      "criterion": "Reconcile divergent draft f7e951130 and candidate 2e15a6e3e through an ordinary fast-forward successor preserving draft changes.",
+      "result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "33c1b2296 parents are f7e951130 and 2e15a6e3e; f7e951130 remains an ancestor of exact head; refusal test method name and original assertions from draft are retained and extended; no force-push and no rewritten commits."
+    },
+    {
+      "criterion": "Focused and affected lock-matched checks on exact head.",
+      "result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "prepare-worker-python.ps1 prepared isolated Python 3.12.10 at expected head; focused refusal 1 passed; focused admission 2 passed; affected #148 and related unit/integration batch 77 passed, 16 subtests passed; extra migration/routes/dedupe/ambiguous batch 42 passed; ruff check passed; git diff --check passed; commit provenance passed; catalogue/progress/dashboard passed/CURRENT."
+    },
+    {
+      "criterion": "Fresh independent exact-head review, unspent exact-head secret scan, publication approval, fresh runner conditions and hosted CI / required.",
+      "result": "NOT_RUN",
+      "evidence": "Prohibited or external gates under this restart handoff; no scans, pushes, PR updates, ready marks, queueing, workflow dispatch, or external submissions were performed."
+    }
+  ],
+  "hold_boundaries": [
+    "No scan, no Gitleaks, no C:/Tools/Diagnostics or old evidence folder access, no push, no force-push, no ready mark, no PR body/label/queue mutation, no explicit workflow run, no external submission, no settings/secrets/rules/paid feature change, and no GUI window/dialog interaction.",
+    "No full suite, no heavy Docker/PostgreSQL/Redis/Chromium fixtures, no nested workers; all tests used isolated temporary SQLite databases and loopback-blocked synthetic fixture code.",
+    "Resource gate before local checks: FreePhysGiB=32.18, CommitPct=45.9, meeting at least 8 GiB physical free and at most 90 percent commit.",
+    "Preserved named holds and untouched files: held PR #2205 fixture (tests/integration/test_distinct_application_channels_148.py), #2019, #2168, all production code, canonical acceptance matrices, PR queue and dashboard were not modified.",
+    "Issue #148 / MJ-REQ-147 remains OPEN/PARTIAL; Refs #148 only, no Closes. Acceptance-promotion and issue-closure decisions stay with Lead."
+  ],
+  "remaining_gates": [
+    "Fresh independent non-author exact-head review of the published head (source 33c1b22969f9cf6cf4e9cdde6873ec6014537e00 plus docs-only handoff follow-up). Prior GO on f7e9511 is stale and not reused.",
+    "Fresh unspent one-use exact-head secret scan through pinned Docker ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f v8.30.1 on a fresh temporary clone or separately authorized CI secret-scan job; no scan performed here.",
+    "Publication approval and fast-forward push to remote draft branch MulattoTech/paced-1102-148-atomic-guard (current remote head f7e951130007f160eb73e2432b5ceda7aaa2296b), keeping PR #2339 draft, Refs #148 body, and no force-push.",
+    "Fresh runner conditions and hosted CI / required on the exact published head; browser, PostgreSQL/Redis/Docker, live provider/employer, and full suite checks remain NOT_RUN under this scoped handoff.",
+    "Lead decision on whether to update PR #2339 body/evidence after publication; no external submission or acceptance promotion is authorized."
+  ],
+  "tests": [
+    {
+      "command": "H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0215-2339 -ExpectedHead 33c1b22969f9cf6cf4e9cdde6873ec6014537e00 -> isolated Python 3.12.10 per requirements.lock and .github/test-requirements.txt; pip check No broken requirements found",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest -q -p no:cacheprovider tests/integration/test_all_sources_refusal_retention_147.py -> 1 passed in 3.53s",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest -q -p no:cacheprovider tests/integration/test_all_sources_admission_147.py -> 2 passed in 3.59s",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest -q -p no:cacheprovider tests/unit/test_application_channels_148.py tests/unit/test_application_routes.py tests/unit/test_apply_through_all_safety_147.py tests/unit/test_route_identity_147.py tests/unit/test_dedupe_signals.py tests/integration/test_application_destination_147.py tests/integration/test_apply_through_all_safety_147.py tests/integration/test_imported_destination_147.py tests/integration/test_route_identity_projection_147.py tests/integration/test_distinct_application_channels_148.py tests/integration/test_enrolled_application_channels_148.py tests/integration/test_enrolled_channels_api_148.py tests/integration/test_submit_once_all_sources_148.py tests/integration/test_all_sources_admission_147.py tests/integration/test_all_sources_refusal_retention_147.py -> 77 passed, 16 subtests passed in 38.15s",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest -q -p no:cacheprovider tests/unit/test_application_channels_migration_148.py tests/unit/test_application_routes.py tests/unit/test_dedupe_policy.py tests/integration/test_ambiguous_submission_145.py -> 42 passed in 13.94s",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m ruff check tests/integration/all_sources_fixture_147.py tests/integration/test_all_sources_admission_147.py tests/integration/test_all_sources_refusal_retention_147.py -> All checks passed; git diff --check c90cb6d0a HEAD -> PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit HEAD (33c1b2296) -> PASS no source-code changes in merge commit; --commit 2e15a6e3e -> PASS provenance complete for 3 source files",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.catalogue -> PASS; python -m tools.verification.progress validate -> PASS; python -m tools.verification.progress_dashboard --check -> CURRENT",
+      "result": "PASS"
+    },
+    {
+      "command": "Focused refusal and admission rerun on final docs-only handoff head -> see worker_done report",
+      "result": "PASS"
+    },
+    {
+      "command": "Full Python suite, browser suites, PostgreSQL/Redis/Docker fixtures, live providers, hosted CI / required, independent review, secret scan, push/publication",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "External coordinator gates remain before publication: fresh independent non-author exact-head review, fresh unspent exact-head secret scan, publication approval, and fresh runner conditions/hosted CI. No scans, pushes, ready marks, queueing, explicit workflow runs, or external submissions were performed under this restart handoff."
+  ]
+}
