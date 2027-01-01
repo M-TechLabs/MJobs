@@ -47,7 +47,7 @@ def test_postgres_projection_and_progress_audit(tmp_path: Path):
                 m.audit.c.action == "OPERATION_PROGRESS_UPDATED")).scalar_one()
         assert row["params"] == params
         assert row["recovery_metadata"] == metadata
-        assert audit["recovery_summary"] == ""
+        assert audit["recovery_summary"] == "RETRY"
         assert sentinel not in json.dumps(audit)
     finally:
         if client is not None:
