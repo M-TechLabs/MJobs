@@ -450,23 +450,33 @@ class SourceHttpClient:
             stop_watcher = threading.Event()
             cancellation_errors = []
             active_response = []
+            request_lock = threading.Lock()
+            request_active = [True]
             response_content_type = None
 
-            def interrupt_request():
+            def interrupt_request(error=None):
                 # Close a per-request transport before response cleanup: a blocked
                 # body read can hold the response's cleanup, so the transport must
                 # be torn down first (restores the ordering from d52630068, #770).
+                with request_lock:
+                    if not request_active[0]:
+                        return
+                    if error is not None:
+                        cancellation_errors.append(error)
+                    current_client = client
+                    response = active_response[0] if active_response else None
+
                 def close_client():
                     if not pooled:
                         try:
-                            client.close()
+                            current_client.close()
                         except Exception:
                             pass
 
                 def close_response():
-                    if active_response:
+                    if response is not None:
                         try:
-                            active_response[0].close()
+                            response.close()
                         except Exception:
                             pass
 
@@ -479,8 +489,7 @@ class SourceHttpClient:
                     try:
                         request_check()
                     except BaseException as error:
-                        cancellation_errors.append(error)
-                        interrupt_request()
+                        interrupt_request(error)
                         return
 
             watcher = threading.Thread(target=watch_cancellation,
@@ -735,6 +744,8 @@ class SourceHttpClient:
                     raise cancellation_errors[0]
                 raise
             finally:
+                with request_lock:
+                    request_active[0] = False
                 stop_watcher.set()
                 if watcher.is_alive():
                     # Response/client cleanup may contend with an active body

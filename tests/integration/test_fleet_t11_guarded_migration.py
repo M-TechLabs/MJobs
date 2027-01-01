@@ -15,7 +15,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, redirect_stderr
 
 from alembic import command
 from alembic.config import Config
@@ -42,6 +42,16 @@ class GuardedEntryPointTests(unittest.TestCase):
         if failure=='wrong_target': receipt['source_identity']=dict(identity,database_oid=99)
         if failure=='corrupt': (run/'database.dump').write_bytes(b'corrupted')
         (run/'receipt.ready').write_text(json.dumps(receipt))
+        if failure=='withdrawn':
+            (run/'receipt.pending').write_text(json.dumps({'synthetic':'withdrawn'}))
+        if failure=='already_consumed':
+            (run/'receipt.ready').rename(run/'receipt.consumed')
+        if failure=='interrupted_without_ready':
+            (run/'receipt.ready').unlink()
+            (run/'receipt.consumed').write_bytes(b'')
+        if failure=='ambiguous_marker':
+            (run/'receipt.pending').write_text(json.dumps({'synthetic':'withdrawn'}))
+            (run/'receipt.consumed').write_text(json.dumps({'synthetic':'ambiguous'}))
         observed=copy.deepcopy(required)
         if failure=='schema': observed['tables']['resume_workspace_revisions']['pk']=[]
         after_anchor=None if failure=='workspace' else anchor
@@ -62,7 +72,19 @@ class GuardedEntryPointTests(unittest.TestCase):
             stack.enter_context(patch.object(guard.ScriptDirectory,'from_config',return_value=script))
             stack.enter_context(patch.object(guard,'current_heads',side_effect=[['old'],['new']]))
             stack.enter_context(patch.object(guard,'workspace_anchor',side_effect=[anchor,after_anchor]))
-            stack.enter_context(patch.object(guard,'database_identity',return_value=identity))
+            if failure=='restored_identity':
+                stack.enter_context(patch.object(guard,'database_identity',
+                    side_effect=[identity,dict(identity,database_oid=99)]))
+            else:
+                stack.enter_context(patch.object(guard,'database_identity',return_value=identity))
+            if failure=='interrupted_consume':
+                stack.enter_context(patch.object(guard.os,'replace',
+                    side_effect=OSError('synthetic replace failure after marker')))
+            if failure=='marker_cleanup_failed':
+                stack.enter_context(patch.object(guard.os,'replace',
+                    side_effect=OSError('synthetic replace failure after marker')))
+                stack.enter_context(patch.object(Path,'unlink',
+                    side_effect=OSError('synthetic marker cleanup failure')))
             stack.enter_context(patch.object(guard,'observed_signature',return_value=observed))
             def upgrade(*args):
                 self.assertTrue((run/'receipt.consumed').exists())
@@ -70,20 +92,59 @@ class GuardedEntryPointTests(unittest.TestCase):
             stack.enter_context(patch.object(guard.command,'upgrade',side_effect=upgrade))
             def publish(*args): events.append('provision')
             stack.enter_context(patch.object(provision_database,'provision',side_effect=publish))
-            status=provision_database.main()
+            errors=io.StringIO()
+            with redirect_stderr(errors):
+                status=provision_database.main()
+        message=errors.getvalue()
+        if status==0:
+            self.assertEqual(message,'')
+        else:
+            self.assertEqual(message,
+                'Database migration/provision failed; preserve existing data, credentials and backup for recovery\n')
+        self.assertNotIn(run_id,message)
+        self.assertNotIn(nonce,message)
+        self.assertNotIn('synthetic',message)
         self.assertEqual((run/'database.dump').read_bytes(),b'corrupted' if failure=='corrupt' else dump)
         self.assertEqual(destination.read_bytes(),b'original synthetic credential')
         return status,events,run
 
     def test_wrong_target_or_corrupt_backup_blocks_upgrade_and_preserves_credentials(self):
-        for failure in ('wrong_target','corrupt'):
+        for failure in ('wrong_target','corrupt','withdrawn','interrupted_consume','marker_cleanup_failed',
+                        'already_consumed','interrupted_without_ready','ambiguous_marker'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 status,events,run=self.exercise(directory,failure=failure)
                 self.assertEqual(status,1); self.assertEqual(events,[])
-                self.assertTrue((run/'receipt.ready').exists())
+                if failure=='withdrawn':
+                    self.assertTrue((run/'receipt.ready').exists())
+                    self.assertTrue((run/'receipt.pending').exists())
+                    self.assertFalse((run/'receipt.consumed').exists())
+                if failure=='interrupted_consume':
+                    self.assertTrue((run/'receipt.ready').exists())
+                    self.assertFalse((run/'receipt.consumed').exists())
+                    self.assertFalse((run/'receipt.pending').exists())
+                if failure=='marker_cleanup_failed':
+                    self.assertTrue((run/'receipt.ready').exists())
+                    self.assertTrue((run/'receipt.consumed').is_file())
+                    self.assertEqual((run/'receipt.consumed').stat().st_size,0)
+                    self.assertFalse((run/'receipt.pending').exists())
+                if failure=='already_consumed':
+                    self.assertFalse((run/'receipt.ready').exists())
+                    self.assertGreater((run/'receipt.consumed').stat().st_size,0)
+                    self.assertFalse((run/'receipt.pending').exists())
+                if failure=='interrupted_without_ready':
+                    self.assertFalse((run/'receipt.ready').exists())
+                    self.assertTrue((run/'receipt.consumed').is_file())
+                    self.assertEqual((run/'receipt.consumed').stat().st_size,0)
+                    self.assertFalse((run/'receipt.pending').exists())
+                if failure=='ambiguous_marker':
+                    self.assertTrue((run/'receipt.ready').exists())
+                    self.assertTrue((run/'receipt.pending').exists())
+                    self.assertTrue((run/'receipt.consumed').exists())
+                if failure in ('wrong_target','corrupt'):
+                    self.assertTrue((run/'receipt.ready').exists())
 
-    def test_schema_or_workspace_validation_failure_never_provisions(self):
-        for failure in ('schema','workspace'):
+    def test_schema_workspace_or_restored_identity_validation_failure_never_provisions(self):
+        for failure in ('schema','workspace','restored_identity'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 status,events,run=self.exercise(directory,failure=failure)
                 self.assertEqual(status,1); self.assertEqual(events,['upgrade'])

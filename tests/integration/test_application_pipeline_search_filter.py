@@ -6,12 +6,12 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.documents.generate import prepare
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
@@ -152,6 +152,255 @@ class ApplicationPipelineSearchFilterApiTests(unittest.TestCase):
                 m.audit.c.action == "APPLICATION_PIPELINE_STATUS")).all(), status_events_before)
         self.assertTrue(all(self.store.application(application_id)["confirmation"] is None
                             for application_id in self.applications.values()))
+
+    def test_status_filter_reads_scale_applications_and_audit_events_in_bounded_batches(self):
+        timestamp = "2026-02-01T00:00:00Z"
+        profile_version = self.store.profile("fixture")["version"]
+        jobs, routes, applications, audit = [], [], [], []
+        for index in range(1_100):
+            job_id = f"scale-pipeline-job-{index:04d}"
+            route_id = f"scale-pipeline-route-{index:04d}"
+            application_id = f"scale-pipeline-app-{index:04d}"
+            jobs.append({
+                "id": job_id, "company_id": "scale-pipeline-company",
+                "requisition": f"scale-pipeline-req-{index:04d}",
+                "title": f"Pipeline Scale Role {index:04d}",
+                "description": "Synthetic pipeline status scale fixture.",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            routes.append({
+                "id": route_id, "job_id": job_id,
+                "company_id": "scale-pipeline-company", "provider": "fixture",
+                "tenant": f"scale-pipeline-tenant-{index:04d}",
+                "requisition": f"scale-pipeline-req-{index:04d}",
+                "url": f"https://scale-pipeline.example.invalid/apply/{index:04d}",
+            })
+            applications.append({
+                "id": application_id, "job_id": job_id, "route_id": route_id,
+                "profile_id": "fixture", "profile_version": profile_version,
+                "state": "PREPARED", "target": "MOCK", "fact_ids": [], "trace": {},
+                "document_version": 1, "confirmation": None,
+                "created_at": timestamp, "submitted_at": None,
+            })
+            entity_id = identity("application-tracking", "fixture", application_id)
+            if index == 2:
+                audit.append({
+                    "id": "scale-pipeline-event-0002-malformed",
+                    "entity_id": entity_id,
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": ["not", "an", "object"],
+                    "timestamp": "2026-02-02T00:00:00Z",
+                })
+                continue
+            audit.append({
+                "id": f"scale-pipeline-event-{index:04d}-1",
+                "entity_id": entity_id,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "READY", "attribution": "USER_REPORTED",
+                            "sequence": 1},
+                "timestamp": timestamp,
+            })
+            if index == 0:
+                # Higher sequence wins even with an earlier timestamp.
+                audit.append({
+                    "id": "scale-pipeline-event-0000-2",
+                    "entity_id": entity_id,
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": {"status": "INTERVIEW",
+                                "attribution": "USER_REPORTED", "sequence": 2},
+                    "timestamp": "2026-01-01T00:00:00Z",
+                })
+            elif index == 1:
+                # An unrecognized latest status is not tracked.
+                audit.append({
+                    "id": "scale-pipeline-event-0001-2",
+                    "entity_id": entity_id,
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": {"status": "NOT_A_PIPELINE_STATUS",
+                                "attribution": "USER_REPORTED", "sequence": 2},
+                    "timestamp": "2026-02-03T00:00:00Z",
+                })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id="scale-pipeline-company", name="Synthetic Pipeline Scale Co",
+                domain="scale-pipeline.example.invalid"))
+            connection.execute(m.jobs.insert(), jobs)
+            connection.execute(m.routes.insert(), routes)
+            connection.execute(m.applications.insert(), applications)
+            connection.execute(m.audit.insert(), audit)
+
+        statements = []
+
+        def capture(_connection, _cursor, statement, parameters, _context, _many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append((statement, parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture)
+        stopped = [False]
+
+        def stop_capture():
+            if not stopped[0]:
+                event.remove(self.store.engine, "before_cursor_execute", capture)
+                stopped[0] = True
+
+        self.addCleanup(stop_capture)
+        ready = self.store.jobs(
+            profile_id="fixture", application_pipeline_status="READY",
+            sort="title", limit=40)
+        untracked = self.store.jobs(
+            profile_id="fixture", application_pipeline_status="NOT_TRACKED",
+            sort="title", limit=5)
+        stop_capture()
+        second_page = self.store.jobs(
+            profile_id="fixture", application_pipeline_status="READY",
+            sort="title", limit=40, offset=40)
+
+        self.assertEqual(
+            [row["title"] for row in ready],
+            [f"Pipeline Scale Role {index:04d}" for index in range(3, 43)],
+        )
+        self.assertEqual(
+            [row["title"] for row in second_page],
+            [f"Pipeline Scale Role {index:04d}" for index in range(43, 83)],
+        )
+        self.assertEqual(
+            [row["title"] for row in untracked],
+            [
+                "Data Engineer",
+                "Pipeline Scale Role 0001",
+                "Pipeline Scale Role 0002",
+                "Python Developer",
+            ],
+        )
+
+        bounded = []
+        with self.store.engine.connect() as connection:
+            for statement, parameters in statements:
+                params = tuple(parameters) if not isinstance(parameters, dict) else parameters
+                returned = connection.exec_driver_sql(
+                    f"SELECT COUNT(*) FROM ({statement}) AS measured", params
+                ).scalar_one()
+                bounded.append((statement, returned, params))
+
+        application_queries = [
+            (statement, returned, params) for statement, returned, params in bounded
+            if "from applications" in statement.lower()
+        ]
+        audit_queries = [
+            (statement, returned, params) for statement, returned, params in bounded
+            if "from audit_events" in statement.lower()
+        ]
+        self.assertGreaterEqual(len(application_queries), 3)
+        self.assertTrue(all("limit" in statement.lower()
+                            for statement, _, _ in application_queries))
+        self.assertTrue(audit_queries)
+        self.assertLessEqual(
+            max(returned for _, returned, _ in bounded), 500)
+        self.assertLessEqual(
+            max(len(params) for _, _, params in bounded), 600)
+
+    def test_status_filter_preserves_latest_event_ordering_and_malformed_payloads(self):
+        python_entity = identity(
+            "application-tracking", "fixture",
+            self.applications["fixture", "Python Developer"])
+        data_entity = identity(
+            "application-tracking", "fixture",
+            self.applications["fixture", "Data Engineer"])
+        audit = [
+            {
+                "id": "edge-python-ready",
+                "entity_id": python_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "READY", "attribution": "USER_REPORTED",
+                            "sequence": 1},
+                "timestamp": "2026-03-01T00:00:00Z",
+            },
+            {
+                "id": "edge-python-interview",
+                "entity_id": python_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "INTERVIEW", "attribution": "USER_REPORTED",
+                            "sequence": 2},
+                "timestamp": "2026-01-01T00:00:00Z",
+            },
+            {
+                "id": "edge-python-string-sequence",
+                "entity_id": python_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "SAVED", "attribution": "USER_REPORTED",
+                            "sequence": "9"},
+                "timestamp": "2026-04-01T00:00:00Z",
+            },
+            {
+                "id": "edge-python-bool-sequence",
+                "entity_id": python_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "REJECTED", "attribution": "USER_REPORTED",
+                            "sequence": True},
+                "timestamp": "2026-05-01T00:00:00Z",
+            },
+            {
+                "id": "edge-python-float-sequence",
+                "entity_id": python_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "OFFER", "attribution": "USER_REPORTED",
+                            "sequence": 2.5},
+                "timestamp": "2025-12-01T00:00:00Z",
+            },
+            {
+                "id": "edge-data-applied",
+                "entity_id": data_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "APPLIED", "attribution": "USER_REPORTED",
+                            "sequence": 1},
+                "timestamp": "2026-01-01T00:00:00Z",
+            },
+            {
+                "id": "edge-data-invalid",
+                "entity_id": data_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "NOT_A_STATUS", "attribution": "USER_REPORTED",
+                            "sequence": 2},
+                "timestamp": "2026-01-02T00:00:00Z",
+            },
+            {
+                "id": "edge-data-malformed",
+                "entity_id": data_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": ["not", "an", "object"],
+                "timestamp": "2026-12-01T00:00:00Z",
+            },
+            {
+                "id": "edge-data-string-sequence",
+                "entity_id": data_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "SAVED", "attribution": "USER_REPORTED",
+                            "sequence": "99"},
+                "timestamp": "2026-06-01T00:00:00Z",
+            },
+            {
+                "id": "edge-data-bool-sequence",
+                "entity_id": data_entity,
+                "action": "APPLICATION_PIPELINE_STATUS",
+                "payload": {"status": "READY", "attribution": "USER_REPORTED",
+                            "sequence": False},
+                "timestamp": "2026-07-01T00:00:00Z",
+            },
+        ]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert(), audit)
+
+        def titles(status):
+            return [row["title"] for row in self.store.jobs(
+                profile_id="fixture", application_pipeline_status=status,
+                sort="title", limit=10)]
+
+        self.assertEqual(titles("OFFER"), ["Python Developer"])
+        self.assertEqual(titles("INTERVIEW"), [])
+        self.assertEqual(titles("SAVED"), [])
+        self.assertEqual(titles("APPLIED"), [])
+        self.assertEqual(titles("NOT_TRACKED"), ["Data Engineer"])
 
 
 if __name__ == "__main__":

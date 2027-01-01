@@ -21,6 +21,7 @@ from tests.unit.test_browser_tree_containment import eventually
 class ManualAuthDepartedRecoveryTests(unittest.TestCase):
     setUp = sessions.ManualAuthSessionApiTests.setUp
     tearDown = sessions.ManualAuthSessionApiTests.tearDown
+    bound_manual_auth_body = sessions.ManualAuthSessionApiTests.bound_manual_auth_body
 
     def recover_and_retry_in_browser(self, recovery):
         from apps.api.main import create_app
@@ -120,7 +121,8 @@ class ManualAuthDepartedRecoveryTests(unittest.TestCase):
             text=True, encoding='utf-8', close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW)
         record_readiness('child_started')
         creator.stdin.write(json.dumps({'directory': str(self.root), 'origin': self.origin,
-            'url': str(self.store.engine.url), 'path': self.url}) + '\n')
+            'url': str(self.store.engine.url), 'path': self.url,
+            'expected_attempt_id': self.bound_manual_auth_body()['expected_attempt_id']}) + '\n')
         creator.stdin.close()
         record_readiness('waiting_for_host_ready')
         operation = None
@@ -149,7 +151,8 @@ class ManualAuthDepartedRecoveryTests(unittest.TestCase):
             with self.store.engine.begin() as c:
                 c.execute(update(m.operations).where(m.operations.c.id == operation).values(
                     lease_expires_at='2000-01-01T00:00:00+00:00'))
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(
+                self.url, json=self.bound_manual_auth_body()).status_code, 409)
             recovery = f'{self.url}/{operation}/recover'
             self.assertEqual(self.client.post(recovery).status_code, 409)
             (self.root / 'close-browser').touch()

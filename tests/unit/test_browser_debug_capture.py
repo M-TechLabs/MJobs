@@ -167,7 +167,8 @@ class BrowserDebugCaptureTests(unittest.TestCase):
 
             def screenshot(self, **kwargs):
                 self.screenshots.append(kwargs)
-                Path(kwargs["path"]).write_bytes(b"synthetic-redacted-png")
+                assert "path" not in kwargs
+                return b"synthetic-redacted-png"
 
         now = datetime(2026, 10, 7, 15, tzinfo=timezone.utc)
         page = Page()
@@ -417,6 +418,25 @@ class NativeDomCaptureTests(unittest.TestCase):
         self.assertEqual(page.calls, ["create", "target", "world", "send", "detach"])
         self.assertEqual(page.pending_tasks, 0)
 
+    def test_controlled_dom_does_not_poll_durable_authority_for_each_local_node(self):
+        # Simulate the cost of controlled dry-run database checks on Windows.
+        clock = [100.0]
+        page = _CdpPage(_document([{"nodeType": 1, "nodeName": "INPUT"} for _ in range(32)]))
+        checked = []
+
+        def check():
+            checked.append(tuple(page.calls))
+            clock[0] += .012
+
+        with mock.patch.object(debug_capture_module, "time",
+                               SimpleNamespace(monotonic=lambda: clock[0])):
+            dom = self.snapshot(page, deadline=102.0, checkpoint=check)
+        self.assertEqual(dom["status"], "CAPTURED")
+        self.assertEqual(dom["element_counts"], {"input": 32})
+        for index in range(len(page.calls) + 1):
+            self.assertIn(tuple(page.calls[:index]), checked)
+        self.assertLess(clock[0] - 100, .3)
+
     def test_wide_and_deep_documents_obey_retained_node_byte_and_depth_caps(self):
         wide = _document([{"nodeType": 1, "nodeName": "SECTION", "attributes": ["role", "progressbar"]}
                           for _ in range(1000)])
@@ -521,15 +541,31 @@ class NativeDomCaptureTests(unittest.TestCase):
                 self.assertEqual([message["method"] for message in page.sent], ["__abort__"])
                 self.assertEqual(page.pending_tasks, 0)
 
-    def test_elapsed_create_and_send_share_one_budget_and_cannot_start_late_detach(self):
+    def test_slow_progress_across_protocol_phases_within_caller_deadline_is_captured(self):
         clock = [100.0]
 
         def advance(phase):
-            clock[0] += .2 if phase == "create" else .15
+            # Aggregate latency exceeds the old single 300 ms slice, while each
+            # healthy phase remains inside its own 300 ms stall bound.
+            clock[0] += .15
 
         page = _CdpPage(_document([]), phase_hook=advance)
         with mock.patch.object(debug_capture_module, "time", SimpleNamespace(monotonic=lambda: clock[0])):
-            dom = self.snapshot(page, deadline=102)
+            dom = self.snapshot(page, deadline=102.0)
+        self.assertEqual(dom["status"], "CAPTURED")
+        self.assertEqual(page.calls, ["create", "target", "world", "send", "detach"])
+        self.assertGreater(clock[0] - 100.0, .3)
+        self.assertEqual(page.pending_tasks, 0)
+
+    def test_elapsed_protocol_phases_share_caller_deadline_and_block_late_detach(self):
+        clock = [100.0]
+
+        def advance(phase):
+            clock[0] += .29
+
+        page = _CdpPage(_document([]), phase_hook=advance)
+        with mock.patch.object(debug_capture_module, "time", SimpleNamespace(monotonic=lambda: clock[0])):
+            dom = self.snapshot(page, deadline=100.5)
         self.assertEqual(dom["status"], "OMITTED_TIMEOUT")
         self.assertEqual(page.calls, ["create", "target"])
         self.assertEqual(page.pending_tasks, 0)
@@ -596,7 +632,7 @@ class NativeDomCaptureTests(unittest.TestCase):
                 self.assertEqual(page.pending_tasks, 0)
 
     def test_malformed_native_reply_obeys_deadline_after_sync_bridge_returns(self):
-        dom_deadline = 100.0 + debug_capture_module.DOM_TIMEOUT_MS / 1000
+        dom_deadline = 102.0
         for returned_at, expected_status in (
                 (dom_deadline - .001, "OMITTED_CAPTURE_FAILED"),
                 (dom_deadline, "OMITTED_TIMEOUT")):

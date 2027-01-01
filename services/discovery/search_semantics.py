@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from math import asin, cos, radians, sin, sqrt
 import re
+import unicodedata
 
 from services.company_discovery.capabilities import feed_capabilities
 from services.discovery.sources.contract import SourceCapability
@@ -71,7 +72,7 @@ def _normalize_location_state(value):
     return None if re.search(r"\d", text) else normalize_us_state(text)
 
 def _fold(value):
-    return str(value or "").casefold()
+    return unicodedata.normalize("NFC", str(value or "")).casefold()
 
 def normalize_employment_type(text):
     value = _fold(text)

@@ -116,6 +116,94 @@ class WorkdayFormAnalyzerTests(unittest.TestCase):
         self.assertFalse(unknown_type["fields"][0]["supported"])
         self.assertTrue(requires_workday_human_review(unknown_type))
 
+    def test_mixed_standard_label_and_sensitive_name_requires_review(self):
+        result = analyze_workday_form(form([field(
+            "q1", name="desiredSalary", label="Email", type="text", required=False,
+        )]))
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["fields"][0]["sensitivity"], "SENSITIVE")
+        self.assertTrue(requires_workday_human_review(result))
+        markup = ("<form><label for='q1'>Email</label>"
+                  "<input id='q1' name='desiredSalary' type='text' "
+                  "data-workday-conditional='false' data-workday-repeatable='false'>"
+                  "</form>")
+        html_result = analyze_workday_form_html(markup)
+        self.assertEqual(html_result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(html_result["fields"][0]["sensitivity"], "SENSITIVE")
+
+    def test_optional_name_identifier_spelling_requires_sensitive_review(self):
+        sensitive_ids = (
+            "work_authorization", "workAuthorization", "socialSecurityNumber",
+            "social_security_number", "dateOfBirth", "candidate_gender",
+            "candidateSSN", "salaryExpectations",
+        )
+        credential_ids = (
+            "password_confirmation", "passwordConfirmation", "refresh_token",
+            "refreshToken", "user_api_key",
+        )
+        expected = (
+            [(identifier, "SENSITIVE") for identifier in sensitive_ids]
+            + [(identifier, "CREDENTIAL") for identifier in credential_ids]
+        )
+        for identifier, classification in expected:
+            with self.subTest(identifier=identifier):
+                result = analyze_workday_form(form([field(
+                    "q1", name=identifier, label="Question", type="text",
+                    required=False,
+                )]))
+                self.assertEqual(result["status"], "REVIEW_REQUIRED")
+                self.assertEqual(result["reason"], "SENSITIVE_FIELD")
+                parsed = result["fields"][0]
+                self.assertEqual(parsed["id"], "q1")
+                self.assertEqual(parsed["name"], identifier)
+                self.assertEqual(parsed["sensitivity"], classification)
+                self.assertTrue(parsed["requires_human_review"])
+                self.assertTrue(requires_workday_human_review(result))
+                self.assertNotIn("value", json.dumps(result).casefold())
+                self.assertNotIn("answer", json.dumps(result).casefold())
+
+        for identifier in ("homepage", "packageVersion", "contact_email"):
+            with self.subTest(benign=identifier):
+                result = analyze_workday_form(form([field(
+                    "q1", name=identifier, label="Question", type="text",
+                    required=False,
+                )]))
+                self.assertEqual(result["status"], "PASS")
+                self.assertIsNone(result["reason"])
+                self.assertEqual(result["fields"][0]["sensitivity"], "STANDARD")
+                self.assertFalse(result["fields"][0]["requires_human_review"])
+                self.assertFalse(requires_workday_human_review(result))
+
+    def test_workday_html_name_identifier_spelling_reaches_shared_classifier(self):
+        markup = (
+            "<form><label for='q1'>Question</label>"
+            "<input id='q1' name='passwordConfirmation' type='text' "
+            "value='PRIVATE_IDENTIFIER_VALUE' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "<label for='q2'>Question</label>"
+            "<input id='q2' name='workAuthorization' type='text' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "<label for='q3'>Question</label>"
+            "<input id='q3' name='homepage' type='text' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "</form>"
+        )
+        result = analyze_workday_form_html(markup)
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "SENSITIVE_FIELD")
+        by_id = {field["id"]: field for field in result["fields"]}
+        self.assertEqual(by_id["q1"]["name"], "passwordConfirmation")
+        self.assertEqual(by_id["q1"]["sensitivity"], "CREDENTIAL")
+        self.assertTrue(by_id["q1"]["requires_human_review"])
+        self.assertEqual(by_id["q2"]["name"], "workAuthorization")
+        self.assertEqual(by_id["q2"]["sensitivity"], "SENSITIVE")
+        self.assertTrue(by_id["q2"]["requires_human_review"])
+        self.assertEqual(by_id["q3"]["sensitivity"], "STANDARD")
+        self.assertFalse(by_id["q3"]["requires_human_review"])
+        self.assertTrue(requires_workday_human_review(result))
+        self.assertNotIn("PRIVATE_IDENTIFIER_VALUE", json.dumps(result))
+
     def test_blank_required_custom_question_keeps_review_pending(self):
         metadata = form([field("custom-question-1", label="   ", type="text")])
 

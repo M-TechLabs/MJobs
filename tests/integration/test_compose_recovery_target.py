@@ -29,8 +29,8 @@ class _Response:
         if self.status_code >= 400:
             raise AssertionError("unexpected failed fixture API response")
 
-    def json(self):
-        return self._body
+    def json(self, **kwargs):
+        return json.loads(json.dumps(self._body), **kwargs)
 
 
 class ComposeRecoveryTargetTests(unittest.TestCase):

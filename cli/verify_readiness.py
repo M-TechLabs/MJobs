@@ -196,6 +196,18 @@ def working_tree_clean():
         return False
 
 
+def _completion_report_error(result):
+    try:
+        contract.validate_execution_report(result)
+    except (TypeError, ValueError) as error:
+        return str(error)
+    return None
+
+
+def _completion_report_valid(result):
+    return _completion_report_error(result) is None
+
+
 def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
     """Combine fresh live observations and fresh owned functional execution."""
     from cli.verification_checks import run_connected, exit_status, source_identity
@@ -213,22 +225,28 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
     # The child's own before/after hash only covers functional execution.
     # Bind it to the clean source around both live probes too: edits reverted
     # during the final probe must not qualify a different tested input tree.
-    source_matches = source_before == source_after == (
+    source_matches = isinstance(functional, dict) and source_before == source_after == (
         functional.get("revision"), functional.get("source_sha256"))
+    functional_revision = functional.get("revision") if isinstance(functional, dict) else None
     deployment = after.get("deployment")
-    identity_matches = (deployment is not None and before.get("deployment") == deployment
-                        and deployment["commit"] == functional.get("revision")
+    identity_matches = (isinstance(deployment, dict) and before.get("deployment") == deployment
+                        and deployment.get("commit") == functional_revision
                         and source_matches and clean)
     functional_status = exit_status(functional)
-    cleanup_passed = functional.get("cleanup", {}).get("status") == "PASS"
-    passed = (before["ready"] and after["ready"] and identity_matches
+    connected_functional = (isinstance(functional, dict)
+                            and functional.get("execution_mode") == "CONNECTED")
+    cleanup_evidence = functional.get("cleanup") if isinstance(functional, dict) else None
+    cleanup_passed = (isinstance(cleanup_evidence, dict)
+                      and cleanup_evidence.get("status") == "PASS"
+                      and contract.valid_evidence_reason(cleanup_evidence.get("reason")))
+    passed = (before["ready"] and after["ready"] and identity_matches and connected_functional
               and functional_status == 0 and cleanup_passed)
-    return {
+    report = {
         "schema_version": 1, "mode": "FULL", "started_at": started,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "status": "PASS" if passed else "FAIL",
-        "exit_code": 0 if passed else (2 if functional_status == 2 and before["ready"]
-            and after["ready"] and identity_matches and cleanup_passed else 1),
+        "exit_code": 0 if passed else (2 if connected_functional and functional_status == 2
+            and before["ready"] and after["ready"] and identity_matches and cleanup_passed else 1),
         "runtime_before": before, "runtime_after": after, "functional": functional,
         "revision_identity": {
             "status": "PASS" if identity_matches else "FAIL", "working_tree_clean": clean,
@@ -239,15 +257,110 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
                        if identity_matches else "deployment/source revision or inputs missing, changed, different or local tree dirty"),
         },
     }
+    if not contract.valid_json_evidence(report):
+        report["status"] = "FAIL"
+        report["exit_code"] = 1
+        report["revision_identity"]["status"] = "FAIL"
+        report["revision_identity"]["reason"] = "completion evidence is not representable as strict JSON"
+    elif not _completion_report_valid(report):
+        report["status"] = "FAIL"
+        report["exit_code"] = 1
+        report["revision_identity"]["status"] = "FAIL"
+        report["revision_identity"]["reason"] = "completion evidence does not satisfy the execution report contract"
+    try:
+        report["manifest"] = contract.full_report_manifest(report)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return report
 
 
 def print_functional(result):
-    print(f"Invocation: {result['invocation_id']} Revision: {result['revision']} Inputs: {result['source_sha256']}")
-    print(f"Execution: {result['execution_mode']}")
-    for name, row in result["checks"].items():
-        print(f"[{row['status']}] {name}: {row['reason']}")
-    cleanup = result.get("cleanup", {"status": "NOT_RUN", "reason": "no owned execution admitted"})
+    result = result if isinstance(result, dict) else {}
+    print(f"Invocation: {result.get('invocation_id', '')} Revision: {result.get('revision', '')} "
+          f"Inputs: {result.get('source_sha256', '')}")
+    print(f"Execution: {result.get('execution_mode', '')}")
+    report_error = _completion_report_error(result)
+    if not contract.valid_json_evidence(result):
+        print("[FAIL] Completion report: malformed non-JSON completion evidence")
+    elif report_error is not None:
+        print(f"[FAIL] Completion report: {report_error}")
+    checks = result.get("checks")
+    if not isinstance(checks, dict):
+        print("[FAIL] Checks: malformed check evidence")
+    else:
+        for name, row in checks.items():
+            if (not isinstance(row, dict) or not isinstance(row.get("status"), str)
+                    or row["status"] not in contract.STATUS_VALUES
+                    or not contract.valid_evidence_reason(row.get("reason"))):
+                print(f"[FAIL] {name}: malformed check evidence")
+            else:
+                print(f"[{row['status']}] {name}: {row['reason']}")
+    cleanup = result.get("cleanup")
+    if "cleanup" in result:
+        if not isinstance(cleanup, dict):
+            cleanup = {"status": "BLOCKED", "reason": "malformed cleanup evidence"}
+        else:
+            status = cleanup.get("status")
+            reason = cleanup.get("reason")
+            if (not isinstance(status, str) or status not in contract.STATUS_VALUES
+                    or not contract.valid_evidence_reason(reason)):
+                cleanup = {"status": "BLOCKED", "reason": "malformed cleanup evidence"}
+    else:
+        cleanup = {"status": "NOT_RUN", "reason": "no owned execution admitted"}
     print(f"[{cleanup['status']}] Isolated cleanup: {cleanup['reason']}")
+
+
+def _render_completion_json(result):
+    if not contract.valid_json_evidence(result):
+        return None
+    try:
+        return json.dumps(result, indent=2, allow_nan=False)
+    except RecursionError:
+        try:
+            return json.dumps(result, allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            return None
+    except (TypeError, ValueError):
+        return None
+
+
+def _print_full_completion(result):
+    print("Job Platform Verification")
+    report_error = _completion_report_error(result)
+    if report_error is not None:
+        print(f"[FAIL] Completion report: {report_error}")
+    for label in ("runtime_before", "runtime_after"):
+        runtime = result.get(label)
+        if not isinstance(runtime, dict):
+            print(f"Observed runtime ({label}): [FAIL] missing or malformed runtime snapshot")
+            continue
+        observed_at = runtime.get("observed_at")
+        observed_text = observed_at if isinstance(observed_at, str) else "unavailable"
+        print(f"Observed runtime ({label}, {observed_text}):")
+        checks = runtime.get("checks")
+        if not isinstance(checks, dict):
+            print(f"[FAIL] {label} checks: malformed runtime check evidence")
+        else:
+            for name, status in checks.items():
+                if isinstance(name, str) and isinstance(status, str):
+                    print(f"[{status}] {name}")
+                else:
+                    print(f"[FAIL] {name}: malformed runtime check evidence")
+        try:
+            deployment_text = json.dumps(runtime.get("deployment"), allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            deployment_text = "unavailable"
+        print("Deployment:", deployment_text)
+    print("Executed functional checks — owned synthetic FIXTURE:")
+    print_functional(result.get("functional"))
+    identity = result.get("revision_identity")
+    if (isinstance(identity, dict) and isinstance(identity.get("status"), str)
+            and isinstance(identity.get("reason"), str)):
+        print(f"[{identity['status']}] Revision identity: {identity['reason']}")
+    else:
+        print("[FAIL] Revision identity: missing or malformed revision identity evidence")
+    status = result.get("status") if isinstance(result.get("status"), str) else "FAIL"
+    print(f"[{status}] Complete verification")
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -340,31 +453,39 @@ def main(argv=None):
     if args.full:
         result = run_full(args.api, fixture=True, timeout=args.timeout,
                           connected_timeout=args.connected_timeout)
+        if not _completion_report_valid(result):
+            if not isinstance(result, dict):
+                return 1
+            result = dict(result)
+            result["status"] = "FAIL"
+            result["exit_code"] = 1
         if args.json:
-            print(json.dumps(result, indent=2))
+            rendered = _render_completion_json(result)
+            if rendered is None:
+                print("verify_readiness.py: error: completion report is not valid JSON evidence",
+                      file=sys.stderr)
+                return 1
+            print(rendered)
         else:
-            print("Job Platform Verification")
-            for label in ("runtime_before", "runtime_after"):
-                runtime = result[label]
-                print(f"Observed runtime ({label}, {runtime['observed_at']}):")
-                for name, status in runtime["checks"].items():
-                    print(f"[{status}] {name}")
-                print("Deployment:", json.dumps(runtime["deployment"]))
-            print("Executed functional checks — owned synthetic FIXTURE:")
-            print_functional(result["functional"])
-            identity = result["revision_identity"]
-            print(f"[{identity['status']}] Revision identity: {identity['reason']}")
-            print(f"[{result['status']}] Complete verification")
+            _print_full_completion(result)
         return result["exit_code"]
     if args.connected or args.dry_run:
         result = run_connected(fixture=True, timeout=args.connected_timeout,
                                mode="DRY_RUN" if args.dry_run else "CONNECTED")
+        status = exit_status(result)
+        if not _completion_report_valid(result):
+            status = 1
         if args.json:
-            print(json.dumps(result, indent=2))
+            rendered = _render_completion_json(result)
+            if rendered is None:
+                print("verify_readiness.py: error: completion report is not valid JSON evidence",
+                      file=sys.stderr)
+                return 1
+            print(rendered)
         else:
             print("Job Platform Verification — isolated synthetic FIXTURE (not deployment readiness)")
             print_functional(result)
-        return exit_status(result)
+        return status
     return run(args.api, timeout=args.timeout, json_output=args.json)
 
 

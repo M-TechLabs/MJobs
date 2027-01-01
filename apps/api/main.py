@@ -3792,6 +3792,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     def serve_document(document, format):
         document = dict(document)
         root = Path(output_dir).resolve()
+        from services.documents.language import stored_generation_document_language
+        language = stored_generation_document_language(
+            document.get("generation_context"),
+        )
+        language_headers = (
+            {"Content-Language": language} if language is not None else {}
+        )
         if document["kind"] == "resume":
             from services.documents.history import validated_resume_preview
             from services.documents.errors import PreparationError
@@ -3852,7 +3859,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             header_response = FileResponse(path, media_type=media, filename=filename)
             return Response(
                 content=snapshot, media_type=media,
-                headers={"Content-Disposition": header_response.headers["content-disposition"]},
+                headers={
+                    "Content-Disposition": header_response.headers["content-disposition"],
+                    **language_headers,
+                },
             )
         file_bytes = path.read_bytes()
         if hashlib.sha256(file_bytes).hexdigest() != document["sha256"].get(format):
@@ -3879,10 +3889,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             # private answer export is never range-served or re-read after validation.
             return Response(
                 content=file_bytes, media_type=media,
-                headers={"Content-Disposition": FileResponse(
-                    path, media_type=media, filename=filename).headers["content-disposition"]},
+                headers={
+                    "Content-Disposition": FileResponse(
+                        path, media_type=media, filename=filename
+                    ).headers["content-disposition"],
+                    **language_headers,
+                },
             )
-        return FileResponse(path, media_type=media, filename=filename)
+        return FileResponse(
+            path, media_type=media, filename=filename, headers=language_headers,
+        )
 
     @app.get("/profiles/{profile_id}/documents/{document_id}/{format}")
     def profile_download(profile_id: str, document_id: str, format: Literal["pdf", "docx", "txt"]):

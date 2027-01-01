@@ -26,6 +26,11 @@ def _text(value: Any, *, max_length: int = _MAX_TEXT) -> bool:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= max_length
 
 
+def _historical_timestamp(value: Any) -> bool:
+    """Preserve raw legacy timestamp text, including an empty missing value."""
+    return isinstance(value, str) and len(value) <= 64
+
+
 def _category(value: Any) -> bool:
     return isinstance(value, str) and value in _CATEGORIES
 
@@ -70,7 +75,7 @@ def _confirmation(value: Any, profile_id: str, job_id: str) -> dict[str, Any]:
             or set(feedback) != {"id", "category", "created_at"}
             or not _text(feedback.get("id"), max_length=_MAX_ID)
             or not _category(feedback.get("category"))
-            or not _text(feedback.get("created_at"), max_length=64)):
+            or not _historical_timestamp(feedback.get("created_at"))):
         _error(503, "MATCH_FEEDBACK_SERVICE_UNAVAILABLE")
     proposal = value.get("preference_proposal")
     if proposal is not None:
@@ -109,7 +114,7 @@ def _history(value: Any, profile_id: str, job_id: str) -> dict[str, Any]:
                 or set(item) != {"id", "category", "created_at"}
                 or not _text(item.get("id"), max_length=_MAX_ID)
                 or not _category(item.get("category"))
-                or not _text(item.get("created_at"), max_length=64)):
+                or not _historical_timestamp(item.get("created_at"))):
             _error(503, "MATCH_FEEDBACK_SERVICE_UNAVAILABLE")
         return {key: item[key] for key in ("id", "category", "created_at")}
 
@@ -141,7 +146,7 @@ def _normalize_applied_preference(value: Any, profile_id: str) -> dict[str, Any]
                 "overall", "seniority", "technology", "location", "salary", "company",
             }
             or value.get("direction") not in {"INCREASE", "DECREASE"}
-            or not _text(value.get("created_at"), max_length=64)):
+            or not _historical_timestamp(value.get("created_at"))):
         _error(503, "MATCH_FEEDBACK_SERVICE_UNAVAILABLE")
     return {key: value[key] for key in fields}
 

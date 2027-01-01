@@ -285,7 +285,7 @@ def preflight(target, source):
     for service in recovery.RECOVERY_RESTART_SERVICES:
         container_id = targets[service]["container_id"]
         # Ownership was verified above; the inspection projection cannot leak Env.
-        detail = json.loads(recovery._run_bounded(
+        detail = _decode_json(recovery._run_bounded(
             ["docker", "inspect", "--format", '{{json .Image}}', container_id],
             timeout=10, action="Inspect journey image"))
         if not isinstance(detail, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", detail):
@@ -308,7 +308,7 @@ def preflight(target, source):
             if {line for line in mode.splitlines() if line != ""} != {"MJOBS_OPERATION_MODE=FIXTURE", "MJOBS_COMPOSE_MOCK=1"}:
                 raise ValueError("Every journey runtime worker must remain in fixture mode")
         if service not in {"postgres", "redis"}:
-            actual = json.loads(recovery._run_bounded(
+            actual = _decode_json(recovery._run_bounded(
                 ["docker", "exec", container_id, "python", "-c", program],
                 timeout=90, action="Verify committed journey runtime source"))
             if actual != expected:
@@ -320,7 +320,7 @@ def preflight(target, source):
                     "assert not any(p.is_symlink() for p in paths); "
                     "print(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() "
                     "for p in paths},sort_keys=True))")
-                frontend_assets = _validate_asset_manifest(json.loads(recovery._run_bounded(
+                frontend_assets = _validate_asset_manifest(_decode_json(recovery._run_bounded(
                     ["docker", "exec", container_id, "python", "-c", asset_program],
                     timeout=30, action="Hash journey frontend assets")))
     # Repeat the existing read-only live API gate for resume/recovery as well as
@@ -423,12 +423,17 @@ def validate_startup_receipt(receipt, source, run_id, target, runtime):
         "continuity": {}, "checks": [{"name": name, "passed": True} for name in sorted(REQUIRED_CHECKS[1])]}
 
 
+def _decode_json(raw):
+    """Decode recovery acceptance metadata without accepting duplicate keys."""
+    return json.loads(raw, object_pairs_hook=recovery._unique_json_object)
+
+
 def _read_artifact(path):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ARTIFACT_BYTES:
         raise ValueError("Missing, unsafe or oversized producer artifact")
     encoded = path.read_bytes()
-    value = json.loads(encoded)
+    value = _decode_json(encoded)
     if not isinstance(value, dict):
         raise ValueError("Producer artifact must be an object")
     return value, hashlib.sha256(encoded).hexdigest()
@@ -1348,7 +1353,7 @@ def recapture_public_baseline(original, public, target):
         def get(path):
             response = client.get(path)
             response.raise_for_status()
-            return response.json()
+            return recovery._response_json(response)
         application = get("/profiles/" + original["profile_id"] + "/applications/" + original["application_id"])
         if (application.get("job_id") != public["selected_application_job_id"]
                 or application.get("route_id") != public["selected_application_route_id"]
@@ -1368,9 +1373,7 @@ def observe_recovery_readbacks(target, baseline):
     with httpx.Client(base_url=target["base_url"], timeout=15, trust_env=False,
                       follow_redirects=False) as client:
         def request(method, path):
-            response = client.request(method, path)
-            response.raise_for_status()
-            return response.json()
+            return recovery._request_json(client, method, path)
         recovery.verify_recovered_application(request, baseline)
         application = request("GET", "/profiles/" + baseline["profile_id"] + "/applications/" + baseline["application_id"])
         if (application.get("id") != baseline["application_id"]

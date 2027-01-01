@@ -150,6 +150,17 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                     "withdrawals": 0,
                     "unknown": 0,
                 },
+                "local_only": {
+                    "applications": 0,
+                    "responses": 0,
+                    "interviews": 0,
+                    "outcomes": {
+                        "offers": 0,
+                        "rejections": 0,
+                        "withdrawals": 0,
+                        "unknown": 0,
+                    },
+                },
                 "configurations": [
                     {
                         "id": "search-a",
@@ -173,6 +184,8 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                         "runs_with_new_job_counts": 1,
                         "known_new_jobs": 2,
                         "discovered_jobs": 2,
+                        "qualified_matches": 0, "applications": 0, "responses": 0,
+                        "interviews": 0, "offers": 0, "rejections": 0, "withdrawals": 0,
                     },
                     {
                         "date": "2026-10-09",
@@ -180,6 +193,8 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                         "runs_with_new_job_counts": 0,
                         "known_new_jobs": 0,
                         "discovered_jobs": None,
+                        "qualified_matches": 0, "applications": 0, "responses": 0,
+                        "interviews": 0, "offers": 0, "rejections": 0, "withdrawals": 0,
                     },
                 ],
                 "attribution_coverage": "DISCOVERY_ONLY",
@@ -215,6 +230,8 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                 "Duplicate match captures and duplicate application events are deduplicated "
                 "per campaign, job, or application; counts are observed lower bounds when "
                 "outcomes are missing or run counts are absent.",
+                "Mock-target applications are local-only synthetic records included in the "
+                "totals and labelled separately; they are not real employer outcomes.",
             ],
         })
 
@@ -266,6 +283,8 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                 "Duplicate match captures and duplicate application events are deduplicated "
                 "per campaign, job, or application; counts are observed lower bounds when "
                 "outcomes are missing or run counts are absent.",
+                "Mock-target applications are local-only synthetic records included in the "
+                "totals and labelled separately; they are not real employer outcomes.",
             ],
         })
 

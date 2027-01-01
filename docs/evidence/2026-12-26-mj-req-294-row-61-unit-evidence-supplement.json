@@ -1,0 +1,1125 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_row_unit_evidence_receipt",
+  "recorded_at_utc": "2026-12-26T13:16:13Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "deliverable": {
+    "number": 61,
+    "title": "Unit tests",
+    "requirements": [
+      "MJ-REQ-214",
+      "MJ-REQ-215",
+      "MJ-REQ-216",
+      "MJ-REQ-217",
+      "MJ-REQ-218",
+      "MJ-REQ-219",
+      "MJ-REQ-220"
+    ],
+    "disposition": "PARTIAL",
+    "promotion": "none",
+    "literal_manifest_path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+    "literal_manifest_git_blob": "91c15c615c61daa451d2e0dd2023b351b44edea4",
+    "literal_manifest_sha256": "74c657b571a9e24b222c98237645cc1c71a55e6d260e647facaa1c507b88c04e",
+    "open_gaps_preserved": "MJ-REQ-218 canonical evidence is prose only with no tracked evidence file, so deliverable 61 is blocked by NO_EVIDENCE.",
+    "owning_issues_preserved": [
+      219
+    ]
+  },
+  "base_and_scope": {
+    "reviewed_base_commit": "df2455e94237bd4a87e7e4344e13f4517952ed34",
+    "reviewed_base_tree": "ee43c4ac1154a1c38b500f7d5f71257d93d4aac0",
+    "reviewed_base_parent_commit": "c45462b4f97dcbf48491a61bb4157c4aa988f49d",
+    "source_revision_for_evidence": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "live_origin_main_at_packaging": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "source_difference": "The reviewed base df2455e94 adds only prior supplemental docs/evidence receipts and reviewed planning/acceptance/MJ-REQ-294-deliverables.json rows relative to protected main 03f41d9; all mapped tests, criteria, canonical matrix, product source and configuration blobs are unchanged.",
+    "files_different_from_protected_main": [
+      "A docs/evidence/2026-12-26-mj-req-218-matching-unit-evidence.json",
+      "A docs/evidence/2026-12-26-mj-req-294-deliverable-1-workspace-assessment.json",
+      "A docs/evidence/2026-12-26-mj-req-294-deliverable-63-browser-proof.md",
+      "A docs/evidence/2026-12-26-mj-req-294-row-63-browser-coverage-supplement.json",
+      "A docs/evidence/2026-12-26-mj-req-294-row-provenance-supplement.md",
+      "M planning/acceptance/MJ-REQ-294-deliverables.json"
+    ],
+    "packaging_commit_scope": "one new dated standalone supplemental docs/evidence row 61 JSON only; no manifest, canonical matrix, index, source, test, guard, history, sibling ref, issue, PR, hosted workflow, provider, Docker, publication or release change",
+    "publication": "unpublished local docs-only commit; not pushed",
+    "test_reruns_during_packaging": false,
+    "separate_sibling_composition": {
+      "dispatch_id": "ctx_148aa0693717",
+      "scope": "rows 54 and 62 only",
+      "included_in_this_receipt": false,
+      "modified_by_this_receipt": false
+    },
+    "private_paths_recorded": false
+  },
+  "exact_main_authorized_unit_artifact": {
+    "receipt_type": "exact_main_merge_group_unit_artifact",
+    "source_revision": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "run_id": 51942623519,
+    "workflow_name": "CI - fast",
+    "event": "merge_group",
+    "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "head_branch": "gh-readonly-queue/main/pr-2297-65bfc9c23da0b01493f626bbbf0acc207d07ecfa",
+    "conclusion": "success",
+    "job": {
+      "id": 160596454486,
+      "name": "Python / unit and integrity",
+      "conclusion": "success",
+      "started_at_utc": "2026-12-26T11:41:52Z",
+      "completed_at_utc": "2026-12-26T11:47:17Z"
+    },
+    "artifact": {
+      "id": 17909683042,
+      "name": "unit-results",
+      "size_in_bytes": 1053458,
+      "created_at_utc": "2026-12-26T11:47:16Z",
+      "updated_at_utc": "2026-12-26T11:47:16Z",
+      "expired": false,
+      "digest": "sha256:8845b446e62f0268d6ac4b17156bd9f41e5e8c26fbc312a55305381fd3b9d50e",
+      "extracted_xml": "unit-results/unit.xml",
+      "extracted_xml_size_bytes": 2751229,
+      "extracted_xml_sha256": "ee4c5bcdb4c8f67887473feba423fb31b94efa8c838fb882437065cfe3626909",
+      "extracted_inventory": "unit-results/unit-collection.json",
+      "extracted_inventory_size_bytes": 6662130,
+      "extracted_inventory_sha256": "cc26839d5db9074bb56410009d90e3eb7bd2067413e22370b33e82f7afc03be1",
+      "extracted_inventory_count": 13644
+    },
+    "suite_totals": {
+      "testcases": 13644,
+      "passed": 13504,
+      "skipped": 140,
+      "failed": 0,
+      "errors": 0,
+      "collection_inventory": 13644
+    },
+    "broad_suite_skip_boundary": "The 140 skipped cases are broad-suite signal only and are outside the 46 mapped criterion nodes. All 46 mapped criterion nodes are PASS with 0 skipped, 0 failed and 0 errors; the seven direct test files contain 86 testcases, all PASS with 0 skipped."
+  },
+  "row_61_direct_mapping": {
+    "requirement_groups": 7,
+    "literal_clauses_total": 50,
+    "unique_exact_passing_criterion_nodes_total": 46,
+    "mapped_node_artifact_summary": {
+      "passed": 46,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "criteria_source_for_six_requirements": {
+      "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+      "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+      "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+      "tracked_delivery_evidence": {
+        "path": "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "git_blob": "ac39ce4f4d2282b4b76a9f926b4ee5ea80950a9d",
+        "sha256": "71bc8f409f21ba9bfce13c50f35e7f44a0ec2d9f2910c1d7c8d1484d053d2306"
+      }
+    },
+    "criteria_source_for_mj_req_218": {
+      "issue": 219,
+      "issue_title": "[MJ-REQ-218] Unit Tests — Matching",
+      "literal_clause_source": "issue 219 authoritative requirement text and linked c454 assertion labels",
+      "link_ref": "local_pinned_matching_receipt_link"
+    },
+    "matching_implementation_binding": {
+      "path": "services/matching/components.py",
+      "git_blob": "41b96278a798a2fb56f97c6475eb61bce1b2a5ff",
+      "sha256": "1e0d712973ad9b4cfe28bc6a2886d0c7011b555b24b982d6d2d185db60f7c437",
+      "size_bytes": 51925,
+      "same_blob_on_protected_main": true,
+      "matches_c454_pinned_receipt": true
+    },
+    "requirements": [
+      {
+        "requirement_id": "MJ-REQ-214",
+        "title": "[MJ-REQ-214] Unit Tests — Normalization",
+        "issue": 215,
+        "literal_clause_count": 11,
+        "literal_clauses": [
+          "titles",
+          "companies",
+          "locations",
+          "remote restrictions",
+          "salary",
+          "dates",
+          "employment type",
+          "experience",
+          "skills",
+          "education",
+          "clearance"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "titles",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_title_normalization_is_conservative_and_retains_original_text"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "companies",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_company_spelling_normalization_never_infers_alias_identity"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "locations",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_location_normalization_keeps_remote_restrictions_explicit"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "remote restrictions",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_location_normalization_keeps_remote_restrictions_explicit"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "salary",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_salary_normalization_preserves_source_text_and_rejects_malformed_values"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "dates",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_date_normalization_is_utc_deterministic_and_never_uses_implicit_now"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "employment type",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_employment_and_experience_normalization_have_explicit_unknowns"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "experience",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_employment_and_experience_normalization_have_explicit_unknowns"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "skills",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_skill_normalization_retains_mentions_and_rejects_unknown_labels"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "education",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_education_normalization_keeps_strength_evidence_and_unknowns"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "clearance",
+            "test_nodes": [
+              "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_clearance_normalization_keeps_evidence_without_inferring_user_identity"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 9,
+        "exact_passing_nodes": [
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_title_normalization_is_conservative_and_retains_original_text",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_company_spelling_normalization_never_infers_alias_identity",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_location_normalization_keeps_remote_restrictions_explicit",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_salary_normalization_preserves_source_text_and_rejects_malformed_values",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_date_normalization_is_utc_deterministic_and_never_uses_implicit_now",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_employment_and_experience_normalization_have_explicit_unknowns",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_skill_normalization_retains_mentions_and_rejects_unknown_labels",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_education_normalization_keeps_strength_evidence_and_unknowns",
+          "tests/unit/test_normalization_contract.py::NormalizationContractTests::test_clearance_normalization_keeps_evidence_without_inferring_user_identity"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_normalization_contract.py",
+            "git_blob": "08592ea48c55a713689d392fd39f17682da2b949",
+            "sha256": "662349b4e669e0553119b9511921de2e57f33eff86fe8b66f7b43861734cf471",
+            "size_bytes": 13093,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 12,
+              "passed": 12,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+          "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+          "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+          "requirement_entry_result": "PASS",
+          "acceptance_summary": "Executed normalization units cover all eleven literal categories: titles, companies, locations, remote restrictions, salary, dates, employment type, experience, skills, education and clearance. Invalid inputs and provider-origin wording have concrete behavioral assertions.",
+          "source_paths": [
+            "services/discovery/requirement_parsers.py",
+            "services/discovery/search_semantics.py",
+            "services/discovery/skill_taxonomy.py",
+            "services/normalization/jobs.py"
+          ]
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "manifest_row_61_file_listed": false,
+        "remaining_gap": "Direct test file is not listed in manifest row 61 tests mapping."
+      },
+      {
+        "requirement_id": "MJ-REQ-215",
+        "title": "[MJ-REQ-215] Unit Tests — Dedupe",
+        "issue": 216,
+        "literal_clause_count": 7,
+        "literal_clauses": [
+          "exact duplicate",
+          "same ATS requisition",
+          "slightly different title",
+          "changed salary",
+          "different job same company",
+          "same title different city",
+          "boilerplate-heavy descriptions"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "exact duplicate",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_exact_duplicate_is_auto_merge_eligible"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "same ATS requisition",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_same_ats_requisition_is_merge_eligible_despite_route_and_title_drift"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "slightly different title",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_slight_title_difference_without_strong_identity_requires_review"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "changed salary",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_changed_salary_does_not_split_same_ats_requisition"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "different job same company",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_different_jobs_at_same_company_remain_distinct"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "same title different city",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_different_city_changes_reason_when_other_dedupe_inputs_match"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "boilerplate-heavy descriptions",
+            "test_nodes": [
+              "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_boilerplate_heavy_descriptions_cannot_create_an_automatic_merge"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 7,
+        "exact_passing_nodes": [
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_exact_duplicate_is_auto_merge_eligible",
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_same_ats_requisition_is_merge_eligible_despite_route_and_title_drift",
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_slight_title_difference_without_strong_identity_requires_review",
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_changed_salary_does_not_split_same_ats_requisition",
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_different_jobs_at_same_company_remain_distinct",
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_different_city_changes_reason_when_other_dedupe_inputs_match",
+          "tests/unit/test_dedupe_sustain_216.py::DedupeSustain216Tests::test_boilerplate_heavy_descriptions_cannot_create_an_automatic_merge"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_dedupe_sustain_216.py",
+            "git_blob": "25d60341fd17b434de51314572540d3625b5795d",
+            "sha256": "804f17dc63553171027efc5e4e5fc4a82d37bd75399f8f418669d0ac23580df8",
+            "size_bytes": 7566,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 8,
+              "passed": 8,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+          "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+          "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+          "requirement_entry_result": "PASS",
+          "acceptance_summary": "Dedupe units exercise exact duplicates, shared ATS requisitions, altered titles and salary, distinct jobs and cities, and boilerplate-heavy descriptions. Persisted source-copy identity and replay tests verify canonical results.",
+          "source_paths": [
+            "services/dedupe/policy.py",
+            "services/dedupe/signals.py"
+          ]
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "manifest_row_61_file_listed": true,
+        "remaining_gap": "None at direct test-mapping level; row 61 remains PARTIAL because MJ-REQ-218 canonical evidence is prose-only and blocked by NO_EVIDENCE."
+      },
+      {
+        "requirement_id": "MJ-REQ-216",
+        "title": "[MJ-REQ-216] Unit Tests — Company Resolution",
+        "issue": 217,
+        "literal_clause_count": 6,
+        "literal_clauses": [
+          "company aliases",
+          "different punctuation",
+          "subsidiaries",
+          "similarly named unrelated companies",
+          "domain evidence",
+          "ATS evidence"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "company aliases",
+            "test_nodes": [
+              "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_verified_alias_and_punctuation_variants_resolve_without_fuzzy_matching"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "different punctuation",
+            "test_nodes": [
+              "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_verified_alias_and_punctuation_variants_resolve_without_fuzzy_matching"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "subsidiaries",
+            "test_nodes": [
+              "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_subsidiary_name_and_domain_preserve_child_identity"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "similarly named unrelated companies",
+            "test_nodes": [
+              "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_similarly_named_unrelated_companies_are_not_fuzzy_merged"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "domain evidence",
+            "test_nodes": [
+              "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_verified_domain_and_subdomain_match_but_lookalike_or_unverified_do_not"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "ATS evidence",
+            "test_nodes": [
+              "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_exact_ats_tenant_resolves_but_unknown_or_ambiguous_tenant_does_not"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 5,
+        "exact_passing_nodes": [
+          "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_verified_alias_and_punctuation_variants_resolve_without_fuzzy_matching",
+          "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_subsidiary_name_and_domain_preserve_child_identity",
+          "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_similarly_named_unrelated_companies_are_not_fuzzy_merged",
+          "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_verified_domain_and_subdomain_match_but_lookalike_or_unverified_do_not",
+          "tests/unit/test_company_resolution_sustain_217.py::CompanyResolutionSustainTests::test_exact_ats_tenant_resolves_but_unknown_or_ambiguous_tenant_does_not"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_company_resolution_sustain_217.py",
+            "git_blob": "3f08f8d30a1392cb501b9b31d3de1ca41a5f121d",
+            "sha256": "30719007ce00ae5a070a1f5e62a596b8794206ed79f54f3781b19f8db5f1b765",
+            "size_bytes": 8959,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 6,
+              "passed": 6,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+          "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+          "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+          "requirement_entry_result": "PASS",
+          "acceptance_summary": "Company-resolution units cover aliases, punctuation, subsidiaries, unrelated similar names, domain evidence and ATS evidence with conservative identity decisions.",
+          "source_paths": [
+            "services/company_discovery/aliases.py",
+            "services/company_discovery/resolution.py"
+          ]
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "manifest_row_61_file_listed": false,
+        "remaining_gap": "Direct test file is not listed in manifest row 61 tests mapping."
+      },
+      {
+        "requirement_id": "MJ-REQ-217",
+        "title": "[MJ-REQ-217] Unit Tests — Ats Detection",
+        "issue": 218,
+        "literal_clause_count": 6,
+        "literal_clauses": [
+          "direct ATS host",
+          "custom branded domain",
+          "redirect",
+          "embedded ATS",
+          "unknown portal",
+          "ambiguous portal"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "direct ATS host",
+            "test_nodes": [
+              "tests/unit/test_ats_detection.py::ATSDetectionTests::test_recognizes_all_declared_major_ats_hostname_families"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "custom branded domain",
+            "test_nodes": [
+              "tests/unit/test_ats_detection.py::ATSDetectionTests::test_recognizes_custom_careers_domain_from_embedded_greenhouse_board"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "redirect",
+            "test_nodes": [
+              "tests/unit/test_ats_detection.py::ATSDetectionTests::test_uses_redirect_chain_and_vendor_url_structure"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "embedded ATS",
+            "test_nodes": [
+              "tests/unit/test_ats_detection.py::ATSDetectionTests::test_accepts_explicit_provider_configuration_and_structured_metadata"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "unknown portal",
+            "test_nodes": [
+              "tests/unit/test_ats_detection.py::ATSDetectionTests::test_unknown_custom_domain_is_not_guessed"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "ambiguous portal",
+            "test_nodes": [
+              "tests/unit/test_ats_detection.py::ATSDetectionTests::test_conflicting_vendor_signals_require_review"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 6,
+        "exact_passing_nodes": [
+          "tests/unit/test_ats_detection.py::ATSDetectionTests::test_recognizes_all_declared_major_ats_hostname_families",
+          "tests/unit/test_ats_detection.py::ATSDetectionTests::test_recognizes_custom_careers_domain_from_embedded_greenhouse_board",
+          "tests/unit/test_ats_detection.py::ATSDetectionTests::test_uses_redirect_chain_and_vendor_url_structure",
+          "tests/unit/test_ats_detection.py::ATSDetectionTests::test_accepts_explicit_provider_configuration_and_structured_metadata",
+          "tests/unit/test_ats_detection.py::ATSDetectionTests::test_unknown_custom_domain_is_not_guessed",
+          "tests/unit/test_ats_detection.py::ATSDetectionTests::test_conflicting_vendor_signals_require_review"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_ats_detection.py",
+            "git_blob": "7d7a52fc2eba239a705c966e63405832b512ae6b",
+            "sha256": "c6495d797f8a156f4e8997bd2a4839dc59783928eaffef31b4eef56fb596e732",
+            "size_bytes": 20314,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 30,
+              "passed": 30,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+          "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+          "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+          "requirement_entry_result": "PASS",
+          "acceptance_summary": "ATS-detection units exercise direct hosts, custom branded domains, redirects, embedded ATS data, unknown portals and ambiguous portals through actual detection boundaries.",
+          "source_paths": [
+            "services/ats_detection/detector.py"
+          ]
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "manifest_row_61_file_listed": false,
+        "remaining_gap": "Direct test file is not listed in manifest row 61 tests mapping."
+      },
+      {
+        "requirement_id": "MJ-REQ-218",
+        "title": "Unit Tests — Matching",
+        "issue": 219,
+        "literal_clause_count": 7,
+        "literal_clauses": [
+          "required skill",
+          "preferred skill",
+          "missing skill",
+          "remote mismatch",
+          "salary mismatch",
+          "seniority mismatch",
+          "education preferred vs required"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "required skill",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill",
+              "tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "preferred skill",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "missing skill",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "remote mismatch",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "salary mismatch",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "seniority mismatch",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "education preferred vs required",
+            "test_nodes": [
+              "tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education",
+              "tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education",
+              "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]",
+              "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 9,
+        "exact_passing_nodes": [
+          "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]",
+          "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_matching_requirements_sustain_219.py",
+            "git_blob": "693992bf701b711c2456b74bcd613c316a7afb4f",
+            "sha256": "6f3067b7b37ceb65586682d52ba70a1ae5d277a7881e09c187de33ac7b8c31c8",
+            "size_bytes": 6188,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 9,
+              "passed": 9,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "issue": 219,
+          "issue_title": "[MJ-REQ-218] Unit Tests — Matching",
+          "authoritative_literal_clauses": [
+            "required skill",
+            "preferred skill",
+            "missing skill",
+            "remote mismatch",
+            "salary mismatch",
+            "seniority mismatch",
+            "education preferred vs required"
+          ],
+          "mapping_note": "Literal clauses and assertion labels are from issue 219 and the separate c454 local receipt; the nine exact passing nodes are c454 pinned_targeted_nodes, each present and PASS in the exact-main unit-results artifact."
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": null,
+        "manifest_row_61_file_listed": true,
+        "remaining_gap": "None at direct test-mapping level; row 61 remains PARTIAL because MJ-REQ-218 canonical evidence is prose-only and blocked by NO_EVIDENCE."
+      },
+      {
+        "requirement_id": "MJ-REQ-219",
+        "title": "[MJ-REQ-219] Unit Tests — Answer Matching",
+        "issue": 220,
+        "literal_clause_count": 6,
+        "literal_clauses": [
+          "exact",
+          "normalized",
+          "fuzzy",
+          "semantic",
+          "ambiguous",
+          "sensitive"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "exact",
+            "test_nodes": [
+              "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_exact_normalized_fuzzy_and_semantic_methods_use_real_route"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "normalized",
+            "test_nodes": [
+              "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_exact_normalized_fuzzy_and_semantic_methods_use_real_route"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "fuzzy",
+            "test_nodes": [
+              "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_exact_normalized_fuzzy_and_semantic_methods_use_real_route"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "semantic",
+            "test_nodes": [
+              "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_exact_normalized_fuzzy_and_semantic_methods_use_real_route"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "ambiguous",
+            "test_nodes": [
+              "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_conflicting_answers_fail_closed_without_disclosing_either_value"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "sensitive",
+            "test_nodes": [
+              "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_sensitive_prompt_is_rejected_without_echoing_saved_sensitive_answer"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 3,
+        "exact_passing_nodes": [
+          "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_exact_normalized_fuzzy_and_semantic_methods_use_real_route",
+          "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_conflicting_answers_fail_closed_without_disclosing_either_value",
+          "tests/unit/test_answer_matching_sustain_220.py::AnswerMatchingApiSustain220Tests::test_sensitive_prompt_is_rejected_without_echoing_saved_sensitive_answer"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_answer_matching_sustain_220.py",
+            "git_blob": "65f300b2877ca3b46136fa0424ae199840b9e9d4",
+            "sha256": "5a29e61f37403d6e32b5a3d3a8dfdfee09263f2df7e51f98d44a5e63e007f7d8",
+            "size_bytes": 16209,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 14,
+              "passed": 14,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+          "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+          "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+          "requirement_entry_result": "PASS",
+          "acceptance_summary": "Answer-matching units cover exact, normalized, fuzzy and approved semantic matches plus ambiguous and sensitive questions. Unsupported answers remain blocked for explicit profile-scoped review.",
+          "source_paths": [
+            "apps/api/application_answer_matching.py",
+            "services/answers/review.py",
+            "services/documents/answers.py"
+          ]
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "manifest_row_61_file_listed": false,
+        "remaining_gap": "Direct test file is not listed in manifest row 61 tests mapping."
+      },
+      {
+        "requirement_id": "MJ-REQ-220",
+        "title": "[MJ-REQ-220] Unit Tests — Application State",
+        "issue": 221,
+        "literal_clause_count": 7,
+        "literal_clauses": [
+          "valid transitions",
+          "invalid transitions",
+          "retry",
+          "CAPTCHA pause",
+          "login pause",
+          "submission uncertainty",
+          "confirmed submission"
+        ],
+        "criteria_mapping": [
+          {
+            "criterion": "valid transitions",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_valid_compare_and_swap_transition_persists_state_and_trace"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "invalid transitions",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_invalid_expected_state_transition_leaves_state_and_audit_unchanged"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "retry",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_failed_attempt_requires_new_request_id_for_a_retry"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "CAPTCHA pause",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_captcha_pause_is_durable_user_intervention_not_confirmation"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "login pause",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_login_pause_is_durable_auth_required_not_confirmation"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "submission uncertainty",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_submission_uncertainty_blocks_blind_retry"
+            ],
+            "artifact_result": "PASS"
+          },
+          {
+            "criterion": "confirmed submission",
+            "test_nodes": [
+              "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_only_receipt_bearing_reconciliation_can_confirm_uncertain_submission"
+            ],
+            "artifact_result": "PASS"
+          }
+        ],
+        "exact_passing_node_count": 7,
+        "exact_passing_nodes": [
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_valid_compare_and_swap_transition_persists_state_and_trace",
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_invalid_expected_state_transition_leaves_state_and_audit_unchanged",
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_failed_attempt_requires_new_request_id_for_a_retry",
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_captcha_pause_is_durable_user_intervention_not_confirmation",
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_login_pause_is_durable_auth_required_not_confirmation",
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_submission_uncertainty_blocks_blind_retry",
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py::ApplicationAttemptStateContractTests::test_only_receipt_bearing_reconciliation_can_confirm_uncertain_submission"
+        ],
+        "test_files": [
+          {
+            "path": "tests/unit/test_application_attempt_state_contract_sustain_221.py",
+            "git_blob": "94d26370c099e1135e6101ff44990f33750c2be9",
+            "sha256": "607dabcb0c1083e74cdb3f7e88d848b4e067a6c283e57ddfb9ea90e42238f951",
+            "size_bytes": 7376,
+            "same_blob_on_protected_main": true,
+            "artifact_file_totals": {
+              "testcases": 7,
+              "passed": 7,
+              "skipped": 0,
+              "failed": 0,
+              "errors": 0
+            }
+          }
+        ],
+        "criteria_source": {
+          "path": "docs/evidence/2026-11-01-pro-p1/criteria.json",
+          "git_blob": "fd2b2fff0ff46ab77837ff400874d4292c662c05",
+          "sha256": "11170543b3bcf76463a0608c0dc8ae3b7d30c6ca4b02eba35674de98f1b13dc1",
+          "requirement_entry_result": "PASS",
+          "acceptance_summary": "Application-state units exercise valid and invalid transitions, retry, CAPTCHA/login pauses, uncertain outcomes and confirmed mock submission with durable no-replay safeguards.",
+          "source_paths": [
+            "packages/persistence/store.py",
+            "services/applications/attempt_history.py"
+          ]
+        },
+        "canonical_matrix_result": "PASS",
+        "canonical_evidence_paths": [
+          "docs/evidence/2026-11-01-pro-p1-delivery.json",
+          "docs/evidence/2026-11-01-pro-p1/criteria.json"
+        ],
+        "manifest_row_61_file_listed": false,
+        "remaining_gap": "Direct test file is not listed in manifest row 61 tests mapping."
+      }
+    ]
+  },
+  "local_pinned_matching_receipt_link": {
+    "commit": "c45462b4f97dcbf48491a61bb4157c4aa988f49d",
+    "parent_commit": "821a1f550fecf1fb775a0698141eaf70a3dbedfc",
+    "path": "docs/evidence/2026-12-26-mj-req-218-matching-unit-evidence.json",
+    "git_blob": "d05eeb5cfb8ee5b7e57d239dfcfe03f790771e21",
+    "sha256": "e4c62d65f4dd7668284d413b0d17489771fcf8183626c8e236ae3b14a1f29c92",
+    "size_bytes": 19203,
+    "present_in_reviewed_base_tree": true,
+    "present_on_protected_main_03f41d965": false,
+    "c454_commit_is_ancestor_of_origin_main": false,
+    "claim": "Separate tracked local nine-node MJ-REQ-218 matching evidence linked by identity and hashes; not rewritten, not duplicated, not claimed to have landed on protected main, and not canonical acceptance.",
+    "scope": "Supplemental tracked evidence record for the seven MJ-REQ-218 matching unit assertions only: required skill, preferred skill, missing skill, remote mismatch, salary mismatch, seniority mismatch, and education preferred vs required. It records executed local targeted unit nodes on fictional in-memory data and does not change canonical acceptance or issue state.",
+    "pinned_toolchain_run": {
+      "recorded_at_utc": "2026-12-26T12:32:16Z",
+      "workspace_branch": "MulattoTech/evidence-mj-req-218-pinned-1226",
+      "checkpoint_commit": "821a1f550fecf1fb775a0698141eaf70a3dbedfc",
+      "checkpoint_tree": "b47b13b00c33dd9269ceaf9b6c6754f5d4a14eb3",
+      "latest_protected_main_commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "compatibly_shared_test_and_implementation_blobs_with_protected_main": true,
+      "test_file": "tests/unit/test_matching_requirements_sustain_219.py",
+      "test_file_git_blob": "693992bf701b711c2456b74bcd613c316a7afb4f",
+      "test_file_sha256": "6f3067b7b37ceb65586682d52ba70a1ae5d277a7881e09c187de33ac7b8c31c8",
+      "implementation_file": "services/matching/components.py",
+      "implementation_file_git_blob": "41b96278a798a2fb56f97c6475eb61bce1b2a5ff",
+      "implementation_file_sha256": "1e0d712973ad9b4cfe28bc6a2886d0c7011b555b24b982d6d2d185db60f7c437",
+      "python_version": "3.12.10",
+      "pytest_version": "9.0.3",
+      "node_count": 9,
+      "result": "PASS",
+      "summary": "9 passed in 0.36s; 0 failed, 0 skipped, 0 errors."
+    },
+    "top_level_historical_note": {
+      "recorded_at_utc": "2026-12-26T11:09:48Z",
+      "tested_source_revision": "e35a5610b0bd4492066a10ce5c0d396f96056193",
+      "pytest": "pytest 9.2.0",
+      "result": "PASS",
+      "summary": "9 passed in 0.31s; 0 failed, 0 skipped, 0 errors.",
+      "preserved_unchanged": true
+    },
+    "exact_artifact_node_reconciliation": "The c454 pinned_targeted_nodes list contains the exact nine nodes present and PASS in unit-results. Its education assertion_mapping also names the uncollected parameterized base function for readability; this receipt maps education preferred vs required to the four collected passing education nodes."
+  },
+  "manifest_and_canonical_row_status": {
+    "literal_manifest_path": "planning/acceptance/MJ-REQ-294-deliverables.json",
+    "literal_manifest_git_blob": "91c15c615c61daa451d2e0dd2023b351b44edea4",
+    "literal_manifest_sha256": "74c657b571a9e24b222c98237645cc1c71a55e6d260e647facaa1c507b88c04e",
+    "canonical_matrix_path": "planning/CAPABILITY_MATRIX.json",
+    "canonical_matrix_git_blob": "5ae5e546e5827ddb669c4c7026efb4d73dfa9da2",
+    "canonical_matrix_sha256": "4d3c98858ed3b499dba5e07cf700ef5086a0e99b8e59c54481b214bb60d81d97",
+    "row_61_disposition": "PARTIAL",
+    "manifest_row_61_tests_listed": [
+      "tests/unit/test_matching_requirements_sustain_219.py",
+      "tests/unit/test_dedupe_sustain_216.py"
+    ],
+    "manifest_row_61_files_listed_count": 2,
+    "manifest_row_61_direct_files_mapped_count": 7,
+    "manifest_row_61_listed_file_requirement_map": {
+      "tests/unit/test_matching_requirements_sustain_219.py": "MJ-REQ-218",
+      "tests/unit/test_dedupe_sustain_216.py": "MJ-REQ-215"
+    },
+    "manifest_row_61_missing_direct_file_mappings": [
+      {
+        "requirement_id": "MJ-REQ-214",
+        "test_file": "tests/unit/test_normalization_contract.py"
+      },
+      {
+        "requirement_id": "MJ-REQ-216",
+        "test_file": "tests/unit/test_company_resolution_sustain_217.py"
+      },
+      {
+        "requirement_id": "MJ-REQ-217",
+        "test_file": "tests/unit/test_ats_detection.py"
+      },
+      {
+        "requirement_id": "MJ-REQ-219",
+        "test_file": "tests/unit/test_answer_matching_sustain_220.py"
+      },
+      {
+        "requirement_id": "MJ-REQ-220",
+        "test_file": "tests/unit/test_application_attempt_state_contract_sustain_221.py"
+      }
+    ],
+    "manifest_row_61_missing_direct_file_mapping_count": 5,
+    "manifest_row_61_open_gaps": [
+      "MJ-REQ-218 canonical evidence is prose only with no tracked evidence file, so deliverable 61 is blocked by NO_EVIDENCE."
+    ],
+    "manifest_row_61_owning_issues": [
+      219
+    ],
+    "canonical_requirement_statuses": {
+      "MJ-REQ-214": "PASS",
+      "MJ-REQ-215": "PASS",
+      "MJ-REQ-216": "PASS",
+      "MJ-REQ-217": "PASS",
+      "MJ-REQ-218": "PASS",
+      "MJ-REQ-219": "PASS",
+      "MJ-REQ-220": "PASS"
+    },
+    "canonical_evidence_for_six_requirements": {
+      "MJ-REQ-214": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ],
+      "MJ-REQ-215": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ],
+      "MJ-REQ-216": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ],
+      "MJ-REQ-217": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ],
+      "MJ-REQ-219": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ],
+      "MJ-REQ-220": [
+        "docs/evidence/2026-11-01-pro-p1-delivery.json",
+        "docs/evidence/2026-11-01-pro-p1/criteria.json"
+      ]
+    },
+    "mj_req_218_canonical_evidence": {
+      "result": "PASS",
+      "evidence_entries": [
+        "Corrected PR candidate head a46454d223167329287e6d74f4fc7d810dd2742e on base 3dde716311194f6f1fa9c892816818796d7652b2: tests/unit/test_matching_requirements_sustain_219.py blob 693992bf701b711c2456b74bcd613c316a7afb4f uses canonical ONSITE against profile REMOTE; services/matching/components.py blob 8246237c4ba8506441a1fe1c54fc8d5e9637a4a5.",
+        "Hosted exact-head CI run 40263302872, job 121380111200 (Python / unit and integrity): PASS; JUnit artifact confirms 9 target cases, 0 failures/errors/skips. Full unit job: 2919 passed, 51 skipped, 3376 subtests passed."
+      ],
+      "entry_type": "prose_only_no_repo_relative_evidence_path",
+      "tracked_evidence_file_linked_in_matrix": false,
+      "current_main_test_blob": "693992bf701b711c2456b74bcd613c316a7afb4f",
+      "current_main_implementation_blob": "41b96278a798a2fb56f97c6475eb61bce1b2a5ff",
+      "historical_prose_implementation_blob": "8246237c4ba8506441a1fe1c54fc8d5e9637a4a5",
+      "historical_hosted_run_id": 40263302872,
+      "historical_hosted_job_id": 121380111200,
+      "validator_blocking_token": "MJ-REQ-218:NO_EVIDENCE",
+      "remaining_gap": "Canonical tracked evidence linkage is missing for MJ-REQ-218; the receipt alone does not clear NO_EVIDENCE or change the prose-only matrix evidence."
+    },
+    "validator_result_on_reviewed_base": {
+      "command": "python -m tools.verification.deliverables",
+      "valid": true,
+      "counts": {
+        "PASS": 26,
+        "PARTIAL": 44,
+        "NOT_RUN": 0
+      },
+      "row_61_disposition": "PARTIAL",
+      "row_61_blocking": [
+        "MJ-REQ-218:NO_EVIDENCE"
+      ],
+      "row_61_open_gaps": [
+        "MJ-REQ-218 canonical evidence is prose only with no tracked evidence file, so deliverable 61 is blocked by NO_EVIDENCE."
+      ],
+      "row_61_owning_issues": [
+        219
+      ]
+    },
+    "receipt_effect_on_row_61": "No canonical, manifest or acceptance change; row 61 remains PARTIAL and the receipt alone does not clear MJ-REQ-218:NO_EVIDENCE."
+  },
+  "scope_limits_and_non_acceptance": {
+    "canonical_or_manifest_changed": false,
+    "acceptance_status_changed": false,
+    "row_61_remains_partial": true,
+    "receipt_clears_no_evidence": false,
+    "c454_receipt_rewritten_or_duplicated": false,
+    "c454_receipt_landed_claim": false,
+    "sibling_rows_54_62_composition_untouched": true,
+    "tests_rerun": false,
+    "product_tests_or_source_modified": false,
+    "docker_used": false,
+    "hosted_writes_or_publication": false,
+    "provider_or_external_submission_used": false,
+    "guard_or_history_modified": false,
+    "private_paths_recorded": false
+  },
+  "verification": {
+    "source_paths_verified_at_base_and_protected_main": true,
+    "artifact_digest_and_inner_junit_hash_verified": true,
+    "all_46_mapped_nodes_present_in_inventory_and_pass_in_junit": true,
+    "all_mapped_nodes_skipped_or_failed": 0,
+    "broad_suite_skips_distinct_from_mapped_46": true,
+    "c454_receipt_identity_and_scope_verified": true,
+    "c454_receipt_preserved_unmodified": true,
+    "tests_not_rerun_for_packaging": true,
+    "commands": [
+      {
+        "command": "python -m tools.verification.deliverables",
+        "result": "PASS: MJ-REQ-294 deliverables valid, PASS=26 PARTIAL=44 NOT_RUN=0 (tests not executed); row 61 remains PARTIAL with MJ-REQ-218:NO_EVIDENCE"
+      },
+      {
+        "command": "python -m tools.ci.check_repository",
+        "result": "PASS: Public repository policy 0 errors"
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "PASS: no source-code changes in this commit"
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS"
+      },
+      {
+        "command": "git diff --check df2455e94..HEAD",
+        "result": "PASS"
+      }
+    ]
+  }
+}

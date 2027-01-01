@@ -5,6 +5,7 @@ work or make the existing Jobs/explanation consumers search scoped.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -122,6 +123,13 @@ def _current_context(store, connection, search):
     feedback_preferences = list_feedback_preferences(
         store, search["profile_id"], connection=connection,
     )["items"]
+    return context_from_inputs(store, search, profile, feedback_preferences)
+
+
+def context_from_inputs(store, search, profile, feedback_preferences):
+    """Bind the exact profile and ordered feedback supplied to the scorer."""
+    if profile["id"] != search["profile_id"]:
+        raise ValueError("SEARCH_MATCH_CONTEXT_INVALID")
     criteria, source_ids = search["criteria"], search["source_ids"]
     if not isinstance(criteria, dict) or not isinstance(source_ids, list):
         raise ValueError("SEARCH_MATCH_SEARCH_INPUTS_INVALID")
@@ -276,19 +284,24 @@ def _receipt(connection, snapshot):
     }
 
 
-def persist_captured_results(store, *, context, request_id, evaluated_at, results):
+def persist_captured_results(store, *, context, request_id, evaluated_at, results, connection=None):
     """Atomically store one trusted caller's completed scoring batch.
 
     Context/job freshness is checked under locks. Scorer correctness and complete
     membership are caller obligations; no user-facing consumer is enabled here.
     Exact replay returns the original receipt without promoting its sequence.
+    A caller supplying a connection owns its active write transaction, including
+    SQLite BEGIN IMMEDIATE, and must roll it back on failure.
     """
     context, results = _context(context), _results(results)
     request_id, evaluated_at = _token(request_id, 64), _instant(evaluated_at)
     batch_sha256 = _hash(_payload(context, evaluated_at, results))
     snapshot_id = identity("selected-search-match-snapshot", context["profile_id"], request_id)
-    with store.engine.begin() as connection:
-        if connection.dialect.name == "sqlite":
+    owned = connection is None
+    if not owned and (connection.engine is not store.engine or not connection.in_transaction()):
+        raise ValueError("SEARCH_MATCH_TRANSACTION_INVALID")
+    with (store.engine.begin() if owned else nullcontext(connection)) as connection:
+        if owned and connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         search = _locked_scope(
             connection, context["profile_id"], context["search_profile_id"],

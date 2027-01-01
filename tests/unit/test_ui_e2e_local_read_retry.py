@@ -19,10 +19,14 @@ class Response:
         self.payload = {"result": "ok"} if payload is None else payload
         self.ok, self.status, self.json_reads = ok, status, 0
 
-    def json(self):
+    def json(self, **kwargs):
         self.json_reads += 1
         if isinstance(self.payload, BaseException):
             raise self.payload
+        if kwargs:
+            if isinstance(self.payload, (bytes, bytearray, str)):
+                return json.loads(self.payload, **kwargs)
+            return json.loads(json.dumps(self.payload), **kwargs)
         return self.payload
 
 
@@ -129,6 +133,82 @@ def test_json_parse_failure_is_not_retried():
     assert caught.value is error
     assert response.json_reads == 1 and len(requests.calls) == 1
     assert sleeps == [] and requests.writes == []
+
+
+def test_duplicate_json_keys_are_refused_and_not_retried():
+    response = Response('{"result":"ok","result":"other"}')
+    requests, sleeps = Requests([response, Response()]), []
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        ui_e2e.request_local_json(
+            requests, "GET", "http://127.0.0.1:18700", "/settings", sleep=sleeps.append,
+        )
+    assert response.json_reads == 1 and len(requests.calls) == 1
+    assert sleeps == [] and requests.writes == []
+
+
+def test_playwright_body_duplicate_keys_are_refused():
+    class BrowserResponse:
+        def body(self):
+            return b'{"state":"A","state":"B"}'
+
+        def json(self):
+            raise AssertionError("must decode the raw body strictly")
+
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        ui_e2e._response_json(BrowserResponse())
+
+
+@pytest.mark.parametrize("path", ["/settings", "/health", "/readiness"])
+def test_onboarding_preflight_refuses_duplicate_keys(monkeypatch, path):
+    class FakeResponse:
+        status_code = 200
+
+        def __init__(self, raw):
+            self.content = raw
+
+        def raise_for_status(self):
+            pass
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, request_path):
+            raw = b'{"mode":"FIXTURE","mode":"PERSONAL"}' if request_path == path else b'{}'
+            return FakeResponse(raw)
+
+    calls = []
+    monkeypatch.setattr(ui_e2e.persistence, "configuration_env_sha256",
+                        lambda *args, **kwargs: "a" * 64)
+    monkeypatch.setattr(ui_e2e.httpx, "Client", FakeClient)
+    monkeypatch.setattr(ui_e2e, "validate_onboarding_preflight",
+                        lambda *args: calls.append(True))
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        ui_e2e._onboarding_preflight("http://127.0.0.1:18700")
+    assert calls == []
+
+
+def test_acceptance_onboarding_read_refuses_duplicate_keys():
+    from cli import acceptance_onboarding
+
+    class BrowserResponse:
+        ok = True
+
+        def body(self):
+            return b'{"operation_mode":"FIXTURE","operation_mode":"PERSONAL"}'
+
+        def json(self):
+            raise AssertionError("must decode the raw body strictly")
+
+    page = SimpleNamespace(request=SimpleNamespace(get=lambda *args, **kwargs: BrowserResponse()))
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        acceptance_onboarding._read(page, "http://127.0.0.1:18700", "/settings")
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "HEAD", " GET"])

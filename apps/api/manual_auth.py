@@ -32,7 +32,7 @@ class UserAuthCompletionRequest(BaseModel):
 
 
 class ManualAuthWindowRequest(BaseModel):
-    """Bind a challenge window to the exact stopped attempt shown to the user."""
+    """Bind a manual authentication window to the exact stopped attempt shown to the user."""
 
     model_config = ConfigDict(strict=True, extra="forbid")
     expected_attempt_id: str = Field(pattern=r"^[0-9a-f]{32}$")
@@ -122,9 +122,13 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
                 else 'Recovery is not ready. Close the previous browser and stop its server; saved full-browser closure proof is required. Reload before retrying.')
             raise HTTPException(status, {'code': error.code, 'message': message}) from None
 
-    @router.post("/profiles/{profile_id}/applications/{application_id}/manual-auth")
+    @router.post("/profiles/{profile_id}/applications/{application_id}/manual-auth", openapi_extra={
+        "requestBody": {"required": True, "content": {"application/json": {
+            "schema": ManualAuthWindowRequest.model_json_schema(),
+        }}},
+    })
     def open_manual_auth(profile_id: str, application_id: str,
-                         value: ManualAuthWindowRequest | None = Body(default=None)):
+                         body: Any = Body(default=None)):
         if operation_mode != "FIXTURE":
             raise HTTPException(409, "Manual sign-in is available only in verification mode")
 
@@ -146,10 +150,13 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
             ).mappings().first()
         if attempt is None or attempt["state"] != expected_state:
             raise HTTPException(409, "No current user-intervention attempt is available")
-        if challenge_intervention and (value is None
-                                       or value.expected_attempt_id != attempt["id"]):
-            raise HTTPException(409, "The stopped attempt changed; reload before opening it")
-        if value is not None and value.expected_attempt_id != attempt["id"]:
+        # Check application/attempt eligibility before binding input so expected
+        # state refusals return 409 without echoing rejected request payloads.
+        try:
+            value = ManualAuthWindowRequest.model_validate(body)
+        except ValidationError:
+            raise HTTPException(422, {"code": "MANUAL_AUTH_REQUEST_INVALID"}) from None
+        if value.expected_attempt_id != attempt["id"]:
             raise HTTPException(409, "The stopped attempt changed; reload before opening it")
 
         owner_token = token_hex(32)

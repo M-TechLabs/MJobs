@@ -234,22 +234,51 @@ _DOM_METADATA_SCRIPT = r"""form => {
   // Rendered semantic text can be static copy or a current answer. Detect only
   // whether it exists; never return its content.
   const hasRenderedText = node => Boolean(node && String(node.textContent || '').trim());
-  const controls = Array.from(form.querySelectorAll('input,select,textarea')).slice(0, 101);
-  return controls.map(element => {
+  const doc = form.ownerDocument || document;
+  const formId = form.getAttribute('id') || '';
+  const idOccurrences = formId
+    ? Array.from(doc.querySelectorAll('[id]'))
+      .filter(node => node.getAttribute('id') === formId).length
+    : 1;
+  const ambiguousForm = Boolean(formId && idOccurrences !== 1);
+  const ambiguousFormOwner = Array.from(
+    doc.querySelectorAll('input[form],select[form],textarea[form]')
+  ).some(element => element.form !== form);
+  const controls = Array.from(doc.querySelectorAll('input,select,textarea'))
+    .filter(element => element.form === form
+      && !element.matches(':disabled'))
+    .slice(0, 101);
+  return {
+    ambiguous_form: ambiguousForm,
+    ambiguous_form_owner: ambiguousFormOwner,
+    controls: controls.map(element => {
     const tag = element.tagName.toLowerCase();
     const labelNodes = Array.from(element.labels || []);
-    const fieldset = element.closest('fieldset');
     let section = element.parentElement;
-    let heading = null;
+    let unsafeHeading = false;
     while (section && section !== form.parentElement) {
       if (section.matches('section,article,main,form')) {
-        heading = section.querySelector('h1,h2,h3,h4,h5,h6');
-        if (heading) break;
+        const headings = Array.from(section.querySelectorAll('h1,h2,h3,h4,h5,h6'));
+        if (headings.some(hasRenderedText)) {
+          unsafeHeading = true;
+          break;
+        }
       }
       section = section.parentElement;
     }
-    const legend = fieldset && fieldset.querySelector('legend');
-    const unsafeText = labelNodes.some(hasRenderedText) || hasRenderedText(heading) || hasRenderedText(legend);
+    let unsafeLegend = false;
+    let fieldset = element.closest('fieldset');
+    while (fieldset) {
+      const legends = Array.from(fieldset.querySelectorAll('legend'))
+        .filter(legend => legend.closest('fieldset') === fieldset);
+      if (legends.length > 1 || legends.some(hasRenderedText)) {
+        unsafeLegend = true;
+        break;
+      }
+      const parent = fieldset.parentElement;
+      fieldset = parent ? parent.closest('fieldset') : null;
+    }
+    const unsafeText = labelNodes.some(hasRenderedText) || unsafeHeading || unsafeLegend;
     return {
       tag,
       labels: [],
@@ -266,7 +295,8 @@ _DOM_METADATA_SCRIPT = r"""form => {
         ? Array.from(element.options).slice(0, 101).map(option => option.label)
         : []
     };
-  });
+    })
+  };
 }"""
 
 
@@ -338,6 +368,11 @@ def _merged_sensitivity(field: dict, semantic):
     base = {key: value for key, value in field.items()
             if key not in _CONTEXT_SENSITIVITY_KEYS}
     base_sensitivity, _base_semantic = _legacy_sensitivity(base)
+    if metadata_contains_sensitive_taxonomy_alias(base):
+        # Camel/acronym identifier spellings (for example "authorizedToWork" or
+        # "desiredSalary") can match a sensitive taxonomy alias without matching
+        # the bounded context regex. Keep the classification monotonic.
+        base_sensitivity = _combine_sensitivity(base_sensitivity, "SENSITIVE")
     context = {"input_type": field.get("input_type")}
     context.update({key: field.get(key) for key in _CONTEXT_SENSITIVITY_KEYS
                     if field.get(key) is not None})
@@ -431,7 +466,7 @@ def analyze_controls(controls) -> dict:
         if field["id"]:
             ids.setdefault(field["id"].casefold(), []).append(field)
         if field["name"]:
-            names.setdefault((field["name"].casefold(), field["input_type"] or ""), []).append(field)
+            names.setdefault(field["name"].casefold(), []).append(field)
         if not field["id"] and not field["name"] and len(field["labels"]) == 1:
             bare_labels.setdefault(field["labels"][0].casefold(), []).append(field)
     ambiguous = False
@@ -441,11 +476,18 @@ def analyze_controls(controls) -> dict:
                 ambiguous = True
                 for field in rows:
                     field["ambiguous"] = True
-    for (_, input_type), rows in names.items():
-        if len(rows) > 1 and input_type not in {"radio", "checkbox"}:
-            ambiguous = True
-            for field in rows:
-                field["ambiguous"] = True
+    for rows in names.values():
+        if len(rows) <= 1:
+            continue
+        # HTML input types are ASCII case-insensitive. Only a homogeneous
+        # radio or checkbox group may legitimately repeat a field name;
+        # duplicate names across differing input types remain ambiguous.
+        input_types = {(field["input_type"] or "").casefold() for field in rows}
+        if len(input_types) == 1 and input_types <= {"radio", "checkbox"}:
+            continue
+        ambiguous = True
+        for field in rows:
+            field["ambiguous"] = True
     for field in fields:
         if field["ambiguous"]:
             field["offline_eligible"] = False
@@ -505,12 +547,33 @@ def analyze_form_page(page, *, check=None) -> dict:
         if form_count != 1:
             return _unknown("NO_FORM" if form_count == 0 else "AMBIGUOUS_FORM")
         forms = page.locator("form")
-        controls = call_bounded_browser_operation(
+        result = call_bounded_browser_operation(
             page, forms.first, "evaluate", _DOM_METADATA_SCRIPT, check=check
         )
         if check is not None:
             check()
-        return analyze_controls(controls)
+        if isinstance(result, dict):
+            if result.get("ambiguous_form") is True:
+                return _unknown("AMBIGUOUS_FORM")
+            controls = result.get("controls")
+            ambiguous_form_owner = result.get("ambiguous_form_owner") is True
+        else:
+            controls = result
+            ambiguous_form_owner = False
+        analysis = analyze_controls(controls)
+        if (ambiguous_form_owner and isinstance(analysis, dict)
+                and analysis.get("fields")):
+            for field in analysis["fields"]:
+                if isinstance(field, dict):
+                    field["ambiguous"] = True
+                    field["offline_eligible"] = False
+            if analysis.get("status") == "PASS":
+                analysis = {
+                    **analysis,
+                    "status": "UNKNOWN",
+                    "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+                }
+        return analysis
     except (OperationCancelled, OperationTimedOut, OperationControlUnavailable):
         # Preserve durable stop/control failures instead of returning form metadata.
         raise

@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 import re
 import time
-from typing import Any
+from typing import Any, Callable
 
 from services.career_profile.profile_access import TASK_PATHS
 from services.agents.registry import (
@@ -41,7 +41,7 @@ class AgentRuntime:
     """Runs only registered JSON tools against a host-bound profile/task scope."""
 
     def __init__(self, store, registry: ToolRegistry, *, profile_id: str, task: str,
-                 _on_run_started=None, _on_page_consumed=None):
+                 _on_run_started=None, _on_page_consumed=None, _monotonic=None):
         if not isinstance(profile_id, str) or not profile_id.strip():
             raise ValueError("Agent runtime needs a bound profile")
         if not isinstance(task, str) or task not in TASK_PATHS:
@@ -53,6 +53,9 @@ class AgentRuntime:
         self.task = task
         self._on_run_started = _on_run_started
         self._on_page_consumed = _on_page_consumed
+        if _monotonic is not None and not callable(_monotonic):
+            raise TypeError("Agent runtime clock must be callable")
+        self._monotonic: Callable[[], float] | None = _monotonic
         self.registry.seal()
         # Bounded, process-local input snapshots only. Never persist arguments
         # or outputs, and never reconstruct a binding from a trace/run ID.
@@ -238,7 +241,10 @@ class AgentRuntime:
                      or type(_diagnostic_attempt) is not int
                      or not 1 <= _diagnostic_attempt <= MAX_DIAGNOSTIC_ATTEMPTS)):
             raise ValueError("Diagnostic trace metadata is invalid")
-        started = time.monotonic()
+        def now() -> float:
+            return time.monotonic() if self._monotonic is None else self._monotonic()
+
+        started = now()
         deadline = started + max_duration_ms / 1000
         run_id = new_run_id()
         scope = (self.store, self.registry, self.profile_id, self.task)
@@ -272,6 +278,7 @@ class AgentRuntime:
         context = AgentToolContext(run_id=run_id, profile_id=self.profile_id,
                                    task=self.task, deadline_monotonic=deadline,
                                    max_duration_ms=max_duration_ms,
+                                   _monotonic=self._monotonic,
                                    page_budget=(PageBudget(
                                        max_pages,
                                        on_consume=(lambda consumed: self._on_page_consumed(
@@ -281,7 +288,7 @@ class AgentRuntime:
         stop_reason = None
         collection_result = None
         for index, call in enumerate(calls[:step_limit], start=1):
-            if time.monotonic() >= deadline:
+            if now() >= deadline:
                 state = "LIMIT_REACHED"
                 stop_reason = "TIME_BUDGET_EXHAUSTED"
                 break
@@ -325,7 +332,7 @@ class AgentRuntime:
                 state = "REVIEW_REQUIRED"
                 stop_reason = "REVIEW_REQUIRED"
                 break
-            if time.monotonic() >= deadline:
+            if now() >= deadline:
                 state = "LIMIT_REACHED"
                 stop_reason = "TIME_BUDGET_EXHAUSTED"
                 break
@@ -338,7 +345,7 @@ class AgentRuntime:
             # Validation is part of the run budget, not evidence that can be
             # accepted after it expires. This boundary is cooperative; it does
             # not preempt a synchronous validator already in progress.
-            if time.monotonic() >= deadline:
+            if now() >= deadline:
                 collection_result = None
                 state = "LIMIT_REACHED"
                 stop_reason = "TIME_BUDGET_EXHAUSTED"
@@ -355,7 +362,7 @@ class AgentRuntime:
             prior_metadata["diagnostic_outcome"] = (
                 "CALLS_FINISHED" if stop_reason == "COMPLETED" else stop_reason)
             state, stop_reason = "OUTPUT_UNVERIFIED", "DIAGNOSTIC_ONLY"
-        consumed_ms = max(0, int(round((time.monotonic() - started) * 1000)))
+        consumed_ms = max(0, int(round((now() - started) * 1000)))
         terminal_event = {
             "state": state, "step_count": len(results), "cost_usd": cost_usd,
             "input_tokens": input_tokens, "output_tokens": output_tokens,

@@ -15,6 +15,13 @@ from typing import Any
 _SCHEMA = "application-kit-manifest-v1"
 _REQUIRED = ("tailored_resume", "cover_letter", "draft_answers")
 _OPTIONAL = ("follow_up",)
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_ARTIFACT_SHA_FORMATS = {
+    "tailored_resume": frozenset(("docx", "pdf", "txt")),
+    "cover_letter": frozenset(("docx", "pdf", "txt")),
+    "draft_answers": frozenset(("txt",)),
+    "follow_up": frozenset(("txt",)),
+}
 
 
 def _canonical(value: Any) -> bytes:
@@ -130,12 +137,21 @@ def _artifact_binding(name: str, artifact: Any, *, profile_id: str,
     ))
     if sensitive:
         _status_add(states, "sensitive_review")
-    hashes = artifact.get("sha256")
-    hashes = {
-        fmt: digest for fmt, digest in hashes.items()
-        if fmt in {"txt", "pdf", "docx"} and isinstance(digest, str)
-        and re.fullmatch(r"[0-9a-f]{64}", digest)
-    } if isinstance(hashes, dict) else {}
+    hashes = {}
+    if "sha256" in artifact:
+        raw_hashes = artifact.get("sha256")
+        allowed = _ARTIFACT_SHA_FORMATS.get(
+            name, frozenset(("docx", "pdf", "txt")))
+        if (not isinstance(raw_hashes, dict)
+                or any(not isinstance(fmt, str) or fmt not in allowed
+                       or not isinstance(digest, str)
+                       or not _SHA256_HEX.fullmatch(digest)
+                       for fmt, digest in raw_hashes.items())
+                or (name in {"draft_answers", "follow_up"}
+                    and set(raw_hashes) != {"txt"})):
+            _status_add(states, "unsupported")
+        else:
+            hashes = dict(raw_hashes)
     return {
         "artifact_type": name,
         "artifact_id": artifact.get("artifact_id") if _text(artifact.get("artifact_id")) else None,

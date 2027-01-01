@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-021-COMPANY-WORKSPACE-FINISH-20261228",
+  "recorded_at_utc": "2026-12-28T10:40:20Z",
+  "requirement_id": "MJ-REF-021",
+  "github_issue": 391,
+  "issue_title": "[MJ-REF-021] Company intelligence and advisor workspace with revision history",
+  "issue_state": "OPEN",
+  "result": "PARTIAL",
+  "scope": "Replayed the newest held local #391 draft (MulattoTech/sweep-1300-391, commits fcb2f9715877ee9b6b67ae42ba8e6e73c091b749 and 2c7ae4ad7f46482978d125a997fa089c637bcdbc) onto protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265 in the owned worktree H:/DEV/Orca/workspaces/MJobs/dsh-0425-391-finish as commits 4a7be0819555435b9d4ac63682ebb69e0db9e903 and c29dbc5a46f5dd0d204aafb28b13b364a391bec9, then added a failing regression and fix in c6af35b1b9874418248810cace7dc12ea43d1607. The new regression proves that missing or contradictory generated-context readback evidence must not enable Approve or Restore controls; the fix shares one explicit evidenceBound predicate for approval display, approval enablement, checkbox integrity gating and restore enablement. All five functional criteria remain PASS_LOCAL_SYNTHETIC on exact source commit c6af35b1b9874418248810cace7dc12ea43d1607 with executed local focused checks; overall MJ-REF-021 remains PARTIAL because PostgreSQL/Redis connected acceptance, real live-deployment acceptance, hosted CI/required, independent non-author review, secret scan, publication and owner admission remain NOT_RUN without separate exact authority.",
+  "reconciled_live_state": {
+    "protected_main": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "owned_base_head": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "branch": "MulattoTech/dsh-0425-391-finish",
+    "live_issue_state": "OPEN",
+    "live_issue_updated_at_utc": "2026-12-24T15:38:09Z",
+    "live_issue_owner_decision": "Owner decision 2026-12-24 comment: the remaining step needs access or credentials from the owner and moves to after 1.0; the issue stays open and does not block the 1.0 release.",
+    "open_prs_matching_391": [],
+    "active_391_owner": "Current Orca dispatch ctx_a2b4c6fd640d / task_d41dca214bc3 in workspace H:/DEV/Orca/workspaces/MJobs/dsh-0425-391-finish is the only live #391 worker; no helper workers were started.",
+    "held_local_work_preserved": [
+      {
+        "branch": "MulattoTech/sweep-1300-391",
+        "commit": "2c7ae4ad7f46482978d125a997fa089c637bcdbc",
+        "status": "Left unchanged; both commits replayed onto c90cb6d0 as 4a7be0819 and c29dbc5a4 without conflicts."
+      },
+      {
+        "branch": "MulattoTech/sweep-1237-391",
+        "commit": "548ffae3589b8d2de8fcfc0dc804c8a29a2dab55",
+        "status": "Left unchanged; earlier reconciliation evidence branch."
+      },
+      {
+        "branch": "MulattoTech/sweep-1221-391",
+        "commit": "82215187c7d5faf0cd0eeedf92587dbdf5718e50",
+        "status": "Left unchanged."
+      },
+      {
+        "other_held_391_branches": [
+          "MulattoTech/dsh-391-advisor-revision-history 4283ab579",
+          "MulattoTech/mjobs-1226b-391-revision-readback 0dfbf4b71",
+          "MulattoTech/paced-0309-391-revision 28853de19",
+          "MulattoTech/paced-0325-391-context-acceptance 48f300af1",
+          "MulattoTech/paced-0905-391-retry 099f7174f",
+          "MulattoTech/paced-0925-391-ui dd9923ae1",
+          "MulattoTech/refill2-391 2c56d2a8e"
+        ],
+        "status": "Left unchanged; no second draft branch was forked."
+      }
+    ]
+  },
+  "tested_revision": {
+    "base_commit": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "source_commit": "c6af35b1b9874418248810cace7dc12ea43d1607",
+    "replayed_draft_commits": [
+      "4a7be0819555435b9d4ac63682ebb69e0db9e903 (cherry-pick of fcb2f9715877ee9b6b67ae42ba8e6e73c091b749)",
+      "c29dbc5a46f5dd0d204aafb28b13b364a391bec9 (cherry-pick of 2c7ae4ad7f46482978d125a997fa089c637bcdbc)"
+    ],
+    "tested_at_utc": "2026-12-28T10:40:20Z",
+    "evidence_only_on_top": true,
+    "workspace": "H:\\DEV\\Orca\\workspaces\\MJobs\\dsh-0425-391-finish"
+  },
+  "new_actionable_gap_and_regression": {
+    "gap": "The replayed 2c7ae4ad7 commit hardened only the APPROVED display label for ambiguous generated-context readback; the PENDING Approve button, the acknowledgement checkbox and the older-revision Restore button still used fail-open checks such as !== 'MISMATCH', !== 'UNSUPPORTED', !== false or absence of a profile_current check. Missing or contradictory server fields therefore left approval and restore controls enabled.",
+    "tests_added": [
+      "apps/web/src/company-generated-context.test.tsx::disables approval for a pending revision with <missing content integrity|missing snapshot integrity|missing source support|missing company binding|missing profile currency|contradictory profile version> readback (6 cases)",
+      "apps/web/src/company-generated-context.test.tsx::disables restore for an older revision with <missing content integrity|missing snapshot integrity|missing source support|missing company binding|missing profile currency|contradictory profile version> readback (6 cases)"
+    ],
+    "red_run_before_fix": "npm test -- src/company-generated-context.test.tsx --maxWorkers=1: 12 failed | 31 passed (43 total); every new case observed the control disabled=false instead of true.",
+    "fix": "apps/web/src/company-generated-context.tsx now computes integrityValid and evidenceBound (valid content and snapshot integrity, profile_current === true, profile_version === profileVersion, identity_status === VERIFIED, source_support === SUPPORTED, company_name_bound === true) and uses it for approvalActive, canRestore, the approval acknowledgement checkbox's integrity gate, and the Approve button disabled condition.",
+    "green_run_after_fix": "npm test -- src/company-generated-context.test.tsx --maxWorkers=1: 43 passed (43 total), 0 failed, 0 skipped."
+  },
+  "criteria_coverage": [
+    {
+      "id": 1,
+      "criterion": "Company page combines verified domains/sources, relevant jobs, applications, notes, source health, and discovery evidence.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Executed tests/integration/test_company_workspace.py, apps/web/src/company-intelligence-workspace.test.tsx and tests/browser/test_company_intelligence_workspace_connected_391.py pass on exact source commit c6af35b1b9874418248810cace7dc12ea43d1607. The mounted panel still renders verified/candidate domains, source health and pagination, matched jobs with fit provenance, applications/milestones, notes and discovery evidence; the browser witness uses synthetic data, aborts non-loopback requests and asserts 390x844 no horizontal overflow.",
+      "checks": [
+        "tests/integration/test_company_workspace.py",
+        "apps/web/src/company-intelligence-workspace.test.tsx",
+        "tests/browser/test_company_intelligence_workspace_connected_391.py"
+      ]
+    },
+    {
+      "id": 2,
+      "criterion": "Optional generated company profile is grounded only in fetched first-party evidence plus approved career facts.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Replayed restore-time refusal checks reject archived summaries that no longer pass current source support or verified company-name binding; generated-context tests now fail closed on incomplete or contradictory approval evidence; all 70 Python integration cases (19 subtests), 60 affected Vitest cases and the connected generated-context headless Chromium witness pass on exact source commit c6af35b1b9874418248810cace7dc12ea43d1607 using synthetic in-process first-party fetch and structured-output provider fakes with zero external calls.",
+      "checks": [
+        "tests/integration/test_company_context_refresh.py",
+        "tests/integration/test_company_context_refresh_mount.py",
+        "apps/web/src/company-generated-context.test.tsx",
+        "tests/browser/test_company_generated_context_connected_391.py"
+      ]
+    },
+    {
+      "id": 3,
+      "criterion": "Store source snapshot/hash and profile version; failed refresh cannot overwrite a good prior profile.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Re-executed failed-fetch, invalid-summary, stale-revision/profile, failed-statement-extraction and mounted failed-refresh preservation tests confirm existing revision rows, content_sha256, source_snapshot_sha256 and profile_version stay exact; the connected browser witness verifies HTTP 409 COMPANY_CONTEXT_FETCH_FAILED preserves approved revision 1 and rows. New fail-closed approval/restore control tests additionally ensure missing/contradictory integrity, profile, support or company-binding readback cannot expose approval or restore controls.",
+      "checks": [
+        "tests/integration/test_company_context_refresh.py",
+        "tests/integration/test_company_context_refresh_mount.py",
+        "tests/browser/test_company_generated_context_connected_391.py",
+        "apps/web/src/company-generated-context.test.tsx"
+      ]
+    },
+    {
+      "id": 4,
+      "criterion": "Provide undo/history and 'why this fits' provenance.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Re-executed append-only pending-restore, mounted restore-route, archived-evidence reopen/cover-letter preview, refused-restore unchanged-row and restore-refusal UI tests pass; restored revisions preserve content_sha256 and source_snapshot_sha256 and require review again. Workspace fit provenance (match score/components/missing) remains covered by the workspace integration, Vitest and connected browser checks.",
+      "checks": [
+        "tests/integration/test_company_context_refresh.py",
+        "tests/integration/test_company_context_refresh_mount.py",
+        "tests/integration/test_company_context.py",
+        "apps/web/src/company-generated-context.test.tsx",
+        "apps/web/src/company-intelligence-workspace.test.tsx",
+        "tests/browser/test_company_generated_context_connected_391.py",
+        "tests/browser/test_company_intelligence_workspace_connected_391.py"
+      ]
+    },
+    {
+      "id": 5,
+      "criterion": "Advisor report summarizes real application milestones by company/time window without double-counting status churn.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Re-executed tests/integration/test_advisor_company_report.py including the reopened profile-scoped milestone report regression, apps/web/src/company-advisor-report.test.tsx and tests/browser/test_company_advisor_report_connected_391.py on exact source commit c6af35b1b9874418248810cace7dc12ea43d1607; repeated INTERVIEW milestones count once, out-of-window statuses are excluded and profiles stay isolated.",
+      "checks": [
+        "tests/integration/test_advisor_company_report.py",
+        "apps/web/src/company-advisor-report.test.tsx",
+        "tests/browser/test_company_advisor_report_connected_391.py"
+      ]
+    }
+  ],
+  "executed_validation": {
+    "runtime": "Windows; H:/DEV/MJobs/.venv Python 3.12.10 with pytest 9.0.3 and declared dependencies present; Node v27.0.0-alpha.0.0.0; npm 12.2.3. apps/web/node_modules was copied from held worktree sweep-1300-391 whose package-lock.json SHA-256 9c0a91da46b380487e7341c33ac98eb7f783167cd12700936f9ed9b37beaf6c and package.json SHA-256 2e574965303a3bb08d6bc390ea77c18a3abcebf8aad22d1b4534aaf761a6f58c match this worktree; locked Vite 8.4.4, Vitest 5.0.3, React 19.3.0. prepare-worker-python.ps1 was not present in the repository or searched H:/DEV and H:/Apps/Orca roots, so the existing pinned venv matching .python-version 3.12 was used. No npm install/upgrade was run.",
+    "resource_gate": "Each executed run was immediately preceded by >= 8 GiB free physical memory and <= 90% committed verification; observed values are recorded per command. One browser-test attempt at freeGB=4.42/committedPct=68.6 was refused before execution and retried only after the gate passed.",
+    "commands": [
+      {
+        "command": "npm test -- src/company-generated-context.test.tsx --maxWorkers=1 (before fix)",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 19.38, "committed_percent": 54.8},
+        "result": "EXPECTED_RED",
+        "details": "12 failed | 31 passed (43 total); all 12 new regression cases failed because ambiguous readback left Approve/Restore enabled."
+      },
+      {
+        "command": "npm test -- src/company-generated-context.test.tsx --maxWorkers=1 (after fix)",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 23.5, "committed_percent": 54.8},
+        "result": "PASS",
+        "details": "43 passed (43 total), 0 failed, 0 skipped."
+      },
+      {
+        "command": "npm test -- src/company-generated-context.test.tsx src/company-intelligence-workspace.test.tsx src/company-advisor-report.test.tsx src/company-context-history.test.tsx --maxWorkers=1",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 27.76, "committed_percent": 55.6},
+        "result": "PASS",
+        "details": "4 test files passed; 60 tests passed, 0 failed, 0 skipped (7.98s) on committed source head c6af35b1b9874418248810cace7dc12ea43d1607."
+      },
+      {
+        "command": "npm run build",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 27.35, "committed_percent": 59.7},
+        "result": "PASS",
+        "details": "tsc --noEmit and locked Vite 8.4.4 production build succeeded; 253 modules transformed; existing >500 kB chunk advisory only. Built assets: dist/index.html 411 bytes SHA-256 d2444faaaa4c043ce3948426556f9aab521ea7b9eec7b15951bcb7fcb60a8d82; dist/assets/index-CQcYaQye.css 266940 bytes SHA-256 ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d; dist/assets/index-CTUj6mb3.js 1836926 bytes SHA-256 a1d654d7ca1b6e22461a176f887d0ecd4ef2d6313c36f5e07ac9a1ff641716fd."
+      },
+      {
+        "command": "npm run lint",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 23.51, "committed_percent": 60.3},
+        "result": "PASS",
+        "details": "Frontend lint: PASS (515 files)."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs -p no:cacheprovider tests/integration/test_company_context_refresh.py tests/integration/test_company_context_refresh_mount.py tests/integration/test_advisor_company_report.py tests/integration/test_company_context.py tests/integration/test_company_workspace.py",
+        "gate": {"free_physical_gb": 28.81, "committed_percent": 56.2},
+        "result": "PASS",
+        "details": "70 passed, 19 subtests passed in 88.53s on committed source head c6af35b1b9874418248810cace7dc12ea43d1607; 0 failed; 0 skipped."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -rs -p no:cacheprovider tests/browser/test_company_generated_context_connected_391.py tests/browser/test_company_intelligence_workspace_connected_391.py tests/browser/test_company_advisor_report_connected_391.py",
+        "gate": {"free_physical_gb": 29.27, "committed_percent": 52.1},
+        "result": "PASS",
+        "details": "3 passed in 16.42s on committed source head c6af35b1b9874418248810cace7dc12ea43d1607; each launched an isolated loopback synthetic SQLite instance and headless Chromium with loopback-only routing and no GUI window or external request."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m tools.verification.catalogue",
+        "gate": {"free_physical_gb": 23.24, "committed_percent": 61.4},
+        "result": "PASS",
+        "details": "Catalogue validation: PASS."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m tools.verification.progress validate",
+        "gate": {"free_physical_gb": 23.24, "committed_percent": 61.4},
+        "result": "PASS",
+        "details": "Progress journal validation: PASS."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m tools.verification.progress_dashboard --check",
+        "gate": {"free_physical_gb": 23.24, "committed_percent": 61.4},
+        "result": "PASS",
+        "details": "Progress dashboard: CURRENT."
+      },
+      {
+        "command": "git diff --check",
+        "gate": {"free_physical_gb": 23.24, "committed_percent": 61.4},
+        "result": "PASS",
+        "details": "No whitespace errors."
+      },
+      {
+        "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -m tools.verification.commit_provenance --commit HEAD",
+        "result": "PASS",
+        "details": "PASS: provenance complete for 2 source files on source commit c6af35b1b9874418248810cace7dc12ea43d1607."
+      },
+      {
+        "command": "PostgreSQL/Redis connected workspace acceptance",
+        "result": "NOT_RUN",
+        "details": "No guarded full fixture or deployed PostgreSQL/Redis stack was authorized or started; 0 containers were used."
+      },
+      {
+        "command": "Real live-deployment acceptance",
+        "result": "NOT_RUN",
+        "details": "No deployment, production change or settings change was authorized; the local loopback browser witnesses are not deployment acceptance."
+      },
+      {
+        "command": "Hosted CI / required",
+        "result": "NOT_RUN",
+        "details": "No push or PR publication was authorized; branch remains local."
+      },
+      {
+        "command": "Independent non-author review",
+        "result": "NOT_RUN",
+        "details": "No reviewer was assigned in this dispatch; exact source commit c6af35b1b9874418248810cace7dc12ea43d1607 and this evidence commit remain to be reviewed."
+      },
+      {
+        "command": "Gitleaks secret scan",
+        "result": "NOT_RUN",
+        "details": "No scan grant; no scan was executed and no gitleaks binary was run. A future authorized scan must use a fresh temporary clone and only the pinned Docker image ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f v8.30.1 or an authorized CI secret-scan job."
+      },
+      {
+        "command": "Publication / owner admission / protected merge",
+        "result": "NOT_RUN",
+        "details": "No push, remote metadata edit, PR create/update, ready mark, workflow invocation, queue action or owner approval was authorized; issue #391 stays open and canonical planning matrices stay untouched."
+      },
+      {
+        "command": "Full test suite",
+        "result": "NOT_RUN",
+        "details": "Policy forbids full suites in this task; only focused and affected checks were executed."
+      },
+      {
+        "command": "npm ci / dependency install",
+        "result": "NOT_RUN",
+        "details": "No install was run; lock-matched node_modules was copied from the held sweep-1300-391 worktree with identical package-lock.json and package.json hashes."
+      }
+    ]
+  },
+  "source_sha256": {
+    "services/company_discovery/company_context_refresh.py": "ac2d4a12e4d8736419baf2dcc285fb28437c0fbdc7bb73ac2c5344f50d1b20cf",
+    "apps/web/src/company-generated-context.tsx": "39640d1ec428b13ee4bd9d7a74b94ac813e294cb84b9e40bfd78fdf2c98b966f",
+    "apps/web/src/company-generated-context.test.tsx": "8b944e41d5af78e7681b33079ec03aa13fbe3cb1ed3b5239c36515e4acadcd5a",
+    "tests/integration/test_advisor_company_report.py": "a54e063f54548b8f46aaeae57ca2494f36e91981723e83862c62d898b9b05ac1",
+    "tests/integration/test_company_context_refresh.py": "2f63f3238a00165c876aa40d3f8dc7618a4c016c96a41b8a974bd96e0a5cd247",
+    "tests/integration/test_company_context_refresh_mount.py": "0416f06172279a54d5b40983dfae8f34028cb56b4d53aa4566f91b5b84dbf41c"
+  },
+  "source_hash_method": "SHA-256 of Git blob bytes at source commit c6af35b1b9874418248810cace7dc12ea43d1607 via git cat-file blob; five backend/test blobs match the prior reconciliation hashes and the two web blobs include the new fail-closed regression/fix.",
+  "guardrails": {
+    "matrix_and_feature_completeness": "Canonical planning matrices, plans, dashboard and feature-completeness report were not modified because they are shared single-writer integration-owner scope and issue #391 remains PARTIAL pending external gates; previous canonical evidence files 2026-12-22-mj-ref-021-ui-workspace-evidence.json and 2026-12-24-mj-ref-021-company-workspace-acceptance.json remain unchanged.",
+    "truthfulness_and_privacy": "All data used was fictional synthetic fixture data (Acme, Beta, Alex Fixture, synthetic in-process first-party fetch and provider fakes). No real resume, application, employer account, credential, provider call or applicant data was used; external application submission remains OFF.",
+    "browser_network_boundary": "Headless Chromium only; no GUI window or dialog was opened; browser witnesses use loopback-only routing with synthetic data.",
+    "safety_boundaries": "No push, remote edit, scan, workflow, queue, paid feature, external provider, submission, settings, production change, Docker container, old evidence folder access, canonical planning edit or held branch modification occurred. No copied third-party UI or code was added."
+  },
+  "remaining_gates": {
+    "independent_non_author_review": "NOT_RUN - review exact source commit c6af35b1b9874418248810cace7dc12ea43d1607 and this evidence on the authorized local branch before any publication decision.",
+    "secret_scan": "NOT_RUN - no scan grant; only the pinned Docker gitleaks v8.30.1 image on a fresh temporary clone or an authorized CI secret-scan job may be used.",
+    "publication": "NOT_RUN - no push, PR update/create or ready mark authorized; local branch MulattoTech/dsh-0425-391-finish is three commits ahead of protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265.",
+    "hosted_ci_required": "NOT_RUN - requires authorized publication first.",
+    "owner_admission": "NOT_RUN - owner decision 2026-12-24 keeps #391 open after 1.0 pending owner access/credentials; canonical matrix remains PARTIAL.",
+    "postgres_redis_connected_acceptance": "NOT_RUN - requires separately authorized guarded disposable full fixture or authorized deployed PostgreSQL 17/Redis/workers stack.",
+    "live_deployment_acceptance": "NOT_RUN - requires separately authorized deployment of exact reviewed commit with /__deployment identity and healthy /ready plus synthetic company-workspace journey.",
+    "full_suite": "NOT_RUN - policy forbids full suites in this task."
+  }
+}

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
+    if: github.event_name != 'pull_request'
     name: Scope / heavy jobs needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -33,7 +33,7 @@ jobs:
   full-stack:
     name: Disposable Compose / mock end-to-end (run)
     needs: changes
-    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -158,26 +158,19 @@ jobs:
             docker compose -p "$BACKUP_TARGET_PROJECT" --profile fixture down --remove-orphans
           fi
   required:
-    # Stable gate name for the merge-queue aggregate; skipped heavy job is legitimate only for docs-only scope.
+    # Stable gate name for the merge-queue aggregate; the full stack must run and pass.
     name: Disposable Compose / mock end-to-end
     needs: [changes, full-stack]
-    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)))
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
-      HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}
       RESULT: ${{ needs.full-stack.result }}
-      DRAFT: ${{ github.event.pull_request.draft }}
     steps:
-      - name: Require the end-to-end run to pass, or be skipped for documentation-only scope
+      - name: Require the end-to-end run to pass
         run: |
-          if [ "$DRAFT" = true ] && [ "$RESULT" = skipped ]; then
-            echo 'Draft PR: Compose acceptance is deferred until ready_for_review.'
-            exit 0
-          fi
-          if [ "$HEAVY" = false ] && [ "$RESULT" = skipped ]; then
-            echo 'Documentation-only change: Compose end-to-end legitimately skipped.'
-          elif [ "$RESULT" != success ]; then
+          if [ "$RESULT" != success ]; then
             echo "Compose end-to-end did not succeed: $RESULT"
             exit 1
           fi
+          echo 'Compose end-to-end passed.'
