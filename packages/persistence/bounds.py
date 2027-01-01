@@ -294,7 +294,7 @@ class DatabaseBounds:
         self._raw_epochs = {}
         self._epoch_counter = 0
         self._scope_owners = {}
-        self._scoped_driver_calls = {}
+        self._scoped_driver_calls = set()
         self._deferred_close = {}
         self._closing = set()
         self._worker_state = threading.local()
@@ -329,24 +329,24 @@ class DatabaseBounds:
             return
         owner = self._scope_owner(raw)
         with owner.lock if owner is not None else nullcontext():
-            if record is not None:
-                with self._lock:
-                    key = id(raw)
-                    if self._scoped_driver_calls.get(key):
-                        epoch = self._raw_epoch_locked(raw)
-                        self._mark_abandoned_locked(raw, epoch)
-                        self._deferred_close[key] = epoch
-                    if key in self._abandoned:
-                        # Checkin listeners run before the record is published
-                        # to the pool. Drop the raw without calling the driver.
-                        if record.dbapi_connection is raw:
-                            record.dbapi_connection = None
-                        return
+            with self._lock:
+                key = id(raw)
+                if record is not None and key in self._scoped_driver_calls:
+                    epoch = self._raw_epoch_locked(raw)
+                    self._mark_abandoned_locked(raw, epoch)
+                    self._deferred_close[key] = epoch
+                if key in self._abandoned or key in self._scoped_driver_calls:
+                    # Checkin listeners run before the record is published
+                    # to the pool. Drop the raw without calling the driver.
+                    if record is not None and record.dbapi_connection is raw:
+                        record.dbapi_connection = None
+                    return
+                self._raw_epochs.pop(key, None)
+                self._scope_owners.pop(key, None)
             if owner is not None:
                 owner.raws = [item for item in owner.raws if item is not raw]
                 owner.raw_epochs.pop(id(raw), None)
                 owner.raw_owners.pop(id(raw), None)
-            self._forget_raw_ownership(raw, owner)
 
     def _forget_scoped_checkin(self, dbapi_connection, record):
         # A connection returned to the pool is no longer owned by the scope
@@ -355,16 +355,12 @@ class DatabaseBounds:
         self._forget_checked_raw(_raw_connection(dbapi_connection), record)
 
     def _forget_invalidated(self, dbapi_connection, _connection_record, _exception=None):
-        # SQLAlchemy invalidates/closes a raw before its checkin event runs
-        # with a null connection, so clean ownership here too.  An abandoned
-        # raw is kept tracked for its own fail-closed late close.
+        # The dialect finalizer retires scoped ownership after closing. Keep
+        # that ownership until then so a racing borrower still has to obtain
+        # the driver guard, and the finalizer can defer behind an active call.
         raw = _raw_connection(dbapi_connection)
-        if raw is None:
-            return
-        with self._lock:
-            if id(raw) in self._abandoned or self._scoped_driver_calls.get(id(raw)):
-                return
-        self._forget_checked_raw(raw)
+        if self._scope_owner(raw) is None:
+            self._forget_checked_raw(raw)
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -545,18 +541,6 @@ class DatabaseBounds:
             scope.raw_epochs[id(raw)] = self._raw_epoch(raw)
         self._register_scope_owner(raw, scope)
 
-    def _forget_raw_ownership(self, raw, owner=None):
-        if raw is None:
-            return
-        with self._lock:
-            self._raw_epochs.pop(id(raw), None)
-            self._abandoned.pop(id(raw), None)
-            self._abandoned_epochs.pop(id(raw), None)
-            if owner is not None:
-                entry = self._scope_owners.get(id(raw))
-                if entry is not None and entry[1] is owner:
-                    self._scope_owners.pop(id(raw), None)
-
     def _finish_owned_raw(self, raw, scope, epoch):
         if raw is None or epoch is None:
             return
@@ -698,7 +682,7 @@ class DatabaseBounds:
                         or epoch_entry is None
                         or epoch_entry[0] is not raw or epoch_entry[1] != epoch):
                     return
-                if self._scoped_driver_calls.get(key):
+                if key in self._scoped_driver_calls:
                     self._deferred_close[key] = epoch
                     return
             if key in self._closing:
@@ -718,7 +702,7 @@ class DatabaseBounds:
 
     def _finish_scoped_driver(self, raw):
         with self._lock:
-            self._scoped_driver_calls.pop(id(raw), None)
+            self._scoped_driver_calls.discard(id(raw))
             epoch = self._deferred_close.pop(id(raw), None)
         if epoch is not None:
             self._late_close(raw, epoch)
@@ -952,7 +936,7 @@ class DatabaseBounds:
                         return None
                     raise DatabaseOperationTimeout(code)
                 if key in self._scoped_driver_calls:
-                    if silent and self._scoped_driver_calls[key]:
+                    if silent:
                         epoch = self._raw_epoch_locked(raw)
                         self._mark_abandoned_locked(raw, epoch)
                         self._deferred_close[key] = epoch
@@ -963,7 +947,7 @@ class DatabaseBounds:
                 borrowed = entry is not None and entry[1] is not scope
                 guarded = scope is not None or borrowed
                 if guarded:
-                    self._scoped_driver_calls[key] = borrowed
+                    self._scoped_driver_calls.add(key)
                 epoch = None if guarded else self._raw_epoch_locked(raw)
                 return borrowed, guarded, epoch
 
