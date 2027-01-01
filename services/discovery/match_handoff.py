@@ -941,7 +941,28 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         scoring_entry = _write_started_event(
             store, handoff, observed_operation,
         )
-        recalculate_job_ids = list(handoff["job_ids"])
+        # A collection handoff contains only postings observed in that run.
+        # Keep the source's prior active jobs in the scoring set as ordinary
+        # discovery does, so edits to saved-search criteria refresh old scores.
+        source_jobs = ()
+        if handoff["search_profile_id"] is not None:
+            from sqlalchemy.exc import NoResultFound
+            from services.discovery.search_profiles import get_search_profile
+            from workers.tasks import _saved_search_candidate_job_ids
+            try:
+                search_profile = get_search_profile(store, handoff["search_profile_id"])
+            except NoResultFound:
+                search_profile = None
+            if (search_profile is not None
+                    and search_profile["profile_id"] == handoff["profile_id"]):
+                search_profile = {
+                    **search_profile,
+                    "criteria": handoff["scoring_criteria"],
+                }
+                source_jobs = _saved_search_candidate_job_ids(
+                    store, handoff["source_id"], search_profile,
+                )
+        recalculate_job_ids = sorted(set(handoff["job_ids"]) | set(source_jobs))
         scoring_scope = "FULL"
     elif scoped_recalculate_ids:
         recalculate_job_ids = list(scoped_recalculate_ids)

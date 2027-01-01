@@ -18,6 +18,7 @@ from services.discovery.match_handoff import (
     read_match_handoff,
     stage_match_handoff,
 )
+from services.discovery.search_profiles import save_search_profile, get_search_profile
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationCancelled
 
@@ -54,6 +55,8 @@ class MatchHandoffTests(unittest.TestCase):
                 ("job-a", "Data Engineer"),
                 ("job-b", "Systems Engineer"),
                 ("job-c", "Sales Representative"),
+                ("job-d", "Account Executive"),
+                ("job-e", "Network Engineer"),
             ):
                 upsert(connection, m.jobs, {
                     "id": job_id,
@@ -108,6 +111,35 @@ class MatchHandoffTests(unittest.TestCase):
                 row["job_id"]: dict(row)
                 for row in connection.execute(select(m.matches)).mappings()
             }
+
+    def test_consumption_scores_older_active_job_from_same_source(self):
+        save_search_profile(self.store, {
+            "id": "search-1", "profile_id": "fixture",
+            "name": "Handoff regression search", "enabled": True,
+            "include_titles": ["Engineer"],
+        })
+        self.assertEqual(get_search_profile(self.store, "search-1")["profile_id"], "fixture")
+        with self.store.engine.begin() as connection:
+            for job_id in ("job-e", "job-d"):
+                attrs = {"source_id": "source-1", "source_endpoint": "https://source-1.example/jobs", "status": "ACTIVE"}
+                connection.execute(m.jobs.update().where(m.jobs.c.id == job_id).values(attributes=attrs))
+                connection.execute(m.postings.insert().values(
+                    id=f"posting-{job_id}", job_id=job_id,
+                    source="https://source-1.example/jobs",
+                    source_url="https://source-1.example/jobs", source_job_id=job_id,
+                    raw={}, fetched_at=now(), application_url=f"https://source-1.example/apply/{job_id}",
+                ))
+        staged = self._stage(job_ids=("job-a", "job-b"))
+        consumed = consume_match_handoff(
+            self.store, staged["handoff_id"],
+            allow_source_less_discovery=False,
+        )
+        self.assertEqual(consumed["state"], "CONSUMED")
+        matches = self._matches()
+        self.assertEqual(set(matches), {"job-a", "job-b", "job-e"})
+        self.assertNotIn("job-d", matches)
+        self.assertIsInstance(matches["job-e"]["score"], (int, float))
+        self.assertEqual(matches["job-e"]["profile_version"], self.version)
 
     def test_stage_is_atomic_idempotent_and_consumes_exact_deduped_candidates(self):
         staged = self._stage()
