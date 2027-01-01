@@ -216,6 +216,9 @@ class Store:
     def bind_workspace_mode(self, mode):
         """Bind an empty database once; never infer a legacy database's mode."""
         mode = parse_operation_mode(mode)
+        return self.run_bounded(lambda: self._bind_workspace_mode(mode))
+
+    def _bind_workspace_mode(self, mode):
         with self.engine.begin() as connection:
             if connection.dialect.name == "postgresql":
                 connection.execute(text("SELECT pg_advisory_xact_lock(73041516369901)"))
@@ -506,7 +509,7 @@ class Store:
             with self.engine.connect() as owned_connection:
                 return self._profile_on(owned_connection, profile_id, version)
 
-        return self.run_bounded(read_owned_profile, timeout=10.0)
+        return self.run_bounded(read_owned_profile)
 
     @staticmethod
     def _profile_on(connection, profile_id, version=None):

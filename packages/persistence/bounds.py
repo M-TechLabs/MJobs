@@ -61,11 +61,11 @@ class _DatabaseScope:
 
     __slots__ = (
         "lock", "deadline", "abandoned", "active_code", "active_raw", "active_owner", "raws",
-        "raw_epochs", "raw_owners",
+        "raw_epochs", "raw_owners", "call_deadline", "expired", "done", "abort_finished",
     )
 
     def __init__(self, deadline):
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
         self.deadline = deadline
         self.abandoned = False
         self.active_code = None
@@ -74,6 +74,56 @@ class _DatabaseScope:
         self.raws = []
         self.raw_epochs = {}
         self.raw_owners = {}
+        self.call_deadline = deadline
+        self.expired = False
+        self.done = False
+        self.abort_finished = threading.Event()
+
+    def set(self):
+        with self.lock:
+            self.done = True
+            self.lock.notify_all()
+
+    def is_set(self):
+        with self.lock:
+            return self.done
+
+    def wait(self, _timeout):
+        # The caller supervises the active driver call without another worker
+        # handoff. A deadline shortened by the worker wakes this wait.
+        with self.lock:
+            while not self.done and not self.expired:
+                remaining = self.call_deadline - time.monotonic()
+                if remaining <= 0:
+                    self.expired = True
+                    break
+                self.lock.wait(remaining)
+            return self.done
+
+    def live_locked(self):
+        if not self.expired and time.monotonic() < self.call_deadline:
+            return not self.abandoned
+        self.expired = True
+        self.lock.notify_all()
+        # If the driver returned just past its limit, let the caller mark
+        # ownership before the worker can unwind and check the raw back in.
+        self.lock.wait_for(self.abort_finished.is_set)
+        return False
+
+    def start_call_locked(self, timeout, code, raw=None, owner=None):
+        self.call_deadline = min(self.deadline, time.monotonic() + timeout)
+        self.active_code = code
+        self.active_raw = raw
+        self.active_owner = owner
+        self.lock.notify_all()
+
+    def finish_call_locked(self):
+        live = self.live_locked()
+        if live:
+            self.call_deadline = self.deadline
+            self.active_raw = None
+            self.active_owner = None
+        return live
 
     def track_locked(self, raw):
         if raw is not None and not any(item is raw for item in self.raws):
@@ -288,10 +338,12 @@ class DatabaseBounds:
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
 
-        Nested lifecycle calls on the same bounds object execute inline inside
-        that single dispatch, sharing its deadline instead of paying one
-        daemon-thread handoff per DBAPI call.  The caller still enforces the
-        finite deadline and abandons/closes late connections fail-closed.
+        The default 30-second scope can accommodate a 10-second connect and
+        multiple healthy calls whose combined duration exceeds any single
+        call's budget. It also caps the total time spent in the scope.
+        The caller enforces the earlier of the active lifecycle call's own
+        deadline and the scope deadline. Calls execute inline on one worker,
+        and timed-out connections are abandoned and closed when they return.
         Pools that own per-thread connection state (for example SQLite
         SingletonThreadPool memory databases) stay on the caller thread.
         """
@@ -305,15 +357,7 @@ class DatabaseBounds:
             # retain the per-call lifecycle bounds below.
             return fn()
         if timeout is None:
-            # A scope can legitimately contain several bounded DBAPI calls.
-            # Keep the caller's scope below connect and network budgets, but
-            # do not use the shorter pool ping/reset/finalize budgets as the
-            # aggregate transaction deadline.
-            timeout = min(
-                DATABASE_SCOPE_TIMEOUT_SECONDS,
-                DATABASE_CONNECT_TIMEOUT_SECONDS,
-                DATABASE_NETWORK_TIMEOUT_SECONDS,
-            )
+            timeout = DATABASE_SCOPE_TIMEOUT_SECONDS
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                 or not math.isfinite(timeout) or timeout <= 0):
             raise ValueError("Bounded scope timeout must be finite and positive")
@@ -337,7 +381,8 @@ class DatabaseBounds:
                 if worker_thread is not caller_thread:
                     worker_thread.name = previous_name
                 with scope.lock:
-                    if not scope.abandoned:
+                    live = scope.live_locked()
+                    if live:
                         # A checked-out connection remains owned by this scope
                         # until its checkin event, even after the scope work
                         # itself has returned.  Late inner cleanup must not
@@ -346,7 +391,7 @@ class DatabaseBounds:
                         scope.raws = []
                         scope.raw_epochs.clear()
                         scope.raw_owners.clear()
-            if scope.abandoned or time.monotonic() >= scope.deadline:
+            if not live:
                 raise DatabaseOperationTimeout(scope.active_code or "DATABASE_NETWORK_TIMEOUT")
             return result
 
@@ -379,6 +424,7 @@ class DatabaseBounds:
                 self._detach_without_blocking_close(detach_owner)
 
         def late_cleanup(_result, _failure):
+            scope.abort_finished.wait()
             with scope.lock:
                 abandoned = scope.abandoned
                 tracked = [
@@ -416,11 +462,17 @@ class DatabaseBounds:
         def mark_timeout():
             nonlocal timed_out
             timed_out = True
-            abort_scope()
+            try:
+                abort_scope()
+            finally:
+                with scope.lock:
+                    scope.abort_finished.set()
+                    scope.lock.notify_all()
 
         try:
             return self._pool_worker.run(
                 execute_scope, timeout, on_late=late_cleanup, on_timeout=mark_timeout,
+                completion=scope,
             )
         except BoundedCallTimeout:
             if not timed_out:
@@ -668,25 +720,24 @@ class DatabaseBounds:
         scope = self._active_scope()
         if scope is not None:
             with scope.lock:
-                if scope.abandoned:
+                if not scope.live_locked():
                     raise DatabaseOperationTimeout(scope.active_code or "DATABASE_CONNECT_TIMEOUT")
-                if time.monotonic() >= scope.deadline:
-                    raise DatabaseOperationTimeout(scope.active_code or "DATABASE_CONNECT_TIMEOUT")
-                scope.active_code = "DATABASE_CONNECT_TIMEOUT"
-                scope.active_raw = None
-                scope.active_owner = None
-            record = create()
-            raw = _raw_connection(getattr(record, "dbapi_connection", None))
-            with scope.lock:
-                abandoned = scope.abandoned or time.monotonic() >= scope.deadline
-                if not abandoned:
-                    self._claim_scope_raw_locked(scope, raw)
-            if abandoned:
-                discard(record, None)
-                raise DatabaseOperationTimeout(
-                    scope.active_code or "DATABASE_CONNECT_TIMEOUT",
-                ) from None
-            return record
+                scope.start_call_locked(DATABASE_CONNECT_TIMEOUT_SECONDS, "DATABASE_CONNECT_TIMEOUT")
+            raw = None
+            try:
+                record = create()
+                raw = _raw_connection(getattr(record, "dbapi_connection", None))
+            finally:
+                with scope.lock:
+                    live = scope.finish_call_locked()
+                    if live:
+                        self._claim_scope_raw_locked(scope, raw)
+            if live:
+                return record
+            discard(record, None)
+            raise DatabaseOperationTimeout(
+                scope.active_code or "DATABASE_CONNECT_TIMEOUT",
+            ) from None
         try:
             timed_out = False
 
@@ -729,28 +780,29 @@ class DatabaseBounds:
             scope = bounds._active_scope()
             if scope is not None:
                 with scope.lock:
-                    if scope.abandoned or time.monotonic() >= scope.deadline:
+                    if not scope.live_locked():
                         raise DatabaseOperationTimeout(
                             scope.active_code or "DATABASE_CONNECT_TIMEOUT",
                         )
-                    scope.active_code = "DATABASE_CONNECT_TIMEOUT"
-                    scope.active_raw = None
-                    scope.active_owner = None
-                connection = connect_once()
-                raw = _raw_connection(connection)
-                with scope.lock:
-                    abandoned = scope.abandoned or time.monotonic() >= scope.deadline
-                    if not abandoned:
-                        self._claim_scope_raw_locked(scope, raw)
-                if abandoned:
-                    try:
-                        connection.close()
-                    except BaseException:
-                        pass
-                    raise DatabaseOperationTimeout(
-                        scope.active_code or "DATABASE_CONNECT_TIMEOUT",
-                    ) from None
-                return connection
+                    scope.start_call_locked(DATABASE_CONNECT_TIMEOUT_SECONDS, "DATABASE_CONNECT_TIMEOUT")
+                raw = None
+                try:
+                    connection = connect_once()
+                    raw = _raw_connection(connection)
+                finally:
+                    with scope.lock:
+                        live = scope.finish_call_locked()
+                        if live:
+                            self._claim_scope_raw_locked(scope, raw)
+                if live:
+                    return connection
+                try:
+                    connection.close()
+                except BaseException:
+                    pass
+                raise DatabaseOperationTimeout(
+                    scope.active_code or "DATABASE_CONNECT_TIMEOUT",
+                ) from None
 
             def close_late_connection(connection, _failure):
                 if connection is not None:
@@ -855,33 +907,25 @@ class DatabaseBounds:
             cleanup = (silent or scope_cleanup
                        or code in {"DATABASE_RESET_TIMEOUT", "DATABASE_FINALIZE_TIMEOUT"})
             with scope.lock:
-                if scope.abandoned:
+                if not scope.live_locked():
                     if cleanup:
                         return None
                     raise DatabaseOperationTimeout(scope.active_code or code)
-                if time.monotonic() >= scope.deadline and not cleanup:
-                    raise DatabaseOperationTimeout(scope.active_code or code)
-                scope.active_code = code
                 owner_scope = self._scope_owner(raw)
                 borrowed = owner_scope is not None and owner_scope is not scope
-                if not borrowed:
-                    scope.active_raw = raw
-                    scope.active_owner = owner
+                if borrowed:
+                    scope.start_call_locked(timeout, code)
+                else:
+                    scope.start_call_locked(timeout, code, raw, owner)
                     self._claim_scope_raw_locked(scope, raw, owner)
             try:
                 result = invoke()
             finally:
-                if not borrowed:
-                    with scope.lock:
-                        scope.active_raw = None
-                        scope.active_owner = None
-            with scope.lock:
-                abandoned = scope.abandoned
-            if abandoned:
+                with scope.lock:
+                    live = scope.finish_call_locked()
+            if not live:
                 if cleanup:
                     return None
-                raise DatabaseOperationTimeout(scope.active_code or code)
-            if time.monotonic() >= scope.deadline and not cleanup:
                 raise DatabaseOperationTimeout(scope.active_code or code)
             if release_closed:
                 self._forget_checked_raw(raw)
@@ -1000,14 +1044,15 @@ class DatabaseBounds:
     def finalize_pool(self, dispose):
         scope = self._active_scope()
         if scope is not None:
-            if scope.abandoned:
-                return None
-            if time.monotonic() >= scope.deadline:
-                raise DatabaseOperationTimeout(
-                    scope.active_code or "DATABASE_FINALIZE_TIMEOUT",
-                )
-            scope.active_code = "DATABASE_FINALIZE_TIMEOUT"
-            self._finalize_inline(dispose)
+            with scope.lock:
+                if not scope.live_locked():
+                    return None
+                scope.start_call_locked(DATABASE_FINALIZE_TIMEOUT_SECONDS, "DATABASE_FINALIZE_TIMEOUT")
+            try:
+                self._finalize_inline(dispose)
+            finally:
+                with scope.lock:
+                    scope.finish_call_locked()
             return None
         timed_out = False
 

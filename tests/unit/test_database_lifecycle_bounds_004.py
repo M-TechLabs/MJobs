@@ -7,10 +7,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 import weakref
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import bounds as bounds_module
@@ -278,7 +279,7 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
 
         started = time.monotonic()
         with self.assertRaises(DatabaseOperationTimeout) as caught:
-            self.store.run_bounded(stalled)
+            self.store.run_bounded(stalled, timeout=1.5)
         self._assert_bounded(started, .5)
         self.assertEqual(caught.exception.code, "DATABASE_NETWORK_TIMEOUT")
         self.assertTrue(entered.wait(2), "scoped fetch stall was not entered")
@@ -293,15 +294,64 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
 
     def test_default_scope_budget_allows_slow_multi_statement_work(self):
         self.store.migrate()
+        elapsed = 0.0
 
         def work():
+            nonlocal elapsed
             with self.store.engine.begin() as connection:
                 first = connection.execute(text("select 1")).scalar_one()
-                time.sleep(2.1)
+                elapsed += 11.0
                 second = connection.execute(text("select 2")).scalar_one()
             return first + second
 
-        self.assertEqual(self.store.run_bounded(work), 3)
+        with mock.patch.object(bounds_module, "time", SimpleNamespace(monotonic=lambda: elapsed)):
+            self.assertEqual(self.store.run_bounded(work), 3)
+
+    def test_slow_healthy_workspace_bind_and_profile_read_use_full_scope_budget(self):
+        import copy
+        from tests.integration.test_spine import PROFILE
+
+        self.store.migrate()
+        elapsed = 0.0
+        remaining = 2
+
+        def advance_after_execute(*_):
+            nonlocal elapsed, remaining
+            if remaining:
+                elapsed += 6.0
+                remaining -= 1
+
+        event.listen(self.store.engine, "after_cursor_execute", advance_after_execute)
+        self.addCleanup(event.remove, self.store.engine, "after_cursor_execute", advance_after_execute)
+        calls = self._count_bounded_dispatches()
+        with mock.patch.object(bounds_module, "time", SimpleNamespace(monotonic=lambda: elapsed)):
+            self.assertEqual(self.store.bind_workspace_mode("PERSONAL")["operation_mode"], "PERSONAL")
+            self.assertEqual(len(calls), 1)
+            self.store.save_profile(copy.deepcopy(PROFILE))
+            calls.clear()
+            remaining = 2
+            self.assertEqual(self.store.profile(PROFILE["id"])["id"], PROFILE["id"])
+            self.assertEqual(remaining, 0)
+            self.assertEqual(len(calls), 1)
+
+    def test_scoped_connect_has_its_own_deadline_and_late_connection_is_closed(self):
+        self._timeout_patch("DATABASE_CONNECT_TIMEOUT_SECONDS", .1)
+        entered, release = self.control.stall("connect")
+        self.addCleanup(release.set)
+
+        def connect():
+            with self.store.engine.connect():
+                self.fail("stalled connect yielded a connection")
+
+        started = time.monotonic()
+        with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_CONNECT_TIMEOUT"):
+            self.store.run_bounded(connect, timeout=1.5)
+        self._assert_bounded(started, .75)
+        self.assertTrue(entered.is_set())
+        self.control.unstall("connect")
+        self.assertTrue(self.control.close_event.wait(2))
+        with self.store.engine.connect() as recovered:
+            self.assertEqual(recovered.exec_driver_sql("select 1").scalar_one(), 1)
 
     def test_bounded_scope_commit_stall_fails_closed_and_pool_recovers(self):
         self.store.migrate()
@@ -329,7 +379,7 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         with self.store.engine.begin() as fresh:
             self.assertEqual(fresh.execute(text("select 1")).scalar_one(), 1)
 
-    def test_control_read_uses_one_bounded_dispatch(self):
+    def test_slow_healthy_control_read_uses_one_bounded_dispatch(self):
         from datetime import UTC, datetime, timedelta
         from packages.persistence import models as m
         from packages.persistence.store import now
@@ -342,7 +392,20 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                 lease_expires_at=(datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
             ))
         calls = self._count_bounded_dispatches()
-        check_cancelled(self.store, "owned-control", 1)
+        elapsed = 0.0
+        remaining = 2
+
+        def advance_after_execute(*_):
+            nonlocal elapsed, remaining
+            if remaining:
+                elapsed += 6.0
+                remaining -= 1
+
+        event.listen(self.store.engine, "after_cursor_execute", advance_after_execute)
+        self.addCleanup(event.remove, self.store.engine, "after_cursor_execute", advance_after_execute)
+        with mock.patch.object(bounds_module, "time", SimpleNamespace(monotonic=lambda: elapsed)):
+            check_cancelled(self.store, "owned-control", 1)
+        self.assertEqual(remaining, 0)
         self.assertEqual(
             len(calls), 1,
             "control read lifecycle work must share one bounded dispatch",

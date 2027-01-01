@@ -676,8 +676,9 @@ def _read_operation_control(store, operation_id):
 
     Store queue pools separately limit capacity waiting to one second, and
     Store lifecycle bounds cover connect/DNS, pre-ping, network, reset and
-    finalization. This read never changes the engine's shared configuration or
-    turns an unavailable read into cancellation authorization.
+    finalization. The owned dispatch budgets for checkout and all statements
+    together, while each lifecycle call retains its own limit. This read never
+    changes shared engine configuration or authorizes cancellation on failure.
     """
     try:
         bounded = getattr(store, "run_bounded", None)
