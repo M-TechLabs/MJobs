@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "task_id": "task_b84a8ecf23cf",
+  "dispatch_id": "ctx_bdb1d3f5a338",
+  "orca_session_id": "orca_session_id:09316c47-97bc-47e5-89dc-b1de6b049aee",
+  "objective": "Finish issue #19 through existing canonical PR #2371: verify the three selector regressions, close any concrete supported selector gap with a failing regression, fix and verify focused and affected behavior in the lock-matched setup, commit, publish non-force on the same branch, and hand remaining gates with the exact head to Lead.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/dsh-0505-19-finish",
+  "pr": 2371,
+  "starting_candidate_head": "815a676b6a3a03142b6c75244e5918802b96feaa",
+  "tested_source_commit": "8582418b42f19e70074c64b1e98a365141a6736e",
+  "tested_source_tree": "31b11034358921f013fc62b432927e519efbd5ae",
+  "live_main_checked": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "routing_state": "REVIEW",
+  "created_at": "2026-12-28T12:50:48Z",
+  "requirements": [
+    "MJ-REQ-018"
+  ],
+  "changed_paths": [
+    "services/discovery/sources/strategy_decision.py",
+    "tests/unit/test_mj_req_018_strategy_decision.py",
+    "docs/evidence/2026-12-28-mj-req-018-nested-config-fail-closed.md",
+    "planning/agent_handoffs/task_b84a8ecf23cf.json"
+  ],
+  "evaluation_findings": [
+    "Existing candidate head 815a676b6a3a03142b6c75244e5918802b96feaa and all prior candidate commits were preserved; live protected main checked before publication is fd49c00a234553d2323cedbd53c5517cadf2f7a0 (drifted from 8cdb6f408 via PR #2365 CI/doc/tool changes, disjoint from all #19 paths, clean merge-tree bbedf10299d542a05ce94bb74b62a12033c0a090); branch was not rebased or force-pushed.",
+    "Confirmed path ownership: only PR #2371 touches services/discovery/sources/strategy_decision.py and the focused #19 tests; open PRs #2287 and #2319 also touch services/company_discovery/flywheel.py, which this follow-up does not edit; no open PR touches browser.py or contract.py.",
+    "The three existing selector regressions remain green in the lock-matched interpreter: contradictory available=true fallback reasons fail closed, duplicate MJOBS_BROWSER_COLLECTION_ORIGINS tenant keys fail closed, and configured browser fallback (rung 6) outranks accessibility-only (rung 7) while explicit browser wins the rung-6 tie.",
+    "Concrete remaining fail-closed gap found: a deeply nested MJOBS_BROWSER_COLLECTION_ORIGINS JSON value within the 8192-byte bound raised RecursionError from json.loads (escaping the selector boundary) instead of returning BROWSER_CONFIGURATION_INVALID. New unit regression failed before the fix and passes after catching RecursionError.",
+    "Exact source tree verification: focused unit/integration 67 passed; affected 20-file suite 394 passed with 184 subtests; adjacent six-file suite 46 passed with 4 PostgreSQL-gated skips (not counted as passed) and 2 subtests passed; ambiguity retention 1 passed; repository gates PASS."
+  ],
+  "remaining_gates": [
+    "Push new source commit 8582418b42f19e70074c64b1e98a365141a6736e and this docs-only follow-up to existing PR #2371 non-force; hosted CI / required and PR CI secret scan on the final head are required hosted checks and no manual rerun, audit or queue action is performed.",
+    "Fresh independent non-author exact-head review GO on the final docs-only branch head; this worker authored 8582418b4 which changes candidate bytes, so a separate non-author is required.",
+    "Issue #132 OCR runtime remains OPEN/PARTIAL and environment-blocked; live providers, real Chromium/browser runtime, bounded browser/DOM ladder acceptance, PostgreSQL/Redis/Docker integration, full suite, deployment and owner/Lead canonical acceptance reconciliation are NOT_RUN."
+  ],
+  "evidence_path": "docs/evidence/2026-12-28-mj-req-018-nested-config-fail-closed.md"
+}

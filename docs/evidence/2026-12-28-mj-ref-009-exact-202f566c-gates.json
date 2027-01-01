@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-009-EXACT-202F566C-GATES-20261228",
+  "recorded_at_utc": "2026-12-28T13:18:55Z",
+  "requirement_id": "MJ-REF-009",
+  "github_issue": 379,
+  "issue_title": "[MJ-REF-009] Multilingual UI and generated-material support",
+  "result": "PASS",
+  "local_result": "PASS_LOCAL_CRITERIA_WITH_OWNER_AND_CI_GATES_PENDING",
+  "closure_ref": "Refs #379",
+  "addendum_to": "docs/evidence/2026-12-28-mj-ref-009-multilingual-acceptance.json",
+  "scope": "Exact-head follow-up on code head 202f566c0d95e23706a7306679ea47cfafce1914 (tree 5eb5d7111dd9ec4ab1d0e791580ec8e614a0b632), which extends prior code head 8a21b21170895e027a8b1e1a7677dc01e7eba419 with a 64-character language-tag bound shared by document metadata validation and resume-workspace readback. This addendum records the failing-bound regression, the fix, exact-head focused/affected locked tests, the admitted-slot guarded PostgreSQL and mounted es-MX Chromium reruns, and the remaining Lead and integration-owner gates. Canonical planning matrices, index, progress card and dashboard were left untouched.",
+  "tested_revision": {
+    "branch": "MulattoTech/dsh-0155-379",
+    "base_commit": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "prior_code_commit": "8a21b21170895e027a8b1e1a7677dc01e7eba419",
+    "parent_evidence_commit": "ae3ee646bc5b130c0b27f38bc7cf7e753e64b522",
+    "tested_commit": "202f566c0d95e23706a7306679ea47cfafce1914",
+    "tested_tree": "5eb5d7111dd9ec4ab1d0e791580ec8e614a0b632",
+    "tested_at_utc": "2026-12-28T13:18:55Z",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0210-379-review",
+    "live_protected_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "live_protected_main_projection_tree": "b133fca53e48a622659448c3f2b93f667b5f7017",
+    "base_note": "202f566c0d95e23706a7306679ea47cfafce1914 is a child of ae3ee646bc5b130c0b27f38bc7cf7e753e64b522 and changes only services/documents/language.py plus two tests. git merge-tree of 202f566c onto live protected main fd49c00a is clean (tree b133fca53e48a622659448c3f2b93f667b5f7017)."
+  },
+  "actionable_gap": {
+    "description": "Explicit language tags were unbounded in services/documents/language.py and the resume-workspace preview/save endpoints while resume-workspace readback accepts at most 64 characters and the generated-document HTTP models enforce shorter bounds. A stored 65+ character structurally valid tag could therefore be persisted and exported but silently omitted by UI readback.",
+    "failing_regression": [
+      "tests/unit/test_document_language_379.py::DocumentLanguageMetadataTests::test_language_tags_are_bounded_to_the_readback_length",
+      "tests/integration/test_resume_workspace_language_379.py::ResumeWorkspaceDocumentLanguageTests::test_language_tags_are_bounded_to_the_readback_length_without_writing"
+    ],
+    "pre_fix_failure": "Both regressions failed before the fix: document_language_metadata accepted 65- and 67-character valid tags, and resume-workspace preview accepted a 65-character tag with HTTP 200 instead of rejecting it.",
+    "fix": "services/documents/language.py adds MAX_LANGUAGE_TAG_LENGTH = 64 and document_language_metadata rejects explicit source_language/document_language values longer than that bound before lowercasing. The inclusive 64-character boundary is accepted, and preview/save return 422 without writing a revision for overlong tags.",
+    "files": [
+      "services/documents/language.py",
+      "tests/unit/test_document_language_379.py",
+      "tests/integration/test_resume_workspace_language_379.py"
+    ]
+  },
+  "runs": [
+    {
+      "kind": "isolated lock-matched Python environment",
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0210-379-review -ExpectedHead 202f566c0d95e23706a7306679ea47cfafce1914",
+      "result": "PASS: isolated Python 3.12.10 .venv at exact head, lock-matched dependencies, pip check No broken requirements found"
+    },
+    {
+      "kind": "exact-head focused MJ-REF-009 Python suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/integration/test_resume_workspace_language_379.py tests/integration/test_document_language_e2e_379.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py",
+      "result": "PASS on 202f566c: 28 passed, 13 skipped (guarded PostgreSQL subclass run separately under admitted lease below), 31 subtests passed in 32.29s"
+    },
+    {
+      "kind": "admitted-slot guarded disposable PostgreSQL resume-workspace language suite",
+      "command": ".venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv\\Scripts\\python.exe -m pytest -q -rs -p no:cacheprovider tests/integration/test_resume_workspace_language_379.py::ResumeWorkspaceLanguagePostgresTests",
+      "result": "PASS on 202f566c: 13 passed, 12 subtests passed in 23.45s; slot-1 claimed 2026-12-28T13:08:52Z and released test_exit=0 at 2026-12-28T13:09:21Z; live CPU/RAM/commit admission enforced by the slot claim; one loopback-only PostgreSQL 17 container (image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f, 512m memory, 1 CPU, 256 pids, 5-minute TTL, random loopback port 10108, private owned mjobs_test CI databases) started as mjobs-fixture-b9f9b81f1936 and was disposed; no Redis, browser, WSL or live provider used; no fixture container remained."
+    },
+    {
+      "kind": "exact-head changed cheap prefilter unit/contract/integration suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_cheap_prefilter.py tests/unit/test_cheap_prefilter_boundary_contract.py tests/integration/test_cheap_prefilter_pipeline.py tests/integration/test_cheap_prefilter_pipeline_recovery.py tests/integration/test_cheap_prefilter_api.py tests/integration/test_cheap_prefilter_api_scope_security.py tests/integration/test_cheap_prefilter_collection_lineage.py tests/integration/test_prefilter_search_profile_contract.py",
+      "result": "PASS on 202f566c: 31 passed, 14 subtests passed in 13.60s"
+    },
+    {
+      "kind": "exact-head affected Unicode and search unit suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_multilingual_unicode_379.py tests/unit/test_search_semantics.py tests/unit/test_job_filters.py tests/unit/test_negative_filters.py tests/unit/test_search_locality_ambiguity.py tests/unit/test_search_timezone_scope.py tests/unit/test_relative_posted_timestamp.py tests/unit/test_requirement_parsers.py tests/unit/test_document_language_379.py",
+      "result": "PASS on 202f566c: 235 passed, 571 subtests passed in 7.07s"
+    },
+    {
+      "kind": "exact-head affected resume-workspace Python suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_resume_workspace_export.py tests/unit/test_resume_workspace.py tests/unit/test_resume_workspace_preview.py tests/integration/test_resume_workspace_api.py tests/integration/test_resume_workspace_editor_api.py tests/integration/test_resume_workspace_editor_error_privacy.py tests/integration/test_resume_workspace_editor_expected_version.py tests/integration/test_resume_workspace_preview_api.py tests/integration/test_resume_workspace_preview_error_privacy.py tests/integration/test_resume_workspace_revision_preview_mounted.py tests/integration/test_resume_workspace_store_migrate.py",
+      "result": "PASS on 202f566c: 54 passed, 151 subtests passed in 61.40s"
+    },
+    {
+      "kind": "exact-head locked web Vitest",
+      "command": "npm --prefix apps/web test -- src/resume-workspace-language-379.test.tsx src/resume-workspace.test.tsx src/resume-workspace-client.test.ts src/i18n/catalog.test.ts src/documents-screen.test.tsx src/document-history.test.tsx src/document-library.test.tsx",
+      "result": "PASS on 202f566c: 7 test files, 151 tests passed in 1.33s on the web tree unchanged from 3056e77b3"
+    },
+    {
+      "kind": "exact-head locked web typecheck, production build and targeted eslint",
+      "command": "npm --prefix apps/web run build; npx --prefix apps/web eslint apps/web/src/i18n/catalog.ts apps/web/src/resume-workspace-client.ts apps/web/src/resume-workspace.tsx apps/web/src/resume-workspace-language-379.test.tsx",
+      "result": "PASS on 202f566c: tsc --noEmit and vite production build succeeded (253 modules, 477ms, dist/assets/index-J-X2Kk8J.js and index-CQcYaQye.css); targeted eslint exit 0; lockfile unchanged"
+    },
+    {
+      "kind": "admitted-slot exact-head mounted locale and document-language headless Chromium",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -rs -p no:cacheprovider tests/browser/test_resume_workspace_spanish_failure_379.py tests/browser/test_resume_workspace_connected_flow.py tests/browser/test_documents_locale_379.py tests/browser/test_documents_spanish_generated_379.py",
+      "result": "PASS on 202f566c: 5 passed, 6 subtests passed in 38.41s; slot-1 claimed 2026-12-28T13:15:47Z with live admission CPU samples 63/51/60, 21.67 GiB physical free and 68 percent committed, released test_exit=0 at 2026-12-28T13:16:29Z; headless Chromium with temporary SQLite and ephemeral loopback ports, zero external network requests asserted, no containers/PostgreSQL/Redis/WSL and no GUI window or dialog"
+    },
+    {
+      "kind": "repository static validation",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.verification.reference_provenance; .venv\\Scripts\\python.exe -m tools.ci.check_repository; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit 202f566c0d95e23706a7306679ea47cfafce1914; git diff --check",
+      "result": "PASS on 202f566c: catalogue PASS, progress validate PASS, progress_dashboard CURRENT, reference_provenance PASS, ci.check_repository PASS (0 errors), commit provenance PASS for 3 source files, git diff --check PASS"
+    }
+  ],
+  "criteria_addendum": {
+    "explicit_source_and_generated_document_language": "Explicit source_language/document_language metadata is now bounded consistently at 64 characters in document_language_metadata, so resume-workspace preview/save reject overlong tags with HTTP 422 without writing, while the inclusive 64-character boundary remains accepted and read back normalized.",
+    "non_english_ui_and_document_path_end_to_end": "Mounted es-MX headless Chromium acceptance was rerun on exact code head 202f566c under admitted slot-1 lease and passed 5 tests with 6 subtests, covering Spanish Documents locale switch/reload/fallback, Spanish generated-document readback, resume-workspace saved-revision language readback/export, English connected flow and fail-closed PDF behavior with authoritative Spanish source text unchanged.",
+    "unicode_safe_parsing_search_export": "NFC normalization before casefolding in deterministic search semantics and the cheap prefilter remains verified on exact head 202f566c (31 cheap-prefilter tests and 14 subtests; 235 affected Unicode/search tests and 571 subtests); the new bound regression preserves Unicode source text and language-tag validation."
+  },
+  "gates": {
+    "hosted_ci_and_secret_scan": "PENDING on the published new head; the normal non-force same-branch push triggers existing PR CI / required and PR CI secret scan. No manual rerun, queue, audit, label or settings action was performed.",
+    "independent_exact_head_review": "PENDING Lead gate: fresh independent non-author exact-head GO is required for the new pushed head because this worker authored candidate commit 202f566c and this documentation addendum; no GO is claimed here.",
+    "merge_queue_merge_and_issue_closure": "PENDING integration owner: issue #379 remains OPEN with Refs #379; no merge queue, merge or closure action was performed.",
+    "canonical_planning": "planning/REFERENCE_GAP_MATRIX.json, planning/REQUIREMENT_INDEX.json, docs/PROGRESS_CARD.json and docs/PROGRESS_DASHBOARD.md were left untouched per the task ownership boundary."
+  },
+  "limits": [
+    "No full local suites, live providers/employers, real submissions, production, settings, secrets or paid features were used; real external submission stays OFF.",
+    "Heavy fixtures used existing admitted named local slot-1 leases with live CPU, free-physical-memory and committed-memory admission, isolated resources and verified release; no fixture containers remained.",
+    "Generated prose is not machine-translated; only explicit language metadata, tags and UI copy localization are claimed. Additional heavy UI screens outside the documented localized Spanish paths remain English.",
+    "No local gitleaks binary was run; normal PR CI secret scan covers the pushed head. No audit, queue, rerun or settings action was used.",
+    "Fresh independent non-author exact-head review, hosted CI/secret scan on the new pushed head, merge and integration-owner closure remain pending."
+  ]
+}

@@ -296,11 +296,7 @@ def test_execute_native_captcha_barrier_in_detect_form_records_captcha_reason():
         store, "fixture", "a" * 64, detected=True)
 
 
-def test_execute_native_auth_barrier_during_fill_contact_preserves_completed_steps():
-    def expire_on_name(_field, page):
-        page.selectors_present.add("[data-auth-required]")
-
-    fake_page = _FakePage(on_fill=expire_on_name)
+def _run_execute_native_reviewed_page(fake_page: _FakePage, *, on_step_finish=None):
     valid_analysis = {
         "status": "PASS",
         "reason": None,
@@ -338,6 +334,8 @@ def test_execute_native_auth_barrier_during_fill_contact_preserves_completed_ste
         else:
             steps.append(f"{step}:{status}")
         active["step"] = None
+        if on_step_finish is not None:
+            on_step_finish(step, status)
 
     @contextmanager
     def fake_facade(_browser, _frozen, **_kwargs):
@@ -413,6 +411,16 @@ def test_execute_native_auth_barrier_during_fill_contact_preserves_completed_ste
             context=context,
         )
 
+    return result, store, steps
+
+
+def test_execute_native_auth_barrier_during_fill_contact_preserves_completed_steps():
+    def expire_on_name(_field, page):
+        page.selectors_present.add("[data-auth-required]")
+
+    fake_page = _FakePage(on_fill=expire_on_name)
+    result, _store, steps = _run_execute_native_reviewed_page(fake_page)
+
     assert result["state"] == "AUTH_REQUIRED"
     assert steps == [
         "NAVIGATE:COMPLETED",
@@ -420,3 +428,32 @@ def test_execute_native_auth_barrier_during_fill_contact_preserves_completed_ste
         "FILL_CONTACT:FAILED",
     ]
     assert "email" not in fake_page.filled
+
+
+def test_execute_native_auth_barrier_in_upload_resume_blocks_upload_and_preserves_progress():
+    fake_page = _FakePage()
+
+    def expire_after_fill_contact(step, status):
+        if step == "FILL_CONTACT" and status == "COMPLETED":
+            fake_page.selectors_present.add("[data-auth-required]")
+
+    with patch(
+        "services.applications.owned_ats_execution.prepare_reviewed_fixture"
+    ) as prepare_reviewed_fixture:
+        result, store, steps = _run_execute_native_reviewed_page(
+            fake_page, on_step_finish=expire_after_fill_contact,
+        )
+
+    assert result["state"] == "AUTH_REQUIRED"
+    assert store.transitions == [
+        (["PREPARED"], "FILLING", "NAVIGATE"),
+        (["FILLING"], "AUTH_REQUIRED", "AUTH_REQUIRED"),
+    ]
+    assert steps == [
+        "NAVIGATE:COMPLETED",
+        "DETECT_FORM:COMPLETED",
+        "FILL_CONTACT:COMPLETED",
+        "UPLOAD_RESUME:FAILED",
+    ]
+    assert set(fake_page.filled) == {"name", "email"}
+    prepare_reviewed_fixture.assert_not_called()

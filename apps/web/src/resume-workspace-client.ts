@@ -4,6 +4,7 @@ export type ResumeWorkspaceRevision = {
   id: string; profile_id: string; job_id: string; version: number; profile_version: string | number;
   job_fingerprint: string; template_id: string; sections: ResumeWorkspaceSection[];
   preview_fingerprint?: string; rendered_text?: string; source_refs?: unknown; created_at?: string;
+  source_language?: string | null; document_language?: string | null;
 };
 export type ResumeWorkspacePreviewInput = {
   profileId: string; jobId: string; templateId: string; profileVersion: string | number;

@@ -1270,10 +1270,22 @@ def record_running_operation_progress(store, operation_id, *, attempt_count, cur
                 "CAST(LEAST(NULLIF(setting, '0')::integer, :budget) AS text), true) "
                 "FROM pg_settings WHERE name = 'lock_timeout'"
             ), {"budget": 100})
-        locked_row = connection.execute(select(m.operations.c.id).where(
-            m.operations.c.id == operation_id).with_for_update()).scalar_one_or_none()
+        locked_row = connection.execute(select(
+            m.operations.c.id, m.operations.c.kind,
+            m.operations.c.entity_id, m.operations.c.params,
+        ).where(
+            m.operations.c.id == operation_id,
+        ).with_for_update()).mappings().one_or_none()
         if locked_row is None:
             return False
+        if locked_row["kind"] == "APPLICATION_FORM_REVIEW":
+            from workers.application_form_review import form_review_saved
+
+            # A committed form-review receipt is the durable result and
+            # terminal transition input; later generic worker progress must
+            # not demote its checkpoint or alter its monotonic progress.
+            if form_review_saved(connection, dict(locked_row)):
+                return False
         # Sample only after any database serialization or row-lock wait, so a
         # lease that expired while this transaction waited cannot authorize a
         # progress write.

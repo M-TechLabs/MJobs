@@ -1,3 +1,10 @@
+import {
+  assertManualAuthWindowAttempt,
+  bindManualAuthOpenRequest,
+  manualAuthApplicationPath,
+  type ManualAuthApplicationReadback,
+} from './manual-auth-request';
+
 const API_REQUEST_TIMEOUT_MS = 30_000;
 const RESUME_UPLOAD_TIMEOUT_MS = 60_000;
 const API_REQUEST_TIMEOUT_MESSAGE = 'Request timed out. Check the saved status before trying again; the request may have completed.';
@@ -103,6 +110,18 @@ function requestJSON(path: string, init: RequestInit, timeoutMs: number, timeout
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  // Legacy AUTH_REQUIRED open callers omit the stopped-attempt body; bind it
+  // from the authoritative readback so the server still rejects stale attempts.
+  const applicationPath = (init?.method ?? 'GET').toUpperCase() === 'POST'
+    && (init?.body === undefined || init?.body === null)
+    ? manualAuthApplicationPath(path) : null;
+  if (applicationPath) {
+    const application = await api<ManualAuthApplicationReadback>(applicationPath);
+    const bound = bindManualAuthOpenRequest(init, application);
+    const result = await api<T>(path, bound.init);
+    assertManualAuthWindowAttempt(result, bound.expectedAttemptId);
+    return result;
+  }
   const { response, data } = await requestJSON(path,
     { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } },
     API_REQUEST_TIMEOUT_MS,

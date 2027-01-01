@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-ARCHIVE-REPLACEMENT-SELECTION-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T17:34:17Z",
+  "scope": "Kit-local active selected-document preference during archive withdrawal when an archived required generated document and a different valid replacement of the same kind/version coexist, preserving immutable historical manifests, separately stored answer text, strict unresolved follow-up refusal, truthful stale expected-version conflict and exactly-once current-version rebind, on exact tested source e6eaea9d34b1578fff4cef68789e51dbb98e8b5a. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment, ATS operation or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "1a2bfef6d78b92d4a009c11146ee5c9e54d66f85",
+    "tested_source_commit": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+    "tested_source_tree": "02ad5a016393ca4027dcb899969ca8e85e118c0c",
+    "live_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "remote_branch_before_update": "1a2bfef6d78b92d4a009c11146ee5c9e54d66f85",
+    "clean_merge_projection_tree": "d3c8df7d684acb1f666bd0d75a1c201f543fe6c6",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "sqlalchemy": "2.1.1",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-CDm9mMr0.js": {
+        "bytes": 1842655,
+        "sha256": "01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f"
+      }
+    }
+  },
+  "implemented_behavior": {
+    "active_document_selection": "_build_manifest_on_connection filters archived generated documents out of active_documents before artifact binding instead of iterating every document and leaving a DOCUMENT_ARCHIVED failure that could poison a valid selected replacement of the same kind/version. Archived required artifact names still become clean missing generation_failed DOCUMENT_ARCHIVED entries only when no active artifact or failure already explains that artifact name.",
+    "active_answer_export_selection": "Answer exports are queried in version desc, id desc order and the latest active export is selected; archived exports are considered only when no active export exists. Persisted readback and historical manifest validation remain unchanged, so archived bound historical artifacts still surface through partial invalid_artifacts while replacement documents can bind strictly in a new manifest version.",
+    "replacement_rebind": "When a different valid replacement cover-letter document is present during archive withdrawal and sorts before the archived document, preview selects the active replacement as ready. Stale identical reviewed-answer retries expecting versions 1 or 2 return truthful 409 APPLICATION_KIT_MANIFEST_CHANGED before side effects; follow-up refusal stays 409 for old invalid and 404 for unresolved versions; expected-version 3 rebinds the replacement and reviewed draft answer in new version 4 exactly once, and repeated retries expecting 3, 4 or 4 return version 4 unchanged with historical rows 1/2/3 byte-identical."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_different_valid_document_selected_during_archive_withdrawal_rebinds_once",
+      "before_fix": "FAIL baseline: preview cover_letter state was review_required instead of ready because archived cover-letter A left a DOCUMENT_ARCHIVED failure after the valid active replacement B was processed and poisoned the selected replacement artifact.",
+      "after_fix": "PASS: stored manifests [1,2,3] immutable; preview selects replacement B as cover_letter ready with exact replacement sha; stale retries expecting 1/2 return 409 MANIFEST_CHANGED with no side effects; typed answer download exact; follow-up 1/2/3 refusal 409/404/404; expected-version 3 reviewed retry creates v4 binding replacement B ready and draft-answers v3, no invalid_artifacts, follow_up missing; repeated retries expecting 3/4/4 return v4 unchanged; rows [1,2,3,4] with first three byte-identical to pre-withdrawal rows; export versions [1,2,3]; audits 4 prepared/2 exported/1 archived; PREPARED with no operations/attempts; historical partial readbacks preserved."
+    },
+    {
+      "test": "tests/integration/test_application_kit_manifest_postgres_465.py::test_reopened_selected_replacement_document_rebinds_pending_retry_once",
+      "before_fix": "New guarded PostgreSQL witness for replacement selection during archive withdrawal, truthful stale conflict, strict follow-up and exactly-once rebind.",
+      "after_fix": "PASS on PostgreSQL 17: preview selects replacement B ready; stored rows [1,2,3] immutable across stale 409s; exact answer download; follow-up 409/404/404; expected-version 3 rebinds v4 exactly once; repeated 3/4/4 retries return v4 unchanged; rows [1,2,3,4] with first three unchanged; historical partial readbacks preserved; export versions [1,2,3]; audits 4 prepared/2 exported/1 archived; PREPARED with no operations/attempts."
+    },
+    {
+      "test": "existing focused Application Kit suites, affected state-machine/preview checks and targeted web suite",
+      "before_fix": "Existing archive withdrawal/restoration, partial readback, regeneration, partial repair, competing-writer, repeated-partial and reopen-retry regressions",
+      "after_fix": "PASS unchanged: 74 focused kit pytest tests, 37 affected tests with 620 subtests, and 69 targeted web Vitest tests preserve prior behavior."
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_different_valid_document_selected_during_archive_withdrawal_rebinds_once (before fix)",
+      "result": "FAIL: preview cover_letter state review_required instead of ready (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m py_compile services/applications/kit_manifest.py tests/unit/test_application_kit_binding_integrity_465.py tests/integration/test_application_kit_manifest_postgres_465.py; .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "py_compile PASS; 74 passed in 87.25s on exact head"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 69 tests passed in 32.21s on exact head"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 437 ms: typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,845,655 bytes (sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f); dist/assets/index-CQcYaQye.css 266,940 bytes (sha256 ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d); existing >500 kB advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 10.97s on exact head"
+    },
+    {
+      "command": "H:/DEV/MJobs-campaign/handoffs/pr2350-e6ea-pg-slot.ps1 -ExpectedHead e6eaea9d34b1578fff4cef68789e51dbb98e8b5a -LogName pr2350-e6eaea9d-pg.txt -WaitSeconds 900",
+      "result": "9 passed, 6 subtests passed in 22.46s on exact head; named slot-2 claimed 2026-12-28T17:13:08Z; fixture mjobs-fixture-e1e9e239bdb7 container fc23f87454b22271afb6f73d774ac0bac7c867118e20773406cf117921d4aec1 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:12106; Disposed; guard audit exit 0 and 0 bytes; slot-2 released test_exit=0; logs H:/DEV/MJobs-campaign/handoffs/pr2350-e6eaea9d-pg*.txt"
+    },
+    {
+      "command": "H:/DEV/MJobs-campaign/handoffs/pr2350-e6ea2-browser-slot.ps1 -ExpectedHead e6eaea9d34b1578fff4cef68789e51dbb98e8b5a -LogName pr2350-e6eaea9d-browser-release.txt -WaitSeconds 900",
+      "result": "12 passed in 110.57s on exact head across 7 application-kit browser files under a single fresh eligible named lease; slot-1 claimed 2026-12-28T17:31:54Z after fresh host admission and released 2026-12-28T17:33:50Z test_exit=0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider; log H:/DEV/MJobs-campaign/handoffs/pr2350-e6eaea9d-browser-release.txt. Earlier hold-interrupted browser attempt claimed slot-1 at 2026-12-28T17:15:10Z but was aborted before pytest started (0-byte log pr2350-e6eaea9d-browser.txt, no process, released 17:15:32Z test_exit=1) and was recorded NOT_RUN under the lead maintenance hold; the fresh lease after hold release is the single qualifying browser run."
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 3 source files"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "services/applications/kit_manifest.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py"
+    ],
+    "excluded_paths_touched": [],
+    "excluded_note": "No #1/#148 document generator, #108 answers, #136 pre-submit validation, #2019/#2205 answer execution/gates/autofill, #459 campaign, held shell, shared document-archive module, supporting-documents, shared discovery/endpoint/source-graph, queue/audit/owner hold or runner/settings changed.",
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "parked_preserved": [
+      2249
+    ],
+    "observed_hold_heads": {
+      "2299": "05117977e308b805777bc0f51481da30f3c80196",
+      "2269": "a22be4973abbcaa424adfd6c38a4ade6c6cfe6077",
+      "2019": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "2205": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+      "2249": "9ff4a3e6d71f9d22612b3728e95aaf7aae266d16"
+    },
+    "open_prs_before_update": 54,
+    "publication_capacity": 64
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

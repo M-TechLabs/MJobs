@@ -1,4 +1,5 @@
 """One durable operation claim per job, with sanitized failure persistence."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,7 @@ import re
 import time
 
 from sqlalchemy import and_, or_, select, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from packages.domain.operation_errors import ai_operation_error_category, operation_error_category
 from packages.domain.operation_mode import operation_mode_from_env
@@ -421,12 +422,23 @@ _PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id,
                                     campaign_snapshot=None, profile_version=None):
+    from sqlalchemy.exc import NoResultFound
+
     from services.discovery.search_profiles import get_search_profile
     from services.discovery.campaign_configuration import validate_campaign_configuration
 
     if not isinstance(search_profile_id, str) or not search_profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_ID_INVALID")
-    search_profile = get_search_profile(store, search_profile_id)
+    try:
+        search_profile = get_search_profile(store, search_profile_id)
+    except NoResultFound:
+        # A settings replacement or other owner edit can remove the saved
+        # search after admission. Fail closed with the stable missing-search
+        # lineage code instead of leaking a generic database exception.
+        raise FixtureSearchUnavailable(
+            "FIXTURE_SEARCH_NOT_FOUND",
+            "Search profile not found",
+        ) from None
     if search_profile["profile_id"] != profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_PROFILE_MISMATCH")
     if not search_profile["enabled"]:
@@ -560,6 +572,34 @@ def _saved_search_candidate_job_ids(store, source_id, search_profile, *, capture
     return tuple(sorted({posting["job_id"] for posting in candidates}))
 
 
+def _persist_campaign_evaluation(store, connection, run, evaluation):
+    from services.matching.saved_search_results import persist_captured_results
+
+    context = evaluation["context"]
+    if (run["status"] != "COMPLETED" or run["profile_id"] != context["profile_id"]
+            or run.get("profile_version") != context["profile_version"]
+            or run.get("campaign_id") != context["search_profile_id"]):
+        return
+    try:
+        with connection.begin_nested():
+            persist_captured_results(
+                store, connection=connection, request_id=identity("campaign-match-run", run["run_id"]),
+                **evaluation,
+            )
+    except NoResultFound:
+        # A deleted search cannot accept a new capture.
+        return
+    except ValueError as failure:
+        # These pre-insert refusals leave discovery history valid and scoring
+        # unknown. Storage failures and conflicting receipts must roll back.
+        if str(failure) not in {
+            "SEARCH_MATCH_CONTEXT_STALE", "SEARCH_MATCH_JOB_INPUTS_STALE",
+            "SEARCH_MATCH_EVALUATION_NOT_NEWER", "SEARCH_MATCH_EVALUATION_TIME_INVALID",
+            "SEARCH_MATCH_RESULT_BOUND", "SEARCH_MATCH_SCORE_INVALID",
+        }:
+            raise
+
+
 def execute_operation(operation_id, *, registry_module=None,
                       source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
                       application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY,
@@ -682,6 +722,9 @@ def execute_operation(operation_id, *, registry_module=None,
         diagnostic_outcome = None
         deadline = None
         collection_checkpoint = None
+        campaign_request = None
+        campaign_evaluation = None
+        staged_checkpoint = None
         resumed_history_baseline = None
         prepared_application_id = None
         try:
@@ -809,7 +852,12 @@ def execute_operation(operation_id, *, registry_module=None,
                         profile_id: len(job_ids) for profile_id, job_ids in before_job_ids.items()
                     }
                     if configured_campaign:
+                        # Only the collector's own committed checkpoint may change
+                        # the admitted request before publication of run history.
+                        campaign_request = deepcopy(params)
+
                         def persist_campaign_checkpoint(connection, result):
+                            nonlocal staged_checkpoint
                             checkpoint = _resume_collection_checkpoint(result, baseline_counts)
                             if checkpoint is None:
                                 raise ValueError("Invalid campaign collection checkpoint")
@@ -821,6 +869,7 @@ def execute_operation(operation_id, *, registry_module=None,
                             connection.execute(update(m.operations).where(statement).values(params={
                                 **current_params, _RESUME_COLLECTION_CHECKPOINT: checkpoint,
                             }))
+                            staged_checkpoint = deepcopy(checkpoint)
 
                         collection_options["persist_resume_checkpoint"] = persist_campaign_checkpoint
                     if source_registry is not DEFAULT_SOURCE_ADAPTER_REGISTRY:
@@ -894,6 +943,8 @@ def execute_operation(operation_id, *, registry_module=None,
                             refresh_matches=search_profile is None,
                             **collection_options,
                         )
+                        if campaign_request is not None and staged_checkpoint is not None:
+                            campaign_request[_RESUME_COLLECTION_CHECKPOINT] = staged_checkpoint
                         collection_validation = collection_result.get("collection_result")
                         if collection_validation is not None:
                             collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
@@ -909,11 +960,23 @@ def execute_operation(operation_id, *, registry_module=None,
                         candidate_job_ids = _saved_search_candidate_job_ids(
                             store, params["source_id"], search_profile
                         )
+                        scoring_options = {}
+                        if configured_campaign and primary == operation["entity_id"]:
+                            def capture_evaluation(profile, feedback, evaluated_at, results):
+                                nonlocal campaign_evaluation
+                                from services.matching.saved_search_results import context_from_inputs
+                                campaign_evaluation = {
+                                    "context": context_from_inputs(store, search_profile, profile, feedback),
+                                    "evaluated_at": evaluated_at, "results": results,
+                                }
+
+                            scoring_options["on_evaluation"] = capture_evaluation
                         recalculate(
                             store, primary, profile_version=params.get("profile_version"),
                             check=check, candidate_job_ids=candidate_job_ids,
                             scoring_criteria=search_profile["criteria"],
                             allow_source_less_discovery=False,
+                            **scoring_options,
                         )
                     for profile_id in profile_ids[1:]:
                         check()
@@ -1034,7 +1097,7 @@ def execute_operation(operation_id, *, registry_module=None,
                     def check():
                         cancellation_check()
                         if source_broken_dispatch:
-                            authorize_source_broken_rediscovery(store, operation)
+                            return authorize_source_broken_rediscovery(store, operation)
                         if params.get("monitoring_source_id"):
                             authorize_rediscovery(store, operation)
                         if params.get("discovery_request_id"):
@@ -1365,6 +1428,16 @@ def execute_operation(operation_id, *, registry_module=None,
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
             if not current["lease_expires_at"] or current["lease_expires_at"] <= now():
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
+            if campaign_request is not None:
+                if current["kind"] != operation["kind"] or current["entity_id"] != operation["entity_id"]:
+                    return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
+                # Compare the locked operation, not live search settings. Later
+                # edits govern the next admission. JSON distinguishes true from 1.
+                if (json.dumps(current["params"], sort_keys=True)
+                        != json.dumps(campaign_request, sort_keys=True)):
+                    state, error, retry_failure = "BLOCKED", "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID", None
+                    pause_rescheduled = False
+                    malformed_campaign_history_suppressed = True
             if current["cancel_requested"] and operation["kind"] != "APPLY_MOCK":
                 state, error, retry_failure = "CANCELLED", "CANCEL_REQUESTED", None
                 pause_rescheduled = False
@@ -1374,6 +1447,10 @@ def execute_operation(operation_id, *, registry_module=None,
             # This follows the state/attempt fence above: a stale worker may
             # never acknowledge a newer owner, even when a receipt exists.
             result_saved = company_refresh_saved(connection, current) or dry_run_saved(connection, current)
+            if operation["kind"] == "APPLICATION_FORM_REVIEW":
+                from workers.application_form_review import form_review_saved
+
+                result_saved = form_review_saved(connection, current)
             if result_saved:
                 state, error, retry_failure = "COMPLETED", None, None
                 pause_rescheduled = False
@@ -1601,6 +1678,10 @@ def execute_operation(operation_id, *, registry_module=None,
                         },
                     )
                     if history_record is not None:
+                        if state == "COMPLETED" and campaign_evaluation is not None:
+                            _persist_campaign_evaluation(
+                                store, connection, history_record, campaign_evaluation,
+                            )
                         record_search_history(
                             store, history_record, connection=connection,
                         )

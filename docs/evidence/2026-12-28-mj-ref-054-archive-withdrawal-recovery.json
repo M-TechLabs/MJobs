@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-ARCHIVE-WITHDRAWAL-RECOVERY-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T16:58:08Z",
+  "scope": "Kit-local recovery when identical reviewed-answer edits are pending across a valid unrelated regeneration and an intervening required generated-artifact withdrawal (document archive) or restoration (archive restore), preserving immutable stored manifest rows, separately stored answer text, strict unresolved follow-up refusal and exactly-once manifest/export/audit side effects, on exact tested source 5976eae94882b205bf7a8143892c256f247fa479. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment, ATS operation or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "5d3dbc88d41e7d290e41d9ccc46815080c56e3d8",
+    "tested_source_commit": "5976eae94882b205bf7a8143892c256f247fa479",
+    "tested_source_tree": "9c66527ddcc6e42e926a7938db3e5691f3cdf893",
+    "live_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "remote_branch_before_update": "5d3dbc88d41e7d290e41d9ccc46815080c56e3d8",
+    "clean_merge_projection_tree": "98ab2b88b67793a79100c05622ae6e1a961148ea",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-CDm9mMr0.js": {
+        "bytes": 1842655,
+        "sha256": "01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f"
+      }
+    }
+  },
+  "implemented_behavior": {
+    "archive_state": "Kit-local _archived_document_ids reads application-scoped DOCUMENT_ARCHIVED/DOCUMENT_ARCHIVE_RESTORED audit events (exact profile/application ownership, ordered by timestamp/id so the latest event wins) for the generated document ids referenced by kit artifacts. No shared document archive or supporting-document module was edited.",
+    "persisted_readback": "_persisted_manifest_state and _persisted_document_artifact_invalid now treat an archived required generated document (resume, cover letter or answer export) as an invalid/withdrawn artifact in partial readback while keeping stored manifest rows, manifest_id/profile/job lineage and still-valid selected artifacts unchanged; restoring the document makes the same immutable version valid again without rewriting it.",
+    "preview_and_prepare": "_build_manifest_on_connection skips archived required generated documents and records a clean missing artifact with generation_failed DOCUMENT_ARCHIVED review_required; an archived answer export yields draft_answers DOCUMENT_ARCHIVED. A restored document binds again in a new preparation. _validate_regenerated_manifest allows append when every remaining formerly invalid artifact is explicitly explained by clean missing generation_error DOCUMENT_ARCHIVED (intentional withdrawal), while malformed/unbound/no-progress repairs still refuse 409.",
+    "retry_and_restoration": "While a required artifact is archived, latest manifest readback is partial invalid; identical stale reviewed-answer retries are refused 409 APPLICATION_KIT_MANIFEST_CHANGED before answer export or manifest side effects, preserving stored prior manifests, separately stored answer text and unresolved follow-up refusal. After archive restore latest becomes valid again and stale identical retries return the immutable latest version 200 with no new manifest, export document, file write or audit. When the withdrawal occurs before a valid unrelated regeneration, plain preparation appends a strict-valid version with the withdrawn artifact missing for review while preserving the typed draft answer; after restoration stale retries conflict safely and a current expected-version reviewed retry appends the restored-artifact version exactly once with repeated retries idempotently reusing it."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_identical_retry_across_required_artifact_archive_and_restore",
+      "before_fix": "FAIL: after archiving the required cover-letter generated document via the ordinary document-library archive endpoint, latest kit readback omitted invalid_artifacts (KeyError invalid_artifacts) and stale identical retries returned 200 instead of observing the withdrawal",
+      "after_fix": "PASS: stored manifest rows are byte-for-byte unchanged before/after archive and restore; archived readback returns 200 partial with invalid_artifacts ['cover_letter'] preserving still-valid resume/draft_answers/follow_up; stale identical retries for bases 1 and 2 return 409 MANIFEST_CHANGED with no new manifest/export/audit; typed answer document downloads exact bytes; follow-up stays 409 on version 1 and 404 on versions 2 and 3; after restore latest equals original version 3 and repeated stale retries return version 3 200 with rows unchanged, [1,2] answer exports, three prepare audits, one archive event, one restore event and no operations/attempts"
+    },
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_pending_edits_across_archive_withdrawal_before_regeneration_and_restoration",
+      "before_fix": "New regression for withdrawal before an unrelated valid regeneration followed by restoration and idempotent recovery",
+      "after_fix": "PASS: archive after partial repair version 2 makes version 2 readback partial invalid cover_letter while stored rows stay immutable; unrelated job-title plain regeneration succeeds as version 3 with cover_letter missing generation_failed DOCUMENT_ARCHIVED and typed draft preserved stale; after Store reopen stale identical retries return version 3 200 unchanged; restoring cover makes version 2 valid again while version 3 remains immutable; stale retries then conflict 409 with no side effects; current expected-version 3 reviewed retry appends version 4 binding restored cover and new answer export version 3; repeated retries for expected 3, 4 and 4 all return version 4 200; manifests [1,2,3,4], answer export versions [1,2,3], four prepare audits, two answer-export audits, one archive and one restore event, exact typed text download, follow-up 409/404/404/404, PREPARED with no operations/attempts"
+    },
+    {
+      "test": "tests/integration/test_application_kit_manifest_postgres_465.py::test_reopened_archived_required_artifact_blocks_then_restores_stale_retry",
+      "before_fix": "New guarded PostgreSQL witness for archive withdrawal/restoration around pending identical reviewed-answer retry",
+      "after_fix": "PASS on PostgreSQL 17: archived readback invalid_artifacts ['cover_letter'] with stored rows unchanged, stale retries 409 without side effects, exact typed text download, follow-up 409/404/404, restore returns exact version 3 and stale retries 200 with rows unchanged, export versions [1,2], prepared/exported/archive/restore audit counts 3/1/1/1, PREPARED with no operations"
+    },
+    {
+      "test": "existing focused Application Kit suites and web review suite",
+      "before_fix": "Existing partial readback, regeneration, partial repair, competing-writer, repeated-partial and reopen-retry regressions",
+      "after_fix": "PASS unchanged: 73 focused kit pytest tests and 69 targeted web Vitest tests preserve prior behavior with no archive events"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead 5976eae94882b205bf7a8143892c256f247fa479",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_identical_retry_across_required_artifact_archive_and_restore (before fix)",
+      "result": "FAIL: KeyError invalid_artifacts after archiving required document (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "73 passed in 82.51s"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 69 tests passed in 31.02s"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 367 ms: typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,842.65 kB (sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f); existing >500 kB advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 12.50s"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease (12 tests across 7 application-kit browser files)",
+      "result": "12 passed in 101.86s on exact head; slot-1 claimed 2026-12-28T16:53:45Z and released test_exit=0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider; log H:/DEV/MJobs-campaign/handoffs/pr2350-5976eae9-browser.txt"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "8 passed, 6 subtests passed in 16.80s; named slot-1 claimed 2026-12-28T16:53:15Z; fixture mjobs-fixture-834af4cf894b container 537b97db9e3c46c2138d1c8cde9a3dfa00201aad23fb9e5872bc3b9be47e1618 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:42142; Disposed; guard audit exit 0 and 0 bytes; slot released test_exit=0; logs H:/DEV/MJobs-campaign/handoffs/pr2350-5976eae9-pg*.txt"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit 5976eae94882b205bf7a8143892c256f247fa479",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 3 source files"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "services/applications/kit_manifest.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py"
+    ],
+    "excluded_paths_touched": [],
+    "excluded_note": "No #1/#148 document generator, #108 answers, #136 pre-submit validation, #2019/#2205 answer execution/gates, #459 campaign, held shell, shared document-archive module, supporting-documents, shared discovery/endpoint/source-graph or unrelated inherited path changed.",
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "observed_hold_heads": {
+      "2299": "05117977e308b805777bc0f51481da30f3c80196",
+      "2269": "a22be4973abbcaa424adfd6c38a4ade6c6cfe6077",
+      "2019": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "2205": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5"
+    },
+    "open_prs_before_update": 54,
+    "publication_capacity": 64,
+    "pr_2205_ordering_boundary": "Held PR #2205 and all #2205 paths were left untouched; kit_manifest changes only kit-local archive-aware artifact selection/readback and stale-request reuse."
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

@@ -31,6 +31,11 @@ _EVALUATORS = frozenset({
     "LOCAL_PARSER_TEXT_AVAILABLE",
     "PROVIDER_RULE_UNAVAILABLE",
 })
+TRUSTED_APPLICABILITY_BASIS_VERIFIED_ATS_ROUTE = "VERIFIED_ATS_ROUTE"
+
+
+class AtsProfileIntegrityError(LookupError):
+    """A stored compatibility profile failed application-owned readback checks."""
 
 
 def _unknown(reason: str, *, signals: list | None = None, document_sha256=None) -> dict:
@@ -52,7 +57,12 @@ def _digest(value: object) -> bool:
     return type(value) is str and len(value) == 64 and _SHA256.fullmatch(value) is not None
 
 
-def _profile_valid(profile: object, evidence_content: dict) -> bool:
+def _profile_valid(
+    profile: object,
+    evidence_content: dict,
+    *,
+    verify_evidence_digests: bool = True,
+) -> bool:
     if (type(profile) is not dict
             or set(profile) != {"schema_version", "provider", "version", "effective_from",
                                 "expires_on", "evidence", "rules"}
@@ -89,7 +99,11 @@ def _profile_valid(profile: object, evidence_content: dict) -> bool:
                 or not _digest(source.get("sha256"))
                 or type(evidence_content.get(source["id"])) is not bytes
                 or len(evidence_content[source["id"]]) > MAX_EVIDENCE_BYTES
-                or hashlib.sha256(evidence_content[source["id"]]).hexdigest() != source["sha256"]
+                or (
+                    verify_evidence_digests
+                    and hashlib.sha256(evidence_content[source["id"]]).hexdigest()
+                    != source["sha256"]
+                )
                 or source["id"] in refs):
             return False
         refs.add(source["id"])
@@ -131,6 +145,8 @@ def evaluate_ats_resume_compatibility(
     as_of: object,
     detected_ats: object = None,
     parser_observation: object = None,
+    applicability_authority: object = None,
+    requested_provider: object = None,
 ) -> dict:
     """Evaluate a byte snapshot against a trusted registry profile and local parse.
 
@@ -139,6 +155,10 @@ def evaluate_ats_resume_compatibility(
     Parser results are produced here for these exact bounded bytes. Optional
     parser/detector arguments are untrusted hints and never establish evidence;
     raw detector dictionaries cannot verify ATS identity or tenant applicability.
+    Only an application-owned ``applicability_authority`` injected by the local
+    caller can establish trusted employer/tenant provider applicability.
+    A requested ATS provider never overrides that authority: an explicit
+    provider selection conflicting with verified applicability fails closed.
     """
     if type(document_bytes) is not bytes:
         return _unknown("DOCUMENT_BYTES_MISSING_OR_INVALID")
@@ -162,6 +182,8 @@ def evaluate_ats_resume_compatibility(
         return _unknown("TRUSTED_PROFILE_AUTHORITY_MISSING", document_sha256=digest)
     try:
         resolved = registry_authority.resolve_profile(profile_id)
+    except AtsProfileIntegrityError:
+        return _unknown("PROFILE_EVIDENCE_MISMATCH_OR_INVALID", document_sha256=digest)
     except Exception:
         return _unknown("TRUSTED_PROFILE_UNAVAILABLE", document_sha256=digest)
     if (type(resolved) is not dict
@@ -184,9 +206,60 @@ def evaluate_ats_resume_compatibility(
         return _unknown("PROFILE_STALE", document_sha256=digest)
 
     provider = profile["provider"]
-    # No trusted employer/tenant ATS applicability resolver currently exists in
-    # this package. A caller-supplied detector object cannot fill that gap.
     provider_verified = False
+    applicability_evidence = []
+    if applicability_authority is not None:
+        resolver = getattr(
+            applicability_authority,
+            "resolve_employer_tenant_applicability",
+            None,
+        )
+        if not callable(resolver):
+            return _unknown(
+                "TRUSTED_APPLICABILITY_AUTHORITY_MISSING",
+                document_sha256=digest,
+            )
+        try:
+            trusted = resolver()
+        except Exception:
+            return _unknown("TRUSTED_APPLICABILITY_UNAVAILABLE", document_sha256=digest)
+        if trusted is not None:
+            if (type(trusted) is not dict
+                    or set(trusted) != {"provider", "basis", "route_id", "tenant_sha256"}
+                    or type(trusted.get("provider")) is not str
+                    or trusted["provider"] not in _PROVIDERS
+                    or trusted.get("basis")
+                    != TRUSTED_APPLICABILITY_BASIS_VERIFIED_ATS_ROUTE
+                    or type(trusted.get("route_id")) is not str
+                    or not trusted["route_id"] or len(trusted["route_id"]) > 128
+                    or trusted["route_id"] != trusted["route_id"].strip()
+                    or any(ord(character) < 32 or ord(character) == 127
+                           for character in trusted["route_id"])
+                    or not _digest(trusted.get("tenant_sha256"))):
+                return _unknown(
+                    "TRUSTED_APPLICABILITY_RECORD_INVALID",
+                    document_sha256=digest,
+                )
+            if provider is not None and trusted["provider"] != provider:
+                return _unknown(
+                    "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH",
+                    document_sha256=digest,
+                )
+            if (requested_provider is not None
+                    and (type(requested_provider) is not str
+                         or requested_provider not in _PROVIDERS
+                         or trusted["provider"] != requested_provider)):
+                return _unknown(
+                    "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH",
+                    document_sha256=digest,
+                )
+            if provider is not None:
+                provider_verified = True
+                applicability_evidence = [{
+                    "basis": trusted["basis"],
+                    "route_id": trusted["route_id"],
+                    "tenant_sha256": trusted["tenant_sha256"],
+                }]
     # These raw caller hints are intentionally not consumed as verified records.
     parser_refused = False
     parser_unavailable = False
@@ -226,8 +299,12 @@ def evaluate_ats_resume_compatibility(
         reason = "RULE_NOT_IMPLEMENTED"
         # A local observation cannot establish a provider-scoped result.
         if rule["scope"] == "PROVIDER" or rule["evaluator"] == "PROVIDER_RULE_UNAVAILABLE":
-            applicability = "UNKNOWN_PROVIDER_APPLICABILITY" if not provider_verified else "UNKNOWN_PROVIDER_RULE"
-            reason = "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE"
+            if provider_verified:
+                applicability = "UNKNOWN_PROVIDER_RULE"
+                reason = "NO_VERIFIED_PROVIDER_RULE"
+            else:
+                applicability = "UNKNOWN_PROVIDER_APPLICABILITY"
+                reason = "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE"
         elif rule["evaluator"] == "LOCAL_FORMAT_SUPPORTED":
             if type(document_format) is str and len(document_format) <= 8 and document_format.casefold() in _FORMATS:
                 status, reason = "OBSERVED", "SUPPORTED_LOCAL_FORMAT"
@@ -255,7 +332,12 @@ def evaluate_ats_resume_compatibility(
             "confidence": rule["confidence"],
             "explanation": rule["explanation"],
             "evidence_refs": list(rule["evidence_refs"]),
-            "applicability_evidence": [],
+            "applicability_evidence": (
+                list(applicability_evidence)
+                if (rule["scope"] == "PROVIDER"
+                    or rule["evaluator"] == "PROVIDER_RULE_UNAVAILABLE")
+                else []
+            ),
         })
 
     has_known_signal = any(signal["status"] in {"OBSERVED", "NOT_OBSERVED"}

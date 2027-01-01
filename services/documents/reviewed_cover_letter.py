@@ -19,6 +19,10 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.documents.artifacts import atomic_generate, publish_directory
+from services.documents.company_claim_sources import (
+    company_claim_sources,
+    saved_letter_claim_sources,
+)
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter, require_verified_company, with_verified_company_identity
 from services.company_discovery.company_context import company_identity_verified
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
@@ -33,7 +37,10 @@ from services.documents.language import (
     set_pdf_document_language,
 )
 from services.documents.render import render_pdf
-from services.documents.validation import validate_assertions
+from services.documents.validation import (
+    expected_source_fact_fingerprints,
+    validate_assertions,
+)
 from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
@@ -509,6 +516,22 @@ def materialize_reviewed_preview(
     if ("\n\n".join(generated_paragraphs) != preview["preview_text"]
             or generated_context["fact_ids"] != preview["fact_ids"]):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    source_fact_fingerprints = expected_source_fact_fingerprints(
+        profile, generated_context["fact_ids"],
+    )
+    if preview.get("source_fact_fingerprints") != source_fact_fingerprints:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    trusted_company_context = generated_context.get("company_context")
+    trusted_company_claims = (
+        company_claim_sources(trusted_company_context)
+        if trusted_company_context else []
+    )
+    if (trusted_company_context
+            and trusted_company_context.get("content_origin") == "GENERATED"
+            and not all(claim["sources"] for claim in trusted_company_claims)):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    if preview.get("company_claims") != trusted_company_claims:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
     paragraphs = generated_paragraphs if reviewed_text is None else text.splitlines()
     context = {
         **generated_context,
@@ -523,8 +546,9 @@ def materialize_reviewed_preview(
         "job_fingerprint": preview["job_fingerprint"],
         "style": preview["style"],
         "length": preview["length"],
-        "source_fact_fingerprints": preview["source_fact_fingerprints"],
+        "source_fact_fingerprints": source_fact_fingerprints,
         "company_claims": preview.get("company_claims", []),
+        "provenance_schema": 1,
     }
     if preferred_fact_ids is not None:
         context["ai_selected_fact_ids"] = list(preferred_fact_ids)
@@ -679,10 +703,31 @@ def materialize_reviewed_preview(
                 if len(existing) != 1 or existing[0]["id"] != document_id:
                     raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_VERSION_CONFLICT")
                 saved = dict(existing[0])
-                saved_context = saved.get("generation_context") or {}
-                if (saved_context.get("approval_request_id") != request_id
+                saved_context = saved.get("generation_context")
+                if (not isinstance(saved_context, dict)
+                        or saved_context.get("review_status") != "APPROVED"
+                        or saved_context.get("approval_request_id") != request_id
                         or saved_context.get("reviewed_preview_sha256") != preview_sha256):
                     raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_VERSION_CONFLICT")
+                try:
+                    saved_fingerprints = expected_source_fact_fingerprints(
+                        profile, saved.get("fact_ids"),
+                    )
+                except ValueError:
+                    raise ReviewedCoverLetterError(
+                        "COVER_LETTER_REVIEW_CONTENT_CHANGED",
+                    ) from None
+                saved_claims = saved_letter_claim_sources({
+                    **saved, "profile_id": application["profile_id"],
+                })
+                if (saved_context.get("provenance_schema") != 1
+                        or saved_context.get("source_fact_fingerprints")
+                        != saved_fingerprints
+                        or saved_claims is None
+                        or saved_context.get("company_claims") != saved_claims):
+                    raise ReviewedCoverLetterError(
+                        "COVER_LETTER_REVIEW_CONTENT_CHANGED",
+                    )
                 _validate_saved_artifacts(output_dir, application_id, saved)
                 _safe_rmtree(staging, boundary_root=application_root)
                 return _result(saved, replayed=True)
@@ -742,8 +787,15 @@ def resolve_reviewed_cover_letter(
     if len(rows) != 1 or rows[0]["id"] != document_id:
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_INVALID")
     row = dict(rows[0])
-    context = row.get("generation_context") or {}
-    if (context.get("review_status") != "APPROVED"
+    raw_context = row.get("generation_context")
+    if raw_context is None:
+        context = {}
+    elif isinstance(raw_context, dict):
+        context = raw_context
+    else:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
+    if (context.get("provenance_schema") != 1
+            or context.get("review_status") != "APPROVED"
             or context.get("base_document_version") != application["document_version"]
             or context.get("profile_id") != application["profile_id"]
             or context.get("profile_version") != profile["version"]
@@ -753,6 +805,20 @@ def resolve_reviewed_cover_letter(
                     "approved_company_context"),
             )
             or context.get("reviewed_preview_sha256") != preview_sha256):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
+    try:
+        expected_fingerprints = expected_source_fact_fingerprints(
+            profile, row.get("fact_ids"),
+        )
+    except ValueError:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE") from None
+    if context.get("source_fact_fingerprints") != expected_fingerprints:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
+    expected_claims = saved_letter_claim_sources({
+        **row, "profile_id": application["profile_id"],
+    })
+    if (expected_claims is None
+            or context.get("company_claims") != expected_claims):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
     _validate_saved_artifacts(output_dir, application["id"], row)
     return row

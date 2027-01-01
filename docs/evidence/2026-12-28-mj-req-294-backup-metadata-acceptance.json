@@ -1,0 +1,280 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-28T10:45:12Z",
+  "result": "PARTIAL",
+  "scope": "Synthetic backup and recovery metadata-integrity slice for MJ-REQ-294 / issue #295 on protected main c90cb6d0a: extend the existing duplicate-key parser draft across backup archive metadata, restore stdin manifests, recovery baselines/progress, recovery diagnostics/HTTP readbacks, restored persistence readback and the acceptance journey/monitoring readers before restore, admission or evidence-credit boundaries. Canonical acceptance, real backups, Docker/PostgreSQL restore, browser harness, hosted checks, secret scan, independent review and publication remain untouched.",
+  "base_revision": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "tested_revision": "081192718f2fea3c65ec4275fa035dc258f6a0d1",
+  "preserved_draft_evidence": [
+    {
+      "path": "docs/evidence/2026-12-27-mj-req-294-runtime-metadata-integrity.json",
+      "source_commit": "c82aba16cf1800a4f30bde035f250ac4812118e4",
+      "sha256": "aff6329c0e18f64844a01dd8035d48df810ae03860183b1b5b51bc68c68786ea"
+    },
+    {
+      "path": "docs/evidence/2026-12-27-mj-req-294-receipt-integrity.json",
+      "source_commit": "c8e33a0cda51585204bbc23cf9e49c08dea60922",
+      "sha256": "75193f98606a61939d7e24264669bbf028dc2b966da201f49185fb4f909f66b6"
+    }
+  ],
+  "changed_files": [
+    {
+      "path": "cli/acceptance_journey.py",
+      "change": "modified",
+      "sha256": "c81369749d937bd217dce5d364ca91ca425e74504e4823e78247610fcb11e78d",
+      "change_summary": "Decode runtime source, asset and artifact JSON with duplicate-key rejection; use the strict recovery HTTP JSON readbacks in public recapture and recovery observation."
+    },
+    {
+      "path": "cli/acceptance_monitoring.py",
+      "change": "modified",
+      "sha256": "1a0d95d11a6666f898e54211b2d021d1ba21cc63f89a3f4003e7964ab359f07c",
+      "change_summary": "Decode raw monitoring API responses and recovery evidence artifacts with duplicate-key rejection."
+    },
+    {
+      "path": "cli/backup_acceptance.py",
+      "change": "modified",
+      "sha256": "e9ae27d3472d967045932f941f5a5337b0d2f65fd01919b340916c1ea5382342",
+      "change_summary": "Refuse duplicate baseline metadata keys before runtime boundaries and decode recovery HTTP readbacks strictly."
+    },
+    {
+      "path": "cli/compose_recovery.py",
+      "change": "modified",
+      "sha256": "b6dfaaf35a66faea4c7e932c3b47a2860f0f3e1191220bdb3167bd23d4095e6c",
+      "change_summary": "Reject duplicate JSON keys in baselines, implementation progress, container labels, Redis and container diagnostics, HTTP readbacks and recovered receipt metadata."
+    },
+    {
+      "path": "cli/local_backup.py",
+      "change": "modified",
+      "sha256": "36bb79699e64398fb182b5847427760efc03421d8eb68ee650a96ccebe4ebe3e",
+      "change_summary": "Reject duplicate JSON keys in manifests, runtime configuration, fixture receipts and required receipt IDs, service states, readiness/settings readbacks and stdin restore manifests."
+    },
+    {
+      "path": "cli/local_persistence_acceptance.py",
+      "change": "modified",
+      "sha256": "9389f6cc38c6b2d3177358d43da6ff1ad5070517f33ab8e2a43862cca75050ba",
+      "change_summary": "Reject duplicate JSON keys in restored persistence HTTP readbacks."
+    },
+    {
+      "path": "tests/integration/test_compose_recovery_target.py",
+      "change": "modified",
+      "sha256": "48b6bdb3d60ebf9fcf0ada6de694851abcd2bdd43418b3391a58347018396b5f",
+      "change_summary": "Response double accepts the object_pairs_hook parameter used by strict readbacks."
+    },
+    {
+      "path": "tests/unit/test_compose_recovery_waits.py",
+      "change": "modified",
+      "sha256": "2f85ed4caed8fd7e5de2ad36f146492a7e127214f2c9b9f3627b877e9781bfa3",
+      "change_summary": "Response double accepts the object_pairs_hook parameter used by strict readbacks."
+    },
+    {
+      "path": "tests/unit/test_backup_manifest_duplicate_keys_295.py",
+      "change": "added",
+      "sha256": "297e15a855f056718913965b69f7b78ff39bdfb64122625db2128a9c310421d1",
+      "change_summary": "Synthetic duplicate manifest key regressions for verify/restore and sanitized CLI output."
+    },
+    {
+      "path": "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "change": "added",
+      "sha256": "c2c17972404d275a94103484f9b66e3f778126a7414b45ba68ac1df0fcbb1cbc",
+      "change_summary": "Synthetic duplicate fixture receipt regressions for verify/restore and sanitized CLI output."
+    },
+    {
+      "path": "tests/unit/test_backup_runtime_metadata_295.py",
+      "change": "added",
+      "sha256": "c3d7d71d9a79b6865c8ff6f1a16f9a453e027bbfe0cf2946acc5410b8ddc0d74",
+      "change_summary": "Synthetic regressions for runtime config, baselines, progress, stdin manifests, recovery diagnostics/readbacks, persistence readback and acceptance journey/monitoring duplicate-key refusal."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "runtime-configuration-duplicate-keys",
+      "criterion": "Archived schema-2/3/4 configuration/runtime.json with duplicate top-level or settings keys is refused with the fixed runtime-configuration JSON error even when the manifest checksum matches tampered bytes.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_runtime_configuration_keys_are_refused_even_with_matching_checksum[top-level]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_runtime_configuration_keys_are_refused_even_with_matching_checksum[settings]"
+      ]
+    },
+    {
+      "id": "runtime-configuration-cli-privacy",
+      "criterion": "Public verify and restore CLIs refuse duplicate runtime configuration keys with exit 2, empty stdout, fixed stderr text and no echoed private values.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_verify_cli_refuses_duplicate_runtime_configuration_without_echoing_values",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_restore_cli_refuses_duplicate_runtime_configuration_without_echoing_values"
+      ]
+    },
+    {
+      "id": "manifest-duplicate-keys",
+      "criterion": "Archived manifest duplicate version/file keys are refused before restore runtime boundaries with a fixed sanitized CLI refusal.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py::test_duplicate_manifest_keys_are_refused_before_restore[schema_version]",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py::test_duplicate_manifest_keys_are_refused_before_restore[files]",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py::test_verify_cli_refuses_duplicate_manifest_keys_without_echoing_metadata"
+      ]
+    },
+    {
+      "id": "fixture-receipt-duplicate-keys",
+      "criterion": "Archived fixture receipt snapshots with duplicate identity or field keys are refused before restore runtime boundaries with a fixed sanitized CLI refusal.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_duplicate_receipt_keys_are_refused_even_with_matching_checksum[identity]",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_duplicate_receipt_keys_are_refused_even_with_matching_checksum[field]",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_verify_cli_refuses_duplicate_receipt_keys_without_echoing_private_data",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_restore_refuses_duplicate_receipts_before_any_runtime_boundary"
+      ]
+    },
+    {
+      "id": "baseline-and-progress-metadata-duplicate-keys",
+      "criterion": "compose_recovery and backup_acceptance refuse duplicate baseline metadata keys before runtime boundaries, and compose_recovery refuses duplicate implementation progress file metadata before runtime.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_baseline_metadata_is_refused_before_runtime[compose_recovery]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_baseline_metadata_is_refused_before_runtime[backup_acceptance]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_duplicate_progress_file_metadata_is_refused_before_runtime"
+      ]
+    },
+    {
+      "id": "stdin-restore-manifests",
+      "criterion": "prepare-upload-permissions and verify-documents refuse duplicate-key or malformed stdin manifests before restored-volume access and without echoing input.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_stdin_manifest_duplicate_keys_are_refused_before_volume_access[prepare-upload-permissions-Restored upload permissions could not be prepared]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_stdin_manifest_duplicate_keys_are_refused_before_volume_access[verify-documents-Restored documents could not be verified]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_verify_documents_cli_rejects_malformed_manifest_without_echoing_input[synthetic-private-invalid-json]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_verify_documents_cli_rejects_malformed_manifest_without_echoing_input[{\"files\": {\"documents/synthetic.txt\": 3}}]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_verify_documents_cli_rejects_malformed_manifest_without_echoing_input[{\"other\": []}]"
+      ]
+    },
+    {
+      "id": "recovery-readback-and-diagnostic-duplicate-keys",
+      "criterion": "Recovery application/operation/mock-run HTTP readbacks, recovered receipt metadata, readiness/settings readbacks, service states, container inspection labels, Redis snapshot and container snapshot refuse duplicate JSON keys before accepting metadata or emitting diagnostics.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_recovered_application_readback_refuses_duplicate_keys[application-{\"state\":\"FAILED\",\"state\":\"CONFIRMED\",\"confirmation\":{\"application_id\":\"synthetic-app\",\"receipt\":\"MOCK-synthetic\",\"submission_count\":1}}]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_recovered_application_readback_refuses_duplicate_keys[operation-{\"state\":\"FAILED\",\"state\":\"COMPLETED\"}]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_recovered_application_readback_refuses_duplicate_keys[mock-run-{\"state\":\"COMPLETED\",\"operation_id\":\"synthetic-operation\",\"external_submission_enabled\":true,\"external_submission_enabled\":false}]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_recovered_receipt_metadata_readback_is_unambiguous",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_ready_readback_accepts_unambiguous_ready_state",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_ready_readback_refuses_duplicate_keys[responses0]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_ready_readback_refuses_duplicate_keys[responses1]",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_service_state_metadata_refuses_duplicate_keys",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_compose_recovery_container_inspection_refuses_duplicate_keys",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_compose_recovery_redis_snapshot_refuses_duplicate_keys",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_compose_recovery_container_snapshot_refuses_duplicate_keys"
+      ]
+    },
+    {
+      "id": "restored-persistence-readback-duplicate-keys",
+      "criterion": "Restored seven-domain persistence HTTP readback refuses duplicate JSON keys instead of using last-key-wins values.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_restored_persistence_readback_refuses_duplicate_keys"
+      ]
+    },
+    {
+      "id": "acceptance-journey-monitoring-duplicate-keys",
+      "criterion": "Recovery acceptance journey artifact/runtime metadata and HTTP recapture/recovery readbacks, plus monitoring raw API responses and recovery artifacts, refuse duplicate JSON keys before identity binding or evidence credit.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_acceptance_journey_runtime_metadata_duplicate_keys_are_refused",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_acceptance_journey_artifact_duplicate_keys_are_refused",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_acceptance_journey_recapture_refuses_duplicate_readback_keys",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_acceptance_journey_recovery_readbacks_refuse_duplicate_keys",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_acceptance_monitoring_recovery_artifact_refuses_duplicate_keys",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_acceptance_monitoring_raw_request_refuses_duplicate_keys"
+      ]
+    },
+    {
+      "id": "existing-backup-regressions",
+      "criterion": "Existing synthetic backup, restore snapshot, receipt, retention, upload privacy, CLI, logging-guard, compose-recovery and persistence acceptance tests still pass on the exact tested head with lock-matched dependencies.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+        "tests/unit/test_backup_config_snapshot.py",
+        "tests/unit/test_backup_fixture_receipts.py",
+        "tests/unit/test_backup_restore_snapshot.py",
+        "tests/unit/test_local_backup.py",
+        "tests/unit/test_backup_acceptance.py",
+        "tests/unit/test_backup_credential_restore.py",
+        "tests/unit/test_private_retention_backup.py",
+        "tests/unit/test_restored_upload_privacy.py",
+        "tests/unit/test_mj_req_127_backup_and_logging_guards.py",
+        "tests/unit/test_protected_config_backup.py",
+        "tests/unit/test_windows_micro_backup_diagnostics.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "phase": "red-before-fix",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py",
+      "exit_code": 1,
+      "summary": "6 failed, 24 passed in 3.62s",
+      "observation": "The new acceptance-journey/monitoring regressions failed against the unfixed working tree (missing strict decoder, last-key-wins artifacts and HTTP readbacks); the new compose-recovery diagnostics regressions passed against the predecessor parser changes."
+    },
+    {
+      "phase": "focused-295-metadata-tests",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "exit_code": 0,
+      "summary": "37 passed in 5.99s"
+    },
+    {
+      "phase": "focused-backup-suite-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py tests/unit/test_backup_config_snapshot.py tests/unit/test_backup_fixture_receipts.py tests/unit/test_backup_restore_snapshot.py tests/unit/test_local_backup.py tests/unit/test_backup_acceptance.py tests/unit/test_backup_credential_restore.py tests/unit/test_private_retention_backup.py tests/unit/test_restored_upload_privacy.py tests/unit/test_mj_req_127_backup_and_logging_guards.py tests/unit/test_protected_config_backup.py tests/unit/test_windows_micro_backup_diagnostics.py",
+      "exit_code": 0,
+      "summary": "180 passed, 12 skipped, 247 subtests passed in 483.75s",
+      "resource_gate": "freeMiB=25090632 commitPct=54.2"
+    },
+    {
+      "phase": "affected-acceptance-tests-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_acceptance_journey.py tests/unit/test_acceptance_monitoring.py tests/integration/test_acceptance_monitoring_read_consistency.py",
+      "exit_code": 0,
+      "summary": "556 passed, 48 subtests passed in 26.93s"
+    },
+    {
+      "phase": "affected-wider-unit",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_compose_recovery_target.py tests/unit/test_local_persistence_acceptance.py tests/unit/test_verification_deliverables_295.py",
+      "exit_code": 0,
+      "summary": "78 passed, 43 subtests passed in 5.10s"
+    },
+    {
+      "phase": "affected-guard-unit",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_compose_recovery.py tests/unit/test_compose_recovery_waits.py tests/unit/test_dev_fixture_guard.py tests/unit/test_dev_fixture_postgres_profile.py tests/unit/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "181 passed, 52 subtests passed in 8.45s"
+    },
+    {
+      "phase": "affected-sqlite-loopback-integration",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/integration/test_compose_recovery_guardrails.py tests/integration/test_compose_recovery_target.py tests/integration/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "17 passed, 28 subtests passed in 12.99s"
+    },
+    {
+      "phase": "repository-and-diff-checks-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.ci.check_repository; git diff --check; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "exit_code": 0,
+      "summary": "Catalogue PASS; Progress journal PASS; Progress dashboard CURRENT; Public repository policy PASS (0 errors); git diff --check PASS; provenance PASS for 11 source files"
+    }
+  ],
+  "observed_transients": [
+    "One pre-fix full focused-suite run saw tests/unit/test_protected_config_backup.py::ProtectedConfigFilesystemTests::test_roundtrip_real_files_are_exact_private_and_separate fail on the unchanged protected-config parser; the test passed isolated (1 passed in 61.93s), its module passed alone (29 passed, 1 skipped, 67 subtests in 370.55s), and the exact-head focused suite passed all 180 non-skipped tests including that case."
+  ],
+  "skipped_or_not_run": [
+    "12 focused backup tests were skipped on Windows (platform-specific POSIX guard/archive/permission cases); a skip is not counted as a pass.",
+    "Full local synthetic backup/restore fixture with a fresh second Compose target, Docker/Compose/PostgreSQL/Redis execution, PostgreSQL credential-recoverability integration and real backups remain NOT_RUN; no actual backup or restore was invoked.",
+    "Browser/Playwright UI harness checks (including ui_e2e.py response parsing) remain NOT_RUN; the ui_e2e browser request helper was not changed in this synthetic slice.",
+    "Hosted CI, fresh independent non-author exact-head review, unspent one-use gitleaks scan, publication approval and fresh runner conditions remain pending and are handed to Lead.",
+    "Canonical capability/requirement matrices, MJ-REQ-294 deliverable manifest and issue #295 acceptance were not changed; issue #295 stays OPEN and PARTIAL."
+  ],
+  "limitations": [
+    "This slice proves synthetic duplicate-key refusal at the covered backup/recovery/acceptance parser boundaries only; it does not prove container behavior, a real PostgreSQL restore, document-volume restoration, fixture receipt replay in Compose or credential decryption on a restored database.",
+    "HTTP readback and CLI process checks use synthetic loopback/transport and monkeypatched runtime boundaries; real product API and browser responses were not exercised.",
+    "The preserved 2026-12-27 evidence files carry their original draft context; this file supersedes them only for the extended local parser criteria listed above."
+  ]
+}

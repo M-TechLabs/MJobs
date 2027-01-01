@@ -175,6 +175,9 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
     return () => { mountedRef.current = false; };
   }, []);
   useLayoutEffect(() => {
+    setUiState(previous => previous.error ? { ...previous, error: null } : previous);
+  }, [batch]);
+  useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending || batch.items.some(item => item.job_id === pending.removed)) return;
     pendingFocusRef.current = null;

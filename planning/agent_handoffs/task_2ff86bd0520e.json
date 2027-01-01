@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "task_id": "task_2ff86bd0520e",
+  "dispatch_id": "ctx_249c99e81eac",
+  "orca_session_id": "orca_session_id:c60b70f9-029c-473c-bada-04279144d9d3",
+  "objective": "Own issue #19 source precedence, implement and test the documented structured endpoint versus browser fallback decision using synthetic loopback/fake sources, and hand off exact-head evidence for independent review, scan, publishing and owner gates.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/dsh-0430-19-finish",
+  "head_sha": "7e3bdd08cd159d99e2c7b165f752f8235a334ca7",
+  "tested_source_commit": "7e3bdd08cd159d99e2c7b165f752f8235a334ca7",
+  "base_candidate_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "routing_state": "VERIFY",
+  "created_at": "2026-12-28T11:02:52Z",
+  "requirements": [
+    "MJ-REQ-018"
+  ],
+  "independence": "Base candidate c90cb6d0a014fa2e704ddd369671bdc349fe8265 matches protected main and is authored by Dylan / merged by MulattoTech. I took no part in authorship of the base candidate under review and did not rewrite it or any old branch. I authored new local commit 7e3bdd08cd159d99e2c7b165f752f8235a334ca7 on MulattoTech/dsh-0430-19-finish, which alters candidate bytes and therefore requires an independent non-author exact-head reviewer.",
+  "next_action": "Coordinator/Lead independent non-author review of exact source/test commit 7e3bdd08cd159d99e2c7b165f752f8235a334ca7 plus its docs-only evidence/handoff follow-up on MulattoTech/dsh-0430-19-finish; when publication authority and item 176 audit admission allow, obtain a fresh pinned Docker Gitleaks v8.30.1 fresh-temporary-clone scan or approved CI secret-scan, publish a Refs-only draft PR, run hosted CI / required, and keep issue #19 OPEN/PARTIAL until remaining acceptance criteria including #132 OCR runtime evidence and canonical acceptance reconciliation are proven.",
+  "changed_paths": [
+    "services/discovery/sources/strategy_decision.py",
+    "services/company_discovery/flywheel.py",
+    "tests/unit/test_mj_req_018_strategy_decision.py",
+    "tests/integration/test_mj_req_018_structured_first_browser_decision.py",
+    "docs/evidence/2026-12-28-mj-req-018-structured-first-browser-decision.md",
+    "planning/agent_handoffs/task_2ff86bd0520e.json"
+  ],
+  "files_modified": [
+    "services/discovery/sources/strategy_decision.py",
+    "services/company_discovery/flywheel.py",
+    "tests/unit/test_mj_req_018_strategy_decision.py",
+    "tests/integration/test_mj_req_018_structured_first_browser_decision.py",
+    "docs/evidence/2026-12-28-mj-req-018-structured-first-browser-decision.md",
+    "planning/agent_handoffs/task_2ff86bd0520e.json"
+  ],
+  "evaluation_findings": [
+    "Verified workspace branch MulattoTech/dsh-0430-19-finish started clean at exact c90cb6d0a014fa2e704ddd369671bdc349fe8265, equal to assigned protected main; no old branch or candidate ref was rewritten.",
+    "Added pure fail-closed MJ-REQ-018 strategy decision with exact ladder orders and truthful documented-feed provenance validation; clean structured endpoints (orders 1-5) always select ahead of explicit or configured browser/accessibility fallback.",
+    "Configured browser fallback requires exactly one exact canonical origin match in MJOBS_BROWSER_COLLECTION_ORIGINS; unconfigured, malformed, oversized, ambiguous, uppercase-tenant, path-bearing, non-loopback HTTP and invalid types fail closed without echoing configured values or selecting browser.",
+    "Wired discovery feed winner selection through the decision module, attached exact strategy_decision to successful discovery results, and routed the no-structured-endpoint/no-ATS outcome to fixed COMPANY_BROWSER_FALLBACK_REQUIRED when exact-origin browser fallback is configured while preserving COMPANY_ATS_REVIEW_REQUIRED otherwise and never constructing a browser.",
+    "Synthetic loopback/fake-source integration proves RSS and documented JSON Feed endpoints bypass a configured same-origin browser fallback; an advertised dead feed with no structured result selects browser fallback required only when configured and fails closed otherwise.",
+    "Preserved held #57/#71/#78 paths and shared discovery files endpoints.py, monitoring.py, sources.py, collect.py and http_client.py; no real-site request, socket, browser, OCR, container, database server, scheduler expansion, scan, push, PR metadata or GitHub job was started."
+  ],
+  "criteria_evidence": [
+    {
+      "criterion": "Prefer documented official API (1), documented public feed (2), RSS/Atom (3), public structured JSON (4), structured HTML (5), browser rendering (6), accessibility/DOM (7) in order.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Unit decision suite validates every implemented rung and RSS alias; discovery integration validates documented JSON Feed order 2 ahead of RSS order 3 and RSS order 3 ahead of configured browser fallback; 378-test exact-head affected suite passed with 184 subtests."
+    },
+    {
+      "criterion": "Do not use a browser where a clean public structured endpoint exists.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Decision marks browser fallback eligible=false selected=false reason STRUCTURED_ENDPOINT_PRESENT for every structured rung even with explicit browser candidate and configured loopback origin; ordinary discovery with fail-closed browser construction guards selects RSS/documented JSON and records configured=true browser_fallback selected=false; no BrowserCollection or Playwright construction occurred."
+    },
+    {
+      "criterion": "Select browser fallback only when no clean structured endpoint exists and a trusted exact-origin browser configuration is available; otherwise fail closed.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Loopback/fake-source discovery raises COMPANY_BROWSER_FALLBACK_REQUIRED only with exact MJOBS_BROWSER_COLLECTION_ORIGINS loopback match and raises COMPANY_ATS_REVIEW_REQUIRED without it; no company source or posting is created and browser is never constructed. Malformed/ambiguous/invalid configuration unit cases all fail closed."
+    }
+  ],
+  "hold_boundaries": [
+    "Base candidate c90cb6d0a014fa2e704ddd369671bdc349fe8265 verified unchanged; work exists only as local commits on MulattoTech/dsh-0430-19-finish; no old branch, remote ref or exact candidate rewritten.",
+    "No changes to held #57 recovery paths, #71 endpoints.py/employer endpoint paths, #78 ats_migration.py/migration paths, or shared discovery files endpoints.py, monitoring.py, sources.py, collect.py, http_client.py.",
+    "No real-site or provider request, network socket, browser/Playwright process, OCR backend install/use, crawler expansion, container, PostgreSQL/Redis fixture, application submission, settings/paid feature/protection change, secret scan, push, remote PR metadata, ready mark, merge, queue or GitHub job was performed; item 176 audit admission blocks publication/GitHub jobs and no authority was granted.",
+    "MJ-REQ-018 / issue #19 remains OPEN/PARTIAL; Refs #19 only; no Closes claim and no canonical acceptance matrix, PR queue or dashboard promotion.",
+    "Resource gate before verification: FreePhysGiB 23.02 (>= 8), CommitPct 61.2 (<= 90); no C:/Tools/Diagnostics or old evidence folder opened and no desktop window/dialog started."
+  ],
+  "remaining_gates": [
+    "Independent non-author exact-head review of 7e3bdd08cd159d99e2c7b165f752f8235a334ca7 and its docs-only follow-up; I authored the new commit so another reviewer is required.",
+    "Pinned Docker ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f v8.30.1 scan on a fresh temporary clone, or separately authorized CI secret-scan job, is NOT_RUN without the one separate grant/clearance.",
+    "Publication (push feature branch, draft/ready PR, hosted CI / required), remote metadata, merge queue and owner acceptance reconciliation are NOT_RUN pending coordinator authority and item 176 audit admission.",
+    "Issue #132 OCR remains OPEN/PARTIAL and environment-blocked; no local OCR backend installed. Live provider/network checks, real Chromium/browser runs, PostgreSQL/Redis/Docker integration, full repository suite and deployment are NOT_RUN with no available lane."
+  ],
+  "tests": [
+    {
+      "command": "Exact source/test commit 7e3bdd08cd159d99e2c7b165f752f8235a334ca7: prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-19-finish -ExpectedHead 7e3bdd08cd159d99e2c7b165f752f8235a334ca7",
+      "result": "PASS",
+      "detail": "Isolated Python 3.12.10 workspace venv prepared; pip check reported No broken requirements found."
+    },
+    {
+      "command": "Exact commit lock-matched focused/affected suite: pytest -q -p no:cacheprovider across new strategy decision unit/integration tests plus documented_feed_admission_018, company_job_endpoints, company_source_choice_019, source adapter contract/sustain 223, source_strategy_admission, company_source_capabilities, documented feed/strategy/unverified/monitoring 018 suites, public_company_discovery, company_discovery, company_career_candidates, company_atom_destinations, company_feed_xml_safety, company_feed_quality, company_ats_provider_contracts",
+      "result": "PASS",
+      "detail": "378 passed, 184 subtests passed in 124.13s; zero failed/skipped."
+    },
+    {
+      "command": "Exact commit focused new tests: pytest -q -p no:cacheprovider tests/unit/test_mj_req_018_strategy_decision.py tests/integration/test_mj_req_018_structured_first_browser_decision.py --tb=short",
+      "result": "PASS",
+      "detail": "51 passed in 2.58s; zero failed/skipped."
+    },
+    {
+      "command": "Exact commit adjacent provenance/monitored suite: pytest -q -p no:cacheprovider test_mj_req_070_endpoint_documentation_readback, test_mj_req_070_unicode_endpoint_readback_71, test_mj_req_070_feed_provenance_lifetime_71, test_monitored_source_strategy_fallback_297, test_monitored_source_replacement_297, test_company_source_view",
+      "result": "PASS_WITH_4_SKIPPED",
+      "detail": "46 passed, 4 skipped (PostgreSQL-gated cases require MJOBS_TEST_POSTGRES_URL; not counted as passed), 2 subtests passed in 38.35s."
+    },
+    {
+      "command": "Exact commit repository gates: commit_provenance --commit HEAD, catalogue, progress validate, progress_dashboard --check, ci.check_repository, ownership_index --check, git diff --check",
+      "result": "PASS",
+      "detail": "Provenance complete for 4 source files; catalogue PASS; progress PASS; dashboard CURRENT; repository policy PASS (0 errors); ownership current; whitespace clean."
+    },
+    {
+      "command": "Exact commit resource gate",
+      "result": "PASS",
+      "detail": "FreePhysGiB=23.02, CommitPct=61.2 before test runs."
+    },
+    {
+      "command": "Hosted CI / required, independent non-author exact-head review, pinned Gitleaks or authorized CI secret scan, push/PR publication/ready/merge/queue, PostgreSQL/Redis/Docker, real Chromium/browser, live providers, OCR runtime, full suite, deployment",
+      "result": "NOT_RUN",
+      "detail": "No publication/scan/independent review authority; item 176 audit admission blocks publishing/GitHub jobs; no PG/Redis/browser-heavy lane; OCR environment-blocked; external submission OFF."
+    }
+  ],
+  "blockers": [
+    "Publication, fresh scan and independent review remain separately gated by coordinator/Lead and item 176 audit admission; no scan/push/remote metadata/PR/CI was performed.",
+    "Issue #132 OCR remains OPEN/PARTIAL with no local OCR backend installed under the no-install/no-external-OCR boundary; full MJ-REQ-018 acceptance also needs hosted/live/browser evidence and canonical acceptance reconciliation.",
+    "This slice covers the documented structured endpoint versus browser fallback decision and discovery routing only; automatic bounded browser enrollment/collection and full browser rung acceptance remain NOT_RUN/separate authority."
+  ],
+  "evidence_path": "docs/evidence/2026-12-28-mj-req-018-structured-first-browser-decision.md"
+}

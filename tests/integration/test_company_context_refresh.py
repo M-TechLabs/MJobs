@@ -1430,6 +1430,296 @@ class CompanyContextRefreshTests(unittest.TestCase):
             )
         self.assertEqual(self._revision_rows(), baseline)
 
+    def test_restore_refuses_renamed_company_or_unsupported_source_summary(self):
+        revision = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="restore-binding-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        approved = refresh.review_generated_company_context(
+            self.store, revision["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+        self.assertTrue(approved["company_name_bound"])
+        original_ids = [row["id"] for row in self._revision_rows()]
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual(len(history), 1)
+        self.assertFalse(history[0]["company_name_bound"])
+        self.assertFalse(history[0]["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.restore_generated_company_context(
+                self.store, revision["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="restore-renamed-target",
+            )
+        self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Acme"))
+        unsupported_content = json.dumps({
+            "company_name": "Acme",
+            "industry": "Regional infra",
+            "summary": "Acme builds regional infrastructure.",
+            "key_signals": ["Regional infrastructure"],
+        }, sort_keys=True, separators=(",", ":"))
+        unsupported_digest = hashlib.sha256(
+            unsupported_content.encode("utf-8")).hexdigest()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(
+                content=unsupported_content,
+                content_sha256=unsupported_digest,
+            ))
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual(history[0]["source_support"], "UNSUPPORTED")
+        self.assertFalse(history[0]["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh.restore_generated_company_context(
+                self.store, revision["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="restore-unsupported-target",
+            )
+        self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
+
+    def test_review_refuses_pending_revision_after_company_rename(self):
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="review-rename-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        accepted = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(accepted["user_approved"])
+        pending = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="review-rename-two",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                summary="Acme expands regional infrastructure.",
+                excerpt_text="Acme expands regional infrastructure",
+            ),
+            client=self._client("Acme expands regional infrastructure."),
+        )
+        self.assertEqual(pending["review_state"], "PENDING")
+        baseline = self._revision_rows()
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        pending_row = next(row for row in history if row["id"] == pending["id"])
+        self.assertFalse(pending_row["company_name_bound"])
+        self.assertFalse(pending_row["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.review_generated_company_context(
+                self.store, pending["id"], profile_id="fixture",
+                company_source_id=self.source["id"], approved=True,
+                content_sha256=pending["content_sha256"],
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
+        rejected = refresh.review_generated_company_context(
+            self.store, pending["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=False,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(rejected["review_state"], "REJECTED")
+        self.assertFalse(rejected["user_approved"])
+        self.assertFalse(rejected["company_name_bound"])
+
+    def test_shared_verified_alias_stops_company_name_binding_for_review_and_restore(self):
+        record_company_alias(
+            self.store, "acme", "Acme Holdings", verified=True,
+            source="synthetic verified alias",
+        )
+        page = "Acme Holdings builds regional infrastructure."
+        summarize = lambda _payload: json.dumps({
+            "company_name": "Acme Holdings",
+            "industry": "Regional infrastructure",
+            "summary": page,
+            "key_signals": ["Regional infrastructure"],
+        })
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="shared-alias-one",
+            source_url="https://careers.acme.example/about",
+            summarize=summarize, client=self._client(page),
+        )
+        self.assertTrue(first["company_name_bound"])
+        self.assertEqual(first["source_support"], "SUPPORTED")
+        approved = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+        pending = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="shared-alias-two",
+            source_url="https://careers.acme.example/about",
+            summarize=summarize, client=self._client(page),
+        )
+        self.assertEqual(pending["review_state"], "PENDING")
+        baseline = self._revision_rows()
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "other", "name": "Other", "domain": "other.example",
+            })
+        record_company_alias(
+            self.store, "other", "Acme Holdings", verified=True,
+            source="synthetic conflicting alias",
+        )
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual(len(history), 2)
+        for row in history:
+            self.assertFalse(row["company_name_bound"])
+            self.assertFalse(row["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.review_generated_company_context(
+                self.store, pending["id"], profile_id="fixture",
+                company_source_id=self.source["id"], approved=True,
+                content_sha256=pending["content_sha256"],
+            )
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.restore_generated_company_context(
+                self.store, first["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="shared-alias-restore",
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
+    def test_company_rename_during_generation_rejects_without_writing(self):
+        baseline = self._revision_rows()
+
+        def summarize_and_rename(_payload):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.companies).where(
+                    m.companies.c.id == "acme",
+                ).values(name="Globex Holdings"))
+            return json.dumps({
+                "company_name": "Acme",
+                "industry": "Regional infrastructure",
+                "summary": "Acme builds regional infrastructure.",
+                "key_signals": ["Regional infrastructure"],
+            })
+
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=0,
+                request_id="refresh-rename-race",
+                source_url="https://careers.acme.example/about",
+                summarize=summarize_and_rename,
+                client=self._client(),
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
+    def test_shared_verified_alias_during_generation_rejects_without_writing(self):
+        record_company_alias(
+            self.store, "acme", "Acme Holdings", verified=True,
+            source="synthetic verified alias",
+        )
+        page = "Acme Holdings builds regional infrastructure."
+        baseline = self._revision_rows()
+
+        def summarize_and_share_alias(_payload):
+            with self.store.engine.begin() as connection:
+                upsert(connection, m.companies, {
+                    "id": "other", "name": "Other", "domain": "other.example",
+                })
+            record_company_alias(
+                self.store, "other", "Acme Holdings", verified=True,
+                source="synthetic conflicting alias",
+            )
+            return json.dumps({
+                "company_name": "Acme Holdings",
+                "industry": "Regional infrastructure",
+                "summary": page,
+                "key_signals": ["Regional infrastructure"],
+            })
+
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.refresh_company_context(
+                self.store, self.source["id"], profile_id="fixture",
+                expected_profile_version=self.profile_version, expected_revision=0,
+                request_id="refresh-shared-alias-race",
+                source_url="https://careers.acme.example/about",
+                summarize=summarize_and_share_alias,
+                client=self._client(page),
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
+    def test_restore_replay_rejects_a_different_profile_version(self):
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="restore-replay-version-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        restored = refresh.restore_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"],
+            expected_profile_version=self.profile_version,
+            request_id="restore-replay-version",
+        )
+        self.assertEqual(restored["profile_version"], self.profile_version)
+        baseline = self._revision_rows()
+        changed_version = self.store.save_profile(
+            {**PROFILE, "name": "Alex Fixture Updated"},
+            expected_version=self.profile_version,
+        )
+        self.assertNotEqual(changed_version, self.profile_version)
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_REQUEST_CONFLICT"):
+            refresh.restore_generated_company_context(
+                self.store, first["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=changed_version,
+                request_id="restore-replay-version",
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
     def _config(self, url):

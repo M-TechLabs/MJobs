@@ -35,9 +35,12 @@ are removed when the capture budget or caller cancellation interrupts work.
 ## Operational limits
 
 DOM and screenshot work share a maximum two-second capture budget, shortened
-by the caller's remaining deadline. Native DOM protocol work has a 300 ms
-sub-budget and bounded cancellation. An unavailable or unsupported transport is
-recorded as omitted rather than falling back to executing page JavaScript.
+by the caller's remaining deadline. Each native DOM protocol phase has a
+300 ms stall bound within that shared deadline, with bounded cancellation, so
+host-load latency spread across healthy sequential roundtrips is not mistaken
+for a frozen renderer while a stalled phase still aborts promptly. An
+unavailable or unsupported transport is recorded as omitted rather than
+falling back to executing page JavaScript.
 
 These are diagnostic bounds, not full acceptance of MJ-REQ-004. Raw CDP replies
 are decoded before retained DOM limits apply, local filesystem operations remain

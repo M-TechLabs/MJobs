@@ -818,11 +818,7 @@ def _queue(connection, request, website, authorization, evidence, *, audit_detai
             and resolved['company_id'] != request['company_id']):
         raise ValueError('DISCOVERY_COMPANY_IDENTITY_CONFLICT')
     revision = request['revision'] + 1
-    trigger_reason = ('USER_SAVED_COMPANY' if 'USER_SAVED_COMPANY' in request['reasons'] else
-                      'USER_PREFERRED_COMPANY' if 'USER_PREFERRED_COMPANY' in request['reasons'] else
-                      'HIGH_MATCH_JOB' if 'HIGH_MATCH_JOB' in request['reasons'] else
-                      'MATCH_ELIGIBLE_JOB' if 'MATCH_ELIGIBLE_JOB' in request['reasons'] else
-                      'PREVIOUSLY_UNSEEN_COMPANY')
+    trigger_reason = _request_trigger_reason(request['reasons'])
     params = dict(candidate=candidate, fetch_mode='PUBLIC_HTTPS',
         profile_id=request['profile_id'], profile_version=request['profile_version'],
         trigger_reason=trigger_reason,
@@ -859,6 +855,32 @@ def _queue(connection, request, website, authorization, evidence, *, audit_detai
            operation_id=operation_id, authorization=authorization, website=website,
            **(audit_details or {}))
     return {'status': 'QUEUED', 'operation_id': operation_id, 'revision': revision}
+
+
+_REQUEST_TRIGGER_PRIORITY = (
+    'USER_SAVED_COMPANY',
+    'USER_PREFERRED_COMPANY',
+    'USER_ADDED_COMPANY',
+    'HIGH_MATCH_JOB',
+    'REPEATED_AGGREGATOR_APPEARANCE',
+    'NEW_ATS_TENANT',
+    'KNOWN_SOURCE_BROKEN',
+    'MATCH_ELIGIBLE_JOB',
+)
+
+
+def _request_trigger_reason(reasons):
+    """Preserve the reviewed request's primary trigger in queued operation readback.
+
+    Explicit user actions and high-match jobs retain their existing precedence.
+    Distinct reviewed discovery triggers (repeated aggregator appearance and
+    new ATS tenant) outrank only the generic match-eligibility reason so a
+    reviewed redirect or aggregator request keeps its own trigger readback.
+    """
+    for reason in _REQUEST_TRIGGER_PRIORITY:
+        if reason in reasons:
+            return reason
+    return 'PREVIOUSLY_UNSEEN_COMPANY'
 
 
 def _promote_queued_priority(connection, request):
@@ -1724,6 +1746,8 @@ def _authorize_discovery_request(store, operation, connection, *, lock):
         if (not mode_authorized or row is None
                 or row['company_id'] != initial['company_id']
                 or row['company_source_id'] != initial['company_source_id']
+                or row['profile_id'] != params.get('profile_id')
+                or row['profile_version'] != params.get('profile_version')
                 or row['state'] != 'QUEUED'
                 or row['revision'] != params.get('discovery_request_revision') or row['operation_id'] != operation['id']
                 or row['selected_website'] != params.get('candidate', {}).get('company_website')):

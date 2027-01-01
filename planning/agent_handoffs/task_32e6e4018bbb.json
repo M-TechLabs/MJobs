@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "task_id": "task_32e6e4018bbb",
+  "dispatch_id": "ctx_fc1e064b87da",
+  "orca_session_id": "orca_session_id:eab32acb-b9d3-4150-b9d9-104b306bcc61",
+  "objective": "Finish issue #19 through existing canonical PR #2371: every acceptance item you can act on is implemented, tested and committed, and outstanding gates recorded with exact head and handed to Lead. No token budget.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/dsh-0505-19-finish",
+  "pr": 2371,
+  "starting_candidate_head": "5fcfc057e4a1317948426de14221d3c2c065dc02",
+  "tested_source_commit": "a7e3917df0c7b3f0c2697460dcae68ac96a5c14e",
+  "tested_source_tree": "ff709e8904b12a2309a25f9a805407277e2831aa",
+  "live_main_checked": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "routing_state": "REVIEW",
+  "created_at": "2026-12-28T13:10:13Z",
+  "requirements": [
+    "MJ-REQ-018"
+  ],
+  "changed_paths": [
+    "services/discovery/sources/strategy_decision.py",
+    "services/discovery/sources/browser.py",
+    "tests/unit/test_mj_req_018_strategy_decision.py",
+    "docs/evidence/2026-12-28-mj-req-018-malformed-fallback-metadata-config-refusal.md",
+    "planning/agent_handoffs/task_32e6e4018bbb.json"
+  ],
+  "evaluation_findings": [
+    "Existing candidate head 5fcfc057e4a1317948426de14221d3c2c065dc02 and all prior candidate commits were preserved; protected live main checked before edits and publication is fd49c00a234553d2323cedbd53c5517cadf2f7a0, disjoint from all #19 paths.",
+    "Existing nested-config and precedence regressions were verified first: 31 passed, 36 deselected.",
+    "Two concrete deterministic-refusal gaps were reproduced red with 18 failing regressions: feed_strategy_candidate silently defaulted precedence or ignored fallback_order when a declaration/verification was malformed or partial; browser._configured_origin accepted duplicate tenant keys and raised RecursionError on deeply nested JSON, and browser._origin accepted whitespace/control-character origins via urlsplit normalization.",
+    "Commit a7e3917df fails closed with SOURCE_STRATEGY_CANDIDATE_INVALID for malformed feed declarations/verifications, applies duplicate-key rejection and RecursionError handling to the browser/accessibility config parser, and rejects whitespace/control characters in origins before URL normalization.",
+    "Exact source tree verification: focused 85 passed; affected 23-file suite 485 passed with 204 subtests; adjacent 46 passed with 4 PostgreSQL-gated skips and 2 subtests; ambiguity retention 1 passed; locked web assets installed offline and production build passed; repository gates PASS."
+  ],
+  "remaining_gates": [
+    "Push source commit a7e3917df0c7b3f0c2697460dcae68ac96a5c14e and this docs-only follow-up to existing PR #2371 non-force; hosted CI / required and PR CI secret scan on the final head are the required hosted checks and no manual rerun, audit or queue action is performed.",
+    "Fresh independent non-author exact-head review GO on the final docs-only branch head; this worker authored a7e3917df which changes candidate bytes, so a separate non-author is required.",
+    "Issue #132 OCR runtime remains OPEN/PARTIAL and environment-blocked; live providers, real Chromium/browser runtime, bounded browser/DOM ladder acceptance, PostgreSQL/Redis/Docker integration, full suite, deployment and owner/Lead canonical acceptance reconciliation are NOT_RUN."
+  ],
+  "evidence_path": "docs/evidence/2026-12-28-mj-req-018-malformed-fallback-metadata-config-refusal.md"
+}
