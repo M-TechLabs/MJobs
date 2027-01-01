@@ -1109,6 +1109,35 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
         self.assertIn("directory binding manifest differs from commit: dir", rejected.stdout)
 
+    def test_committed_file_binding_survives_later_product_edit_and_rejects_wrong_digest(self) -> None:
+        original = hashlib.sha256(b"x = 1\n").hexdigest()
+        ledger = base_ledger()
+        ledger["evidence_bindings"] = [
+            row for row in ledger["evidence_bindings"] if row["path"] != "src/ok.py"
+        ]
+        ledger["evidence_bindings"].append({
+            "path": "src/ok.py", "sha256": original, "commit": self.fixture_commit,
+        })
+        self.write_ledger(ledger)
+        initial = self.run_cli("--check", root=self.root)
+        self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+
+        (self.root / "src" / "ok.py").write_bytes(b"x = 2\n")
+        subprocess.run(["git", "add", "src/ok.py"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "later product edit"], cwd=self.root,
+                       check=True, capture_output=True)
+        after_edit = self.run_cli("--check", root=self.root)
+        self.assertEqual(after_edit.returncode, 0, after_edit.stdout + after_edit.stderr)
+
+        bound_file = next(
+            row for row in ledger["evidence_bindings"] if row["path"] == "src/ok.py"
+        )
+        bound_file["sha256"] = "0" * 64
+        self.write_ledger(ledger)
+        wrong_digest = self.run_cli("--check", root=self.root)
+        self.assertEqual(wrong_digest.returncode, 1, wrong_digest.stdout + wrong_digest.stderr)
+        self.assertIn("evidence is stale: src/ok.py", wrong_digest.stdout)
+
     def test_shallow_clone_accepts_manifest_when_commit_unavailable(self) -> None:
         ledger = base_ledger()
         ledger["phases"][0]["items"][1]["evidence"] = ["dir"]

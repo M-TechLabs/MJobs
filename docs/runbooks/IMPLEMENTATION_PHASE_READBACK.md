@@ -61,17 +61,19 @@ reordered or invented criteria fail closed.
   orphan or duplicate binding. A file binding is the exact SHA-256 of its
   canonical bytes: text files have CRLF normalized to LF so a Windows
   `core.autocrlf` checkout and a Linux CI checkout validate the same ledger,
-  while files containing NUL bytes are hashed byte-for-byte. A directory binding
-  also records a full commit SHA and a sorted manifest of relative POSIX paths
-  and canonical file SHA-256 values, excluding transient hidden and cache
-  entries. The binding digest always covers this manifest. When the recorded
-  commit is readable, it must be an ancestor of HEAD and its files must match
-  the manifest. In a shallow clone where that commit is unavailable, validation
-  reports the limitation and still verifies the manifest digest. An unreadable
-  commit in a full clone fails. Directory bindings describe the recorded commit snapshot, so later
-  unrelated additions or edits in the live directory do not make them stale.
-  Any evidence file added or changed by this PR must have its own live file
-  binding. The local
+  while files containing NUL bytes are hashed byte-for-byte. File bindings
+  record a full commit SHA; directory bindings also record a sorted manifest of
+  relative POSIX paths and canonical file SHA-256 values, excluding transient
+  hidden and cache entries. The binding digest for a directory always covers
+  this manifest. When a recorded commit is readable, it must be an ancestor of
+  HEAD and the bound file or directory contents must match that commit. In a
+  shallow clone where the recorded commit is unavailable, validation reports
+  the limitation on stderr and verifies the recorded digest or manifest. An
+  unreadable commit in a full clone fails. Commit-bound bindings describe the
+  recorded snapshot, so later additions or edits in the live path do not make
+  them stale. The recorded binding commit must already be present on `origin/main`.
+  Any evidence file added or changed by this PR must instead have its own live
+  file binding. The local
   evidence consumer rejects stale, unbound, orphan, duplicate or malformed
   evidence before deriving any disposition.
 - Optional `protected_receipts` entries bind a receipt by exact SHA-256,

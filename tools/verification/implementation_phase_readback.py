@@ -61,6 +61,7 @@ DEPENDENCY_KEYS = frozenset({"issue", "requirement", "state", "affects"})
 CHECK_KEYS = frozenset({"command", "result"})
 RECEIPT_KEYS = frozenset({"path", "sha256", "evidence_id"})
 EVIDENCE_BINDING_KEYS = frozenset({"path", "sha256"})
+COMMITTED_FILE_BINDING_KEYS = frozenset({"path", "sha256", "commit"})
 DIRECTORY_BINDING_KEYS = frozenset({"path", "sha256", "commit", "manifest"})
 DIRECTORY_DIGEST_IGNORED_NAMES = frozenset({
     "__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache",
@@ -278,6 +279,31 @@ def _committed_directory_manifest(root: Path, entry: str, commit: str) -> tuple[
         if shallow.returncode == 0 and shallow.stdout.strip() == "true":
             return None, f"directory binding commit is unreadable in shallow clone: {commit}"
         return None, f"directory binding commit is unreadable: {commit}"
+
+
+def _committed_file_digest(root: Path, entry: str, commit: str) -> tuple[str | None, str | None]:
+    """Hash one file from a recorded ancestor commit, independent of the checkout."""
+    if not isinstance(commit, str) or not HEX40.fullmatch(commit):
+        return None, "file binding commit must be a full lowercase commit SHA"
+    try:
+        subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=root,
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+                                 capture_output=True, text=True)
+        if shallow.returncode == 0 and shallow.stdout.strip() == "true":
+            return None, f"file binding commit is unreadable in shallow clone: {commit}"
+        return None, f"file binding commit is unreadable: {commit}"
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"],
+                              cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if ancestor.returncode != 0:
+        return None, "file binding commit is not an ancestor of HEAD"
+    try:
+        result = subprocess.run(["git", "show", f"{commit}:{entry}"], cwd=root,
+                                check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None, f"file binding path is unreadable at commit: {entry}"
+    return hashlib.sha256(_canonical_evidence_bytes(result.stdout)).hexdigest(), None
 
 
 def _validate_string_list(
@@ -501,8 +527,11 @@ def _validate_evidence_bindings(
     shallow_notes: list[str] = []
     for index, row in enumerate(value):
         label = f"evidence_bindings[{index}]"
-        is_directory = isinstance(row, dict) and "commit" in row
-        expected_keys = DIRECTORY_BINDING_KEYS if is_directory else EVIDENCE_BINDING_KEYS
+        has_commit = isinstance(row, dict) and "commit" in row
+        is_directory = has_commit and isinstance(row, dict) and "manifest" in row
+        is_committed_file = has_commit and not is_directory
+        expected_keys = (DIRECTORY_BINDING_KEYS if is_directory else
+                         COMMITTED_FILE_BINDING_KEYS if is_committed_file else EVIDENCE_BINDING_KEYS)
         if not isinstance(row, dict) or set(row) != expected_keys:
             errors.append(f"{label} fields must be exactly path, sha256, commit for directories or path, sha256 for files")
             if isinstance(row, dict) and isinstance(row.get("path"), str):
@@ -545,6 +574,11 @@ def _validate_evidence_bindings(
                         digest_problem = None
                     elif committed is not None and committed != manifest:
                         digest_problem = f"directory binding manifest differs from commit: {path}"
+            elif is_committed_file:
+                actual, digest_problem = _committed_file_digest(root, path, row.get("commit"))
+                if digest_problem and "in shallow clone" in digest_problem:
+                    shallow_notes.append(digest_problem)
+                    digest_problem = None
             else:
                 actual, digest_problem = _evidence_digest(root, path)
             if digest_problem:
@@ -557,6 +591,8 @@ def _validate_evidence_bindings(
         if is_directory:
             normalized_row["commit"] = row.get("commit")
             normalized_row["manifest"] = row.get("manifest")
+        elif is_committed_file:
+            normalized_row["commit"] = row.get("commit")
         normalized.append(normalized_row)
     return normalized, seen_paths, invalid_paths, shallow_notes
 
