@@ -221,14 +221,27 @@ def saved_letter_claim_sources(document):
     Returns None when the letter used company context whose source sentences
     cannot all be shown, so a reviewer is never told there are no claims.
     """
-    saved = document.get("generation_context") or {}
-    snapshot = saved.get("job_snapshot") or {}
-    context = _approved_company_context(snapshot, document.get("profile_id"))
+    saved = document.get("generation_context")
+    if not isinstance(saved, dict):
+        return None
+    snapshot = saved.get("job_snapshot")
+    if snapshot is None:
+        snapshot = {}
+    elif not isinstance(snapshot, dict):
+        return None
+    try:
+        context = _approved_company_context(snapshot, document.get("profile_id"))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
     if context is None:
-        attributes = snapshot.get("attributes") or {}
+        raw_attributes = snapshot.get("attributes")
+        attributes = raw_attributes if isinstance(raw_attributes, dict) else {}
         used = saved.get("company_context") or attributes.get("approved_company_context")
         return None if used else []
-    claims = company_claim_sources(context)
+    try:
+        claims = company_claim_sources(context)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
     if context["content_origin"] == "GENERATED" and not all(c["sources"] for c in claims):
         return None
     return claims

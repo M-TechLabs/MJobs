@@ -9,11 +9,16 @@ import io
 import json
 import math
 import re
+import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from sqlalchemy import case, func, select, union
 
+from packages.domain.filesystem_bounds import (
+    FilesystemOperationTimeout,
+    bounded_filesystem_call,
+)
 from packages.persistence import models as m
 from packages.persistence import resume_workspace as _resume_workspace  # registers its table
 from packages.persistence.store import identity
@@ -33,6 +38,7 @@ from services.tracking.applications import (
 
 MAX_EXPORT_ROWS = 10_000
 MAX_EXPORT_BYTES = 5 * 1024 * 1024
+FILESYSTEM_TIMEOUT_SECONDS = 10.0
 
 _JOB_COLUMNS = (
     "id", "company", "requisition", "title", "description", "skills", "location",
@@ -496,10 +502,24 @@ def _confirmed_company_names(connection, profile_id):
 
 def _document_file_records(store, connection, profile_id, output_dir):
     """Read only checksum-verified, profile-owned user-facing document files."""
-    from services.documents.uploads import read_resume
+    from services.documents.uploads import UploadStorageTimeout, read_resume
 
-    root = Path(output_dir).resolve()
-    if root.is_symlink() or not root.is_dir():
+    deadline = time.monotonic() + FILESYSTEM_TIMEOUT_SECONDS
+
+    def bounded(fn):
+        try:
+            return bounded_filesystem_call(
+                fn, deadline=deadline, timeout_code="EXPORT_TIMEOUT",
+            )
+        except FilesystemOperationTimeout:
+            raise DataExportError("EXPORT_TIMEOUT") from None
+
+    def resolve_root():
+        resolved = Path(output_dir).resolve()
+        return resolved, resolved.is_symlink(), resolved.is_dir()
+
+    root, root_symlink, root_is_dir = bounded(resolve_root)
+    if root_symlink or not root_is_dir:
         raise DataExportError("EXPORT_FILE_UNAVAILABLE")
     records = []
     record_bytes = 2
@@ -523,8 +543,12 @@ def _document_file_records(store, connection, profile_id, output_dir):
             if len(records) >= MAX_EXPORT_ROWS:
                 raise DataExportError("EXPORT_TOO_LARGE")
             app_root = root / document["application_id"]
-            if app_root.is_symlink() or not app_root.resolve().is_relative_to(root):
-                raise DataExportError("EXPORT_FILE_UNAVAILABLE")
+
+            def validate_app_root():
+                if app_root.is_symlink() or not app_root.resolve().is_relative_to(root):
+                    raise DataExportError("EXPORT_FILE_UNAVAILABLE")
+
+            bounded(validate_app_root)
             files = document["files"] if isinstance(document["files"], dict) else {}
             checksums = document["sha256"] if isinstance(document["sha256"], dict) else {}
             for file_format in ("docx", "pdf", "txt"):
@@ -536,24 +560,30 @@ def _document_file_records(store, connection, profile_id, output_dir):
                         or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected)):
                     raise DataExportError("EXPORT_FILE_UNAVAILABLE")
                 candidate = app_root / relative
-                try:
-                    resolved = candidate.resolve(strict=True)
-                    if (not resolved.is_relative_to(app_root.resolve()) or candidate.is_symlink()
-                            or not resolved.is_file()):
-                        raise DataExportError("EXPORT_FILE_UNAVAILABLE")
-                    size = resolved.stat().st_size
-                    # Reserve room for base64 expansion and previously read files.
-                    read_limit = min(MAX_EXPORT_BYTES, ((MAX_EXPORT_BYTES - record_bytes) // 4) * 3)
-                    if size > read_limit:
-                        raise DataExportError("EXPORT_TOO_LARGE")
-                    with resolved.open("rb") as stream:
-                        content = stream.read(read_limit + 1)
-                    if len(content) > read_limit:
-                        raise DataExportError("EXPORT_TOO_LARGE")
-                except DataExportError:
-                    raise
-                except (OSError, RuntimeError, ValueError):
-                    raise DataExportError("EXPORT_FILE_UNAVAILABLE") from None
+                read_limit = min(MAX_EXPORT_BYTES, ((MAX_EXPORT_BYTES - record_bytes) // 4) * 3)
+
+                def read_generated_file():
+                    try:
+                        resolved = candidate.resolve(strict=True)
+                        if (not resolved.is_relative_to(app_root.resolve())
+                                or candidate.is_symlink()
+                                or not resolved.is_file()):
+                            raise DataExportError("EXPORT_FILE_UNAVAILABLE")
+                        size = resolved.stat().st_size
+                        # Reserve room for base64 expansion and previously read files.
+                        if size > read_limit:
+                            raise DataExportError("EXPORT_TOO_LARGE")
+                        with resolved.open("rb") as stream:
+                            content = stream.read(read_limit + 1)
+                        if len(content) > read_limit:
+                            raise DataExportError("EXPORT_TOO_LARGE")
+                        return content
+                    except DataExportError:
+                        raise
+                    except (OSError, RuntimeError, ValueError):
+                        raise DataExportError("EXPORT_FILE_UNAVAILABLE") from None
+
+                content = bounded(read_generated_file)
                 digest = hashlib.sha256(content).hexdigest()
                 if digest.casefold() != expected.casefold():
                     raise DataExportError("EXPORT_FILE_UNAVAILABLE")
@@ -580,11 +610,17 @@ def _document_file_records(store, connection, profile_id, output_dir):
             try:
                 metadata, content = read_resume(store, output_dir=output_dir,
                                                profile_id=profile_id, identifier=upload["id"],
-                                               connection=connection)
+                                               connection=connection,
+                                               deadline=deadline,
+                                               timeout_code="EXPORT_TIMEOUT")
                 # Include only verified bytes matching this export's DB snapshot.
                 if any(metadata[key] != upload[key]
                        for key in ("id", "format", "size_bytes", "sha256")):
                     raise DataExportError("EXPORT_FILE_UNAVAILABLE")
+            except UploadStorageTimeout as error:
+                if getattr(error, "code", None) == "EXPORT_TIMEOUT":
+                    raise DataExportError("EXPORT_TIMEOUT") from None
+                raise DataExportError("EXPORT_FILE_UNAVAILABLE") from None
             except Exception:
                 # Do not expose filesystem or persistence details in the API error.
                 raise DataExportError("EXPORT_FILE_UNAVAILABLE") from None

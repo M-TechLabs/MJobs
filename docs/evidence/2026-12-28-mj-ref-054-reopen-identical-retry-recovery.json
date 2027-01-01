@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-REOPEN-IDENTICAL-RETRY-RECOVERY-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T16:14:33Z",
+  "scope": "Reviewable kit recovery through ordinary reopen when an identical stale reviewed-answer retry arrives after a successful partial repair and a later unrelated valid preparation (job input change with plain preparation), preserving immutable historical manifests, separately stored answer text, stale-for-review latest artifacts and strict unresolved follow-up refusal, on exact tested source ae44f044f8124ee378d9df7fd6e0e7ad04a867f8. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "4a833be04e9293d39b66183ef11ee58d40fec361",
+    "tested_source_commit": "ae44f044f8124ee378d9df7fd6e0e7ad04a867f8",
+    "tested_source_tree": "a3154b76f727c28ecca37b9921ea01903119d295",
+    "live_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "remote_branch_before_update": "4a833be04e9293d39b66183ef11ee58d40fec361",
+    "clean_merge_projection_tree": "bd4812213e4c63e6eb6472b79a8d203ae2f76420",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-CDm9mMr0.js": {
+        "bytes": 1842655,
+        "sha256": "01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f"
+      }
+    }
+  },
+  "implemented_behavior": {
+    "service_idempotent_binding": "_idempotent_answers_bound now verifies requested entered reviewed answers against the latest manifest's bound answer export content digest, recorded manifest items and current confidence policy without requiring the export document's recorded job fingerprint to equal the current job fingerprint; latest manifest preview must still exactly equal the strict-valid persisted latest manifest and no missing-document generation may be pending. This allows an identical retry after a later unrelated valid preparation that changed job inputs (leaving artifact states stale for review) to recognize that the typed answer text is already immutably represented.",
+    "service_early_reuse": "generate_application_kit now captures the presented latest manifest when a stale expected_manifest_version request is idempotent, validates global switches and application id, and returns that immutable latest manifest directly without invoking answer export or manifest preparation, so no new manifest row, answer export document, file write or audit is created. Differing stale reviewed-answer edits still refuse 409 APPLICATION_KIT_MANIFEST_CHANGED before any export side effect; invalid expected values and requests with pending missing-document generation still refuse as before; current expected-version requests retain normal preparation behavior.",
+    "recovery_invariants": "Version 1 invalid partial readback (draft_answers + follow_up invalid) remains immutable; version 2 successful partial repair binds the reviewed answer export while follow_up remains clean missing; version 3 later unrelated valid preparation after a job title change is strict-valid with stale review-required artifacts and follow_up unresolved; ordinary reopen then identical stale retries (expected_manifest_version 1 or 2) return version 3 200 unchanged, with manifests [1,2,3], answer export versions [1,2], 3 prepare audits, exact typed answer bytes downloadable from the separately stored document, follow-up refusal 409 on invalid version 1 and 404 on unresolved versions 2 and 3, application PREPARED with no operations/attempts/submission. A differing stale edit still refuses 409.",
+    "ui_review_state": "The kit component displays the reused latest version 3 as Saved kit version 3 with Stale profile or job input review details, suppresses stale draft and missing follow-up downloads, keeps typed reviewed answer text and reviewed checked state in the editor, shows no alert, and does not refetch latest on a 200 idempotent reuse."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_identical_retry_after_partial_repair_and_unrelated_valid_prep",
+      "before_fix": "FAIL: after partial repair version 2 and later unrelated job-title plain preparation version 3, ordinary Store reopen then identical stale reviewed-answer retry with expected_manifest_version 1 or 2 returned 409 APPLICATION_KIT_MANIFEST_CHANGED instead of recovering to the latest reviewable version",
+      "after_fix": "PASS: retries for stale bases 1 and 2 both return 200 equal to version 3 with no new manifest/export/audit; manifests remain [1,2,3], answer export versions [1,2], audits 3; old versions 1 and 2 immutable; typed answer document downloads exact bytes; follow-up remains 409 on version 1 and 404 on versions 2 and 3; differing stale text returns 409; application PREPARED with no operations/attempts"
+    },
+    {
+      "test": "tests/integration/test_application_kit_manifest_postgres_465.py::test_reopened_identical_retry_after_unrelated_job_preparation_reuses_latest",
+      "before_fix": "New guarded PostgreSQL witness for ordinary reopen identical stale retry after later unrelated job preparation",
+      "after_fix": "PASS on PostgreSQL 17: stale retries expected 1 and 2 return version 3 200 idempotently after reopen; different stale text 409; manifests [1,2,3], exports [1,2], audits 3, old version readbacks exact, typed answer download exact, follow-up 409/404/404, PREPARED with no operations"
+    },
+    {
+      "test": "apps/web/src/application-kit-review.test.tsx::reuses the latest prepared manifest on an identical retry and retains typed text for review",
+      "before_fix": "New UI regression written for review-state presentation on idempotent latest reuse",
+      "after_fix": "PASS: POST expected_manifest_version 2 returns latest version 3; UI shows Saved kit version 3 and Stale profile or job input review details, hides stale draft and missing follow-up downloads, retains typed question/answer text and checked review with 1 reviewed answer, shows no alert and performs no extra latest read"
+    },
+    {
+      "test": "existing reviewed-answer/version-fence and partial repair suites",
+      "before_fix": "Existing stale differing edit, competing identical append, partial repair conflict, unresolved follow-up and repeated partial regeneration regressions",
+      "after_fix": "PASS unchanged: different stale edits still refuse 409 without extra export; identical competing append reuses version 2 with no version 3; partial repair/conflict and repeated regeneration invariants remain intact"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead ae44f044f8124ee378d9df7fd6e0e7ad04a867f8",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_identical_retry_after_partial_repair_and_unrelated_valid_prep (before fix)",
+      "result": "FAIL: 1 failed in 5.01s; identical stale retry returned 409 APPLICATION_KIT_MANIFEST_CHANGED instead of 200 (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "71 passed in 91.08s"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 69 tests passed in 35.00s"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 763 ms: typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,842.65 kB (sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f); existing >500 kB advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 16.19s"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease (12 tests across 7 application-kit browser files)",
+      "result": "12 passed in 103.76s on exact head; slot-1 claimed 2026-12-28T16:09:49Z and released test_exit=0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider; log H:/DEV/MJobs-campaign/handoffs/pr2350-ae44f044-browser.txt"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "7 passed, 6 subtests passed in 14.48s; named slot-1 claimed 2026-12-28T16:09:21Z; fixture mjobs-fixture-d21ca8228811 container eafb897fa43f0e7245fc829dd69a2665be04c4820d19670ba69253c98e584aa1 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:50955; Disposed; guard audit exit 0 and 0 bytes; slot released test_exit=0; logs H:/DEV/MJobs-campaign/handoffs/pr2350-ae44f044-pg*.txt"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit ae44f044f8124ee378d9df7fd6e0e7ad04a867f8",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 4 source files"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "apps/web/src/application-kit-review.test.tsx",
+      "services/applications/kit_manifest.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py"
+    ],
+    "excluded_paths_touched": [],
+    "excluded_note": "No #1/#148 document generator, #108 answers, #136 validation, #459 campaign, #2205 edits, held shell, supporting-documents, shared discovery, shared endpoint or unrelated inherited path changed.",
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "observed_hold_heads": {
+      "2299": "05117977e308b805777bc0f51481da30f3c80196",
+      "2269": "a22be4973abbca424adfd6c38a4ade6c6cfe6077",
+      "2019": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "2205": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5"
+    },
+    "open_prs_before_update": 54,
+    "publication_capacity": 64,
+    "pr_2205_ordering_boundary": "Held PR #2205 and all #2205 paths were left untouched; kit_manifest changes only kit-local preparation/regeneration eligibility and idempotent stale-request reuse."
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

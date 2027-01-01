@@ -13,6 +13,20 @@ from services.applications.adapters.breezy import (
 from services.applications.form_analysis import analyze_controls
 
 
+def _browser_executable(playwright):
+    executable = Path(playwright.chromium.executable_path)
+    if not executable.is_file():
+        candidates = (
+            Path("C:/Program Files/Google/Chrome/Application/chrome.exe"),
+            Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
+            Path("/usr/bin/chromium"), Path("/usr/bin/chromium-browser"),
+            Path("/usr/bin/google-chrome"),
+        )
+        executable = next((candidate for candidate in candidates
+                           if candidate.is_file()), None)
+    return executable
+
+
 class BreezyApplicationAdapterTests(unittest.TestCase):
     def setUp(self):
         self.adapter = BreezyApplicationAdapter()
@@ -367,16 +381,7 @@ class BreezyApplicationAdapterTests(unittest.TestCase):
         )
 
         with sync_playwright() as playwright:
-            executable = Path(playwright.chromium.executable_path)
-            if not executable.is_file():
-                candidates = (
-                    Path("C:/Program Files/Google/Chrome/Application/chrome.exe"),
-                    Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
-                    Path("/usr/bin/chromium"), Path("/usr/bin/chromium-browser"),
-                    Path("/usr/bin/google-chrome"),
-                )
-                executable = next((candidate for candidate in candidates
-                                   if candidate.is_file()), None)
+            executable = _browser_executable(playwright)
             if executable is None or not executable.is_file():
                 self.skipTest("No local Chromium-compatible browser is installed")
             browser = playwright.chromium.launch(
@@ -488,6 +493,19 @@ class BreezyApplicationAdapterTests(unittest.TestCase):
                             self.assertIs(control_state[0]["user_editable"], False)
                             self.assertEqual(analysis["status"], "UNKNOWN")
                             self.assertEqual(analysis["fields"], [])
+                            self.assertTrue(
+                                self.adapter.requires_human_review(analysis)
+                            )
+                            self.assertNotIn(
+                                "synthetic-private-value", repr(analysis),
+                            )
+                            continue
+                        if name == "disabled":
+                            self.assertEqual(analysis, {
+                                "status": "UNKNOWN",
+                                "reason": "NO_FORM_CONTROLS",
+                                "fields": [],
+                            })
                             self.assertTrue(
                                 self.adapter.requires_human_review(analysis)
                             )
@@ -957,6 +975,91 @@ class BreezyApplicationAdapterTests(unittest.TestCase):
                 self.assertNotIn(
                     "synthetic-private-value", repr(large_dom_covered_label),
                 )
+            finally:
+                browser.close()
+
+    def test_real_dom_shared_metadata_preserves_ownership_disabled_and_duplicate_gates(self):
+        from services.applications.form_analysis import analyze_form_page
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is unavailable")
+
+        cases = (
+            (
+                "first-legend-and-active",
+                '<form id="application"><fieldset disabled><legend>'
+                '<input id="first" name="first" type="text" aria-label="First">'
+                '</legend><input id="blocked" name="blocked" type="text" '
+                'aria-label="Blocked"></fieldset>'
+                '<input id="active" name="active" type="text" aria-label="Active">'
+                "</form>",
+                "PASS", None, ["first", "active"], [False, False],
+            ),
+            (
+                "disabled-only",
+                '<form id="application"><input id="blocked" name="blocked" '
+                'type="text" aria-label="Blocked" disabled></form>',
+                "UNKNOWN", "NO_FORM_CONTROLS", [], [],
+            ),
+            (
+                "external-owned",
+                '<form id="application"><input id="inside" name="inside" '
+                'type="text" aria-label="Inside"></form>'
+                '<input id="external" name="external" type="text" '
+                'aria-label="External" form="application">',
+                "PASS", None, ["inside", "external"], [False, False],
+            ),
+            (
+                "foreign-owner",
+                '<form id="application"><input id="inside" name="inside" '
+                'type="text" aria-label="Inside"></form>'
+                '<input id="foreign" name="foreign" type="text" '
+                'aria-label="Foreign" form="missing">',
+                "UNKNOWN", "AMBIGUOUS_CONTROL_IDENTITY", ["inside"], [True],
+            ),
+            (
+                "duplicate-control-ids",
+                '<form id="application"><input id="duplicate" name="first" '
+                'type="text" aria-label="First"><input id="duplicate" '
+                'name="second" type="text" aria-label="Second"></form>',
+                "UNKNOWN", "AMBIGUOUS_CONTROL_IDENTITY",
+                ["duplicate", "duplicate"], [True, True],
+            ),
+            (
+                "duplicate-form-id",
+                '<div id="application"></div><form id="application">'
+                '<input id="inside" name="inside" type="text" '
+                'aria-label="Inside"></form>',
+                "UNKNOWN", "AMBIGUOUS_FORM", [], [],
+            ),
+        )
+        with sync_playwright() as playwright:
+            executable = _browser_executable(playwright)
+            if executable is None or not executable.is_file():
+                self.skipTest("No local Chromium-compatible browser is installed")
+            browser = playwright.chromium.launch(
+                headless=True, executable_path=str(executable),
+            )
+            try:
+                page = browser.new_page()
+                for name, markup, status, reason, ids, ambiguous in cases:
+                    with self.subTest(case=name):
+                        page.set_content(
+                            f"<!doctype html><html><body>{markup}</body></html>",
+                            wait_until="load",
+                        )
+                        result = analyze_form_page(page)
+                        self.assertEqual(result["status"], status)
+                        self.assertEqual(result.get("reason"), reason)
+                        fields = result.get("fields", [])
+                        self.assertEqual(
+                            [field.get("id") for field in fields], ids,
+                        )
+                        self.assertEqual(
+                            [field.get("ambiguous") for field in fields],
+                            ambiguous,
+                        )
             finally:
                 browser.close()
 

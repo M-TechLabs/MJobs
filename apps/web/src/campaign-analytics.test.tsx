@@ -75,6 +75,26 @@ beforeEach(() => {vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);});
 afterEach(() => {if (root) act(() => root!.unmount()); document.body.innerHTML = ''; root = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks();});
 
 describe('CampaignAnalytics', () => {
+  it('shows daily funnel activity and distinguishes unavailable counts from zero', async () => {
+    const base = report('profile-a');
+    const campaign = base.campaigns[0];
+    const request = vi.fn(async () => report('profile-a', {campaigns: [{...campaign,
+      qualified_matches: 1,
+      time_series: [
+        {date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 2, known_new_jobs: 0,
+          discovered_jobs: 0, qualified_matches: 1, applications: 2, responses: 1,
+          interviews: 1, offers: 0, rejections: 0, withdrawals: 0},
+        {date: '2026-01-03', search_runs: 0, runs_with_new_job_counts: 0, known_new_jobs: 0,
+          discovered_jobs: null},
+      ],
+    }]}));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request}/>);
+    const daily = host.querySelector('[aria-label="Daily campaign event totals"]')!;
+    expect(daily.textContent).toContain('Daily campaign activity (UTC)');
+    expect(daily.textContent).toContain('Qualified matches: 1; applications: 2; responses: 1; interviews: 1; offers: 0');
+    expect(daily.textContent).toContain('0 known jobs, total unknown');
+    expect(daily.textContent).toContain('applications: unavailable');
+  });
   it('requests the exact encoded profile and selected UTC window', async () => {
     const request = vi.fn(async () => report('profile/a', {window: {start_at: '2026-01-01T00:00:00.000000+00:00', end_at: '2026-02-01T00:00:00.000000+00:00'}}));
     await mount(<CampaignAnalytics profileId="profile/a" startAt="2026-01-01T00:00:00Z" endAt="2026-02-01T00:00:00Z" request={request}/>);
@@ -281,20 +301,20 @@ describe('CampaignAnalytics', () => {
           event_id: 'response-1', campaign_configuration_version: configVersion,
           application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
           kind: 'RECRUITER_CONTACT', occurred_at: '2026-10-10T09:00:00.000000+00:00',
-          attribution: 'USER_REPORTED',
+          attribution: 'USER_REPORTED', target: 'REAL',
         }],
         interviews: [{
           event_id: 'interview-1', campaign_configuration_version: configVersion,
           application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
           kind: 'INTERVIEW', occurred_at: '2026-10-11T09:00:00.000000+00:00',
-          attribution: 'USER_REPORTED',
+          attribution: 'USER_REPORTED', target: 'REAL',
         }],
         outcomes: {
           offers: [{
             event_id: 'offer-1', campaign_configuration_version: configVersion,
             application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
             kind: 'OFFER', occurred_at: '2026-10-12T09:00:00.000000+00:00',
-            attribution: 'USER_REPORTED',
+            attribution: 'USER_REPORTED', target: 'REAL',
           }],
           rejections: [],
           withdrawals: [],
@@ -314,6 +334,8 @@ describe('CampaignAnalytics', () => {
     expect(host.textContent).toContain('Sample sizes: 2 campaign match batches; 12 raw application events deduplicated to 3.');
     expect(host.textContent).toContain('Observational rates: qualified 50.0% (1/2), response 50.0% (1/2), interview 50.0% (1/2), unknown outcome 50.0% (1/2).');
     expect(host.textContent).toContain('Campaign attribution includes explicit downstream lineage records.');
+    expect(host.textContent).not.toContain('Local-only mock');
+    expect(host.textContent).not.toContain('breakdown unavailable');
     const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
     expect(chart.querySelector('[data-stage="qualified_matches"]')?.getAttribute('data-count')).toBe('1');
     expect(chart.querySelector('[data-stage="applications"]')?.getAttribute('data-count')).toBe('2');
@@ -338,6 +360,248 @@ describe('CampaignAnalytics', () => {
 
     await act(async () => {fireEvent.click(chart.querySelector('[data-stage="unknown"]')!);});
     expect(drill.textContent).toContain('Showing 7 of 7 deduplicated records.');
+  });
+  it('labels local-only mock applications and events in a mixed fixture and real breakdown', async () => {
+    const base = report('profile-a').campaigns[0];
+    const configVersion = `sha256:${'b'.repeat(64)}`;
+    const application = (applicationId: string, target: string) => ({
+      application_id: applicationId, job_id: `job-${applicationId}`,
+      created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+      target, lineage_status: 'ATTRIBUTED' as const,
+      campaign_configuration_version: configVersion,
+    });
+    const event = (eventId: string, applicationId: string, kind: string, target: string) => ({
+      event_id: eventId, application_id: applicationId,
+      record_kind: 'PIPELINE_STATUS' as const, kind,
+      occurred_at: '2026-10-10T09:00:00.000000+00:00',
+      attribution: 'USER_REPORTED', target, campaign_configuration_version: configVersion,
+    });
+    const mixed: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      qualified_matches: 1,
+      applications: 3,
+      responses: 2,
+      interviews: 1,
+      outcomes: {offers: 2, rejections: 0, withdrawals: 0, unknown: 1},
+      local_only: {
+        applications: 2, responses: 1, interviews: 0,
+        outcomes: {offers: 1, rejections: 0, withdrawals: 0, unknown: 1},
+      },
+      sample_sizes: {
+        ...base.sample_sizes, match_batches: 1, match_results: 1,
+        applications: 3, raw_application_events: 6,
+        deduplicated_application_events: 6, outcome_unknown: 1,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        qualified_matches: [{job_id: 'job-q1', evaluated_at: '2026-10-08T10:00:00.000000+00:00', score: 80}],
+        applications: [
+          application('app-real', 'REAL'),
+          application('app-mock', 'MOCK'),
+          application('app-mock-unknown', 'MOCK'),
+        ],
+        responses: [
+          event('response-real', 'app-real', 'RECRUITER_CONTACT', 'REAL'),
+          event('response-mock', 'app-mock', 'RECRUITER_CONTACT', 'MOCK'),
+        ],
+        interviews: [event('interview-real', 'app-real', 'INTERVIEW', 'REAL')],
+        outcomes: {
+          offers: [
+            event('offer-real', 'app-real', 'OFFER', 'REAL'),
+            event('offer-mock', 'app-mock', 'OFFER', 'MOCK'),
+          ],
+          rejections: [], withdrawals: [],
+          unknown: [application('app-mock-unknown', 'MOCK')],
+        },
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [mixed]})}/>);
+    expect(host.textContent).toContain('Applications: 3; responses: 2; interviews: 1; outcomes: 2 offers, 0 rejections, 0 withdrawals, 1 unknown.');
+    expect(host.textContent).toContain(
+      'Local-only mock records included in these totals and rates (not real employer outcomes): 2 applications, 1 response, 0 interviews, 1 offer, 0 rejections, 0 withdrawals, 1 unknown outcome.');
+    expect(host.textContent).toContain(
+      'Observational rates: qualified 100.0% (1/1), response 66.7% (2/3), interview 33.3% (1/3), unknown outcome 33.3% (1/3).');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).toContain('2 local-only mock');
+    expect(chart.querySelector('[data-stage="responses"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="offers"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="interviews"]')?.textContent).not.toContain('local-only mock');
+    expect(chart.querySelector('[data-stage="qualified_matches"]')?.textContent).not.toContain('local-only mock');
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    const items = Array.from(drill.querySelectorAll('li'));
+    const findItem = (fragment: string) => items.find(item => item.textContent?.includes(fragment));
+    expect(findItem('Application · app-real')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Application · app-mock ·')?.textContent).toContain('Local-only mock');
+    expect(findItem('Application · app-mock-unknown')?.textContent).toContain('Local-only mock');
+    expect(findItem('Response · app-real')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Response · app-mock')?.textContent).toContain('Local-only mock');
+    expect(findItem('Interview · app-real')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Offer · app-real')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Offer · app-mock')?.textContent).toContain('Local-only mock');
+    expect(findItem('Unknown outcome · app-mock-unknown')?.textContent).toContain('Local-only mock');
+  });
+  it('labels external-reported targets distinctly and keeps them out of local-only mock counts', async () => {
+    const base = report('profile-a').campaigns[0];
+    const application = (applicationId: string, target: string) => ({
+      application_id: applicationId, job_id: `job-${applicationId}`,
+      created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+      target, lineage_status: 'ATTRIBUTED' as const,
+      campaign_configuration_version: null,
+    });
+    const event = (eventId: string, applicationId: string, kind: string, target: string) => ({
+      event_id: eventId, application_id: applicationId,
+      record_kind: 'PIPELINE_STATUS' as const, kind,
+      occurred_at: '2026-10-10T09:00:00.000000+00:00',
+      attribution: target === 'EXTERNAL_REPORTED' ? 'EXTERNAL_USER_REPORTED' : 'USER_REPORTED',
+      target, campaign_configuration_version: null,
+    });
+    const mixed: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 3, responses: 2, interviews: 0,
+      outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 3},
+      sample_sizes: {
+        ...base.sample_sizes, applications: 3, raw_application_events: 2,
+        deduplicated_application_events: 2, outcome_unknown: 3,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [
+          application('app-real', 'REAL'),
+          application('app-mock', 'MOCK'),
+          application('app-external', 'EXTERNAL_REPORTED'),
+        ],
+        responses: [
+          event('response-mock', 'app-mock', 'RECRUITER_CONTACT', 'MOCK'),
+          event('response-external', 'app-external', 'RECRUITER_CONTACT', 'EXTERNAL_REPORTED'),
+        ],
+        outcomes: {
+          offers: [], rejections: [], withdrawals: [],
+          unknown: [
+            application('app-real', 'REAL'),
+            application('app-mock', 'MOCK'),
+            application('app-external', 'EXTERNAL_REPORTED'),
+          ],
+        },
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [mixed]})}/>);
+    const text = host.textContent || '';
+    expect(text).toContain(
+      'Local-only mock records included in these totals and rates (not real employer outcomes): 1 application, 1 response, 0 interviews, 0 offers, 0 rejections, 0 withdrawals, 1 unknown outcome.');
+    expect(text).not.toContain('breakdown unavailable');
+    expect(text).not.toContain('Target not recorded');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="responses"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).toContain('1 local-only mock');
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    const items = Array.from(drill.querySelectorAll('li'));
+    const findItem = (fragment: string) => items.find(item => item.textContent?.includes(fragment));
+    expect(findItem('Application · app-real')?.textContent).not.toContain('Externally reported');
+    expect(findItem('Application · app-real')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Application · app-mock ·')?.textContent).toContain('Local-only mock');
+    expect(findItem('Application · app-external')?.textContent).toContain('Externally reported');
+    expect(findItem('Application · app-external')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Response · app-mock')?.textContent).toContain('Local-only mock');
+    expect(findItem('Response · app-external')?.textContent).toContain('Externally reported');
+    expect(findItem('Response · app-external')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Unknown outcome · app-external')?.textContent).toContain('Externally reported');
+    expect(findItem('Unknown outcome · app-external')?.textContent).not.toContain('Local-only mock');
+  });
+  it('marks local-only breakdown unavailable for legacy withdrawal events without a target', async () => {
+    const base = report('profile-a').campaigns[0];
+    const legacy: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 1,
+      outcomes: {offers: 0, rejections: 0, withdrawals: 1, unknown: 0},
+      sample_sizes: {
+        ...base.sample_sizes, applications: 1, raw_application_events: 1,
+        deduplicated_application_events: 1,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [{
+          application_id: 'app-real', job_id: 'job-real',
+          created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+          target: 'REAL', lineage_status: 'ATTRIBUTED',
+          campaign_configuration_version: null,
+        }],
+        outcomes: {
+          offers: [], rejections: [],
+          withdrawals: [{
+            event_id: 'legacy-withdrawal', application_id: 'app-real',
+            record_kind: 'PIPELINE_STATUS', kind: 'WITHDRAWN',
+            occurred_at: '2026-10-10T09:00:00.000000+00:00',
+            attribution: 'USER_REPORTED', campaign_configuration_version: null,
+          }],
+          unknown: [],
+        },
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [legacy]})}/>);
+    expect(host.textContent).toContain(
+      'Local-only mock breakdown unavailable: some legacy records do not record a target.');
+    expect(host.textContent).not.toContain('records included in these totals');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="withdrawals"]')?.textContent).not.toContain('local-only mock');
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    const withdrawal = Array.from(drill.querySelectorAll('li'))
+      .find(item => item.textContent?.includes('Withdrawal · app-real'));
+    expect(withdrawal?.textContent).toContain('Target not recorded');
+    expect(withdrawal?.textContent).not.toContain('Local-only mock');
+    expect(drill.textContent).not.toContain('records included in these totals');
+  });
+  it('marks absent local-only breakdown unavailable for capped rows and keeps authoritative counts', async () => {
+    const base = report('profile-a').campaigns[0];
+    const application = {
+      application_id: 'app-real', job_id: 'job-real',
+      created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+      target: 'REAL', lineage_status: 'ATTRIBUTED' as const,
+      campaign_configuration_version: null,
+    };
+    const truncated: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 501,
+      outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 501},
+      sample_sizes: {...base.sample_sizes, applications: 501, outcome_unknown: 501},
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [application],
+        outcomes: {offers: [], rejections: [], withdrawals: [], unknown: [application]},
+        truncated: true,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [truncated]})}/>);
+    expect(host.textContent).toContain(
+      'Local-only mock breakdown unavailable: capped drill-through rows are incomplete.');
+    expect(host.textContent).not.toContain('records included in these totals');
+    let chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).not.toContain('local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).not.toContain('local-only mock');
+
+    const authoritative: CampaignAnalyticsReport['campaigns'][number] = {
+      ...truncated,
+      local_only: {
+        applications: 3, responses: 0, interviews: 0,
+        outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 2},
+      },
+    };
+    await act(async () => {root!.render(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [authoritative]})}/>);});
+    await act(async () => {});
+    expect(host.textContent).not.toContain('breakdown unavailable');
+    expect(host.textContent).toContain(
+      'Local-only mock records included in these totals and rates (not real employer outcomes): 3 applications, 0 responses, 0 interviews, 0 offers, 0 rejections, 0 withdrawals, 2 unknown outcomes.');
+    chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).toContain('3 local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).toContain('2 local-only mock');
   });
   it('does not present cross-window stage events as ratios of in-window applications', async () => {
     const base = report('profile-a').campaigns[0];

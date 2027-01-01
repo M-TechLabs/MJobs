@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-REVIEWED-ANSWER-OWNERSHIP-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T12:57:09Z",
+  "scope": "Kit-local reviewed-answer ownership fix and mounted restart/readback regression on exact tested source 85204f3c16d180de19d7310add36a40a5035d569. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "starting_head": "168fb1efb004f73a54492408dd1be63fcbc4b1d3",
+    "tested_source_commit": "85204f3c16d180de19d7310add36a40a5035d569",
+    "tested_source_tree": "089bca9a1f2647ed281f351ab9b7470770c32937",
+    "protected_main_at_dispatch": "c12568c809948de3e22c791e58b0e5cd004dda6f",
+    "live_main_at_verification": "8cdb6f40857610f7ea06def7b647aec585210f02",
+    "live_main_at_publication_check": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "clean_merge_projection_tree": "21f50e38b8111a3f9344214ec2a16bc32d83cab9",
+    "clean_merge_projection_tree_at_publication_check": "35dfe75f2b4eddcc2cf21d3450f9375059e3133e",
+    "preserved_2323_ancestors": [
+      "d68db3a3ddf6a00ece2f2b38792f8cac9d6457be",
+      "6302c0534fa1046924a0557e642279f23de4452c",
+      "2d73278c23a8459729c17784c3c8fb5dc8de55c0",
+      "d60f84de21ee48bef998c1b1a9ff1dbb68740741",
+      "d97207e9fd76a8ef67642273e03cec678bcfecc2",
+      "cf356f075",
+      "c65fccbf9"
+    ],
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-DNz5nS11.js": {
+        "bytes": 1841987,
+        "sha256": "56392d2af32774a0e5bcfdb058cf00895e4d6e135fc6accf36a6f0eaefe5da8b"
+      }
+    }
+  },
+  "red_green_regressions": [
+    {
+      "test": "ignores a late kit answer binding readback after the selected application changes",
+      "before_fix": "FAIL: the late first-application binding readback set the binding and appended a reviewed-answer draft to the second application",
+      "after_fix": "PASS"
+    },
+    {
+      "test": "does not prepare the previous application after selection changes during revision readback",
+      "before_fix": "FAIL: the pending prepare fresh-revision readback for the previous application issued a late POST to that application after selection changed",
+      "after_fix": "PASS"
+    },
+    {
+      "test": "requires a fresh answer review when the server rejects changed kit inputs",
+      "before_fix": "FAIL: after 409 APPLICATION_KIT_INPUTS_CHANGED the draft remained checked and Prepare still promised the reviewed answer",
+      "after_fix": "PASS"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead 85204f3c16d180de19d7310add36a40a5035d569",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_manifest_465.py tests/unit/test_application_kit_manifest_route_465.py tests/unit/test_application_kit_binding_integrity_465.py tests/unit/test_application_kit_durable_paths_465.py tests/unit/test_application_kit_generation_465.py tests/unit/test_application_kit_generation_rejection_465.py tests/unit/test_application_kit_historical_recovery_465.py tests/unit/test_application_kit_body_lineage_465.py tests/unit/test_application_kit_reopen_465.py tests/unit/test_application_kit_reviewed_answer_binding_465.py tests/integration/test_application_kit_manifest_migration_465.py",
+      "result": "57 passed in 65.73s"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run src/application-kit-review.test.tsx src/application-kit-review-interactions.test.tsx src/application-kit-review-controls.test.tsx src/application-kit-generation-failure.test.tsx src/application-kit-readback-recovery.test.tsx src/application-answer-matching-root-retry.test.tsx",
+      "result": "6 files, 64 tests passed in 34.99s (3 new ownership regressions failed before the fix)"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 451 ms: typecheck and Vite production build; index-DNz5nS11.js 1,841.98 kB; existing >500 kB chunk advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 17.46s"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit 85204f3c16d180de19d7310add36a40a5035d569",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 3 source files"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease: python -m pytest -q -rs -p no:cacheprovider tests/browser/test_application_kit_manifest_465.py tests/browser/test_application_kit_downloads_465.py tests/browser/test_application_kit_download_failures_465.py tests/browser/test_application_kit_prepare_recovery_465.py tests/browser/test_application_kit_readback_recovery_465.py tests/browser/test_application_kit_durable_reopen_465.py tests/browser/test_application_kit_reviewed_answers_465.py",
+      "result": "8 passed in 64.72s on exact head; named slot-1 claimed at 2026-12-28T12:52:43Z and released with test_exit=0; per-test temporary SQLite and ephemeral loopback ports; MJOBS_465_SCREENSHOT_DIR unset; no containers/Redis/live provider; retained reviewed-answers fixture only under gitignored test-tmp"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "4 passed, 6 subtests passed in 9.39s; named slot-1 claimed at 2026-12-28T12:54:19Z; fixture mjobs-fixture-8021c87d623c container 3ca116341c07e1181335d15a46756da58cc0ee74c923e008660179d815e2ef77 image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:43755; Disposed; guard audit exit 0 and empty; private application_kit_465_* schemas dropped; slot released test_exit=0"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "apps/web/src/application-kit-review.tsx",
+      "apps/web/src/application-kit-review.test.tsx",
+      "tests/browser/test_application_kit_reviewed_answers_465.py"
+    ],
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "company_workspace_391_source_paths_identical_vs_live_main": true,
+    "pr_2299_path_overlap_with_branch": [],
+    "held_answer_pr_2205_paths_touched_by_slice": [],
+    "overlap_note": "Existing branch overlap with held PR #2205 in services/applications/kit_manifest.py and with draft PR #1964 in kit files predates this slice; this slice changed only kit-local UI/test paths. PR #2205, PR #1964, #391 and #2299 branches were left untouched."
+  },
+  "remaining_gates": [
+    "Normal non-force push to existing canonical PR #2350 branch and PR body update with the exact new head",
+    "Hosted PR CI secret scan and CI / required on the published exact head",
+    "Fresh independent non-author exact GO on the exact published head (earlier GO does not cover changed candidate bytes)",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external submission remains OFF"
+  ]
+}

@@ -122,6 +122,50 @@ class AdvisorCompanyReportTests(unittest.TestCase):
         self.assertEqual(other_profile.status_code, 200, other_profile.text)
         self.assertEqual(other_profile.json()["companies"], [])
 
+    def test_reopened_report_keeps_same_company_milestones_scoped_after_profile_revision(self):
+        other_application_id = prepare(self.store, self.job_id, "other", self.root)
+        company_id = self.store.jobs("fixture")[0]["company_id"]
+        previous_version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id.in_([self.application_id, other_application_id])
+            ).values(created_at="2026-01-02T12:00:00Z"))
+
+        with patch("services.tracking.applications.now", return_value="2026-01-03T10:00:00Z"):
+            set_application_pipeline_status(
+                self.store, "fixture", self.application_id, "INTERVIEW", "first-interview")
+            set_application_pipeline_status(
+                self.store, "fixture", self.application_id, "INTERVIEW", "repeated-interview")
+            set_application_pipeline_status(
+                self.store, "other", other_application_id, "OFFER", "other-offer")
+
+        self.store.save_profile({**PROFILE, "name": "Revised Fixture Profile"},
+                                expected_version=previous_version)
+        self.assertNotEqual(self.store.profile("fixture")["version"], previous_version)
+        self.client.close()
+        self.store.engine.dispose()
+
+        reopened = Store(f"sqlite:///{(self.root / 'report.db').as_posix()}")
+        try:
+            with TestClient(create_app(reopened, "http://127.0.0.1:1", self.root,
+                                       operation_mode="FIXTURE")) as client:
+                for profile_id, milestone in (("fixture", "INTERVIEW"), ("other", "OFFER")):
+                    with self.subTest(profile=profile_id):
+                        response = client.get(
+                            f"/profiles/{profile_id}/advisor/company-report",
+                            params={"start_date": "2026-01-01", "end_date": "2026-01-07"},
+                        )
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(response.json()["companies"], [{
+                            "company_id": company_id,
+                            "company": self.company,
+                            "applications_created": 1,
+                            "milestone_application_count": 1,
+                            "milestones": {milestone: 1},
+                        }])
+        finally:
+            reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

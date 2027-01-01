@@ -32,6 +32,14 @@ from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.public_client import (
     PublicCompanyClient, PublicFetchError, HTTPStatusError as PublicHTTPStatusError,
 )
+from services.discovery.sources.strategy_decision import (
+    configured_browser_fallback,
+    decide_source_collection,
+    default_strategy_precedence_order,
+    feed_strategy_candidate,
+    reconcile_source_collection,
+    saved_decision_from_source_metadata,
+)
 from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
@@ -50,6 +58,8 @@ _MAX_LINKED_CAREER_PAGES = 5
 # machine_readable_job_endpoints exposes at most one reviewed external
 # documentation URL per page; verify it at most once per discovery operation.
 _MAX_FEED_DOCUMENTATION_FETCHES = 1
+_MAX_APPROVED_REPLACEMENT_LINKS = 256
+_MAX_APPROVED_REPLACEMENT_VISITS = 1024
 _DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
@@ -353,11 +363,484 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
     }
 
 
+def _recover_saved_strategy_decision(
+    store, *, previous_decision, operation_id, preserve_source_id,
+    monitored_operation, profile_id=None, profile_version=None,
+):
+    """Recover a prior source selection from existing persisted metadata."""
+    if previous_decision is not None:
+        return previous_decision
+    lookup_operation_id = operation_id
+    if (lookup_operation_id is None
+            and isinstance(monitored_operation, MonitoredOperationContext)):
+        lookup_operation_id = monitored_operation.operation_id
+    if (lookup_operation_id is None and preserve_source_id is None
+            and monitored_operation is None):
+        return None
+    with store.engine.connect() as connection:
+        params = {}
+        operation_entity_id = None
+        if isinstance(lookup_operation_id, str) and lookup_operation_id:
+            operation_row = connection.execute(select(
+                m.operations.c.entity_id, m.operations.c.params,
+            ).where(
+                m.operations.c.id == lookup_operation_id)).mappings().one_or_none()
+            if operation_row is not None:
+                operation_entity_id = operation_row["entity_id"]
+                if isinstance(operation_row["params"], dict):
+                    params = operation_row["params"]
+        identity_fields = (
+            "company_id", "provider", "tenant", "endpoint", "career_url",
+            "collection_strategy", "collector_source_id",
+        )
+
+        def metadata_matches(metadata, source):
+            if not isinstance(metadata, dict) or not isinstance(source, dict):
+                return False
+            if "company_id" not in metadata or "company_id" not in source:
+                return False
+            return all(
+                key not in metadata or key not in source
+                or metadata[key] == source[key]
+                for key in identity_fields
+            )
+
+        def load_source(source_id):
+            if not isinstance(source_id, str) or not source_id:
+                return None
+            row = connection.execute(select(
+                m.company_sources.c.id,
+                m.company_sources.c.company_id,
+                m.company_sources.c.provider,
+                m.company_sources.c.tenant,
+                m.company_sources.c.endpoint,
+                m.company_sources.c.career_url,
+                m.company_sources.c.collection_strategy,
+                m.company_sources.c.collector_source_id,
+                m.company_sources.c.enabled,
+            ).where(m.company_sources.c.id == source_id)).mappings().one_or_none()
+            return dict(row) if row is not None else None
+
+        def terminal_route_supported(source):
+            provider = source.get("provider")
+            provider = (
+                provider.strip().casefold()
+                if isinstance(provider, str) else None
+            )
+            strategy = source.get("collection_strategy")
+            strategy = strategy.strip().upper() if isinstance(strategy, str) else None
+            if strategy in {"API", "PUBLIC_API"}:
+                contract = public_ats_provider_contract(provider)
+                if contract is None:
+                    return False
+                collector_id = source.get("collector_source_id")
+                if collector_id:
+                    collector = connection.execute(select(
+                        m.job_sources.c.enabled,
+                        m.job_sources.c.provider,
+                        m.job_sources.c.tenant,
+                        m.job_sources.c.strategy,
+                    ).where(
+                        m.job_sources.c.id == collector_id,
+                    )).mappings().one_or_none()
+                    if (collector is None or not collector["enabled"]
+                            or collector["provider"] != provider
+                            or collector["tenant"] != source.get("tenant")
+                            or collector["strategy"] != "API"):
+                        return False
+                try:
+                    from services.discovery.sources.registry import (
+                        DEFAULT_SOURCE_ADAPTER_REGISTRY,
+                    )
+                    endpoint = contract.build_endpoint(
+                        source.get("tenant"), DEFAULT_SOURCE_ADAPTER_REGISTRY,
+                    )
+                except (ValueError, TypeError, KeyError):
+                    return False
+                return source.get("endpoint") == endpoint
+            if strategy == "BROWSER":
+                return provider == "browser"
+            if strategy == "ACCESSIBILITY":
+                return provider == "accessibility"
+            if strategy in {
+                "FEED", "RSS", "PUBLIC_JSON", "STRUCTURED_JSON",
+                "PUBLIC_HTML", "HTML", "SEARCH_PAGE",
+            }:
+                if source.get("collector_source_id"):
+                    return False
+                if source.get("tenant") != source.get("company_id"):
+                    return False
+                if provider == "rss" and strategy in {"RSS", "FEED"}:
+                    return True
+                if provider == "json_feed" and strategy in {
+                    "PUBLIC_JSON", "STRUCTURED_JSON", "FEED",
+                }:
+                    return True
+                if provider == "structured_html" and strategy in {
+                    "PUBLIC_HTML", "HTML", "SEARCH_PAGE",
+                }:
+                    return source.get("endpoint") == source.get("career_url")
+            return False
+
+        def approval_rows(source_id):
+            return connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == source_id,
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
+            ).order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+            )).mappings().all()
+
+        def approval_scope_allows(payload):
+            approval_profile = payload.get("profile_id")
+            approval_version = payload.get("profile_version")
+            if approval_profile is None and approval_version is None:
+                return True
+            if not isinstance(approval_profile, str) or not approval_profile:
+                return False
+            if scope_profile_id is None or approval_profile != scope_profile_id:
+                return False
+            if (scope_profile_version is not None
+                    and approval_version is not None
+                    and approval_version != scope_profile_version):
+                return False
+            if approval_version is not None and not isinstance(
+                approval_version, str,
+            ):
+                return False
+            return True
+
+        def approved_successor(source_id, company_id):
+            initial_rows = approval_rows(source_id)
+            if not initial_rows:
+                return None, "none"
+            queue = [(source_id, 0)]
+            visited = {source_id}
+            terminals = []
+            root_applicable = False
+            visits = 0
+            position = 0
+            while position < len(queue):
+                current_id, depth = queue[position]
+                position += 1
+                visits += 1
+                if visits > _MAX_APPROVED_REPLACEMENT_VISITS:
+                    return None, "invalid"
+                rows = approval_rows(current_id)
+                current = load_source(current_id)
+                applicable = False
+                children = []
+                for row in rows:
+                    payload = row["payload"]
+                    if not isinstance(payload, dict):
+                        applicable = True
+                        continue
+                    if payload.get("company_source_id") not in (None, current_id):
+                        applicable = True
+                        continue
+                    if not approval_scope_allows(payload):
+                        continue
+                    replacement_id = payload.get("replacement_source_id")
+                    if (not isinstance(replacement_id, str)
+                            or not replacement_id):
+                        applicable = True
+                        continue
+                    if replacement_id in visited:
+                        applicable = True
+                        continue
+                    candidate = load_source(replacement_id)
+                    if (candidate is not None
+                            and candidate["company_id"] != company_id):
+                        continue
+                    applicable = True
+                    children.append(replacement_id)
+                if current_id == source_id and applicable:
+                    root_applicable = True
+                if not rows or not applicable:
+                    if (current_id != source_id and current is not None
+                            and current["enabled"]
+                            and current["company_id"] == company_id):
+                        terminals.append(current)
+                    continue
+                if depth >= _MAX_APPROVED_REPLACEMENT_LINKS:
+                    continue
+                for replacement_id in children:
+                    if replacement_id in visited:
+                        continue
+                    visited.add(replacement_id)
+                    queue.append((replacement_id, depth + 1))
+            if not terminals:
+                if not root_applicable:
+                    return None, "none"
+                return None, "invalid"
+            ranked = []
+            for terminal in terminals:
+                if not terminal_route_supported(terminal):
+                    continue
+                try:
+                    decision = saved_decision_from_source_metadata(
+                        terminal, confirmed_source=terminal,
+                    )
+                except ValueError:
+                    continue
+                if decision is None:
+                    continue
+                selected = decision.get("selected") or {}
+                order = selected.get("precedence_order")
+                ranked.append((
+                    order if isinstance(order, int) else 99,
+                    terminal["id"], terminal,
+                ))
+            if not ranked:
+                return None, "invalid"
+            ranked.sort(key=lambda item: (item[0], item[1]))
+            return ranked[0][2], "approved"
+
+        contexts = []
+
+        def consider(kind, source_id, metadata, request_company_id=None):
+            if not isinstance(source_id, str) or not source_id:
+                return
+            source = load_source(source_id)
+            if source is not None:
+                if (operation_entity_id is not None
+                        and source["company_id"] != operation_entity_id):
+                    return
+                if (request_company_id is not None
+                        and source["company_id"] != request_company_id):
+                    return
+            elif (operation_entity_id is not None and request_company_id is not None
+                    and operation_entity_id != request_company_id):
+                return
+            if metadata is not None:
+                if not isinstance(metadata, dict):
+                    return
+                metadata_company = metadata.get("company_id")
+                if not isinstance(metadata_company, str) or not metadata_company:
+                    return
+                if (operation_entity_id is not None
+                        and metadata_company != operation_entity_id):
+                    return
+                if (request_company_id is not None
+                        and metadata_company != request_company_id):
+                    return
+                if source is not None and metadata_company != source["company_id"]:
+                    return
+            expected_company = (
+                source["company_id"] if source is not None else
+                (request_company_id if isinstance(request_company_id, str)
+                 and request_company_id else operation_entity_id)
+            )
+            if not isinstance(expected_company, str) or not expected_company:
+                return
+            if source is not None and metadata is not None:
+                if metadata_matches(metadata, source):
+                    successor, approval = approved_successor(source_id, expected_company)
+                    if approval == "invalid":
+                        return
+                    if successor is not None:
+                        decision = saved_decision_from_source_metadata(
+                            successor, confirmed_source=successor,
+                        )
+                        if decision is not None:
+                            contexts.append(dict(
+                                kind=kind, approved=True, decision=decision,
+                                source=successor,
+                            ))
+                        return
+                    if not source["enabled"]:
+                        return
+                    decision = saved_decision_from_source_metadata(
+                        metadata, confirmed_source=source,
+                    )
+                    if decision is not None:
+                        contexts.append(dict(
+                            kind=kind, approved=False, decision=decision,
+                            source=source,
+                        ))
+                    return
+                successor, approval = approved_successor(source_id, expected_company)
+                if approval == "invalid":
+                    return
+                if (successor is not None
+                        and metadata_matches(metadata, successor)):
+                    decision = saved_decision_from_source_metadata(
+                        metadata, confirmed_source=successor,
+                    )
+                    if decision is not None:
+                        contexts.append(dict(
+                            kind=kind, approved=True, decision=decision,
+                            source=successor,
+                        ))
+                return
+            if source is not None:
+                successor, approval = approved_successor(source_id, expected_company)
+                if approval == "invalid":
+                    return
+                if successor is not None:
+                    decision = saved_decision_from_source_metadata(
+                        successor, confirmed_source=successor,
+                    )
+                    if decision is not None:
+                        contexts.append(dict(
+                            kind=kind, approved=True, decision=decision,
+                            source=successor,
+                        ))
+                    return
+                if not source["enabled"]:
+                    return
+                decision = saved_decision_from_source_metadata(
+                    source, confirmed_source=source,
+                )
+                if decision is not None:
+                    contexts.append(dict(
+                        kind=kind, approved=False, decision=decision,
+                        source=source,
+                    ))
+                return
+            successor, approval = approved_successor(source_id, expected_company)
+            if approval == "invalid":
+                return
+            if successor is not None:
+                decision = saved_decision_from_source_metadata(
+                    successor, confirmed_source=successor,
+                )
+                if decision is not None:
+                    contexts.append(dict(
+                        kind=kind, approved=True, decision=decision,
+                        source=successor,
+                    ))
+
+        monitoring_id = params.get("monitoring_source_id")
+        monitoring_id = monitoring_id if isinstance(monitoring_id, str) and monitoring_id else None
+        broken_id = params.get("source_broken_id")
+        broken_id = broken_id if isinstance(broken_id, str) and broken_id else None
+        preserve_id = (
+            preserve_source_id
+            if isinstance(preserve_source_id, str) and preserve_source_id else None
+        )
+        monitoring_snapshot = params.get("monitoring_snapshot")
+        monitoring_snapshot = monitoring_snapshot if isinstance(monitoring_snapshot, dict) else None
+        if monitoring_snapshot is None and monitoring_id:
+            stored_snapshot = connection.execute(select(
+                m.company_source_monitoring.c.source_snapshot,
+            ).where(
+                m.company_source_monitoring.c.source_id == monitoring_id,
+            )).scalar_one_or_none()
+            if isinstance(stored_snapshot, dict):
+                monitoring_snapshot = stored_snapshot
+
+        request_id = params.get("discovery_request_id")
+        scope_profile_id = (
+            profile_id if isinstance(profile_id, str) and profile_id else None
+        )
+        if scope_profile_id is None:
+            candidate_profile_id = params.get("profile_id")
+            if isinstance(candidate_profile_id, str) and candidate_profile_id:
+                scope_profile_id = candidate_profile_id
+        scope_profile_version = (
+            profile_version
+            if isinstance(profile_version, str) and profile_version else None
+        )
+        if scope_profile_version is None:
+            candidate_profile_version = params.get("profile_version")
+            if (isinstance(candidate_profile_version, str)
+                    and candidate_profile_version):
+                scope_profile_version = candidate_profile_version
+        if isinstance(request_id, str) and request_id:
+            request = connection.execute(select(
+                m.company_discovery_requests.c.company_id,
+                m.company_discovery_requests.c.company_source_id,
+                m.company_discovery_requests.c.source_snapshot,
+                m.company_discovery_requests.c.profile_id,
+                m.company_discovery_requests.c.profile_version,
+            ).where(
+                m.company_discovery_requests.c.id == request_id,
+            )).mappings().one_or_none()
+            if request is not None:
+                request_company_id = request["company_id"]
+                request_company_id = (
+                    request_company_id if isinstance(request_company_id, str)
+                    and request_company_id else None
+                )
+                profile_allowed = (
+                    request["profile_id"] == scope_profile_id
+                    and (
+                        scope_profile_version is None
+                        or request["profile_version"] == scope_profile_version
+                    )
+                )
+                if profile_allowed:
+                    consider(
+                        "request", request["company_source_id"],
+                        request["source_snapshot"],
+                        request_company_id=request_company_id,
+                    )
+
+        if monitoring_id:
+            consider("monitoring", monitoring_id, monitoring_snapshot)
+        elif preserve_id:
+            consider("preserve", preserve_id, monitoring_snapshot)
+        elif broken_id:
+            consider("source_broken", broken_id, monitoring_snapshot)
+        elif monitoring_snapshot is not None and operation_entity_id is not None:
+            candidates = connection.execute(select(
+                m.company_sources.c.id,
+                m.company_sources.c.company_id,
+                m.company_sources.c.provider,
+                m.company_sources.c.tenant,
+                m.company_sources.c.endpoint,
+                m.company_sources.c.career_url,
+                m.company_sources.c.collection_strategy,
+                m.company_sources.c.collector_source_id,
+                m.company_sources.c.enabled,
+            ).where(
+                m.company_sources.c.company_id == operation_entity_id,
+                m.company_sources.c.enabled.is_(True),
+            )).mappings().all()
+            matches = [
+                dict(row) for row in candidates
+                if metadata_matches(monitoring_snapshot, dict(row))
+            ]
+            if len(matches) == 1:
+                consider("monitoring", matches[0]["id"], monitoring_snapshot)
+        if preserve_id and preserve_id != monitoring_id:
+            consider("preserve", preserve_id, None)
+        if broken_id and broken_id not in {monitoring_id, preserve_id}:
+            consider("source_broken", broken_id, None)
+
+    if not contexts:
+        return None
+
+    def context_rank(context):
+        decision = context["decision"]
+        selected = decision.get("selected") or {}
+        strategy = selected.get("strategy")
+        browser = strategy in {"BROWSER", "ACCESSIBILITY"}
+        order = selected.get("precedence_order")
+        kind_rank = {
+            "request": 0, "monitoring": 1, "preserve": 2, "source_broken": 3,
+        }.get(context["kind"], 4)
+        return (
+            0 if context["approved"] else 1,
+            1 if browser else 0,
+            kind_rank,
+            order if isinstance(order, int) else 99,
+            context["source"].get("id") or "",
+        )
+
+    return min(contexts, key=context_rank)["decision"]
+
+
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
                             profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None,
                             monitored_operation: MonitoredOperationContext | None = None,
-                            operation_id=None):
-    """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
+                            operation_id=None, previous_decision=None):
+    """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately.
+
+    When ``previous_decision`` is supplied, selection is advanced through
+    ``reconcile_source_collection`` and the reconciliation is attached to the
+    result as ``strategy_reconciliation``.
+    """
     check = check or (lambda: None)
     if operation_id:
         from services.company_discovery.requests import authorize_source_less_discovery
@@ -394,6 +877,12 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         profile_snapshot = store.profile(profile_id)
         observation_profile_version = profile_snapshot.get("version") if profile_snapshot else None
     fixture = bool(getattr(client, "fixture_only", False))
+    saved_previous_decision = _recover_saved_strategy_decision(
+        store, previous_decision=previous_decision, operation_id=operation_id,
+        preserve_source_id=preserve_source_id,
+        monitored_operation=monitored_operation,
+        profile_id=profile_id, profile_version=profile_version,
+    )
     initial_authorization = check()
     acquired_page = None
     native_apply_proof = None
@@ -758,9 +1247,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             feed_succeeded = False
             for feed_index, feed in enumerate(feeds, start=1):
                 check()
-                feed_rank = {"RSS": 3, "PUBLIC_JSON": 4, "PUBLIC_HTML": 5}.get(
-                    feed["strategy"], 9,
-                )
+                feed_rank = default_strategy_precedence_order(feed["strategy"])
                 try:
                     if feed.get("_inline"):
                         feed_response = careers
@@ -836,7 +1323,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                     external_documentation_redirect_chain),
                             )
                             feed = admission["feed"]
-                            feed_rank = admission["precedence_order"]
+                            feed_rank = feed_strategy_candidate(
+                                feed, admission["precedence_order"],
+                            )["precedence_order"]
                 except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
                     if not feed.get("_inline"):
                         record_known_feed_failure(store, company_id=resolved['company_id'],
@@ -883,12 +1372,34 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     return
 
         candidates = admitted_feeds()
+        browser_fallback = configured_browser_fallback(_origin(str(careers.url)))
+        selected_decision = None
+        selected_reconciliation = None
         if preserve_source_id:
             # Resolve documented precedence before comparing against the retained
             # source. Only the winning candidate can propose a migration.
-            best_feed = min(candidates, key=lambda item: item[0], default=None)
-            candidates = () if best_feed is None else (best_feed,)
+            collected = list(candidates)
+            feed_candidates = tuple(
+                feed_strategy_candidate(item[1], item[0]) for item in collected
+            )
+            if saved_previous_decision is not None:
+                reconciled = reconcile_source_collection(
+                    saved_previous_decision, feed_candidates,
+                    browser_fallback=browser_fallback,
+                )
+                selected_decision = reconciled["decision"]
+                selected_reconciliation = reconciled["reconciliation"]
+            else:
+                selected_decision = decide_source_collection(
+                    feed_candidates, browser_fallback=browser_fallback,
+                )
+            if (collected
+                    and selected_decision["selected_index"] is not None):
+                candidates = (collected[selected_decision["selected_index"]],)
+            else:
+                candidates = ()
 
+        successful_results = []
         for feed_rank, feed, feed_response, feed_jobs in candidates:
             company_domain = normalize_domain(str(homepage.url)) or ""
             source_provider = ("rss" if feed["strategy"] == "RSS" else
@@ -1282,10 +1793,38 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if first_feed_result is None or feed_rank < first_feed_rank:
                 first_feed_result = result
                 first_feed_rank = feed_rank
+            successful_results.append((feed_rank, feed, result))
         if first_feed_result is not None:
+            if preserve_source_id and selected_decision is not None:
+                decision = selected_decision
+                winner_reconciliation = selected_reconciliation
+                winner = first_feed_result
+            else:
+                feed_candidates = tuple(
+                    feed_strategy_candidate(feed, rank)
+                    for rank, feed, _result in successful_results
+                )
+                if saved_previous_decision is not None:
+                    reconciled = reconcile_source_collection(
+                        saved_previous_decision, feed_candidates,
+                        browser_fallback=browser_fallback,
+                    )
+                    decision = reconciled["decision"]
+                    winner_reconciliation = reconciled["reconciliation"]
+                else:
+                    decision = decide_source_collection(
+                        feed_candidates, browser_fallback=browser_fallback,
+                    )
+                    winner_reconciliation = None
+                selected_index = decision["selected_index"]
+                winner = (successful_results[selected_index][2]
+                          if selected_index is not None else first_feed_result)
+            winner["strategy_decision"] = decision
+            if winner_reconciliation is not None:
+                winner["strategy_reconciliation"] = winner_reconciliation
             if feed_failures:
-                first_feed_result["feed_errors"] = list(feed_failures)
-            return first_feed_result
+                winner["feed_errors"] = list(feed_failures)
+            return winner
         native_provider = None
         if native_apply_proof:
             from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
@@ -1301,17 +1840,38 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 raise PublicFetchError("COMPANY_ATS_TENANT_REVIEW_REQUIRED")
             native_provider = "greenhouse"
         if (detected.status != "MATCH" or not detected.provider) and not native_provider:
+            if detected.status == "NO_MATCH" and not detected.provider:
+                fallback_decision = decide_source_collection(
+                    (), browser_fallback=browser_fallback,
+                )
+                if fallback_decision["browser_fallback"]["selected"]:
+                    raise (ValueError if fixture else PublicFetchError)(
+                        "COMPANY_BROWSER_FALLBACK_REQUIRED")
             raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_REVIEW_REQUIRED")
         enrollment_provider = native_provider or detected.provider
+        api_decision = None
+        api_reconciliation = None
+        if saved_previous_decision is not None and supported_api:
+            reconciled = reconcile_source_collection(
+                saved_previous_decision,
+                ({"strategy": "API", "documented": True},),
+                browser_fallback=browser_fallback,
+            )
+            api_decision = reconciled["decision"]
+            api_reconciliation = reconciled["reconciliation"]
         if not fixture and public_ats_provider_contract(enrollment_provider) is not None:
             from services.company_discovery.ats_enrollment import enroll_public_ats
-            return enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
+            result = enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
                 profile_id=profile_id, profile_version=profile_version, check=check,
                 enrollment_guard=enrollment_guard, preserve_source_id=preserve_source_id,
                 identity_confirmation=identity_confirmation, provider=enrollment_provider,
                 native_apply_proof=native_apply_proof,
                 native_apply_authorization=initial_authorization if native_apply_proof else None,
                 web_search_origin=_web_search_origin(search_context, homepage.url))
+            if api_decision is not None and isinstance(result, dict):
+                result["strategy_decision"] = api_decision
+                result["strategy_reconciliation"] = api_reconciliation
+            return result
         raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_ENUMERATION_UNSUPPORTED")
     check()
     payload = bounded_get(client, endpoint, str(careers.url)).json()

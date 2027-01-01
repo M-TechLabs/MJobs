@@ -889,6 +889,7 @@ def consume_match_handoff(store, handoff_id, *, check=None,
                           profile_version=None,
                           allow_source_less_discovery=False,
                           recalculate_fn=None,
+                          scoring_options=None,
                           operation_attempt=None):
     """Score the staged deduplicated candidates and acknowledge the handoff.
 
@@ -962,6 +963,7 @@ def consume_match_handoff(store, handoff_id, *, check=None,
             scoring_criteria=handoff["scoring_criteria"],
             allow_source_less_discovery=allow_source_less_discovery,
             scoring_lineage=scoring_lineage,
+            **(scoring_options or {}),
         )
     if matched_marker is None:
         # Record completed matching durably before acknowledgement so a later

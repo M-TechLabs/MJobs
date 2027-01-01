@@ -123,6 +123,63 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         )
         return rows, files
 
+    def test_free_form_answer_uses_saved_task_selection_with_synthetic_provider(self):
+        from services.ai.providers import OllamaProvider
+
+        provider_calls = []
+
+        def synthetic_generate(self, *, task, model, prompt, timeout_seconds, **kwargs):
+            provider_calls.append((task, model, prompt, timeout_seconds))
+            return (
+                '{"answer":"Synthetic answer from approved facts.",'
+                '"cited_fact_ids":["python","sql"]}'
+            )
+
+        original_generate = OllamaProvider.generate
+        OllamaProvider.generate = synthetic_generate
+
+        settings = self.client.get("/profiles/fixture/ai-task-settings")
+        self.assertEqual(settings.status_code, 200, settings.text)
+        tasks = settings.json()["tasks"]
+        tasks["job_scoring"] = {
+            "provider": "ollama", "model": "synthetic-score-model",
+        }
+        tasks["free_form_answers"] = {
+            "provider": "ollama", "model": "synthetic-free-form-model",
+        }
+        saved = self.client.put(
+            "/profiles/fixture/ai-task-settings", json={"tasks": tasks},
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["tasks"]["job_scoring"], tasks["job_scoring"])
+        self.assertEqual(
+            saved.json()["tasks"]["free_form_answers"], tasks["free_form_answers"],
+        )
+
+        try:
+            response = self.client.post(self._url(), json={
+                "question": "Have you used Python and SQL?",
+                "draft_with_ai": True,
+            })
+        finally:
+            OllamaProvider.generate = original_generate
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["ai_draft_status"], "READY")
+        self.assertEqual(body["ai_draft"]["answer"], "Synthetic answer from approved facts.")
+        self.assertEqual(body["ai_draft"]["cited_fact_ids"], ["python", "sql"])
+        self.assertEqual(body["ai_draft"]["task"], "free_form_answers")
+        self.assertEqual(body["ai_draft"]["provider"], "ollama")
+        self.assertEqual(body["ai_draft"]["model"], "synthetic-free-form-model")
+        self.assertTrue(body["ai_draft"]["review_required"])
+        self.assertFalse(body["ai_draft"]["saved"])
+        self.assertFalse(body["ai_draft"]["approved"])
+        self.assertEqual(len(provider_calls), 1)
+        self.assertEqual(provider_calls[0][0], "free_form_answers")
+        self.assertEqual(provider_calls[0][1], "synthetic-free-form-model")
+        self.assertIn('"approved_profile_facts"', provider_calls[0][2])
+
     def test_exact_and_fuzzy_candidates_are_ranked_reviewed_and_advisory(self):
         question = "How many years of professional experience have you had?"
         aligned_profile = dict(

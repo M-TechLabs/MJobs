@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "Follow-up on ready PR #2381: preserve the owned saved-search identity when profile settings import replaces a same-name campaign, so queued campaign snapshots, version lineage and profile isolation remain bound through reopen while a changed restrictive policy fences stale queued work. Real external submission remains OFF.",
+  "base_commit": "81cd8a5bd552cdab1051b9efdcbbfb99c707b227",
+  "protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "reproduced_defect": "On candidate head 81cd8a5bd, importing settings that replaced a same-name campaign owned by the target profile created a new UUID for the imported saved search. An already queued DISCOVER operation still referenced the removed ID and dead-lettered with raw NoResultFound instead of failing closed as a stale campaign snapshot, and the replacement split durable campaign/history lineage.",
+  "implemented": [
+    "Preserve the existing owned saved-search ID and created_at when settings import replaces a search with the same name on the same profile, matching exact names first and a unique case-insensitive name otherwise.",
+    "Never match or reuse a search profile owned by another profile; unmatched imported names still receive new IDs.",
+    "Keep queued campaign operations bound to the replaced saved search so changed effective criteria, source references or restrictive policy are fenced as DISCOVER_CAMPAIGN_SNAPSHOT_INVALID before egress.",
+    "Preserve the prior snapshot configuration version in the queued operation and failed run-history record through store reopen.",
+    "Document same-name owned-search identity preservation for settings transfer."
+  ],
+  "files_changed": [
+    "services/settings_transfer.py",
+    "tests/integration/test_campaign_settings_transfer_459.py",
+    "docs/SETTINGS_TRANSFER.md",
+    "docs/evidence/2026-12-28-mj-ref-048-campaign-settings-import-replacement.json"
+  ],
+  "source_sha256": {
+    "services/settings_transfer.py": "e09708b5940c45768c3d9101d3dc7f0ddb59ab0fb6074ec19c78d5472b6dc281",
+    "tests/integration/test_campaign_settings_transfer_459.py": "9e5ac6aeda4db384196b56143d8afc7ee6aec21df395ae02d79916d5be7ef557",
+    "docs/SETTINGS_TRANSFER.md": "8efcba4dabcd8431cb35b6265ca240763555f95d7d1295c10a09f9c9a1626379",
+    "services/discovery/campaign_configuration.py": "d3b8b94bc18f9c4bc2f766b12a468662baac1c8acccdb0b08659a7ee6b05b003"
+  },
+  "validation": {
+    "utc": "2026-12-28T15:36:20Z",
+    "interpreter": "H:/DEV/Orca/workspaces/MJobs/sweep-1447-459-campaign/.venv/Scripts/python.exe (Python 3.12.10; lockfile installed by prepare-worker-python.ps1)",
+    "focused_failing_regression_before_fix": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py::CampaignSettingsTransferTests::test_import_replacing_owned_campaign_fences_stale_queue_and_keeps_lineage",
+      "result": "FAIL before fix: replacement saved search ID was a new UUID instead of owned-campaign-459."
+    },
+    "focused_after_fix": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py",
+      "result": "PASS: 7 passed, 13 subtests passed in 38.63s."
+    },
+    "affected_campaign_settings_suite": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py tests/unit/test_campaign_configuration.py tests/unit/test_campaign_policy.py tests/integration/test_campaign_configuration_snapshot.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_campaign_profile_pause_isolation_459.py tests/integration/test_campaign_resume_reopen_459.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_campaign_daily_limit_scheduler.py tests/unit/test_settings_transfer.py tests/integration/test_settings_transfer_flow.py tests/integration/test_settings_transfer_portable.py tests/integration/test_search_history_api.py tests/unit/test_search_history_events.py",
+      "result": "PASS: 127 passed, 10 skipped, 138 subtests passed in 122.09s. Skips are PostgreSQL-gated tests, not passes."
+    },
+    "affected_campaign_consumer_suite": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_api_queue.py tests/integration/test_submission_route_preflight.py tests/integration/test_operation_public_projection_privacy_main_172.py tests/integration/test_configured_submission_limits.py",
+      "result": "PASS: 87 passed, 63 skipped, 56 subtests passed in 144.89s. Skips are PostgreSQL-gated tests, not passes."
+    },
+    "checks": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "CURRENT",
+      "py_compile_changed_files": "PASS",
+      "ruff_new_test_file": "PASS",
+      "git_diff_check": "PASS",
+      "commit_provenance": "PASS after commit"
+    }
+  },
+  "not_run": [
+    "PostgreSQL settings transfer and campaign suites: NOT_RUN locally; MJOBS_TEST_POSTGRES_URL was unset and skipped tests remain NOT_RUN.",
+    "Browser settings-recovery and mounted campaign workflows: NOT_RUN; no heavy synthetic fixture or named lease was started.",
+    "Full local suites: NOT_RUN by policy; only focused and affected suites above were executed.",
+    "Hosted CI / required, CI secret scan, fresh independent non-author exact-head review, review-thread resolution, queue/owner holds, merge and issue closure: NOT_RUN by this worker; Lead owns these external gates.",
+    "Live providers, real application submission, production, deployment, settings changes and force push: NOT_RUN; external submission remains OFF."
+  ],
+  "remaining_gaps": [
+    "Issue #459 and MJ-REF-048 remain OPEN/PARTIAL; canonical planning and settings were not changed.",
+    "Prerequisite acceptance for MJ-REQ-124, MJ-REQ-149, MJ-REQ-150 and MJ-REQ-155 and the full browser campaign workflow remain open.",
+    "PR #2381 remains the single canonical PR; fresh exact-head CI/scan/review and Lead-handled queue/owner gates remain after the new commit."
+  ],
+  "publication": "Local change before non-force update of the existing canonical PR #2381; no labels, readiness change, queue, merge or issue state change was performed by this evidence file."
+}

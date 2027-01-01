@@ -1,4 +1,5 @@
 """Product API coverage for bounded diagnostic reruns and hard preemption."""
+import multiprocessing
 import os
 from pathlib import Path
 import tempfile
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from apps.api.agent_diagnostics import create_agent_diagnostics_router
 from apps.api.main import create_app
 from packages.persistence.store import Store
+from services.agents.runtime import AgentRuntime
 from services.agents.registry import AgentTool, ToolClass, ToolRegistry
 from services.agents.traces import read_agent_trace
 from tests.integration.test_spine import PROFILE
@@ -62,16 +64,49 @@ def _collection_registry_factory(_store):
     return registry
 
 
-class _DelayedCollectionRegistryFactory:
-    """Delay only the spawned diagnostic worker's cold startup."""
+class _SharedDeterministicClock:
+    """Picklable monotonic clock shared with a spawned diagnostic worker."""
 
-    def __init__(self, parent_pid: int, delay_seconds: float):
+    def __init__(self):
+        self._value = multiprocessing.get_context("spawn").Value("d", 0.0)
+
+    def __call__(self) -> float:
+        with self._value.get_lock():
+            return self._value.value
+
+    def advance(self, seconds: float) -> None:
+        with self._value.get_lock():
+            self._value.value += seconds
+
+
+class _DelayedCollectionRegistryFactory:
+    """Advance the shared clock only during the spawned worker's cold startup."""
+
+    def __init__(self, parent_pid: int, clock: _SharedDeterministicClock,
+                 delay_seconds: float):
         self.parent_pid = parent_pid
+        self.clock = clock
         self.delay_seconds = delay_seconds
 
     def __call__(self, store):
         if os.getpid() != self.parent_pid:
-            time.sleep(self.delay_seconds)
+            self.clock.advance(self.delay_seconds)
+        return _collection_registry_factory(store)
+
+
+class _StalledStartupRegistryFactory:
+    """Spend past the startup bound before the worker reports readiness."""
+
+    def __init__(self, parent_pid: int, clock: _SharedDeterministicClock,
+                 startup_seconds: float):
+        self.parent_pid = parent_pid
+        self.clock = clock
+        self.startup_seconds = startup_seconds
+
+    def __call__(self, store):
+        if os.getpid() != self.parent_pid:
+            self.clock.advance(self.startup_seconds)
+            time.sleep(30)
         return _collection_registry_factory(store)
 
 
@@ -87,10 +122,10 @@ class AgentDiagnosticsApiTests(unittest.TestCase):
         self.store.engine.dispose()
         self.directory.cleanup()
 
-    def client(self, registry_factory=None):
+    def client(self, registry_factory=None, *, clock=None):
         app = FastAPI()
         app.include_router(create_agent_diagnostics_router(
-            self.store, registry_factory=registry_factory,
+            self.store, registry_factory=registry_factory, clock=clock,
         ))
         return TestClient(app)
 
@@ -182,8 +217,9 @@ class AgentDiagnosticsApiTests(unittest.TestCase):
             self.assertEqual(trace["terminal"]["pages_consumed"], 1)
 
     def test_cold_worker_startup_does_not_spend_diagnostic_execution_budget(self):
-        registry_factory = _DelayedCollectionRegistryFactory(os.getpid(), 2.3)
-        with self.client(registry_factory) as client:
+        clock = _SharedDeterministicClock()
+        registry_factory = _DelayedCollectionRegistryFactory(os.getpid(), clock, 2.3)
+        with self.client(registry_factory, clock=clock) as client:
             response = client.post("/agents/diagnostics", json={
                 "profile_id": "fixture",
                 "task": "resume_tailor",
@@ -213,6 +249,63 @@ class AgentDiagnosticsApiTests(unittest.TestCase):
                 "code": "OUTPUT_VALID", "observed_count": 1, "tail_matches": True,
             }, terminal)
             self.assertEqual(terminal["pages_consumed"], 1, terminal)
+            self.assertEqual(terminal["budget_consumed_ms"], 0, terminal)
+
+    def test_deterministic_clock_still_bounds_worker_startup(self):
+        clock = _SharedDeterministicClock()
+        registry_factory = _StalledStartupRegistryFactory(os.getpid(), clock, 10.5)
+        with self.client(registry_factory, clock=clock) as client:
+            response = client.post("/agents/diagnostics", json={
+                "profile_id": "fixture",
+                "task": "resume_tailor",
+                "calls": [{"name": "read_collection", "arguments": {"value": "fixture"}}],
+                "max_attempts": 2,
+                "max_duration_ms": 1_000,
+                "max_pages": 1,
+            })
+
+        self.assertEqual(response.status_code, 504, response.text)
+        self.assertEqual(response.json()["detail"], "TIME_BUDGET_EXHAUSTED")
+
+    def test_deterministic_clock_still_enforces_diagnostic_budget_guard(self):
+        class Clock:
+            now = 0.0
+
+            def __call__(self):
+                return self.now
+
+            def advance(self, seconds):
+                self.now += seconds
+
+        clock = Clock()
+        registry = ToolRegistry()
+
+        def _slow_collection(_args, context):
+            clock.advance(1.5)
+            context.consume_page()
+            return {"items": [{"id": "fixture-job", "title": "Synthetic role"}], "count": 1}
+
+        registry.register(AgentTool(
+            name="read_collection", description="Read a synthetic collection",
+            classification=ToolClass.READ,
+            input_model=_Request, output_model=_CollectionResponse,
+            handler=_slow_collection,
+        ))
+        runtime = AgentRuntime(
+            self.store, registry, profile_id="fixture", task="resume_tailor",
+            _monotonic=clock,
+        )
+        result = runtime.diagnose_slice(
+            [{"name": "read_collection", "arguments": {"value": "fixture"}}],
+            max_attempts=2, max_duration_ms=1_000, max_pages=1,
+        )
+
+        self.assertEqual(result["attempt_count"], 2)
+        for attempt in result["attempts"]:
+            self.assertEqual(attempt["state"], "LIMIT_REACHED")
+            self.assertEqual(attempt["stop_reason"], "TIME_BUDGET_EXHAUSTED")
+            self.assertEqual(attempt["pages_consumed"], 0)
+            self.assertEqual(attempt["budget_consumed_ms"], 1_500)
 
     def test_invalid_task_and_non_read_tool_calls_are_rejected(self):
         with self.client() as client:

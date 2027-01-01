@@ -186,6 +186,11 @@ def _validate_field_specs(field_specs):
                 or not isinstance(label, str) or not label.strip()
                 or not _valid_text(label) or not _normalize(label)):
             raise FormMatchEvidenceError("INVALID_FIELD_SPEC")
+        field_id_semantic = _semantic_field_id({"id": field_id})
+        label_semantic = _semantic_field_id({"label": label})
+        if (field_id_semantic is not None and label_semantic is not None
+                and field_id_semantic != label_semantic):
+            raise FormMatchEvidenceError("INVALID_FIELD_SPEC")
         seen.add(field_id)
         required = spec.get("required", True)
         if type(required) is not bool:
@@ -212,8 +217,6 @@ def _control_semantic_id(control):
     return _semantic_field_id({
         "name": control.get("name"),
         "id": control.get("id"),
-        "aria_label": control.get("aria_label"),
-        "placeholder": control.get("placeholder"),
     })
 
 
@@ -263,7 +266,9 @@ def _field_evidence(spec, controls):
     ]
     labels = [
         control["control_id"] for control in controls
-        if any(_normalize(label) == label_norm for label in control.get("labels", []))
+        if any(_normalize(label) in {label_norm, field_id_norm}
+               and _normalize(label)
+               for label in control.get("labels", []))
     ]
     aria_roles = []
     for control in controls:

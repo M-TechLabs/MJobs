@@ -20,7 +20,7 @@ from sqlalchemy import event, func, insert, select
 
 from apps.api.main import JobsListQuery, create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store, now
+from packages.persistence.store import Store, identity, now
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
 
@@ -638,6 +638,83 @@ class JobsPaginationStabilityTests(unittest.TestCase):
             422,
         )
 
+
+    def test_jobs_tied_continuation_bounds_notes_and_preserves_attribution(self):
+        self._seed_synthetic_jobs([
+            {"id": f"tied-job-{index}", "title": "Tied Role",
+             "remote_type": "REMOTE", "score": 80}
+            for index in range(5)
+        ])
+        timestamp = now()
+        audit = []
+        for index in range(5):
+            audit.append({
+                "id": f"tied-disposition-{index}",
+                "entity_id": identity("job-tracking", PROFILE["id"], f"tied-job-{index}"),
+                "action": "JOB_DISPOSITION",
+                "payload": {"disposition": "SAVED", "sequence": 1},
+                "timestamp": timestamp,
+            })
+        entity_zero = identity("job-tracking", PROFILE["id"], "tied-job-0")
+        for index in range(620):
+            audit.append({
+                "id": f"tied-note-{index:04d}", "entity_id": entity_zero,
+                "action": "JOB_NOTE",
+                "payload": {"note_id": f"tied-note-{index:04d}",
+                            "text": "Synthetic note", "sequence": index + 2},
+                "timestamp": timestamp,
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(insert(m.audit), audit)
+        statements = []
+
+        def capture(_connection, _cursor, statement, parameters, _context, _many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append((statement, parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture)
+        stopped = [False]
+
+        def stop_capture():
+            if not stopped[0]:
+                event.remove(self.store.engine, "before_cursor_execute", capture)
+                stopped[0] = True
+
+        self.addCleanup(stop_capture)
+        cursor = None
+        seen = []
+        while True:
+            params = {"profile_id": PROFILE["id"], "sort": "score", "limit": 2}
+            if cursor is not None:
+                params["cursor"] = cursor
+            response = self.client.get("/jobs", params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            for row in body["jobs"]:
+                self.assertEqual(row["tracking"]["disposition"], "SAVED")
+                self.assertEqual(row["posting_sources"], ["synthetic-pagination"])
+                seen.append(row["id"])
+            if not body["has_more"]:
+                self.assertIsNone(body["next_cursor"])
+                break
+            self.assertIsNotNone(body["next_cursor"])
+            cursor = body["next_cursor"]
+        self.assertEqual(seen, [f"tied-job-{index}" for index in range(5)])
+        stop_capture()
+        with self.store.engine.connect() as connection:
+            bounded = []
+            for statement, parameters in statements:
+                params = tuple(parameters) if not isinstance(parameters, dict) else parameters
+                returned = connection.exec_driver_sql(
+                    f"SELECT COUNT(*) FROM ({statement}) AS measured", params
+                ).scalar_one()
+                bounded.append((statement, returned))
+        audit_queries = [
+            (statement, returned) for statement, returned in bounded
+            if "audit_events" in statement.lower()
+        ]
+        self.assertTrue(audit_queries)
+        self.assertLessEqual(max(returned for _, returned in audit_queries), 500)
 
     def test_jobs_page_bounds_posting_aggregation_at_requirement_scale(self):
         # Exercise the stated data scale with synthetic local records: 100k

@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-009-MULTILINGUAL-UI-AND-DOCUMENTS-20261228",
+  "recorded_at_utc": "2026-12-28T12:52:00Z",
+  "requirement_id": "MJ-REF-009",
+  "github_issue": 379,
+  "issue_title": "[MJ-REF-009] Multilingual UI and generated-material support",
+  "result": "PASS",
+  "local_result": "PASS_LOCAL_CRITERIA_WITH_OWNER_AND_CI_GATES_PENDING",
+  "closure_ref": "Refs #379",
+  "scope": "Verify all five MJ-REF-009 acceptance criteria and the reference-matrix/feature-completeness guardrail on exact code candidate 8a21b21170895e027a8b1e1a7677dc01e7eba419 (protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265 plus preserved candidate e2c16842fdfd16995ff4be063a4af517c522e434, Unicode NFC search-fold fix 3056e77b31499bd8ce502e7da84886eca36d9327, and cheap prefilter Unicode normalization). Local synthetic Python and locked web Vitest results on 8a21b2117 are recorded below; headless Chromium evidence was executed on the unchanged web/workspace Python tree 3056e77b3 and was not rerun on 8a21b2117 because no named heavy lease was admitted. Hosted CI / required and PR CI secret scan succeeded on 8a21b2117; fresh independent non-author review of this head, merge, and integration-owner closure remain Lead/owner gates and are not claimed here.",
+  "tested_revision": {
+    "branch": "MulattoTech/dsh-0155-379",
+    "base_commit": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "base_tree": "da66ffa0efb3c26c3a32211a0c5a051d7ff1f412",
+    "preserved_candidate_commit": "e2c16842fdfd16995ff4be063a4af517c522e434",
+    "preserved_candidate_tree": "922587c6eac353072c360a93c88d3560f778ac3c",
+    "search_fold_code_commit": "3056e77b31499bd8ce502e7da84886eca36d9327",
+    "tested_commit": "8a21b21170895e027a8b1e1a7677dc01e7eba419",
+    "tested_tree": "341827f474f677a9706fdc3ee150e9bc33a0c81e",
+    "tested_at_utc": "2026-12-28T12:52:00Z",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0210-379-review",
+    "evidence_only_on_top": true,
+    "live_protected_main_observed": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "live_protected_main_projection_tree": "ba30abbd955713d2cb732a213e21e4b5abf57d39",
+    "base_note": "The tested code commit 8a21b2117 extends preserved candidate e2c16842 and search-fold fix 3056e77b3 with NFC normalization before casefolding in the cheap search prefilter plus regressions; this evidence/acceptance update adds documentation and planning records only on top. Protected base 8cdb6f408 is an ancestor of live protected main fd49c00a, and git merge-tree of 8a21b2117 onto live main is clean (tree ba30abbd)."
+  },
+  "protected_slices": [
+    {
+      "pr": 1947,
+      "merge_commit": "d6de8efe6fd4e4445d66b3a2833819e9fa4de161",
+      "scope": "Declared document languages through preparation, Spanish Documents copy, explicit per-document language metadata and tagged exports"
+    },
+    {
+      "pr": 2192,
+      "merge_commit": "d2b9364ca548ef2f49da38b62cb0c5fce7cd7a3c",
+      "scope": "Multilingual Unicode resume parsing regression"
+    },
+    {
+      "pr": 2243,
+      "merge_commit": "63103abac36b0fa8e9cf562253cc5e6fd2c535ca",
+      "scope": "Spanish Documents locale, reload persistence and unsupported-locale fallback browser witness"
+    },
+    {
+      "pr": 2253,
+      "merge_commit": "8766cb32fbb8500eb7d780c0cc6b63e5e2ef8927",
+      "scope": "Shared LocaleProvider/useLocale boundary, top-bar language selector, localized Documents children, navigation, dashboard and automation"
+    },
+    {
+      "pr": 2285,
+      "merge_commit": "8016a88fe7498d7e9376380f99172fd0871f7157",
+      "scope": "Spanish generated-document browser witness with uploaded-byte and reload readback"
+    },
+    {
+      "pr": 2310,
+      "merge_commit": "7f0773867415b1505211577f9fa89aa53e28e5c6",
+      "scope": "Explicit per-revision resume workspace language metadata, request fingerprint binding and DOCX/PDF language tags"
+    }
+  ],
+  "criteria": {
+    "locale_aware_ui_string_boundary": {
+      "result": "PASS_LOCAL",
+      "evidence": "apps/web/src/i18n/catalog.ts provides matching en/es namespaces with recursive key parity and Unicode non-empty checks; apps/web/src/i18n/locale-context.tsx supplies LocaleProvider/useLocale with safe English fallback, localStorage persistence, navigator-language initialization and synchronized html lang; the app root, top-bar language selector, Documents screen and children, navigation, dashboard, automation, LinkedIn import, ATS compatibility and resume-workspace export/revision copy consume the boundary. Core domain models are not rewritten for UI localization.",
+      "tests": [
+        "apps/web/src/i18n/catalog.test.ts (3 tests)",
+        "apps/web/src/documents-screen.test.tsx (8 tests)",
+        "apps/web/src/automation-screen.test.tsx",
+        "apps/web/src/ats-resume-compatibility.test.tsx",
+        "apps/web/src/resume-workspace-language-379.test.tsx (4 tests)"
+      ]
+    },
+    "explicit_source_and_generated_document_language": {
+      "result": "PASS_LOCAL",
+      "evidence": "services/documents/language.py validates bounded language tags with shared NFC-safe tag rules, normalizes explicit source_language/document_language to lowercase, resolves explicit or previously declared application languages and stores them in generation_context for prepared documents, reviewed cover letters, AI resume flow, resume-workspace preview/save source_refs, and DOCX w:lang / PDF catalog /Lang tags. Resume-workspace saved revisions persist only explicitly supplied per-revision language metadata; UI readback renders only explicit valid normalized tags and never infers a tag from locale or source text.",
+      "tests": [
+        "tests/unit/test_document_language_379.py (3 tests)",
+        "tests/integration/test_document_language_e2e_379.py::DocumentLanguageEndToEndTests::test_selected_language_survives_resume_export_and_reopen",
+        "tests/integration/test_resume_workspace_language_379.py::ResumeWorkspaceDocumentLanguageTests::test_explicit_spanish_language_persists_across_reopen_and_tags_docx_and_pdf",
+        "tests/integration/test_resume_workspace_language_379.py::ResumeWorkspaceDocumentLanguageTests::test_reopened_spanish_document_can_be_edited_and_exported",
+        "tests/integration/test_resume_workspace_language_379.py::ResumeWorkspaceDocumentLanguageTests::test_unreadable_format_reports_content_mismatch_and_other_formats_remain_available"
+      ]
+    },
+    "unicode_safe_parsing_search_export": {
+      "result": "PASS_LOCAL",
+      "evidence": "Synthetic Unicode coverage verifies resume text/parsing preserves accented Latin, CJK and emoji characters; profile JSON/backup and jobs CSV exports preserve original text without escaping or mutation; deterministic search semantics and the cheap search prefilter both NFC-normalize before casefolding query and corpus text, so canonically equivalent composed NFC and decomposed NFD forms match in required keywords, exact phrases, optional keywords, excluded keywords, title criteria and technology aliases in both directions while original job fields and captured postings remain unchanged; UTF-8 TXT, DOCX paragraph text and tagged PDF exports preserve the Spanish source text and read back exactly.",
+      "tests": [
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_resume_parsing_preserves_non_english_unicode",
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_unicode_profile_roundtrips_through_storage_and_json_backup_exports",
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_unicode_jobs_csv_export_preserves_original_text",
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_unicode_search_uses_casefold_and_preserves_source_fields",
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_unicode_search_matches_equivalent_nfc_and_nfd_forms_without_mutating_source",
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_unicode_search_prefilter_matches_equivalent_nfc_and_nfd_forms",
+        "tests/unit/test_cheap_prefilter.py::CheapPrefilterTests::test_canonically_equivalent_nfc_and_nfd_terms_match_without_mutating_postings",
+        "tests/integration/test_resume_workspace_language_379.py::ResumeWorkspaceDocumentLanguageTests::test_reopened_unicode_docx_and_text_survive_pdf_font_failure"
+      ]
+    },
+    "non_english_ui_and_document_path_end_to_end": {
+      "result": "PASS_LOCAL",
+      "evidence": "Headless Chromium on built production web assets (executed on unchanged web/workspace Python tree 3056e77b3; NOT_RUN on 8a21b2117 because no named heavy lease was admitted) verifies es-MX browser-locale initialization, Spanish top-bar/profile/navigation labels, Spanish Documents switch/reload/fallback, Spanish generated resume/cover-letter download readback of stored Spanish-tagged documents, and es-MX resume-workspace saved-revision readback with localized Spanish export/compare copy, unchanged TXT/DOCX bytes and fail-closed PDF font failure behavior. Tests ran with temporary SQLite databases, ephemeral loopback ports, no containers/PostgreSQL/Redis and zero external network requests.",
+      "tests": [
+        "tests/browser/test_documents_locale_379.py",
+        "tests/browser/test_documents_spanish_generated_379.py",
+        "tests/browser/test_resume_workspace_spanish_failure_379.py",
+        "tests/browser/test_resume_workspace_connected_flow.py"
+      ]
+    },
+    "authoritative_source_preserved_without_silent_translation": {
+      "result": "PASS_LOCAL",
+      "evidence": "No machine translation or generated-prose rewriting is implemented or claimed. Spanish/Unicode source facts, saved revision rendered_text, generated document source text, uploaded source labels, and original profile data remain unchanged across UI locale switches, reopen, export and PDF failure. Localized UI labels are separate from authoritative source content; explicit language metadata/tags annotate artifacts without altering source text.",
+      "tests": [
+        "tests/unit/test_document_language_379.py",
+        "tests/unit/test_multilingual_unicode_379.py::MultilingualUnicodeTests::test_unicode_search_matches_equivalent_nfc_and_nfd_forms_without_mutating_source",
+        "tests/integration/test_document_language_e2e_379.py",
+        "tests/browser/test_documents_locale_379.py::DocumentsLocaleBrowserTests::test_spanish_locale_switch_persists_across_reload_and_preserves_unicode_source",
+        "tests/browser/test_documents_spanish_generated_379.py",
+        "apps/web/src/resume-workspace-language-379.test.tsx"
+      ]
+    }
+  },
+  "runs": [
+    {
+      "kind": "isolated lock-matched Python environment",
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0210-379-review -ExpectedHead 8a21b21170895e027a8b1e1a7677dc01e7eba419",
+      "result": "PASS: isolated Python 3.12.10 .venv, lock-matched dependencies, pip check No broken requirements found"
+    },
+    {
+      "kind": "focused MJ-REF-009 Python suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/integration/test_resume_workspace_language_379.py tests/integration/test_document_language_e2e_379.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py",
+      "result": "PASS: 26 passed, 12 skipped (all guarded PostgreSQL subclass NOT_RUN: MJOBS_TEST_POSTGRES_URL unset), 25 subtests passed in 29.76s"
+    },
+    {
+      "kind": "changed cheap prefilter unit/contract/integration suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_cheap_prefilter.py tests/unit/test_cheap_prefilter_boundary_contract.py tests/integration/test_cheap_prefilter_pipeline.py tests/integration/test_cheap_prefilter_pipeline_recovery.py tests/integration/test_cheap_prefilter_api.py tests/integration/test_cheap_prefilter_api_scope_security.py tests/integration/test_cheap_prefilter_collection_lineage.py tests/integration/test_prefilter_search_profile_contract.py",
+      "result": "PASS: 31 passed, 14 subtests passed in 11.96s"
+    },
+    {
+      "kind": "affected Unicode and search-filter unit suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_multilingual_unicode_379.py tests/unit/test_search_semantics.py tests/unit/test_job_filters.py tests/unit/test_negative_filters.py tests/unit/test_search_locality_ambiguity.py tests/unit/test_search_timezone_scope.py tests/unit/test_relative_posted_timestamp.py tests/unit/test_requirement_parsers.py",
+      "result": "PASS: 231 passed, 564 subtests passed in 5.96s"
+    },
+    {
+      "kind": "affected resume-workspace Python suite",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_resume_workspace_export.py tests/unit/test_resume_workspace.py tests/unit/test_resume_workspace_preview.py tests/integration/test_resume_workspace_api.py tests/integration/test_resume_workspace_editor_api.py tests/integration/test_resume_workspace_editor_error_privacy.py tests/integration/test_resume_workspace_editor_expected_version.py tests/integration/test_resume_workspace_preview_api.py tests/integration/test_resume_workspace_preview_error_privacy.py tests/integration/test_resume_workspace_revision_preview_mounted.py tests/integration/test_resume_workspace_store_migrate.py",
+      "result": "PASS: 54 passed, 151 subtests passed in 61.81s"
+    },
+    {
+      "kind": "isolated locked web Vitest",
+      "command": "npm --prefix apps/web test -- src/resume-workspace-language-379.test.tsx src/resume-workspace.test.tsx src/resume-workspace-client.test.ts src/i18n/catalog.test.ts src/documents-screen.test.tsx src/document-history.test.tsx src/document-library.test.tsx",
+      "result": "PASS: 7 test files and 151 tests passed in 2.57s on the unchanged web tree at 8a21b2117"
+    },
+    {
+      "kind": "web typecheck, production build and targeted eslint (prior unchanged-tree evidence)",
+      "command": "npm --prefix apps/web run typecheck; npm --prefix apps/web run build; npx eslint src/i18n/catalog.ts src/resume-workspace-client.ts src/resume-workspace.tsx src/resume-workspace-language-379.test.tsx",
+      "result": "PASS on identical web code tree at 3056e77b3 (no web source changed between 3056e77b3 and 8a21b2117); NOT_RUN again on 8a21b2117"
+    },
+    {
+      "kind": "headless Chromium MJ-REF-009 acceptance (prior unchanged-path evidence)",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/browser/test_resume_workspace_spanish_failure_379.py tests/browser/test_resume_workspace_connected_flow.py tests/browser/test_documents_locale_379.py tests/browser/test_documents_spanish_generated_379.py",
+      "result": "PASS on 3056e77b3 (web and resume-workspace Python paths unchanged by 8a21b2117): 5 passed, 6 subtests passed in 35.23s; shared slot-3 lease claimed 2026-12-28T11:13:14Z with CPU samples 30/30/61, 30.67 GiB physical free and 49% committed, released 2026-12-28T11:13:53Z with test_exit 0; NOT_RUN on 8a21b2117 (no named heavy lease admitted)",
+      "isolation": "Headless Chromium only; per-test temporary SQLite; ephemeral loopback ports; no containers/PostgreSQL/Redis; zero external network requests asserted by tests"
+    },
+    {
+      "kind": "repository static validation",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.verification.reference_provenance; .venv\\Scripts\\python.exe -m tools.ci.check_repository; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit 8a21b21170895e027a8b1e1a7677dc01e7eba419; git diff --check c90cb6d0a..8a21b2117",
+      "result": "PASS on 8a21b2117: catalogue PASS, progress validate PASS, progress_dashboard CURRENT, reference_provenance PASS, ci.check_repository PASS (0 errors), commit provenance PASS for 3 source files, git diff --check PASS"
+    }
+  ],
+  "matrix_update": {
+    "matrix": "planning/REFERENCE_GAP_MATRIX.json result_by_id MJ-REF-009 updated from NOT_RUN/no evidence to PASS with this dated evidence record.",
+    "derived_index": "planning/REQUIREMENT_INDEX.json regenerated with python tools/mjobs_reconcile_planning.py --apply.",
+    "dashboard_and_card": "docs/PROGRESS_DASHBOARD.md and docs/PROGRESS_CARD.json refreshed with python -m tools.verification.progress_dashboard --write and verified CURRENT.",
+    "feature_completeness_report": "docs/FEATURE_COMPLETENESS.md updated with a dated MJ-REF-009 status note, executed evidence summary and remaining external gates.",
+    "original_capability_matrix": "Unchanged; MJ-REF-009 acceptance is separate from the 366 original MJ-REQ requirements."
+  },
+  "limits": [
+    "Guarded PostgreSQL resume-workspace subclass: NOT_RUN (12 skipped because MJOBS_TEST_POSTGRES_URL was unset; no Postgres lane used).",
+    "Headless Chromium on exact code head 8a21b2117: NOT_RUN (no named heavy lease admitted); prior exact-code evidence on unchanged web/workspace Python tree 3056e77b3 passed 5 tests with 6 subtests.",
+    "Full local test suites, Docker/Redis/Compose fixtures, live providers/employers and external submissions: NOT_RUN by scope; external submission stays OFF.",
+    "PR #2368 hosted CI / required and PR CI secret scan passed on exact head 8a21b2117; fresh independent non-author exact-head review, merge queue, merge and integration-owner closure remain PENDING Lead and owner gates.",
+    "Generated prose is not machine-translated; language metadata/tags and UI copy localization are verified while authoritative Spanish/Unicode source content is preserved. Additional heavy UI screens outside the documented localized Spanish paths still use English copy.",
+    "One recorded non-author scoped GO covered only preserved candidate e2c16842; code head 8a21b2117 and any evidence commit on top require a fresh independent exact-head review."
+  ],
+  "executed_validation": {
+    "runtime": "Windows; lock-matched Python 3.12.10 workspace .venv; local Node and npm with existing apps/web/node_modules (lockfile unchanged); Playwright 1.63.0 headless Chromium prior evidence on unchanged tree 3056e77b3; temporary SQLite; no GUI window/dialog; no Docker containers.",
+    "not_run_command_scope": "No full local suites, no guarded PostgreSQL, no mounted locale browser rerun on 8a21b2117, no local secret scan, no queue/merge/audit action, no hosted workflow dispatch; normal same-branch non-force publication used existing PR CI."
+  }
+}

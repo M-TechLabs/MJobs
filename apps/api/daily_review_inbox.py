@@ -22,8 +22,11 @@ def _day_window(day: date, timezone_name: str) -> tuple[datetime, datetime]:
         zone = ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, TypeError) as error:
         raise ValueError("A valid IANA timezone is required") from error
-    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
-    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc)
+    try:
+        start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
+        end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("Daily review window is outside the supported date range") from error
     return start, end
 
 
@@ -36,7 +39,10 @@ def _event_at(value: object) -> datetime | None:
         return None
     if parsed.tzinfo is None:
         return None
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 def build_daily_review_batch(rows: list[dict], *, day: date, timezone_name: str,
@@ -54,8 +60,15 @@ def build_daily_review_batch(rows: list[dict], *, day: date, timezone_name: str,
     as_of = as_of or datetime.now(timezone.utc)
     if as_of.tzinfo is None:
         raise ValueError("as_of must include a timezone")
-    current = as_of.astimezone(timezone.utc)
-    end = min(end, current)
+    try:
+        current = as_of.astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("as_of is outside the supported date range") from error
+    # A requested local day that has not started yet (a future day, or a
+    # client/server clock boundary at local midnight) has no elapsed window.
+    # Clamp to a zero-length window at local start rather than letting
+    # cutoff_end fall before cutoff_start.
+    end = max(start, min(end, current))
     decisions = decisions or {}
 
     selected = {}
@@ -100,7 +113,11 @@ def build_daily_review_batch(rows: list[dict], *, day: date, timezone_name: str,
 
 
 def read_review_decisions(store, profile_id: str, job_ids: list[str]) -> dict:
-    """Return the latest profile-scoped inbox decision per canonical job."""
+    """Return the effective profile-scoped inbox decision per canonical job.
+
+    ``REVIEWED`` is durable and terminal: a later ``SNOOZED`` row for the same
+    canonical job does not reinstate the item after the snooze time passes.
+    """
     store.profile(profile_id)
     if not job_ids:
         return {}
@@ -111,16 +128,28 @@ def read_review_decisions(store, profile_id: str, job_ids: list[str]) -> dict:
             m.audit.c.action == "DAILY_REVIEW_DECISION",
         )).mappings()
     latest = {job_id: None for job_id in entities.values()}
+    latest_reviewed = {job_id: None for job_id in entities.values()}
     for row in rows:
         job_id = entities[row["entity_id"]]
         payload = row["payload"]
+        rank = (payload.get("sequence", 0), row["timestamp"], row["id"])
+        entry = (rank, {
+            "status": payload["status"], "snooze_until": payload.get("snooze_until"),
+            "timestamp": row["timestamp"],
+        })
         current = latest[job_id]
-        if current is None or (payload.get("sequence", 0), row["timestamp"], row["id"]) > current[0]:
-            latest[job_id] = ((payload.get("sequence", 0), row["timestamp"], row["id"]), {
-                "status": payload["status"], "snooze_until": payload.get("snooze_until"),
-                "timestamp": row["timestamp"],
-            })
-    return {job_id: value[1] for job_id, value in latest.items() if value is not None}
+        if current is None or rank > current[0]:
+            latest[job_id] = entry
+        if payload.get("status") == "REVIEWED":
+            current_reviewed = latest_reviewed[job_id]
+            if current_reviewed is None or rank > current_reviewed[0]:
+                latest_reviewed[job_id] = entry
+    result = {}
+    for job_id, latest_entry in latest.items():
+        effective = latest_reviewed[job_id] or latest_entry
+        if effective is not None:
+            result[job_id] = effective[1]
+    return result
 
 
 def record_review_decision(store, profile_id: str, job_id: str, status: str,
@@ -165,17 +194,18 @@ def record_review_decision(store, profile_id: str, job_id: str, status: str,
                 raise NoResultFound()
             if current_version != expected_profile_version:
                 raise ProfileVersionConflict("Profile changed after the daily inbox was selected")
-            current_job = connection.execute(select(m.jobs.c.id).where(
-                m.jobs.c.id == job_id,
-            ).with_for_update()).scalar_one_or_none()
-            if current_job is None:
-                raise NoResultFound()
         existing = connection.execute(select(m.audit).where(m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
             if existing["entity_id"] != entity or existing["action"] != "DAILY_REVIEW_DECISION" or any(
                     existing["payload"].get(key) != value for key, value in expected.items()):
                 raise ValueError("Request identifier was already used for different review content")
         else:
+            if expected_profile_version is not None:
+                current_job = connection.execute(select(m.jobs.c.id).where(
+                    m.jobs.c.id == job_id,
+                ).with_for_update()).scalar_one_or_none()
+                if current_job is None:
+                    raise NoResultFound()
             history = connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.entity_id == entity,
                 m.audit.c.action == "DAILY_REVIEW_DECISION",

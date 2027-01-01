@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-27T20:12:49Z",
+  "requirement_id": "MJ-REF-050",
+  "github_issue": 461,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+    "tree": "3f1d704e613ce171ee57b298757ba9e28f62dc45",
+    "protected_base": "42c76c42ff0469a53e832cb8c94f4ea4f98941fd",
+    "web_tree": "71d6e7e60921ec130759d3e3f10fe820998973f1",
+    "resumed_source_commits": [
+      "1d69b6a3de93385d7481879e7a1f0a0a9f39bafa",
+      "aaa5f94dc9ff4a8632d10fd6dccaf209e80fba4e"
+    ],
+    "runtime": {
+      "python": "3.12.10",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "pypdf": "7.2.0"
+    },
+    "package_lock_sha256": "9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C",
+    "dependencies": "48/48 requirements.txt pins matched in the shared Python 3.12.10 venv with a process-local PYTHONPATH override to the cached pypdf 7.2.0 wheel (0 missing, 0 mismatch; pypdf runtime 7.2.0). apps/web/node_modules matched apps/web/package-lock.json sha256 above.",
+    "source_sha256": {
+      "apps/web/src/daily-review-inbox.tsx": "F64D65F269F55A869BFB678D315C7109BBC31121F6DDF3E2EA42364ACB05E551",
+      "apps/web/src/daily-review-inbox-connected.tsx": "10BE3D753AF64E5AFEEFEAF596D6CD8BFEA43F671512FF636B6BE2B2D04581C0",
+      "apps/web/src/daily-review-inbox-digest-461.test.tsx": "4184FA79E5E1993679750AC04F3EE35B49F6B5E3AD073F4AEC6CC6DDD79428A2",
+      "apps/web/src/daily-review-inbox-mounted-461.test.tsx": "1C8EC7D903A11BEDDD12C98E0D5A096092EDDAFAC85421BEDA7D8FCD9CB752AF",
+      "apps/web/src/daily-review-inbox-interactions-461.test.tsx": "05744E2E2BD12C651B65A25DE355DAEC6F0C27E3B796DDDBD65EFB52D18F2DA6",
+      "apps/web/src/daily-review-inbox-readback-461.test.tsx": "F54A4C4CA71B0FCA3F7E2B3985B65B80879B0B6B2072E6BEAF6A26EB0FBD71BF",
+      "apps/web/src/daily-review-inbox-connected.test.tsx": "36E968BC447CB0B86AED37E838D9985522C816F1E6D4AD623F5E66613B9F8D54",
+      "apps/web/src/daily-review-inbox.test.tsx": "9E73A7529A2827CA84BB5159FB528747A05B61A21CA4DE6C9B8D238D63782EC0",
+      "apps/web/src/review-queue-ledger.test.tsx": "13B1DAC4A1A6C4336D503D2858B42FB1E1BB48541655D9EEC711770F4E4A85F7",
+      "apps/web/package-lock.json": "9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C",
+      "apps/api/daily_review_inbox.py": "A0A660A9FF840D8335986507C838DC26E98D8059684D0EEB4CE5BA18E478A16E",
+      "apps/api/daily_review_inbox_routes.py": "620EF131C80A0127EE4BFC3E3115AE9D57CE9F0DBF439D14EC499457F96130D2",
+      "apps/api/main.py": "2088A2BB6923CBBECCECE84657B2D331EB59EE325B94A67C085848728577275D",
+      "tests/unit/test_daily_review_inbox.py": "5F3C501D0B95080363085F3E9E8B56ADE4D9217CD1D662F5CCDF0379496E4837",
+      "tests/integration/test_daily_review_inbox_routes_461.py": "85701ADECC369FBDD7F923E78E1119D338C3DF941EE1D0A782A8299EB2E2006E",
+      "tests/integration/test_daily_review_inbox_digest_reopen_461.py": "F50E80D6C4D0CD48CE7B9C66782B77B1768270055F4BE64A6C9F26C35C204886",
+      "tests/browser/test_daily_review_inbox_connected_461.py": "0077842947A87C075D3C0B851B9E57CED5301FA70A4FEDCB751221A31059EBB2",
+      "tests/browser/test_daily_review_inbox_interactions_461.py": "E4C4E8201DECBE682D53DA6762AECB50FB3AE2695873DE7E90DDBF69C8C72E8B"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "criterion": "Build a bounded daily batch of newly matched jobs, material changes and attention items with an explicit cutoff/timezone.",
+      "scope": "Synthetic SQLite and isolated web-module fixtures verify explicit local day/IANA timezone and cutoff start/end, DST spring-forward and fall-back windows, bounded limit and candidate-scan truncation, current MATCH_SCORED audit selection, exact material revision lineage, and current typed application attention blockers. The isolated web module renders all three kinds with explicit cutoff and timezone readback.",
+      "tests": [
+        "tests/unit/test_daily_review_inbox.py: daily cutoff/DST, bounds, dedupe and decision unit cases",
+        "tests/integration/test_daily_review_inbox_routes_461.py: current audit, material revision, typed attention, cutoff/timezone, bounds and replay route cases",
+        "apps/web/src/daily-review-inbox-digest-461.test.tsx: ordinary synthetic digest bounds and evidence rendering",
+        "tests/browser/test_daily_review_inbox_connected_461.py: mounted three-kind digest with explicit local window"
+      ]
+    },
+    {
+      "status": "PASS",
+      "criterion": "Deduplicate canonical jobs and retain reviewed/snoozed decisions across retries and restart.",
+      "scope": "Canonical job IDs are deduplicated in selection and posting mirrors collapse to one rendered article. Reviewed and snoozed decisions persist as profile-scoped audit events, replay idempotently by request_id, survive a fresh Store on the same reopened SQLite file, and survive isolated web-module reload into a deterministic empty batch. The isolated module also confirms review/snooze request bodies preserve profile version, day, timezone and next-local-midnight snooze.",
+      "tests": [
+        "tests/unit/test_daily_review_inbox.py: dedupe, reviewed/snoozed omission, idempotent persist/readback and conflict cases",
+        "tests/integration/test_daily_review_inbox_routes_461.py: decision replay, conflict, scope refusal and SQLite reopen",
+        "tests/integration/test_daily_review_inbox_digest_reopen_461.py: reviewed/snoozed digest state survives Store reopen, replay and empty cutoff",
+        "apps/web/src/daily-review-inbox-digest-461.test.tsx: module reload and deterministic no-new-items",
+        "apps/web/src/daily-review-inbox-connected.test.tsx and daily-review-inbox-readback-461.test.tsx: retry request_id ownership and readback",
+        "tests/browser/test_daily_review_inbox_connected_461.py: browser review/snooze/reload and reopened SQLite readback"
+      ]
+    },
+    {
+      "status": "PASS",
+      "criterion": "Show match rationale, source/date evidence and unknowns; reviewing a digest never submits an application.",
+      "scope": "The isolated web module renders approved match rationale, source labels with safe URL handling and posted dates, and unknowns, and exposes only profile-scoped inbox review/snooze controls with no submit/apply control or non-inbox request path. Mounted browser cases verify only the exact decision PUTs occur, no non-loopback request or unrelated write occurs, and application/operation state is unchanged. The digest reopen fixture patches SMTP_SSL and the notification runner to raise, confirming the on-demand GET/PUT path does not deliver notifications or create applications/operations.",
+      "tests": [
+        "apps/web/src/daily-review-inbox-digest-461.test.tsx: evidence/unknowns, no submission controls, inbox-only requests, review/snooze persistence",
+        "apps/web/src/daily-review-inbox.test.tsx and daily-review-inbox-mounted-461.test.tsx: evidence, cutoff, safe source links and fail-closed readback",
+        "tests/integration/test_daily_review_inbox_digest_reopen_461.py: unchanged canonical/application/operation state and blocked SMTP/notification delivery",
+        "tests/browser/test_daily_review_inbox_connected_461.py: rendered evidence, no unsafe submit buttons, exact decision writes and unchanged application/operation state"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "kind": "focused isolated web modules (Vitest)",
+      "command": "apps/web/node_modules/.bin/vitest run src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox-digest-461.test.tsx src/daily-review-inbox-connected.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx",
+      "revision": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+      "result": "PASS",
+      "files": 7,
+      "passed": 51,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "kind": "targeted web lint, typecheck and production build",
+      "command": "apps/web/node_modules/.bin/eslint src/daily-review-inbox.tsx src/daily-review-inbox-connected.tsx src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox-digest-461.test.tsx src/daily-review-inbox-connected.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx; apps/web/node_modules/.bin/tsc --noEmit; apps/web/node_modules/.bin/vite build",
+      "revision": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+      "result": "PASS",
+      "details": "ESLint 0 findings; tsc --noEmit 0 errors; Vite 8.4.4 built fresh apps/web/dist assets (index-CQcYaQye.css, index-C3OyGyx-.js)."
+    },
+    {
+      "kind": "focused Python unit and integration",
+      "command": "PYTHONPATH=<cached pypdf 7.2.0> H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_daily_review_inbox.py tests/integration/test_daily_review_inbox_routes_461.py tests/integration/test_daily_review_inbox_digest_reopen_461.py",
+      "revision": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+      "result": "PASS",
+      "passed": 34,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "kind": "focused headless mounted Chromium",
+      "command": "PYTHONPATH=<cached pypdf 7.2.0> H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/browser/test_daily_review_inbox_interactions_461.py tests/browser/test_daily_review_inbox_connected_461.py",
+      "revision": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+      "result": "PASS",
+      "passed": 4,
+      "subtests_passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "details": "Isolated headless Chromium with loopback-only synthetic SQLite fixtures and fresh built apps/web/dist; no application submission or real notification/provider path."
+    },
+    {
+      "kind": "repository diff and provenance",
+      "command": "git diff --check; git diff --name-status origin/main..HEAD; python -m tools.verification.commit_provenance --commit 88c65ec65829a8da20c868dfae89c47a10b16dff",
+      "revision": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+      "result": "PASS",
+      "details": "Branch diff from protected main 42c76c42ff0469a53e832cb8c94f4ea4f98941fd changes only apps/web/src/daily-review-inbox*.tsx tests, review-queue-ledger test, tests/browser/test_daily_review_inbox_interactions_461.py and planning/agent_handoffs task JSON files. Held #1964/#2299 UI, backend inbox routes, notifications and real-provider paths are unchanged."
+    }
+  ],
+  "open_scope": [
+    "Overall MJ-REF-050 remains PARTIAL. All three issue acceptance criteria are locally proven on 88c65ec65829a8da20c868dfae89c47a10b16dff through synthetic SQLite, isolated web modules and headless Chromium, but the issue's required queue foundations are not complete: MJ-PR-031 QUEUED, MJ-PR-032 QUEUED, MJ-PR-051 QUEUED, MJ-PR-053 QUEUED, MJ-PR-055 IN_PROGRESS; MJ-PR-148 MERGED and MJ-PR-149 MERGED (planning/PR_QUEUE.json read 2026-12-27).",
+    "Declared original prerequisites MJ-REQ-112, MJ-REQ-118, MJ-REQ-186, MJ-REQ-196 and MJ-REQ-204 are recorded PASS in planning/CAPABILITY_MATRIX.json; historical MJ-REQ-112 evidence retains an older PARTIAL scope and was not re-adjudicated by this record.",
+    "PostgreSQL and Redis native fixtures, deployed runtime, hosted CI / required, scheduled email/send, OS process restart, real notifications/providers and fresh independent non-author review are NOT_RUN or NOT_CLAIMED.",
+    "No issue closure, acceptance-matrix promotion, publication or remote write is made by this record; external submission remains OFF."
+  ]
+}
