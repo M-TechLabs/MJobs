@@ -50,19 +50,85 @@ _INTERACTIVE_INPUT_TYPES = {
     "text", "email", "tel", "url", "search", "number", "date",
     "datetime-local", "time", "month", "week", "checkbox", "radio", "password",
 }
+_VOID_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+    "meta", "param", "source", "track", "wbr",
+}
 
 
 class _WorkableFormParser(HTMLParser):
-    """Derive value-free DOM metadata from the synthetic Workable fixture."""
+    """Derive value-free DOM, disabled, and form-owner metadata."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.controls = []
+        self.records = []
+        self.forms = []
+        self.id_occurrences = {}
         self._select = None
         self._option_text = None
+        self._open_forms = []
+        self._frames = [{
+            "tag": None, "parent": None, "disabled": False, "first_legend": None,
+        }]
+
+    def _start_frame(self, tag, attributes):
+        parent = self._frames[-1]
+        frame = {
+            "tag": tag,
+            "parent": parent,
+            "disabled": tag == "fieldset" and "disabled" in attributes,
+            "first_legend": None,
+        }
+        if (tag == "legend" and parent["tag"] == "fieldset"
+                and parent["first_legend"] is None):
+            parent["first_legend"] = frame
+        if tag not in _VOID_TAGS:
+            self._frames.append(frame)
+
+    def _end_frame(self, tag):
+        if tag in _VOID_TAGS:
+            return
+        for index in range(len(self._frames) - 1, 0, -1):
+            if self._frames[index]["tag"] == tag:
+                del self._frames[index:]
+                return
+
+    def _is_disabled(self, attributes):
+        if "disabled" in attributes:
+            return True
+        current = self._frames[-1]
+        frame = current
+        while frame is not None:
+            if frame["tag"] == "fieldset" and frame["disabled"]:
+                first_legend = frame["first_legend"]
+                if first_legend is not None:
+                    ancestor = current
+                    while ancestor is not None and ancestor is not first_legend:
+                        ancestor = ancestor["parent"]
+                    if ancestor is first_legend:
+                        frame = frame["parent"]
+                        continue
+                return True
+            frame = frame["parent"]
+        return False
 
     def handle_starttag(self, tag, attrs):
-        attributes = dict(attrs)
+        tag = tag.casefold()
+        attributes = {
+            str(name).casefold(): value for name, value in attrs
+        }
+        self._start_frame(tag, attributes)
+        element_id = attributes.get("id")
+        if isinstance(element_id, str) and element_id:
+            self.id_occurrences[element_id] = (
+                self.id_occurrences.get(element_id, 0) + 1
+            )
+        if tag == "form":
+            index = len(self.forms)
+            self.forms.append({"id": attributes.get("id") or ""})
+            self._open_forms.append(index)
+            return
         if tag in {"input", "textarea", "select"}:
             control = {
                 "tag": tag,
@@ -80,17 +146,38 @@ class _WorkableFormParser(HTMLParser):
                 "unsafe_text_context": False,
                 "options": [],
             }
+            record = {
+                "control": control,
+                "has_form_attr": "form" in attributes,
+                "form_attr": attributes.get("form") or "",
+                "inside_form": bool(self._open_forms),
+                "inside_form_index": (
+                    self._open_forms[0] if self._open_forms else None
+                ),
+                "disabled": self._is_disabled(attributes),
+                "owner_form_index": None,
+            }
             self.controls.append(control)
+            self.records.append(record)
             if tag == "select":
                 self._select = control
         elif tag == "option" and self._select is not None:
             self._option_text = []
+
+    def handle_startendtag(self, tag, attrs):
+        # HTML ignores an XML-style self-closing slash on non-void tags.
+        self.handle_starttag(tag, attrs)
 
     def handle_data(self, data):
         if self._option_text is not None:
             self._option_text.append(data)
 
     def handle_endtag(self, tag):
+        tag = tag.casefold()
+        self._end_frame(tag)
+        if tag == "form" and self._open_forms:
+            self._open_forms.pop()
+            return
         if tag == "option" and self._select is not None and self._option_text is not None:
             label = " ".join("".join(self._option_text).split())
             if label:
@@ -98,6 +185,21 @@ class _WorkableFormParser(HTMLParser):
             self._option_text = None
         elif tag == "select":
             self._select = None
+
+    def resolve_owners(self):
+        forms_by_id = {}
+        for index, form in enumerate(self.forms):
+            form_id = form.get("id")
+            if form_id and form_id not in forms_by_id:
+                forms_by_id[form_id] = index
+        for record in self.records:
+            if record["has_form_attr"]:
+                record["owner_form_index"] = (
+                    forms_by_id.get(record["form_attr"])
+                    if record["form_attr"] else None
+                )
+            else:
+                record["owner_form_index"] = record["inside_form_index"]
 
 
 class _ChallengeLocator:
@@ -109,21 +211,51 @@ class _ChallengeLocator:
 
 
 class _FormFirst:
-    def __init__(self, controls):
-        self._controls = controls
+    def __init__(self, forms, records, id_occurrences):
+        self._forms = forms
+        self._records = records
+        self._id_occurrences = id_occurrences
+
+    def _ownership_result(self):
+        form = self._forms[0] if self._forms else {"id": ""}
+        form_id = form.get("id") or ""
+        ambiguous_form = bool(
+            form_id and self._id_occurrences.get(form_id, 0) != 1
+        )
+        ambiguous_form_owner = any(
+            record["has_form_attr"] and record["owner_form_index"] != 0
+            for record in self._records
+        )
+        controls = [
+            dict(record["control"]) for record in self._records
+            if record["owner_form_index"] == 0 and not record["disabled"]
+        ]
+        return {
+            "ambiguous_form": ambiguous_form,
+            "ambiguous_form_owner": ambiguous_form_owner,
+            "controls": controls,
+        }
 
     def evaluate(self, script, arg=None, *, timeout=None):
+        if "ambiguous_form_owner" in script:
+            assert "doc.querySelectorAll('input,select,textarea')" in script
+            assert "element.form === form" in script
+            assert "!element.matches(':disabled')" in script
+            return self._ownership_result()
         assert "form.querySelectorAll" in script
-        return [dict(control) for control in self._controls]
+        return [
+            dict(record["control"]) for record in self._records
+            if record["inside_form"]
+        ]
 
 
 class _FormLocator:
-    def __init__(self, controls):
-        self._controls = controls
-        self.first = _FormFirst(controls)
+    def __init__(self, forms, records, id_occurrences):
+        self._forms = forms
+        self.first = _FormFirst(forms, records, id_occurrences)
 
     def count(self):
-        return 1
+        return len(self._forms)
 
 
 class _ControlsLocator:
@@ -160,18 +292,28 @@ class _FixturePage:
     def __init__(self, html, *, challenge_count=0, state_overrides=None):
         parser = _WorkableFormParser()
         parser.feed(html)
+        parser.close()
+        parser.resolve_owners()
         self.url = CANONICAL_ROUTE
-        self._controls = parser.controls
+        self._forms = parser.forms
+        self._records = parser.records
+        self._id_occurrences = parser.id_occurrences
         self._challenge_count = challenge_count
         self._state_overrides = state_overrides or {}
         self.control_state_calls = 0
 
     def locator(self, selector):
         if selector == "form":
-            return _FormLocator(self._controls)
+            return _FormLocator(
+                self._forms, self._records, self._id_occurrences,
+            )
         if selector == "form input, form select, form textarea":
             self.control_state_calls += 1
-            return _ControlsLocator(self._controls, self._state_overrides)
+            controls = [
+                record["control"] for record in self._records
+                if record["inside_form"]
+            ]
+            return _ControlsLocator(controls, self._state_overrides)
         if any(marker in selector for marker in (
                 "captcha", "turnstile", "cf-chl", "data-sitekey")):
             return _ChallengeLocator(self._challenge_count)
@@ -334,6 +476,126 @@ class WorkableAdapterContract350Tests(unittest.TestCase):
         analysis = self.adapter.analyze_page(page)
         self.assertEqual(analysis["status"], "PASS", analysis)
         self.assertFalse(self.adapter.requires_human_review(analysis))
+
+    def test_element_form_ownership_controls_external_and_foreign_owners(self):
+        explicit_owner = (
+            '<form id="workable-application">'
+            '<input id="full_name" name="full_name" type="text" '
+            'aria-label="Full name" form="workable-application">'
+            '<input id="email" name="email" type="email" aria-label="Email">'
+            "</form>"
+        )
+        analysis = self.adapter.analyze_page(_FixturePage(explicit_owner))
+        self.assertEqual(analysis["status"], "PASS", analysis)
+        self.assertEqual(
+            [field["id"] for field in analysis["fields"]],
+            ["full_name", "email"],
+        )
+        self.assertFalse(self.adapter.requires_human_review(analysis))
+
+        external_outside = (
+            '<form id="workable-application">'
+            '<input id="full_name" name="full_name" type="text" '
+            'aria-label="Full name"></form>'
+            '<input id="email" name="email" type="email" aria-label="Email" '
+            'form="workable-application">'
+        )
+        external_page = _FixturePage(external_outside)
+        external_analysis = self.adapter.analyze_page(external_page)
+        self.assertEqual(external_analysis, {
+            "status": "UNKNOWN",
+            "reason": "CONTROL_INTERACTIVITY_COUNT_CHANGED",
+            "fields": [],
+        })
+        self.assertEqual(external_page.control_state_calls, 1)
+        self.assertTrue(self.adapter.requires_human_review(external_analysis))
+
+        foreign_outside = (
+            '<form id="workable-application">'
+            '<input id="full_name" name="full_name" type="text" '
+            'aria-label="Full name"></form>'
+            '<input id="email" name="email" type="email" aria-label="Email" '
+            'form="missing-form">'
+        )
+        foreign_page = _FixturePage(foreign_outside)
+        foreign_analysis = self.adapter.analyze_page(foreign_page)
+        self.assertEqual(foreign_analysis["status"], "UNKNOWN")
+        self.assertEqual(foreign_analysis["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        self.assertEqual(
+            [field["id"] for field in foreign_analysis["fields"]],
+            ["full_name"],
+        )
+        self.assertTrue(foreign_analysis["fields"][0]["ambiguous"])
+        self.assertEqual(foreign_page.control_state_calls, 0)
+        self.assertTrue(self.adapter.requires_human_review(foreign_analysis))
+
+    def test_disabled_fieldset_first_legend_and_disabled_only_fail_closed(self):
+        disabled_only = (
+            '<form id="workable-application">'
+            '<input id="disabled_email" name="email" type="email" '
+            'aria-label="Email" disabled></form>'
+        )
+        disabled_page = _FixturePage(disabled_only)
+        self.assertEqual(self.adapter.analyze_page(disabled_page), {
+            "status": "UNKNOWN",
+            "reason": "NO_FORM_CONTROLS",
+            "fields": [],
+        })
+        self.assertEqual(disabled_page.control_state_calls, 0)
+
+        first_legend = (
+            '<form id="workable-application"><fieldset disabled><legend>'
+            '<input id="legend_email" name="email" type="email" '
+            'aria-label="Email"></legend>'
+            '<input id="blocked_phone" name="phone" type="tel" '
+            'aria-label="Phone"></fieldset></form>'
+        )
+        legend_page = _FixturePage(first_legend)
+        legend_analysis = self.adapter.analyze_page(legend_page)
+        self.assertEqual(legend_analysis, {
+            "status": "UNKNOWN",
+            "reason": "CONTROL_INTERACTIVITY_COUNT_CHANGED",
+            "fields": [],
+        })
+        self.assertEqual(legend_page.control_state_calls, 1)
+        self.assertTrue(self.adapter.requires_human_review(legend_analysis))
+
+    def test_duplicate_control_and_form_identifiers_fail_closed(self):
+        duplicate_controls = (
+            '<form id="workable-application">'
+            '<input id="duplicate" name="full_name" type="text" '
+            'aria-label="Full name">'
+            '<input id="duplicate" name="email" type="email" aria-label="Email">'
+            "</form>"
+        )
+        duplicate_page = _FixturePage(duplicate_controls)
+        duplicate_analysis = self.adapter.analyze_page(duplicate_page)
+        self.assertEqual(duplicate_analysis["status"], "UNKNOWN")
+        self.assertEqual(
+            duplicate_analysis["reason"], "AMBIGUOUS_CONTROL_IDENTITY",
+        )
+        self.assertEqual(
+            [field["id"] for field in duplicate_analysis["fields"]],
+            ["duplicate", "duplicate"],
+        )
+        self.assertTrue(all(
+            field["ambiguous"] for field in duplicate_analysis["fields"]
+        ))
+        self.assertEqual(duplicate_page.control_state_calls, 0)
+
+        duplicate_form = (
+            '<div id="workable-application"></div>'
+            '<form id="workable-application">'
+            '<input id="email" name="email" type="email" aria-label="Email">'
+            "</form>"
+        )
+        form_page = _FixturePage(duplicate_form)
+        self.assertEqual(self.adapter.analyze_page(form_page), {
+            "status": "UNKNOWN",
+            "reason": "AMBIGUOUS_FORM",
+            "fields": [],
+        })
+        self.assertEqual(form_page.control_state_calls, 0)
 
     def test_custom_accessible_prompt_overrides_known_email_identity(self):
         cases = (

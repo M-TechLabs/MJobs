@@ -3,14 +3,72 @@ from html import unescape
 import re
 
 from bs4 import BeautifulSoup
-from bs4.element import NavigableString
+from bs4.element import Comment, NavigableString, Tag
 
 
 _HIDDEN_STYLE = re.compile(
-    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)"
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)"
+    r"|content-visibility\s*:\s*hidden)"
     r"\s*(?:!\s*important\s*)?(?:;|$)",
     re.I,
 )
+_CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
+_SOURCE_WHITESPACE = re.compile(r"\s+")
+_PREFORMATTED_TAGS = {"pre", "textarea"}
+_CSS_WIDE_KEYWORDS = {"inherit", "initial", "unset", "revert", "revert-layer"}
+_WHITE_SPACE_LEGACY = {
+    "normal": ("collapse", "wrap"),
+    "nowrap": ("collapse", "nowrap"),
+    "pre": ("preserve", "nowrap"),
+    "pre-wrap": ("preserve", "wrap"),
+    "pre-line": ("preserve-breaks", "wrap"),
+    "break-spaces": ("break-spaces", "wrap"),
+    "collapse": ("collapse", "wrap"),
+    "wrap": ("collapse", "wrap"),
+    "preserve": ("preserve", "wrap"),
+    "preserve-breaks": ("preserve-breaks", "wrap"),
+    "preserve-spaces": ("preserve-spaces", "wrap"),
+}
+_WHITE_SPACE_COLLAPSE_VALUES = {
+    "collapse", "discard", "preserve", "preserve-breaks", "preserve-spaces",
+    "break-spaces",
+}
+_WHITE_SPACE_WRAP_VALUES = {"wrap", "nowrap"}
+_OVERFLOW_VALUES = {"visible", "hidden", "clip", "scroll", "auto"}
+_STYLE_INITIAL = {
+    "display": "inline",
+    "content-visibility": "visible",
+    "clip": "auto",
+    "clip-path": "none",
+    "overflow-x": "visible",
+    "overflow-y": "visible",
+    "visibility": "visible",
+    "white-space-collapse": "collapse",
+    "width": "auto",
+    "height": "auto",
+    "max-width": "none",
+    "max-height": "none",
+    "flex-grow": "0",
+    "flex-shrink": "1",
+    "flex-basis": "auto",
+    "flex-direction": "row",
+    "grid-template-columns": "none",
+}
+_INHERITED_STYLE_PROPERTIES = {"visibility", "white-space-collapse"}
+_CLIP_RECT = re.compile(r"^rect\(\s*(.*?)\s*\)$", re.I | re.S)
+_CLIP_INSET = re.compile(r"^inset\(\s*(.*?)\s*\)$", re.I | re.S)
+_CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
+_CLIP_ELLIPSE = re.compile(r"^ellipse\(\s*([^)]*?)\s*\)$", re.I | re.S)
+_CSS_LENGTH = re.compile(
+    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([a-z%]*)$", re.I,
+)
+_ZERO_LENGTH = re.compile(
+    r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?(?:[a-z%]+)?$", re.I,
+)
+_CSS_NUMBER_TOKEN = re.compile(
+    r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?([a-z%]*)", re.I,
+)
+_CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
     "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
@@ -18,7 +76,963 @@ _BLOCK_TAGS = {
     "nav", "ol", "p", "pre", "section", "table", "tbody", "td", "th",
     "thead", "tr", "ul",
 }
+_BLOCK_FILL_TAGS = (
+    _BLOCK_TAGS - {"table", "tbody", "thead", "tr", "td", "th"}
+) | {"html", "body", "li"}
+_BLOCK_DISPLAY_VALUES = {"block", "flow-root", "flex", "grid", "list-item"}
+_INLINE_DISPLAY_VALUES = {
+    "inline", "inline-block", "inline-flex", "inline-grid", "inline-table",
+    "table", "table-cell", "table-row", "table-caption", "contents", "none",
+}
 _MAX_ENTITY_DECODE_PASSES = 8
+
+
+def _decode_css_escapes(value):
+    result = []
+    index = 0
+    length = len(value)
+    while index < length:
+        character = value[index]
+        if character != "\\":
+            result.append(character)
+            index += 1
+            continue
+        index += 1
+        if index >= length:
+            break
+        character = value[index]
+        if character in {"\n", "\r", "\f"}:
+            if character == "\r" and index + 1 < length and value[index + 1] == "\n":
+                index += 2
+            else:
+                index += 1
+            continue
+        if character in _CSS_HEX_DIGITS:
+            start = index
+            end = min(length, index + 6)
+            while index < end and value[index] in _CSS_HEX_DIGITS:
+                index += 1
+            code_point = int(value[start:index], 16)
+            if index < length and value[index] in " \t\n\r\f":
+                if value[index] == "\r" and index + 1 < length and value[index + 1] == "\n":
+                    index += 2
+                else:
+                    index += 1
+            if code_point == 0 or code_point > 0x10FFFF or 0xD800 <= code_point <= 0xDFFF:
+                result.append("\ufffd")
+            else:
+                result.append(chr(code_point))
+            continue
+        result.append(character)
+        index += 1
+    return "".join(result)
+
+
+def _style_entries(style):
+    """Return inline CSS declarations in source order."""
+    parts = []
+    current = []
+    quote = ""
+    escaped = False
+    paren_depth = 0
+    index = 0
+    while index < len(style):
+        character = style[index]
+        if quote:
+            current.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = ""
+            index += 1
+            continue
+        if character == "/" and style.startswith("/*", index):
+            end = style.find("*/", index + 2)
+            if end == -1:
+                break
+            index = end + 2
+            continue
+        if character == "\\" and index + 1 < len(style):
+            current.append(character)
+            current.append(style[index + 1])
+            index += 2
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            current.append(character)
+        elif character == "(":
+            paren_depth += 1
+            current.append(character)
+        elif character == ")":
+            paren_depth = max(0, paren_depth - 1)
+            current.append(character)
+        elif character == ";" and paren_depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(character)
+        index += 1
+    if current:
+        parts.append("".join(current))
+    entries = []
+    for part in parts:
+        property_name, separator, value = part.partition(":")
+        if not separator:
+            continue
+        property_name = _decode_css_escapes(property_name.strip()).casefold()
+        if not property_name:
+            continue
+        value = _decode_css_escapes(value.strip()).strip()
+        important = bool(_CSS_IMPORTANT.search(value))
+        if important:
+            value = _CSS_IMPORTANT.sub("", value).strip()
+        entries.append((property_name, value.casefold(), important))
+    return entries
+
+
+def _expand_white_space(value):
+    tokens = value.split()
+    if len(tokens) == 1:
+        token = tokens[0]
+        if token in _CSS_WIDE_KEYWORDS:
+            return token, token
+        return _WHITE_SPACE_LEGACY.get(token)
+    if len(tokens) == 2:
+        first, second = tokens
+        if first in _WHITE_SPACE_WRAP_VALUES and second in _WHITE_SPACE_COLLAPSE_VALUES:
+            return second, first
+        if second in _WHITE_SPACE_WRAP_VALUES and first in _WHITE_SPACE_COLLAPSE_VALUES:
+            return first, second
+    return None
+
+
+def _parse_flex_number(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", value):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _flex_number(value, default):
+    parsed = _parse_flex_number(value)
+    return default if parsed is None else parsed
+
+
+def _is_flex_basis(value):
+    if not isinstance(value, str):
+        return False
+    value = value.strip().casefold()
+    if not value:
+        return False
+    if value in {"auto", "content"}:
+        return True
+    match = _CSS_LENGTH.fullmatch(value)
+    if match is not None:
+        number = float(match.group(1))
+        if number < 0:
+            return False
+        return bool(match.group(2)) or number == 0.0
+    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+        return _evaluate_css_math(value) is not None
+    return False
+
+
+def _split_css_whitespace(value):
+    tokens = []
+    current = []
+    depth = 0
+    quote = ""
+    escaped = False
+    for character in value:
+        if quote:
+            current.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = ""
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            current.append(character)
+        elif character == "(":
+            depth += 1
+            current.append(character)
+        elif character == ")":
+            depth = max(0, depth - 1)
+            current.append(character)
+        elif character.isspace() and depth == 0:
+            token = "".join(current).strip()
+            if token:
+                tokens.append(token)
+            current = []
+        else:
+            current.append(character)
+    if depth != 0 or quote:
+        return None
+    token = "".join(current).strip()
+    if token:
+        tokens.append(token)
+    return tokens
+
+
+def _expand_flex(value):
+    tokens = _split_css_whitespace(value)
+    if tokens is None:
+        return None
+    if not tokens:
+        return None
+    if len(tokens) == 1 and tokens[0] in {"none", "auto"}:
+        if tokens[0] == "none":
+            return "0", "0", "auto"
+        return "1", "1", "auto"
+    if len(tokens) == 1 and tokens[0] in _CSS_WIDE_KEYWORDS:
+        return tokens[0], tokens[0], tokens[0]
+    if len(tokens) == 1:
+        if _parse_flex_number(tokens[0]) is not None:
+            return tokens[0], "1", "0%"
+        if _is_flex_basis(tokens[0]):
+            return "1", "1", tokens[0]
+        return None
+    if len(tokens) == 2:
+        if _parse_flex_number(tokens[0]) is None:
+            return None
+        if _parse_flex_number(tokens[1]) is not None:
+            return tokens[0], tokens[1], "0%"
+        if _is_flex_basis(tokens[1]):
+            return tokens[0], "1", tokens[1]
+        return None
+    if len(tokens) == 3:
+        if (
+            _parse_flex_number(tokens[0]) is not None
+            and _parse_flex_number(tokens[1]) is not None
+            and _is_flex_basis(tokens[2])
+        ):
+            return tokens[0], tokens[1], tokens[2]
+    return None
+
+
+def _split_css_arguments(value):
+    args = []
+    current = []
+    depth = 0
+    for character in value:
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        if character == "," and depth == 0:
+            args.append("".join(current).strip())
+            current = []
+            continue
+        current.append(character)
+    if depth != 0:
+        return None
+    args.append("".join(current).strip())
+    return args
+
+
+def _grid_column_tracks(value, depth=0):
+    if not isinstance(value, str) or depth > 3:
+        return None
+    text = value.strip()
+    if not text or text.casefold() in _CSS_WIDE_KEYWORDS or text.casefold() == "none":
+        return None
+    tokens = []
+    current = []
+    paren_depth = 0
+    bracket = False
+    for character in text:
+        if bracket:
+            if character == "]":
+                bracket = False
+                token = "".join(current).strip()
+                if token:
+                    tokens.append(token)
+                    current = []
+            continue
+        if character == "[" and paren_depth == 0:
+            token = "".join(current).strip()
+            if token:
+                tokens.append(token)
+                current = []
+            bracket = True
+            continue
+        if character == "(":
+            paren_depth += 1
+            current.append(character)
+        elif character == ")":
+            if paren_depth == 0:
+                return None
+            paren_depth -= 1
+            current.append(character)
+        elif character.isspace() and paren_depth == 0:
+            token = "".join(current).strip()
+            if token:
+                tokens.append(token)
+                current = []
+        else:
+            current.append(character)
+    if bracket or paren_depth != 0:
+        return None
+    token = "".join(current).strip()
+    if token:
+        tokens.append(token)
+    expanded = []
+    for token in tokens:
+        if token.casefold().startswith("repeat(") and token.endswith(")"):
+            args = _split_css_arguments(token[len("repeat("):-1])
+            if args is None or len(args) != 2 or not args[0].isdigit():
+                return None
+            count = int(args[0])
+            if count < 1 or count > 64:
+                return None
+            inner = _grid_column_tracks(args[1], depth + 1)
+            if inner is None:
+                return None
+            expanded.extend(inner * count)
+        else:
+            expanded.append(token)
+    return expanded or None
+
+
+def _grid_track_argument_is_zero(value):
+    if not isinstance(value, str):
+        return False
+    value = value.strip().casefold()
+    if not value or value in {"auto", "min-content", "max-content", "content"}:
+        return False
+    return _is_zero_size(value)
+
+
+def _grid_track_is_zero(token):
+    if not isinstance(token, str):
+        return False
+    value = token.strip()
+    lowered = value.casefold()
+    if not value:
+        return False
+    if lowered.startswith("minmax(") and value.endswith(")"):
+        args = _split_css_arguments(value[len("minmax("):-1])
+        if args is None or len(args) != 2:
+            return False
+        minimum, maximum = (arg.strip().casefold() for arg in args)
+        if minimum == "auto" or maximum == "auto":
+            return False
+        return (
+            _grid_track_argument_is_zero(minimum)
+            and _grid_track_argument_is_zero(maximum)
+        )
+    if lowered.startswith("fit-content(") and value.endswith(")"):
+        return _grid_track_argument_is_zero(value[len("fit-content("):-1])
+    if lowered in {"auto", "min-content", "max-content", "content"}:
+        return False
+    return _grid_track_argument_is_zero(lowered)
+
+
+def _cascade_states(style):
+    states = {name: None for name in _STYLE_INITIAL}
+
+    def assign(property_name, value, important, order):
+        current = states.get(property_name)
+        if current is not None and current[0] and not important:
+            return
+        states[property_name] = (important, order, value)
+
+    for order, (property_name, value, important) in enumerate(_style_entries(style)):
+        if property_name == "-webkit-clip-path":
+            property_name = "clip-path"
+        if property_name == "all":
+            if value not in _CSS_WIDE_KEYWORDS:
+                continue
+            for name, initial in _STYLE_INITIAL.items():
+                if value == "initial":
+                    assigned = initial
+                elif value == "inherit":
+                    assigned = "inherit"
+                elif name in _INHERITED_STYLE_PROPERTIES:
+                    assigned = "inherit" if value == "unset" else "revert"
+                else:
+                    assigned = initial
+                assign(name, assigned, important, order)
+        elif property_name == "white-space":
+            expanded = _expand_white_space(value)
+            if expanded is not None:
+                assign("white-space-collapse", expanded[0], important, order)
+        elif property_name == "white-space-collapse":
+            if value in _WHITE_SPACE_COLLAPSE_VALUES or value in _CSS_WIDE_KEYWORDS:
+                assign(property_name, value, important, order)
+        elif property_name == "overflow":
+            tokens = value.split()
+            if len(tokens) == 1 and (
+                tokens[0] in _OVERFLOW_VALUES or tokens[0] in _CSS_WIDE_KEYWORDS
+            ):
+                assign("overflow-x", tokens[0], important, order)
+                assign("overflow-y", tokens[0], important, order)
+            elif len(tokens) == 2 and all(token in _OVERFLOW_VALUES for token in tokens):
+                assign("overflow-x", tokens[0], important, order)
+                assign("overflow-y", tokens[1], important, order)
+        elif property_name in {
+            "overflow-x", "overflow-y", "display", "content-visibility",
+            "clip", "clip-path", "visibility",
+            "width", "height", "max-width", "max-height",
+        }:
+            assign(property_name, value, important, order)
+        elif property_name == "flex":
+            expanded = _expand_flex(value)
+            if expanded is not None:
+                assign("flex-grow", expanded[0], important, order)
+                assign("flex-shrink", expanded[1], important, order)
+                assign("flex-basis", expanded[2], important, order)
+        elif property_name in {"flex-grow", "flex-shrink"}:
+            if value in _CSS_WIDE_KEYWORDS or _parse_flex_number(value) is not None:
+                assign(property_name, value, important, order)
+        elif property_name == "flex-basis":
+            if value in _CSS_WIDE_KEYWORDS or _is_flex_basis(value):
+                assign(property_name, value, important, order)
+        elif property_name == "flex-direction":
+            if value in _CSS_WIDE_KEYWORDS or value in {
+                "row", "row-reverse", "column", "column-reverse",
+            }:
+                assign(property_name, value, important, order)
+        elif property_name == "grid-template-columns":
+            assign(property_name, value, important, order)
+    return {
+        name: state[2] for name, state in states.items() if state is not None
+    }
+
+
+def _resolved_style(declared, parent_styles, block_level=False):
+    """Resolve inline styles with parent values for inherited CSS-wide keywords."""
+    resolved = {}
+    for name, initial in _STYLE_INITIAL.items():
+        parent_value = parent_styles.get(name, initial) if parent_styles else initial
+        raw = declared.get(name)
+        if name == "visibility":
+            if raw in {"hidden", "visible", "collapse"}:
+                value = raw
+            elif raw == "initial":
+                value = "visible"
+            else:
+                value = parent_value
+        elif name in {"overflow-x", "overflow-y"}:
+            if raw in _OVERFLOW_VALUES:
+                value = raw
+            elif raw == "inherit":
+                value = parent_value
+            else:
+                value = initial
+        elif name in {"width", "height", "max-width", "max-height"}:
+            if raw == "inherit":
+                value = parent_value
+            elif raw is None or raw in _CSS_WIDE_KEYWORDS:
+                value = initial
+            else:
+                value = raw
+            if isinstance(value, str) and value.endswith("%") and parent_styles:
+                if name in {"width", "max-width"}:
+                    containing = parent_styles.get("width")
+                else:
+                    containing = parent_styles.get("height")
+                if _is_zero_size(containing):
+                    value = "0"
+        elif name in _INHERITED_STYLE_PROPERTIES:
+            if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
+                value = parent_value
+            elif raw == "initial":
+                value = initial
+            else:
+                value = raw
+        else:
+            if raw is None:
+                value = initial
+            elif raw == "inherit":
+                value = parent_value
+            elif raw in _CSS_WIDE_KEYWORDS:
+                value = initial
+            else:
+                value = raw
+        resolved[name] = value
+    if block_level and parent_styles and resolved.get("width") == "auto":
+        parent_display = str(parent_styles.get("display", "")).strip().casefold()
+        if parent_display not in {"flex", "inline-flex", "grid", "inline-grid"} and (
+            _is_zero_size(parent_styles.get("width"))
+        ):
+            resolved["width"] = "0"
+    return resolved
+
+
+def _grid_item_track_is_zero(element, parent_styles):
+    if not parent_styles:
+        return False
+    display = str(parent_styles.get("display", "")).strip().casefold()
+    if display not in {"grid", "inline-grid"}:
+        return False
+    tracks = _grid_column_tracks(parent_styles.get("grid-template-columns", ""))
+    if not tracks:
+        return False
+    parent = element.parent
+    if parent is None:
+        return False
+    index = 0
+    for child in parent.children:
+        if not isinstance(child, Tag):
+            continue
+        if child is element:
+            return _grid_track_is_zero(tracks[index % len(tracks)])
+        index += 1
+    return False
+
+
+def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):
+    if not parent_styles:
+        return
+    display = str(parent_styles.get("display", "")).strip().casefold()
+    if display in {"grid", "inline-grid"} and grid_column_zero:
+        width = declarations.get("width", "auto")
+        if isinstance(width, str) and (
+            width.strip().casefold() == "auto" or width.strip().endswith("%")
+        ):
+            declarations["width"] = "0"
+    if display not in {"flex", "inline-flex"}:
+        return
+    direction = str(parent_styles.get("flex-direction", "row")).strip().casefold()
+    vertical = direction in {"column", "column-reverse"}
+    main_name = "height" if vertical else "width"
+    overflow_name = "overflow-y" if vertical else "overflow-x"
+    main_size = declarations.get(main_name, "auto")
+    parent_main = parent_styles.get(main_name, "auto")
+    parent_zero = _is_zero_size(parent_main)
+    grow = _flex_number(declarations.get("flex-grow"), 0.0)
+    shrink = _flex_number(declarations.get("flex-shrink"), 1.0)
+    basis = str(declarations.get("flex-basis", "auto")).strip()
+    basis_lower = basis.casefold()
+    basis_valid = (
+        basis_lower in {"auto", "content"}
+        or basis_lower in _CSS_WIDE_KEYWORDS
+        or _is_flex_basis(basis)
+    )
+    main_zero = _is_zero_size(main_size) or (
+        isinstance(main_size, str) and main_size.strip().endswith("%")
+        and _is_zero_size(parent_main)
+    )
+    overflow_main_hidden = declarations.get(overflow_name, "visible") in {
+        "hidden", "clip",
+    }
+    if parent_zero and shrink > 0 and overflow_main_hidden:
+        declarations[main_name] = "0"
+        return
+    if basis_valid and basis_lower not in {"auto", "content"} and (
+        basis_lower not in _CSS_WIDE_KEYWORDS
+    ):
+        basis_zero = _is_zero_size(basis) or (
+            basis_lower.endswith("%") and _is_zero_size(parent_main)
+        )
+        if basis_zero:
+            declarations[main_name] = (
+                "auto" if grow > 0 and not parent_zero else "0"
+            )
+        else:
+            declarations[main_name] = basis
+        return
+    if main_zero and grow > 0 and not parent_zero:
+        declarations[main_name] = "auto"
+
+
+def _is_block_level(element, declared):
+    display = declared.get("display")
+    if display in _BLOCK_DISPLAY_VALUES:
+        return True
+    if display in _INLINE_DISPLAY_VALUES:
+        return False
+    return element.name in _BLOCK_FILL_TAGS
+
+
+def _style_effects(style, parent_styles=None, element=None, grid_column_zero=False):
+    declared = _cascade_states(style) if isinstance(style, str) else {}
+    block_level = _is_block_level(element, declared) if element is not None else False
+    declarations = _resolved_style(declared, parent_styles or {}, block_level)
+    _apply_layout_sizing(declarations, parent_styles or {}, grid_column_zero)
+    if declarations.get("display") == "none":
+        return True, None, declarations
+    if declarations.get("content-visibility") == "hidden":
+        return True, None, declarations
+    if _clip_rect_is_hidden(declarations.get("clip", "")):
+        return True, None, declarations
+    if _clip_path_is_hidden(declarations.get("clip-path", "")):
+        return True, None, declarations
+    if _overflow_clip_is_hidden(declarations):
+        return True, None, declarations
+    visibility = declarations.get("visibility", "visible")
+    return False, visibility == "visible", declarations
+
+
+def _css_length(value):
+    match = _CSS_LENGTH.fullmatch(value.strip())
+    if match is None:
+        return None
+    return float(match.group(1)), match.group(2).casefold()
+
+
+def _is_zero_size(value, parent_value=None):
+    if not isinstance(value, str):
+        return False
+    value = value.strip().casefold()
+    if not value:
+        return False
+    if _ZERO_LENGTH.fullmatch(value):
+        return True
+    if value.endswith("%"):
+        return parent_value is not None and _is_zero_size(parent_value)
+    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+        result = _evaluate_css_math(value)
+        return result is not None and result[0] == 0
+    return False
+
+
+def _math_add(left, right, subtract=False):
+    left_value, left_unit = left
+    right_value, right_unit = right
+    if subtract:
+        right_value = -right_value
+    if left_value == 0:
+        return right_value, right_unit
+    if right_value == 0:
+        return left_value, left_unit
+    if left_unit != right_unit:
+        return None
+    return left_value + right_value, left_unit
+
+
+def _math_multiply(left, right, divide=False):
+    left_value, left_unit = left
+    right_value, right_unit = right
+    if divide:
+        if right_value == 0 or right_unit != "":
+            return None
+        return (0.0 if left_value == 0 else left_value / right_value), left_unit
+    if left_unit != "" and right_unit != "":
+        return None
+    return left_value * right_value, left_unit or right_unit
+
+
+def _math_function(name, args):
+    if name == "calc":
+        return args[0] if len(args) == 1 else None
+    if name in {"min", "max"}:
+        if not args:
+            return None
+        units = {unit for _, unit in args}
+        if len(units) == 1:
+            numbers = [number for number, _ in args]
+            value = min(numbers) if name == "min" else max(numbers)
+            return value, args[0][1]
+        if name == "min" and any(number == 0 for number, _ in args) and all(
+            number >= 0 for number, _ in args
+        ):
+            return 0.0, next(unit for number, unit in args if number == 0)
+        if name == "max" and all(number <= 0 for number, _ in args) and any(
+            number == 0 for number, _ in args
+        ):
+            return 0.0, next(unit for number, unit in args if number == 0)
+        return None
+    if name == "clamp":
+        if len(args) != 3:
+            return None
+        units = {unit for _, unit in args}
+        if len(units) == 1 or all(number == 0 for number, _ in args):
+            minimum, middle, maximum = (number for number, _ in args)
+            return max(minimum, min(middle, maximum)), args[0][1]
+    return None
+
+
+def _evaluate_css_math(value):
+    if len(value) > 400:
+        return None
+    position = 0
+    length = len(value)
+
+    def skip_space(index):
+        while index < length and value[index].isspace():
+            index += 1
+        return index
+
+    def parse_expression(index):
+        left, index = parse_term(index)
+        if left is None:
+            return None, index
+        while True:
+            space_before = index < length and value[index].isspace()
+            index = skip_space(index)
+            if index >= length or value[index] not in "+-":
+                return left, index
+            operator = value[index]
+            after = index + 1
+            if not space_before or after >= length or not value[after].isspace():
+                return None, index
+            right, index = parse_term(after)
+            if right is None:
+                return None, index
+            left = _math_add(left, right, subtract=operator == "-")
+            if left is None:
+                return None, index
+
+    def parse_term(index):
+        left, index = parse_factor(index)
+        if left is None:
+            return None, index
+        while True:
+            next_index = skip_space(index)
+            if next_index >= length or value[next_index] not in "*/":
+                return left, index
+            operator = value[next_index]
+            right, index = parse_factor(next_index + 1)
+            if right is None:
+                return None, index
+            left = _math_multiply(left, right, divide=operator == "/")
+            if left is None:
+                return None, index
+
+    def parse_factor(index):
+        index = skip_space(index)
+        if index >= length:
+            return None, index
+        character = value[index]
+        if character in "+-":
+            next_character = value[index + 1] if index + 1 < length else ""
+            if not (next_character.isdigit() or next_character == "."):
+                return None, index
+            factor, index = parse_factor(index + 1)
+            if factor is None:
+                return None, index
+            if character == "-":
+                factor = (-factor[0], factor[1])
+            return factor, index
+        if character == "(":
+            result, index = parse_expression(index + 1)
+            if result is None:
+                return None, index
+            index = skip_space(index)
+            if index >= length or value[index] != ")":
+                return None, index
+            return result, index + 1
+        match = _CSS_NUMBER_TOKEN.match(value, index)
+        if match:
+            unit = match.group(1).casefold()
+            number = float(match.group(0)[:len(match.group(0)) - len(match.group(1))])
+            return (number, unit), match.end()
+        if character.isalpha():
+            start = index
+            while index < length and (value[index].isalpha() or value[index] == "-"):
+                index += 1
+            name = value[start:index].casefold()
+            index = skip_space(index)
+            if index >= length or value[index] != "(":
+                return None, index
+            index += 1
+            args = []
+            while True:
+                argument, index = parse_expression(index)
+                if argument is None:
+                    return None, index
+                args.append(argument)
+                index = skip_space(index)
+                if index < length and value[index] == ",":
+                    index += 1
+                    continue
+                if index < length and value[index] == ")":
+                    index += 1
+                    break
+                return None, index
+            return _math_function(name, args), index
+        return None, index
+
+    result, position = parse_expression(0)
+    if result is None or skip_space(position) != length:
+        return None
+    return result
+
+
+def _length_span_empty(start, end):
+    if end[0] > start[0]:
+        return False
+    return end[0] <= 0 or end[1] == start[1]
+
+
+def _clip_rect_is_hidden(value):
+    match = _CLIP_RECT.fullmatch(value.strip())
+    if match is None:
+        return False
+    parts = [part for part in re.split(r"[,\s]+", match.group(1).strip()) if part]
+    if len(parts) != 4:
+        return False
+    lengths = []
+    for part in parts:
+        if part.casefold() == "auto":
+            lengths.append(None)
+            continue
+        length = _css_length(part)
+        if length is None:
+            return False
+        lengths.append(length)
+    top, right, bottom, left = lengths
+    if right is not None and left is not None and _length_span_empty(left, right):
+        return True
+    return top is not None and bottom is not None and _length_span_empty(top, bottom)
+
+
+def _clip_inset_is_hidden(value):
+    match = _CLIP_INSET.fullmatch(value.strip())
+    if match is None:
+        return False
+    body = re.split(r"\bround\b", match.group(1), maxsplit=1, flags=re.I)[0]
+    tokens = body.split()
+    if not tokens:
+        return False
+    values = []
+    for token in tokens:
+        if token.endswith("%"):
+            try:
+                values.append(float(token[:-1]))
+            except ValueError:
+                return False
+        elif _ZERO_LENGTH.fullmatch(token):
+            values.append(0.0)
+        else:
+            return False
+    if len(values) == 1:
+        top = right = bottom = left = values[0]
+    elif len(values) == 2:
+        top = bottom = values[0]
+        right = left = values[1]
+    elif len(values) == 3:
+        top = values[0]
+        right = left = values[1]
+        bottom = values[2]
+    elif len(values) == 4:
+        top, right, bottom, left = values
+    else:
+        return False
+    return top + bottom >= 100 or left + right >= 100
+
+
+def _clip_circle_is_hidden(value):
+    match = _CLIP_CIRCLE.fullmatch(value.strip())
+    if match is None:
+        return False
+    body = re.split(r"\bat\b", match.group(1), maxsplit=1, flags=re.I)[0].strip()
+    tokens = body.split()
+    return bool(tokens and _ZERO_LENGTH.fullmatch(tokens[0]))
+
+
+def _clip_ellipse_is_hidden(value):
+    match = _CLIP_ELLIPSE.fullmatch(value.strip())
+    if match is None:
+        return False
+    body = re.split(r"\bat\b", match.group(1), maxsplit=1, flags=re.I)[0].strip()
+    tokens = body.split()
+    return len(tokens) >= 2 and any(
+        _ZERO_LENGTH.fullmatch(token) for token in tokens[:2]
+    )
+
+
+def _clip_path_is_hidden(value):
+    return (
+        _clip_inset_is_hidden(value)
+        or _clip_circle_is_hidden(value)
+        or _clip_ellipse_is_hidden(value)
+    )
+
+
+def _overflow_clip_is_hidden(declarations):
+    hidden_x = declarations.get("overflow-x", "visible") in {"hidden", "clip"}
+    hidden_y = declarations.get("overflow-y", "visible") in {"hidden", "clip"}
+    if not hidden_x and not hidden_y:
+        return False
+    width_zero = any(
+        _is_zero_size(declarations.get(name, ""))
+        for name in ("width", "max-width")
+    )
+    height_zero = any(
+        _is_zero_size(declarations.get(name, ""))
+        for name in ("height", "max-height")
+    )
+    return (hidden_x and width_zero) or (hidden_y and height_zero)
+
+
+def _collapse_pre_line(value):
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    collapsed = re.sub(r"[^\S\n]+", " ", value)
+    return re.sub(r" *\n *", "\n", collapsed)
+
+
+def _white_space_mode(element, inherited):
+    style = element.get("style")
+    declared = (
+        _cascade_states(style).get("white-space-collapse")
+        if isinstance(style, str) else None
+    )
+    if declared in {"inherit", "unset"}:
+        return inherited
+    if declared == "initial":
+        return "normal"
+    if declared in {"revert", "revert-layer"}:
+        return "pre" if element.name in _PREFORMATTED_TAGS else inherited
+    modes = {
+        "collapse": "normal",
+        "discard": "normal",
+        "preserve": "pre",
+        "preserve-breaks": "pre-line",
+        "preserve-spaces": "pre-spaces",
+        "break-spaces": "pre",
+    }
+    if declared in modes:
+        return modes[declared]
+    return "pre" if element.name in _PREFORMATTED_TAGS else inherited
+
+
+_PUA_MARKER_START = 0xE000
+_PUA_MARKER_END = 0xF900
+
+
+def _placeholder_marker(*texts):
+    used = set()
+    for text in texts:
+        used.update(text)
+    for code_point in range(_PUA_MARKER_START, _PUA_MARKER_END):
+        candidate = chr(code_point)
+        if candidate not in used:
+            return candidate
+    # Every single private-use character is present. Select a two-character
+    # private-use marker absent from both inputs in one linear pass rather than
+    # growing a fallback prefix with repeated full-input scans.
+    observed_pairs = set()
+    for text in texts:
+        for index in range(len(text) - 1):
+            first = text[index]
+            second = text[index + 1]
+            if (
+                "\ue000" <= first <= "\uf8ff"
+                and "\ue000" <= second <= "\uf8ff"
+            ):
+                observed_pairs.add((ord(first) << 16) | ord(second))
+    for first_code in range(_PUA_MARKER_START, _PUA_MARKER_END):
+        first = chr(first_code)
+        prefix = first_code << 16
+        for second_code in range(_PUA_MARKER_START, _PUA_MARKER_END):
+            if (prefix | second_code) not in observed_pairs:
+                return first + chr(second_code)
+    return None
 
 
 def structured_text(value):
@@ -33,18 +1047,142 @@ def structured_text(value):
         if unescape(value) != value:
             return ""
 
-    parsed = BeautifulSoup(value, "html.parser")
-    for element in parsed(("script", "style", "noscript", "template")):
+    parsed = BeautifulSoup(
+        value, "html.parser",
+        parser_kwargs={"on_duplicate_attribute": "ignore"},
+    )
+    for element in parsed.find_all(sorted(_PREFORMATTED_TAGS)):
+        if element.contents and isinstance(element.contents[0], NavigableString):
+            first = element.contents[0]
+            text = str(first)
+            if text.startswith("\r\n"):
+                text = text[2:]
+            elif text.startswith(("\r", "\n")):
+                text = text[1:]
+            if text != str(first):
+                first.replace_with(NavigableString(text))
+    for element in parsed(("script", "style", "noscript", "template", "iframe", "object",
+                           "embed", "head")):
         element.decompose()
+    for element in list(parsed.find_all("title")):
+        if element.parent is not None:
+            element.decompose()
+    computed_styles = {}
+    visibility_overrides = {}
     for element in list(parsed.find_all(True)):
         if element.parent is None:
             continue
         aria_hidden = element.get("aria-hidden")
-        style = element.get("style")
+        parent_styles = computed_styles.get(id(element.parent), {})
+        grid_column_zero = _grid_item_track_is_zero(element, parent_styles)
+        style_hidden, visibility, computed = _style_effects(
+            element.get("style"), parent_styles, element, grid_column_zero,
+        )
         if element.has_attr("hidden") or (
             isinstance(aria_hidden, str) and aria_hidden.strip().casefold() == "true"
-        ) or (isinstance(style, str) and _HIDDEN_STYLE.search(style)):
+        ) or style_hidden:
             element.decompose()
+            continue
+        computed_styles[id(element)] = computed
+        if visibility is not None:
+            visibility_overrides[id(element)] = visibility
+        if element.name == "dialog" and not element.has_attr("open"):
+            element.decompose()
+            continue
+        if element.name == "details" and not element.has_attr("open"):
+            summary = element.find("summary", recursive=False)
+            for child in list(element.children):
+                if child is summary:
+                    continue
+                if isinstance(child, NavigableString):
+                    child.extract()
+                else:
+                    child.decompose()
+
+    def prune_hidden_visibility(root, inherited_visible):
+        results = {}
+        pending = {}
+        stack = [(root, inherited_visible, False)]
+        while stack:
+            element, inherited, visited = stack.pop()
+            if not visited:
+                visible = visibility_overrides.get(id(element), inherited)
+                hidden_whitespace = []
+                tag_children = []
+                for child in list(element.children):
+                    if isinstance(child, Comment):
+                        child.extract()
+                    elif isinstance(child, NavigableString):
+                        if not visible:
+                            if child.strip():
+                                child.extract()
+                            else:
+                                hidden_whitespace.append(child)
+                    elif isinstance(child, Tag):
+                        tag_children.append(child)
+                pending[id(element)] = (visible, hidden_whitespace, tag_children)
+                stack.append((element, visible, True))
+                for child in reversed(tag_children):
+                    stack.append((child, visible, False))
+            else:
+                visible, hidden_whitespace, tag_children = pending.pop(id(element))
+                has_visible_child = False
+                for child in tag_children:
+                    if results.pop(id(child), False):
+                        has_visible_child = True
+                    else:
+                        child.decompose()
+                if not visible and not has_visible_child:
+                    for child in hidden_whitespace:
+                        child.extract()
+                results[id(element)] = visible or has_visible_child
+        return results.get(id(root), False)
+
+    for child in list(parsed.children):
+        if isinstance(child, Comment):
+            child.extract()
+        elif isinstance(child, Tag) and not prune_hidden_visibility(child, True):
+            child.decompose()
+
+    white_space_modes = {}
+
+    white_space_stack = [
+        (child, "normal")
+        for child in reversed(list(parsed.children))
+        if isinstance(child, Tag)
+    ]
+    while white_space_stack:
+        element, inherited = white_space_stack.pop()
+        mode = _white_space_mode(element, inherited)
+        white_space_modes[id(element)] = mode
+        for child in reversed(list(element.children)):
+            if isinstance(child, Tag):
+                white_space_stack.append((child, mode))
+
+    collapse_stack = [(parsed, "normal")]
+    while collapse_stack:
+        element, mode = collapse_stack.pop()
+        for child in list(element.children):
+            if isinstance(child, Comment):
+                continue
+            if isinstance(child, NavigableString):
+                text = str(child)
+                if mode == "pre":
+                    collapsed = text
+                elif mode == "pre-line":
+                    collapsed = _collapse_pre_line(text)
+                elif mode == "pre-spaces":
+                    collapsed = (
+                        text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+                    )
+                else:
+                    collapsed = _SOURCE_WHITESPACE.sub(" ", text)
+                if collapsed != text:
+                    child.replace_with(NavigableString(collapsed))
+            elif isinstance(child, Tag):
+                collapse_stack.append(
+                    (child, white_space_modes.get(id(child), "normal"))
+                )
 
     for element in list(parsed.find_all("br")):
         element.replace_with(NavigableString("\n"))
@@ -57,9 +1195,37 @@ def structured_text(value):
         element.insert_before(NavigableString("\n"))
         element.insert_after(NavigableString("\n"))
 
+    source_text = parsed.get_text("", strip=False)
+    marker = _placeholder_marker(value, source_text)
+    if marker is None:
+        # Unreachable under the bounded input size; fail closed without scanning.
+        return ""
+    placeholders = {}
+    for element in list(parsed.find_all(True)):
+        mode = white_space_modes.get(id(element))
+        if element.parent is None or mode not in {"pre", "pre-spaces"}:
+            continue
+        captured = element.get_text("", strip=False)
+        if not captured:
+            element.decompose()
+            continue
+        captured = captured.replace("\r\n", "\n").replace("\r", "\n")
+        index = len(placeholders)
+        token = f"{marker}{index}{marker}"
+        placeholders[token] = captured
+        for child in list(element.children):
+            if isinstance(child, Tag):
+                child.decompose()
+            else:
+                child.extract()
+        element.append(NavigableString(token))
+
     lines = []
     for line in parsed.get_text("", strip=False).splitlines():
         normalized = " ".join(line.split())
         if normalized:
             lines.append(normalized)
-    return "\n".join(lines)
+    result = "\n".join(lines)
+    for token, captured in placeholders.items():
+        result = result.replace(token, captured)
+    return result

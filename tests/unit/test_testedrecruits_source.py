@@ -148,6 +148,345 @@ def test_builtin_registry_exposes_the_configured_public_listing_adapter():
     assert isinstance(selected, TestedRecruits)
 
 
+def test_listing_description_drops_active_embed_fallback_and_hidden_text():
+    description = (
+        '<p>Visible role summary.</p>'
+        '<iframe src="https://fixture.invalid/"><p>iframe fallback sentinel</p></iframe>'
+        '<object data="https://fixture.invalid/"><p>object fallback sentinel</p></object>'
+        '<p hidden>hidden attribute sentinel</p>'
+        '<div style="display:none">hidden style sentinel</div>'
+        '<p>Visible duties.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert 'Visible role summary.' in value
+        assert 'Visible duties.' in value
+        for sentinel in (
+            'iframe fallback sentinel',
+            'object fallback sentinel',
+            'hidden attribute sentinel',
+            'hidden style sentinel',
+        ):
+            assert sentinel not in value
+        for markup in ('<iframe', '<object', 'display:none', 'hidden'):
+            assert markup not in value
+
+
+def test_listing_description_uses_visible_cell_when_first_cell_is_hidden_or_active():
+    body = (
+        '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'
+        '<body><p>Current Job Postings: 1</p><table><tr>'
+        '<td class="job-title"><a href="https://app.testedrecruits.com/posting/101">'
+        'Remote Office Assistant</a></td>'
+        '<td class="job-description">'
+        '<span style="display:none">hidden first cell sentinel</span>'
+        '<iframe src="https://fixture.invalid/">iframe first cell sentinel</iframe>'
+        '<div style="visibility:hidden"><span>visibility hidden first cell sentinel</span></div>'
+        '</td>'
+        '<td class="job-description"><p>Visible second cell duties.</p></td>'
+        '<td class="job-apply-btn"><a href="https://app.testedrecruits.com/posting/101">'
+        'Apply</a></td></tr></table></body></html>'
+    ).encode()
+    adapter, _ = adapter_for(body)
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible second cell duties.'
+        assert 'hidden first cell sentinel' not in value
+        assert 'iframe first cell sentinel' not in value
+        assert 'visibility hidden first cell sentinel' not in value
+
+
+def test_listing_description_preserves_visible_content_under_hidden_ancestor():
+    description = (
+        '<div style="visibility:hidden">'
+        '<span>inherited hidden sibling sentinel</span>'
+        '<span style="visibility:visible">Visible sibling role duty.</span>'
+        '</div>'
+        '<div style="visibility:hidden"><p>fully hidden ancestor sentinel</p></div>'
+        '<p style="visibility:hidden; visibility:visible">Visible declared duty.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible sibling role duty. Visible declared duty.'
+        for sentinel in (
+            'inherited hidden sibling sentinel',
+            'fully hidden ancestor sentinel',
+        ):
+            assert sentinel not in value
+
+
+def test_listing_description_preserves_visible_sibling_spacing_under_hidden_ancestor():
+    description = (
+        '<div style="visibility:hidden">\n'
+        '  <span style="visibility:visible"><strong>Visible</strong></span>\n'
+        '  <span>hidden sibling sentinel</span>\n'
+        '  <span style="visibility:visible"><em>sibling duty.</em></span>\n'
+        '</div>\n'
+        '<p>Visible tail duty.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible sibling duty. Visible tail duty.'
+        assert 'hidden sibling sentinel' not in value
+
+
+def test_listing_description_omits_clipped_words_and_preserves_visible_text():
+    description = (
+        '<p>Visible role '
+        '<span style="clip-path: inset(50%)">clipped listing sentinel</span> '
+        '<span style="height:0; overflow:hidden">overflow listing sentinel</span>'
+        'duty.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible role duty.'
+        assert 'clipped listing sentinel' not in value
+        assert 'overflow listing sentinel' not in value
+
+
+def test_listing_description_matches_first_duplicate_attribute_semantics():
+    description = (
+        '<p style="display:block" style="display:none">Visible duplicate role duty.</p>'
+        '<span style="visibility:hidden" style="visibility:visible">'
+        'hidden duplicate sentinel</span>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible duplicate role duty.'
+        assert 'hidden duplicate sentinel' not in value
+
+
+def test_listing_description_honors_css_cascade_precedence():
+    description = (
+        '<span style="display:none; all:initial">Visible reset duty.</span> '
+        '<span style="white-space: pre; white-space-collapse: collapse">'
+        '  collapsed  duty.  </span> '
+        '<span style="width:0; overflow:hidden; overflow-x:visible">'
+        ' visible overflow duty.</span>'
+        '<span style="display:none"> hidden reset sentinel</span>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible reset duty. collapsed duty. visible overflow duty.'
+        assert 'hidden reset sentinel' not in value
+
+
+def test_listing_description_resolves_inherited_overflow_and_reset_styles():
+    description = (
+        '<div style="overflow:hidden"><span style="overflow:inherit; height:0">'
+        'hidden inherited overflow</span></div>'
+        '<p style="display:block; all:initial">Visible reset role duty.</p>'
+        '<span style="visibility:hidden">hidden '
+        '<span style="all:initial">Visible reset child.</span></span>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible reset role duty. Visible reset child.'
+        assert 'hidden inherited overflow' not in value
+
+
+def test_listing_description_omits_calculated_inherited_clipping_and_preserves_labels():
+    description = (
+        '<p>Visible <span style="width:calc(0px); overflow:hidden">'
+        'hidden calc width</span> label.</p>'
+        '<div style="height:calc(0px)"><span style="height:inherit; overflow:hidden">'
+        'hidden inherited calc height</span></div>'
+        '<pre>  Visible  <span style="width:min(0px, 10px); overflow:hidden">'
+        'hidden min width</span>  label  </pre>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible label. Visible label'
+        for sentinel in (
+            'hidden calc width',
+            'hidden inherited calc height',
+            'hidden min width',
+        ):
+            assert sentinel not in value
+
+
+def test_listing_description_handles_calculated_axis_sizes_and_exponent_syntax():
+    description = (
+        '<p>Visible <span style="width:0e0px; overflow-x:hidden">'
+        'hidden exponent</span> label.</p>'
+        '<p>Visible <span style="width:calc(0px+0px); overflow-x:hidden">'
+        'kept invalid calc</span> label.</p>'
+        '<div style="width:calc(0px + 0px)"><div style="width:inherit">'
+        '<div style="width:100%; overflow-x:hidden; height:10px">'
+        'hidden nested pct</div></div></div>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible label. Visible kept invalid calc label.'
+        for sentinel in ('hidden exponent', 'hidden nested pct'):
+            assert sentinel not in value
+
+
+def test_listing_description_resolves_nested_auto_width_and_calc_unary_syntax():
+    description = (
+        '<div style="width:calc(0px)"><div>Visible '
+        '<div style="width:100%; overflow-x:hidden; height:10px">'
+        'hidden nested auto</div>label</div></div>'
+        '<p>Visible <span style="width:calc(- 0px); overflow-x:hidden">'
+        'kept invalid unary</span> label.</p>'
+        '<p>Visible <span style="width:calc(-0px); overflow-x:hidden">'
+        'hidden valid unary</span> label.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == (
+            'Visible label Visible kept invalid unary label. Visible label.'
+        )
+        assert 'hidden nested auto' not in value
+        assert 'hidden valid unary' not in value
+
+
+def test_listing_description_resolves_flex_and_grid_zero_child_visibility():
+    description = (
+        '<p>Visible <span style="display:inline-flex">'
+        '<span style="flex:0 0 0px; overflow:hidden">hidden flex basis</span>'
+        '<span>flex label</span></span> label.</p>'
+        '<p>Grid <span style="display:inline-grid; '
+        'grid-template-columns:0px 1fr; width:200px">'
+        '<span style="overflow:hidden">hidden grid zero</span>'
+        '<span>grid label</span></span> label.</p>'
+        '<p>Invalid <span style="display:inline-flex">'
+        '<span style="flex:0 0 calc(0px+0px); overflow:hidden">'
+        'kept invalid flex</span> <span>calc</span></span> label.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == (
+            'Visible flex label label. Grid grid label label. '
+            'Invalid kept invalid flex calc label.'
+        )
+        assert 'hidden flex basis' not in value
+        assert 'hidden grid zero' not in value
+
+
+def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
+    body = (
+        '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'
+        '<body><p>Current Job Postings: 1</p><table><tr>'
+        '<td class="job-title"><a href="https://app.testedrecruits.com/posting/101">'
+        'Remote Office Assistant</a></td>'
+        '<td class="job-description">'
+        '<dialog><p>closed dialog first cell sentinel</p></dialog>'
+        '<details><p>closed details first cell sentinel</p></details>'
+        '<div style="content-visibility:hidden">content visibility first cell sentinel</div>'
+        '</td>'
+        '<td class="job-description"><p>Visible second cell duties.</p></td>'
+        '<td class="job-apply-btn"><a href="https://app.testedrecruits.com/posting/101">'
+        'Apply</a></td></tr></table></body></html>'
+    ).encode()
+    adapter, _ = adapter_for(body)
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible second cell duties.'
+        for sentinel in (
+            'closed dialog first cell sentinel',
+            'closed details first cell sentinel',
+            'content visibility first cell sentinel',
+        ):
+            assert sentinel not in value
+
+
 def test_injected_transport_routes_through_shared_bounded_http_client(monkeypatch):
     """Reproduce the direct seam through a mock endpoint and shared client."""
     created = []

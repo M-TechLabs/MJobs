@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.discovery.scheduler import schedule_due_search_profiles
 from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.discovery.sources.collect import configure_source
@@ -176,6 +176,11 @@ with patch("services.discovery.sources.http_client.SourceTransport",
 
         run, = self.audit_payloads("fixture", "SEARCH_RUN_COMPLETED")
         self.assertEqual(run["run_id"], f"{operation_id}:2")
+        with self.store.engine.connect() as connection:
+            request_id, = connection.execute(select(
+                m.selected_search_match_snapshots.c.request_id,
+            )).scalars().all()
+        self.assertEqual(request_id, identity("campaign-match-run", run["run_id"]))
         self.assertEqual(run["results"], 2)
         self.assertEqual(run["duplicates"], 0)
         self.assertEqual(run["campaign_snapshot"], queued["campaign_snapshot"])
@@ -499,6 +504,179 @@ with patch("services.discovery.sources.http_client.SourceTransport",
                           if row.get("run_id", "").startswith(operation_id + ":")]
         self.assertEqual(completed_run["profile_version"], pinned_profile_version)
         self.assertEqual(completed_run["campaign_id"], "campaign-search")
+
+    def run_checkpointed_campaign(self, *, replace_version=False, after_score=None):
+        import httpx
+        from services.discovery.matching import recalculate
+        from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
+
+        self.source_id = configure_source(self.store, "default", provider="remotive", jitter_seconds=0)
+        self.save_search(title="Engineer")
+        scheduled, = schedule_due_search_profiles(self.store, self.at)["scheduled"]
+        operation_id = scheduled["operation_id"]
+        queued = self.operation_params(operation_id)
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url, "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root), "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+        }
+
+        def respond(request):
+            self.assertEqual((request.method, request.url.host, request.url.path),
+                             ("GET", "remotive.com", "/api/remote-jobs"))
+            return httpx.Response(200, json=RAW_REMOTIVE_PAYLOAD)
+
+        def score(*args, **kwargs):
+            self.assertEqual(kwargs["profile_version"], queued["profile_version"])
+            self.assertEqual(kwargs["scoring_criteria"], queued["campaign_snapshot"]["criteria"])
+            recalculate(*args, **kwargs)
+            params = self.operation_params(operation_id)
+            self.assertIn("resume_collection_checkpoint", params)
+            if after_score is not None:
+                after_score(operation_id, kwargs["candidate_job_ids"])
+            if replace_version:
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(m.operations.c.id == operation_id)
+                                       .values(params={**params, "profile_version": "0" * 64}))
+
+        with patch.dict(os.environ, environment), patch(
+            "services.discovery.sources.http_client.SourceTransport", return_value=httpx.MockTransport(respond),
+        ), patch("workers.tasks.recalculate", side_effect=score) as scorer:
+            result = execute_operation(operation_id)
+            scorer.assert_called_once()
+            self.assertTrue(scorer.call_args.kwargs["candidate_job_ids"])
+            self.assertEqual(execute_operation(operation_id)["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertEqual(len(self.audit_payloads(self.source_id, "SOURCE_COLLECTION_COMPLETE")), 1)
+        if result["status"] != "OWNERSHIP_EXPIRED":
+            self.assertNotIn("resume_collection_checkpoint", self.operation_params(operation_id))
+        return operation_id, queued, result
+
+    def test_campaign_capture_uses_evaluated_rows_not_later_shared_scores(self):
+        from services.discovery.matching import _evaluation_time
+        from services.matching.saved_search_results import (
+            capture_context, job_input_sha256, read_latest_captured_results,
+        )
+
+        with self.store.engine.begin() as connection:
+            for direction in ("INCREASE", "DECREASE"):
+                self.store._audit(connection, "fixture", "MATCH_PREFERENCE_APPLIED", {
+                    "dimension": "salary", "direction": direction,
+                })
+        expected = []
+
+        def overwrite_shared_scores(operation_id, job_ids):
+            with self.store.engine.begin() as connection:
+                for job_id in job_ids:
+                    job = connection.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one()
+                    match = connection.execute(select(m.matches).where(
+                        m.matches.c.job_id == job_id, m.matches.c.profile_id == "fixture",
+                    )).mappings().one()
+                    expected.append({"job_id": job_id, "job_input_sha256": job_input_sha256(job),
+                                     **{key: match[key] for key in ("score", "components", "missing")}})
+                connection.execute(update(m.matches).values(score=13, components={}, missing=[]))
+                self.assertIsNone(connection.scalar(select(m.selected_search_match_snapshots.c.id)))
+
+        instants = []
+
+        def read_clock(connection):
+            instant = _evaluation_time(connection)
+            instants.append(datetime.fromisoformat(instant).isoformat())
+            return instant
+
+        with patch("services.discovery.matching._evaluation_time", side_effect=read_clock) as clock:
+            operation_id, _, result = self.run_checkpointed_campaign(after_score=overwrite_shared_scores)
+        clock.assert_called_once()
+        self.assertEqual(result["status"], "COMPLETED", result)
+        run, = self.audit_payloads("fixture", "SEARCH_RUN_COMPLETED")
+        receipt = read_latest_captured_results(self.store, "fixture", "campaign-search")
+        self.assertIsNotNone(receipt)
+        self.assertEqual(receipt["request_id"], identity("campaign-match-run", run["run_id"]))
+        self.assertEqual(receipt["context"], capture_context(self.store, "fixture", "campaign-search"))
+        self.assertEqual([receipt["evaluated_at"]], instants)
+        self.assertEqual(receipt["results"], expected)
+        self.assertEqual(receipt["sequence"], 1)
+        self.assertEqual(run["run_id"], f"{operation_id}:1")
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 1)
+
+    def test_campaign_capture_rejects_stale_job_without_partial_batch(self):
+        def edit_job(operation_id, job_ids):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job_ids[-1])
+                                   .values(description="Changed after scoring"))
+
+        _, _, result = self.run_checkpointed_campaign(after_score=edit_job)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 0)
+        self.assertEqual(self.store.count(m.selected_search_match_results.name), 0)
+
+    def test_campaign_capture_rejects_changed_feedback(self):
+        def edit_feedback(operation_id, job_ids):
+            with self.store.engine.begin() as connection:
+                self.store._audit(connection, "fixture", "MATCH_PREFERENCE_APPLIED", {
+                    "job_id": job_ids[0], "dimension": "salary", "direction": "INCREASE",
+                })
+
+        _, _, result = self.run_checkpointed_campaign(after_score=edit_feedback)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 0)
+
+    def test_campaign_capture_never_acknowledges_a_newer_attempt(self):
+        def replace_owner(operation_id, job_ids):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(m.operations.c.id == operation_id)
+                                   .values(attempt_count=2))
+
+        operation_id, _, result = self.run_checkpointed_campaign(after_score=replace_owner)
+        self.assertEqual(result["status"], "OWNERSHIP_EXPIRED", result)
+        self.assertIn("resume_collection_checkpoint", self.operation_params(operation_id))
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 0)
+        self.assertEqual(self.audit_payloads("fixture", "SEARCH_RUN_COMPLETED"), [])
+        self.assertEqual(self.audit_payloads(operation_id, "OPERATION_ATTEMPT_FINISHED"), [])
+
+    def test_campaign_capture_has_no_fallback_for_missing_evaluation_time(self):
+        with patch("services.discovery.matching._evaluation_time", return_value=None):
+            _, _, result = self.run_checkpointed_campaign()
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 0)
+
+    def test_campaign_capture_rolls_back_with_terminal_history(self):
+        def reject_history(store, run, *, connection):
+            self.assertEqual(connection.scalar(select(m.selected_search_match_snapshots.c.request_id)),
+                             identity("campaign-match-run", run["run_id"]))
+            self.assertIsNotNone(connection.scalar(select(m.selected_search_match_results.c.id)))
+            raise RuntimeError("synthetic terminal history failure")
+
+        with patch("workers.tasks.record_search_history", side_effect=reject_history), \
+                self.assertRaisesRegex(RuntimeError, "synthetic terminal history failure"):
+            self.run_checkpointed_campaign()
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 0)
+        self.assertEqual(self.store.count(m.selected_search_match_results.name), 0)
+        self.assertEqual(self.audit_payloads("fixture", "SEARCH_RUN_COMPLETED"), [])
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.kind == "DISCOVER",
+            )).mappings().one()
+        self.assertEqual(operation["state"], "RUNNING")
+        self.assertIn("resume_collection_checkpoint", operation["params"])
+        self.assertEqual(self.audit_payloads(operation["id"], "OPERATION_ATTEMPT_FINISHED"), [])
+
+    def test_finalization_accepts_own_checkpoint_and_records_one_pinned_attempt(self):
+        operation_id, queued, result = self.run_checkpointed_campaign()
+        self.assertEqual(result["status"], "COMPLETED", result)
+        run, = self.audit_payloads("fixture", "SEARCH_RUN_COMPLETED")
+        self.assertEqual(run["run_id"], f"{operation_id}:1")
+        self.assertEqual(run["results"], 2)
+        self.assertEqual(run["profile_version"], queued["profile_version"])
+        self.assertEqual(run["campaign_snapshot"], queued["campaign_snapshot"])
+
+    def test_finalization_refuses_changed_campaign_inputs_under_the_same_attempt(self):
+        operation_id, _, result = self.run_checkpointed_campaign(replace_version=True)
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(result["error_category"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+        self.assertEqual(self.audit_payloads("fixture", "SEARCH_RUN_COMPLETED"), [])
+        self.assertEqual(self.audit_payloads("fixture", "SEARCH_RUN_FAILED"), [])
+        terminal, = self.audit_payloads(operation_id, "OPERATION_ATTEMPT_FINISHED")
+        self.assertEqual((terminal["state"], terminal["attempt_count"]), ("BLOCKED", 1))
+        self.assertEqual(self.store.count(m.selected_search_match_snapshots.name), 0)
 
     def test_profile_edit_after_enqueue_blocks_before_egress_and_retains_pinned_lineage(self):
         initial_version = self.store.profile("fixture")["version"]

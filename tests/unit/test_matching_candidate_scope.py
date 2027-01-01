@@ -86,6 +86,21 @@ class MatchingCandidateScopeTests(unittest.TestCase):
 
         self.assertIsNone(self._match("candidate-a"))
 
+    def test_capture_requires_every_requested_job_and_score_but_accepts_an_empty_selection(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(m.jobs.c.id == "candidate-a").values(skills=["Python"]))
+        batches = []
+        for ids in (["candidate-a", "missing"], ["candidate-a", "candidate-b"], None, []):
+            result = matching.recalculate(
+                self.store, "fixture", scoring_criteria={}, candidate_job_ids=ids,
+                on_evaluation=lambda *args: batches.append(args),
+            )
+            self.assertIsNone(result)
+        self.assertIsNotNone(self._match("candidate-a")["score"])
+        self.assertIsNone(self._match("candidate-b")["score"])
+        batch, = batches
+        self.assertEqual(batch[-1], [])
+
     def test_candidate_ids_must_be_bounded_non_empty_strings(self):
         for values in ("candidate-a", [""], ["x" * 129], ["candidate-a", None], ["a"] * 10_001):
             with self.subTest(values=values):

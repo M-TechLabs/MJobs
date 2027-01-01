@@ -1,6 +1,7 @@
 """Synthetic coverage for the MJ-REQ-018 accessibility/DOM interpretation stage."""
 from __future__ import annotations
 
+import hashlib
 from unittest.mock import patch
 
 import pytest
@@ -140,11 +141,18 @@ def test_image_description_uses_ocr_only_after_accessibility_text_is_empty():
     source = AccessibilityDomCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
 
     accepted_ocr = {
+        "status": "REVIEW_REQUIRED",
         "reason": "OCR_TEXT_REVIEW_REQUIRED", "invoked": True,
+        "source_precedence": "OCR_FALLBACK_ELIGIBLE",
+        "engine": "tesseract", "language": "eng", "page_segmentation": 6,
+        "image_width": 320, "image_height": 180,
         "confidence_min": 86, "confidence_mean": 91,
         "truncated": False, "redacted": False,
         "lines": [{"text": "Build resilient systems.", "confidence": 86}],
-        "engine": "tesseract", "input_sha256": "ab" * 32, "line_count": 1,
+        "word_count": 3, "line_count": 1,
+        "input_sha256": hashlib.sha256(
+            b"bounded-description-png",
+        ).hexdigest(),
     }
     with patch("services.applications.form_ocr.recognize_source_image",
                return_value=accepted_ocr) as recognize:

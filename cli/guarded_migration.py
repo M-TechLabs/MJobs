@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -25,14 +26,107 @@ from cli import migration_precondition as guard
 VOLUME_PATH = '/var/lib/mjobs-migration-backups'
 
 
+def _metadata_json(raw, error):
+    """Decode Docker/database metadata without accepting ambiguous duplicate keys."""
+    def unique(entries):
+        result = {}
+        for key, value in entries:
+            if key in result:
+                raise guard.MigrationRefused(error)
+            result[key] = value
+        return result
+    try:
+        return json.loads(raw, object_pairs_hook=unique)
+    except guard.MigrationRefused:
+        raise
+    except (TypeError, ValueError, UnicodeError):
+        raise guard.MigrationRefused(error) from None
+
+
+def _withdrawal_refusal(error, names):
+    markers={name for name in names
+             if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+    if isinstance(error,guard.MigrationRefused):
+        prefix=f'{error}; '
+        unknown='authorization withdrawal could not be confirmed; preserve the archive and inspect the migration run'
+    else:
+        prefix='Migration authorization handoff was interrupted before launch; '
+        unknown='withdrawal could not be confirmed; preserve the archive and inspect the migration run'
+    if markers=={b'receipt.pending'}:
+        return guard.MigrationRefused(
+            prefix+'authorization is in pending (withdrawn) state; preserve the archive and inspect the migration run')
+    if markers=={b'receipt.ready'}:
+        return guard.MigrationRefused(
+            prefix+'authorization remains in ready (published) state; preserve the archive and inspect the migration run')
+    if markers=={b'receipt.consumed'}:
+        return guard.MigrationRefused(
+            prefix+'authorization receipt marker is in consumed state; preserve the archive and inspect the migration run')
+    if markers:
+        return guard.MigrationRefused(
+            prefix+'authorization receipt marker state is ambiguous; preserve the archive and inspect the migration run')
+    return guard.MigrationRefused(prefix+unknown)
+
+
+def _marker_names(execute, destination):
+    try:
+        observed=execute('ls','-1','--',destination,
+                         action='Inspect unpublished migration authorization')
+    except (Exception,KeyboardInterrupt,SystemExit):
+        return None
+    return set(observed.split())
+
+
+_MARKER_FILES={b'receipt.pending':'receipt.pending',b'receipt.ready':'receipt.ready',
+               b'receipt.consumed':'receipt.consumed'}
+
+
+def _marker_metadata(execute, destination, names):
+    metadata={}
+    for marker in sorted(name for name in names if name in _MARKER_FILES):
+        try:
+            raw=execute('stat','-c','%f|%u|%a|%h','--',
+                        destination+'/'+_MARKER_FILES[marker],
+                        action='Inspect unpublished migration authorization metadata')
+            fields=raw.decode('ascii').strip().split('|')
+            if len(fields)!=4:
+                return None
+            metadata[marker]={'mode':int(fields[0],16),'uid':int(fields[1]),
+                              'perm':int(fields[2],8),'links':int(fields[3])}
+        except (Exception,KeyboardInterrupt,SystemExit):
+            return None
+    return metadata
+
+
+def _marker_safety(metadata):
+    if metadata is None:
+        return 'metadata'
+    for info in metadata.values():
+        if (not stat.S_ISREG(info['mode']) or info['uid']!=10001
+                or info['perm']!=0o600 or info['links']!=1):
+            return 'unsafe'
+    return None
+
+
+def _marker_safety_refusal(error, reason):
+    prefix=(f'{error}; ' if isinstance(error,guard.MigrationRefused)
+            else 'Migration authorization handoff was interrupted before launch; ')
+    if reason=='unsafe':
+        return guard.MigrationRefused(
+            prefix+'migration marker ownership or type is unsafe; preserve the archive and inspect the migration run')
+    return guard.MigrationRefused(
+        prefix+'marker metadata could not be verified; preserve the archive and inspect the migration run')
+
+
 def inspect_service(project, service, environment):
     identifier=backup._container(project,service,environment)
-    labels=json.loads(backup._run(['docker','inspect','--format','{{json .Config.Labels}}',identifier],
-                                 action='Verify migration service labels'))
+    labels=_metadata_json(backup._run(['docker','inspect','--format','{{json .Config.Labels}}',identifier],
+                                     action='Verify migration service labels'),
+                         'Migration service labels are ambiguous')
     if labels.get('com.docker.compose.service')!=service:
         raise guard.MigrationRefused('Wrong migration service identity')
-    mounts=json.loads(backup._run(['docker','inspect','--format','{{json .Mounts}}',identifier],
-                                 action='Verify migration service mounts'))
+    mounts=_metadata_json(backup._run(['docker','inspect','--format','{{json .Mounts}}',identifier],
+                                     action='Verify migration service mounts'),
+                         'Migration service mounts are ambiguous')
     volumes={}
     for destination,key in ((VOLUME_PATH,'migration-backups'),('/var/lib/postgresql/data','database')):
         if service!='postgres' and key=='database': continue
@@ -42,8 +136,9 @@ def inspect_service(project, service, environment):
         volume=found[0]['Name']
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}',volume):
             raise guard.MigrationRefused('Invalid project volume identity')
-        own=json.loads(backup._run(['docker','volume','inspect','--format','{{json .Labels}}',volume],
-                                  action='Verify migration volume ownership'))
+        own=_metadata_json(backup._run(['docker','volume','inspect','--format','{{json .Labels}}',volume],
+                                       action='Verify migration volume ownership'),
+                          'Migration volume labels are ambiguous')
         if own.get('com.docker.compose.project')!=project or own.get('com.docker.compose.volume')!=key:
             raise guard.MigrationRefused('Wrong project volume ownership')
         volumes[key]=volume
@@ -59,15 +154,17 @@ def _state(project, environment, expected=None):
         if expected is not None and found!=expected:
             raise guard.MigrationRefused('Postgres target changed')
     check()
-    identity=json.loads(backup._sql(project,guard.IDENTITY_SQL,environment))
+    identity=_metadata_json(backup._sql(project,guard.IDENTITY_SQL,environment),
+                            'Source database metadata is ambiguous')
     check()
-    heads=json.loads(backup._sql(project,
+    heads=_metadata_json(backup._sql(project,
         "SELECT COALESCE(json_agg(version_num ORDER BY version_num),'[]'::json)::text FROM public.alembic_version",
-        environment))
+        environment), 'Source database metadata is ambiguous')
     check()
-    rows=json.loads(backup._sql(project,
+    rows=_metadata_json(backup._sql(project,
         "SELECT COALESCE(json_agg(t),'[]'::json)::text FROM "
-        "(SELECT id,operation_mode,bound_at FROM public.workspace_identity LIMIT 2) t",environment))
+        "(SELECT id,operation_mode,bound_at FROM public.workspace_identity LIMIT 2) t",environment),
+        'Source database metadata is ambiguous')
     if (not isinstance(identity,dict) or set(identity)!={'system_identifier','database','database_oid'}
             or not isinstance(heads,list) or len(heads)!=1 or not isinstance(heads[0],str)):
         raise guard.MigrationRefused('Source database identity/revision unavailable')
@@ -179,16 +276,64 @@ def run(project, archive):
         guard.require_private_archive(archive)
         if verified_archive()['files']['database.dump']!=expected_dump:
             raise guard.MigrationRefused('Backup changed before migration launch')
-        execute('mv','-T','--',destination+'/receipt.pending',destination+'/receipt.ready',
-              action='Publish one-use migration authorization')
-        with tempfile.TemporaryFile(mode='w+b',dir=snapshot) as request:
-            request.write(json.dumps({'nonce':nonce}).encode()); request.seek(0)
-            # Last ownership check applies to the actual launch as well as support execs.
-            if inspect_service(project,'migrate',environment)!=migration:
-                raise guard.MigrationRefused('Migration service changed before launch')
-            backup._compose(project,'run','--rm','--no-deps','--pull','never','-T','migrate',
-                            'python','-m','cli.provision_database','--migration-run',run_id,
-                            environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
+        publish_started=False; published=False; launched=False
+        try:
+            publish_started=True
+            execute('mv','-T','--',destination+'/receipt.pending',destination+'/receipt.ready',
+                  action='Publish one-use migration authorization')
+            published=True
+            with tempfile.TemporaryFile(mode='w+b',dir=snapshot) as request:
+                request.write(json.dumps({'nonce':nonce}).encode()); request.seek(0)
+                # Last ownership check applies to the actual launch as well as support execs.
+                if inspect_service(project,'migrate',environment)!=migration:
+                    raise guard.MigrationRefused('Migration service changed before launch')
+                launched=True
+                backup._compose(project,'run','--rm','--no-deps','--pull','never','-T','migrate',
+                                'python','-m','cli.provision_database','--migration-run',run_id,
+                                environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
+        except (Exception,KeyboardInterrupt,SystemExit) as error:
+            if publish_started and not launched:
+                names=_marker_names(execute,destination)
+                markers={name for name in (names or set())
+                         if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                attempts=0; interrupted=False
+                while attempts<2:
+                    if names is None or markers!={b'receipt.ready'}:
+                        break
+                    confirmed=_marker_names(execute,destination)
+                    if confirmed is None:
+                        names=None
+                        break
+                    confirmed_markers={name for name in confirmed
+                                       if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                    if confirmed_markers!={b'receipt.ready'}:
+                        names=confirmed
+                        break
+                    safety=_marker_safety(_marker_metadata(execute,destination,confirmed))
+                    if safety is not None:
+                        raise _marker_safety_refusal(error,safety) from None
+                    try:
+                        execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
+                              action='Withdraw unpublished migration authorization')
+                    except (KeyboardInterrupt,SystemExit):
+                        interrupted=True
+                        break
+                    except Exception:
+                        pass
+                    attempts+=1
+                    names=_marker_names(execute,destination)
+                    markers={name for name in (names or set())
+                             if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                if interrupted:
+                    names=_marker_names(execute,destination)
+                    markers={name for name in (names or set())
+                             if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                    if names is not None and markers:
+                        safety=_marker_safety(_marker_metadata(execute,destination,names))
+                        if safety is not None:
+                            raise _marker_safety_refusal(error,safety) from None
+                raise _withdrawal_refusal(error,names or set()) from None
+            raise
     return archive
 
 

@@ -218,13 +218,86 @@ Modes that execute still emit their own reports; `contract.validate_execution_re
 pins the invariants an agent may rely on:
 
 * `--connected`/`--dry-run` emit `schema_version: 2`; `--full` emits an outer
-  `schema_version: 1` report whose `functional` body is a version-2 report.
+  `schema_version: 1` report whose `functional` body is a version-2 report with
+  an exact integer `schema_version: 2`; a missing or different embedded
+  `schema_version` (including `1`, `3`, `"2"`, booleans, or floats) is refused
+  even when the outer `manifest` matches the mutated body.
 * `execution_mode` is `CONNECTED` or `DRY_RUN`.
 * `external_submission_enabled` is always `false`.
 * `scope`, `invocation_id`, a full 40-hex `revision`, and a full 64-hex
   `source_sha256` are present.
-* every check row has a stable `status` from the fixed vocabulary and a
-  non-empty `reason`.
+* `checks` matches the exact fixed inventory for the declared `execution_mode`;
+  every check row has a stable `status` from the fixed vocabulary and a
+  non-empty, non-whitespace `reason`.
+* when present, `cleanup` is an object with a stable `status` and a non-empty,
+  non-whitespace `reason`; `NOT_RUN` cleanup is coherent only when every check
+  is also `NOT_RUN`, and cannot accompany executed (`PASS`/`FAIL`/`BLOCKED`)
+  checks.
+* a report with any executed check (`PASS`/`FAIL`/`BLOCKED`) includes valid
+  `cleanup` evidence; an all-`NOT_RUN` report without cleanup remains partial.
+* a `FULL` report with `status: PASS` has `exit_code: 0`, every functional check
+  `PASS`, and proven `cleanup` status `PASS`; `status: FAIL` never has
+  `exit_code: 0`, `schema_version`/`exit_code` are exact integers (not booleans
+  or floats), and `runtime_before`/`runtime_after`/`revision_identity` are
+  objects.
+* a `FULL` report with `status: FAIL` and `exit_code: 1` must have failing
+  evidence: when both runtime snapshots are ready with identical deployment
+  identity matching the `CONNECTED` functional revision, source/clean identity
+  matches, cleanup is `PASS`, and no functional check is `FAIL`/`BLOCKED`, the
+  evidence supports `PASS`/`0` or partial `2`, so the contradictory
+  `FAIL`/`1` lifecycle status is refused with exit `1` in text and `--json`.
+* a `FULL` report binds timezone-aware ordered timestamps
+  `started_at <= runtime_before.observed_at <= functional.started_at <=
+  functional.finished_at <= runtime_after.observed_at <= finished_at`; stale or
+  reused earlier report/snapshot evidence is refused instead of claiming
+  completion from a prior unrelated run.
+* `runtime_before`/`runtime_after` snapshots carry boolean readiness with a
+  non-empty typed check map and coherent deployment identity metadata: a
+  present deployment requires the `Deployment identity` check to be `PASS`,
+  missing deployment metadata permits only `NOT_RUN`/absent identity evidence
+  and cannot claim readiness, complete deployment identity when present;
+  `revision_identity` records status, clean-tree/matching-input booleans, and
+  both source revisions/digests. `PASS` and partial (`NOT_RUN`, exit `2`)
+  evidence requires both snapshots ready with identical deployment identity
+  matching the `CONNECTED` functional revision and matching source/clean
+  identity; mismatched inner/outer run evidence fails with exit `1`.
+* emitted `FULL` reports carry a `manifest` SHA-256 digest binding the outer
+  schema/mode/timing/status/exit fields and the `runtime_before`,
+  `runtime_after`, `functional`, and `revision_identity` components; readback
+  rejects a substituted older-but-individually-valid component whose digest no
+  longer matches the enclosing report.
+* reports reject unexpected fields in the outer report, runtime snapshots,
+  revision identity, check rows, and cleanup, and reject malformed optional
+  values (`observations`, `runtime`, `workspace`, runtime `scope`/`api_origin`);
+  a valid partial report whose optional sections are simply absent (for example
+  after restart) remains readable with exit `2` in text and `--json`, while
+  corrupt, inconsistent, or extra malformed data returns a clear failure with
+  exit `1` in both modes. Malformed outer `status` values of any JSON shape,
+  including unhashable arrays or objects, are refused as a structured failure
+  with exit `1` in text and `--json` instead of raising an uncaught crash.
+* a partial runtime report may omit optional runtime fields, but any present
+  `pid`/`parent_pid` is a positive exact integer, `python`/`platform`/
+  `database`/`execution` are non-empty strings, `dependencies` is a string map,
+  and unexpected runtime fields are refused as malformed evidence.
+* execution reports and their completion evidence are representable as strict
+  JSON without coercion: no non-JSON values, `NaN`/`Infinity`, non-string
+  object keys, or tuple/set containers that `json.dumps` would coerce into a
+  different shape. Optional dependency and lifecycle observations (for example
+  `runtime.dependencies`, `observations`, and `cleanup`) are refused with exit
+  `1` in both text and `--json` modes when they would be coerced; text reports
+  the canonical failure reason and `--json` refuses to emit a coerced document
+  with a bounded error instead of an unhandled serialization error.
+* `--json` completion rendering falls back to compact strict JSON when
+  pretty-printing deeply nested valid evidence exceeds the indentation
+  recursion budget, so one strict JSON document is still emitted and text and
+  `--json` exit codes agree for coherent partial, failed, and passed reports.
+* the ordinary execution command validates its completion report against these
+  invariants and refuses inconsistent or truncated encodings with exit `1`
+  while preserving exit `2` for a valid partial (`NOT_RUN`) report. Missing
+  runtime, source, or revision-identity evidence in FULL text readback renders
+  as failure lines with exit `1` rather than crashing, keeping lost evidence
+  distinct from an intentional valid partial report; text readback reports the
+  canonical validation reason for the malformed shape.
 
 ## Resumption
 

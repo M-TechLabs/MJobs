@@ -59,6 +59,7 @@ def test_loopback_slow_body_stops_without_worker_and_releases_helpers():
 
     stop = threading.Event()
     headers = threading.Event()
+    clock = [100.0]
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -66,6 +67,12 @@ def test_loopback_slow_body_stops_without_worker_and_releases_helpers():
             self.send_header('Content-Length', '10000')
             self.end_headers()
             headers.set()
+            # Keep the client's mono clock before the deadline while loopback
+            # headers are in flight, then expire the short budget only after
+            # headers are sent. Under loaded xdist workers handler startup can
+            # take longer than 0.4s; a real-time clock would time out before
+            # headers.set() and flake the assertion below.
+            clock[0] = 101.0
             try:
                 for _ in range(10000):
                     self.wfile.write(b'x')
@@ -84,20 +91,117 @@ def test_loopback_slow_body_stops_without_worker_and_releases_helpers():
     serving.start()
     origin = f'http://127.0.0.1:{server.server_port}'
     client = pipeline.MockClient(origin)
-    started = time.monotonic()
+    started = time.perf_counter()
+    finished = threading.Event()
+
+    def safety_deadline():
+        if not finished.wait(5):
+            clock[0] = 101.0
+
+    watchdog = threading.Thread(target=safety_deadline, daemon=True)
+    watchdog.start()
     try:
-        with patch.object(pipeline, 'MOCK_REQUEST_TIMEOUT', .4):
+        with patch.object(pipeline, 'MOCK_REQUEST_TIMEOUT', .4), \
+                patch('time.monotonic', side_effect=lambda: clock[0]):
             with pytest.raises(httpx.TimeoutException):
                 client.get(origin + '/jobs')
         assert headers.is_set()
-        assert time.monotonic() - started < 3
+        assert time.perf_counter() - started < 3
         assert not hasattr(client._request_state, 'check')
     finally:
+        finished.set()
+        watchdog.join(timeout=1)
         stop.set()
         client.close()
         server.shutdown()
         server.server_close()
         serving.join(timeout=2)
+    assert not any(t.name == 'mjobs-fixture-discovery-cancellation' and t.is_alive()
+                   for t in threading.enumerate())
+
+
+def test_loopback_header_readiness_stall_cannot_race_short_budget():
+    """Deterministic reproduction of the loaded-runner header readiness race."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    stop = threading.Event()
+    headers = threading.Event()
+    request_seen = threading.Event()
+    release_headers = threading.Event()
+    clock = [100.0]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            request_seen.set()
+            if not release_headers.wait(5):
+                raise AssertionError('header gate was not released')
+            self.send_response(200)
+            self.send_header('Content-Length', '10000')
+            self.end_headers()
+            headers.set()
+            clock[0] = 101.0
+            try:
+                for _ in range(10000):
+                    self.wfile.write(b'x')
+                    self.wfile.flush()
+                    if stop.wait(.01):
+                        break
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.daemon_threads = True
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    origin = f'http://127.0.0.1:{server.server_port}'
+    client = pipeline.MockClient(origin)
+    outcome = []
+    check_thread_local_cleaned = []
+
+    def request():
+        try:
+            client.get(origin + '/jobs')
+            outcome.append('returned')
+        except Exception as error:
+            outcome.append(error)
+        finally:
+            check_thread_local_cleaned.append(
+                not hasattr(client._request_state, 'check'))
+
+    requester = None
+    try:
+        with patch.object(pipeline, 'MOCK_REQUEST_TIMEOUT', .4), \
+                patch('time.monotonic', side_effect=lambda: clock[0]):
+            requester = threading.Thread(target=request, daemon=True)
+            requester.start()
+            assert request_seen.wait(5)
+            # Simulate the loaded-runner header stall deterministically: hold
+            # headers for longer than the 0.4s budget. A real-clock request
+            # would time out here before headers.set(); the controlled clock
+            # stays frozen until the handler publishes headers.
+            time.sleep(.45)
+            assert not headers.is_set()
+            assert not outcome
+            release_headers.set()
+            requester.join(timeout=5)
+        assert not requester.is_alive()
+        assert len(outcome) == 1
+        assert isinstance(outcome[0], httpx.TimeoutException)
+        assert headers.is_set()
+        assert check_thread_local_cleaned == [True]
+    finally:
+        release_headers.set()
+        stop.set()
+        client.close()
+        server.shutdown()
+        server.server_close()
+        serving.join(timeout=2)
+        if requester is not None:
+            requester.join(timeout=2)
     assert not any(t.name == 'mjobs-fixture-discovery-cancellation' and t.is_alive()
                    for t in threading.enumerate())
 

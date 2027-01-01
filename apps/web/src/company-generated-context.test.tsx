@@ -42,6 +42,8 @@ const revisionOne = {
   approved_fact_ids: ['python'], approved_facts_sha256: '4'.repeat(64),
   review_state: 'APPROVED' as const, reviewed_at: '2026-12-16T01:00:00Z',
   created_at: '2026-12-16T00:00:00Z', profile_current: true,
+  content_integrity: 'VALID' as const, source_snapshot_integrity: 'VALID' as const,
+  source_support: 'SUPPORTED' as const, company_name_bound: true,
   user_reviewed: true, user_approved: true,
 };
 const revisionTwoPending = {
@@ -136,6 +138,93 @@ function apiError(code: string) {
 }
 
 describe('generated company context Company Sources panel', () => {
+  it.each([
+    ['missing approval', {user_approved: undefined}],
+    ['denied approval', {user_approved: false}],
+    ['stale profile', {profile_current: false}],
+    ['contradictory profile version', {profile_version: refreshedVersion}],
+    ['content mismatch', {content_integrity: 'MISMATCH'}],
+    ['snapshot mismatch', {source_snapshot_integrity: 'MISMATCH'}],
+    ['unverified identity', {identity_status: 'UNVERIFIED'}],
+    ['unsupported source', {source_support: 'UNSUPPORTED'}],
+    ['unbound company', {company_name_bound: false}],
+    ['missing integrity', {content_integrity: undefined}],
+  ])('does not claim active approval on %s readback', async (_description, change) => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [{...revisionOne, ...change}]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    const row = container.querySelector('[data-generated-revision="1"]')!;
+    expect(row.querySelector('.status-chip-degraded')?.textContent).toBe('Prior approval inactive');
+    expect(row.textContent).not.toContain('Reviewed and approved.');
+    expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
+  it.each([
+    ['missing content integrity', {content_integrity: undefined}],
+    ['missing snapshot integrity', {source_snapshot_integrity: undefined}],
+    ['missing source support', {source_support: undefined}],
+    ['missing company binding', {company_name_bound: undefined}],
+    ['missing profile currency', {profile_current: undefined}],
+    ['contradictory profile version', {profile_version: refreshedVersion}],
+  ])('disables approval for a pending revision with %s readback', async (_description, change) => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionTwoPending, profile_version: mountedVersion, ...change},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    const pendingRow = container.querySelector(
+      '[data-generated-revision="2"]') as HTMLElement;
+    const checkbox = getByRole(pendingRow, 'checkbox') as HTMLInputElement;
+    if (!checkbox.disabled) {
+      await act(async () => { fireEvent.click(checkbox); });
+    }
+    expect((getByRole(pendingRow, 'button', {
+      name: 'Approve generated context',
+    }) as HTMLButtonElement).disabled).toBe(true);
+    expect(container.textContent).not.toContain('Reviewed and approved.');
+    expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
+  it.each([
+    ['missing content integrity', {content_integrity: undefined}],
+    ['missing snapshot integrity', {source_snapshot_integrity: undefined}],
+    ['missing source support', {source_support: undefined}],
+    ['missing company binding', {company_name_bound: undefined}],
+    ['missing profile currency', {profile_current: undefined}],
+    ['contradictory profile version', {profile_version: refreshedVersion}],
+  ])('disables restore for an older revision with %s readback', async (_description, change) => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionTwoApproved, profile_version: mountedVersion},
+          {...revisionOne, ...change},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    const olderRow = container.querySelector(
+      '[data-generated-revision="1"]') as HTMLElement;
+    expect((getByRole(olderRow, 'button', {
+      name: 'Restore revision 1 as new proposal',
+    }) as HTMLButtonElement).disabled).toBe(true);
+    expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
   it('loads only scoped GET readback, shows evidence, and keeps manual history and notes', async () => {
     apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/profiles/profile-1/companies/company-1/tracking') {
@@ -154,7 +243,8 @@ describe('generated company context Company Sources panel', () => {
     expect(container.textContent).toContain('Generated company context');
     expect(container.textContent).toContain(`Active profile version: ${mountedVersion}`);
     expect(container.textContent).toContain('Generated revision 1');
-    expect(container.textContent).toContain('APPROVED');
+    expect(container.querySelector('[data-generated-revision="1"] .status-chip-current')?.textContent)
+      .toBe('APPROVED');
     expect(container.textContent).toContain('Earlier approved generated summary.');
     expect(container.textContent).toContain('Synthetic Employer');
     expect(container.textContent).toContain('Infrastructure');
@@ -334,6 +424,7 @@ describe('generated company context Company Sources panel', () => {
       ...revisionOne,
       id: 'generated-stale',
       profile_current: false,
+      user_approved: false,
     };
     apiMock.mockImplementation(async (path: string) => {
       if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
@@ -345,6 +436,8 @@ describe('generated company context Company Sources panel', () => {
     await renderPanel();
     await flush();
     expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.querySelector('[data-generated-revision="1"] .status-chip-degraded')?.textContent)
+      .toBe('Prior approval inactive');
 
     const tamperedOlder = {
       ...revisionOne,
@@ -362,6 +455,82 @@ describe('generated company context Company Sources panel', () => {
     await flush();
     expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
     expect(container.textContent).toContain('Integrity mismatch');
+  });
+
+  it('explains a restore refusal when the verified company name changes after readback', async () => {
+    const basePath = '/profiles/profile-1/company-sources/source-1/generated-contexts';
+    let revisions = [revisionTwoApproved, {...revisionOne, company_name_bound: true}];
+    apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `${basePath}?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, revisions);
+      }
+      if (path === `${basePath}/generated-1/restore` && init?.method === 'POST') {
+        revisions = [revisionTwoApproved, {...revisionOne, company_name_bound: false, user_approved: false}];
+        throw apiError('COMPANY_CONTEXT_SUMMARY_INVALID');
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+
+    const restoreButton = button('Restore revision 1 as new proposal') as HTMLButtonElement;
+    expect(restoreButton.disabled).toBe(false);
+    await act(async () => { fireEvent.click(restoreButton); });
+    await flush();
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The saved summary no longer matches the verified company name or a verified alias.');
+    expect(container.textContent).toContain('Earlier approved generated summary.');
+    expect(container.textContent).not.toContain('Generated revision 3');
+    expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path]) => path))
+      .toEqual([`${basePath}/generated-1/restore`]);
+
+    await act(async () => { fireEvent.click(button('Reload generated context')); });
+    await flush();
+    expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('explains an approval refusal when the verified company name changes after readback', async () => {
+    const basePath = '/profiles/profile-1/company-sources/source-1/generated-contexts';
+    const pending = {...revisionTwoPending, profile_version: mountedVersion};
+    let revisions = [pending, revisionOne];
+    apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `${basePath}?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, revisions);
+      }
+      if (path === `${basePath}/generated-2/review` && init?.method === 'POST') {
+        revisions = [{...pending, company_name_bound: false, user_approved: false}, revisionOne];
+        throw apiError('COMPANY_CONTEXT_SUMMARY_INVALID');
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+
+    const pendingRow = container.querySelector('[data-generated-revision="2"]') as HTMLElement;
+    const checkbox = getByRole(pendingRow, 'checkbox') as HTMLInputElement;
+    expect(checkbox.disabled).toBe(false);
+    await act(async () => { fireEvent.click(checkbox); });
+    const approve = getByRole(pendingRow, 'button', {
+      name: 'Approve generated context',
+    }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(false);
+    await act(async () => { fireEvent.click(approve); });
+    await flush();
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The saved summary no longer matches the verified company name or a verified alias.');
+    expect(pendingRow.textContent).not.toContain('Reviewed and approved.');
+    expect(pendingRow.textContent).toContain('PENDING REVIEW');
+    expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path]) => path))
+      .toEqual([`${basePath}/generated-2/review`]);
+
+    await act(async () => { fireEvent.click(button('Reload generated context')); });
+    await flush();
+    expect(container.textContent).toContain('Company name not current');
+    expect((getByRole(container, 'button', {
+      name: 'Approve generated context',
+    }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it.each([
@@ -410,6 +579,36 @@ describe('generated company context Company Sources panel', () => {
     await flush();
     expect(container.textContent).toContain('did not pass the source check');
     expect(container.textContent).not.toContain('Reviewed and approved.');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this GENERATED context and its source evidence.',
+      }));
+    });
+    expect((button('Approve generated context') as HTMLButtonElement).disabled).toBe(true);
+    expect((button('Reject proposal') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('blocks approval and restore claims when the company name is no longer bound', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionOne, company_name_bound: false, user_approved: false},
+          {...revisionTwoPending, profile_version: mountedVersion,
+            company_name_bound: false, user_approved: false},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    expect(container.textContent).toContain('Company name not current');
+    expect(container.textContent).toContain('not the current verified company name or a verified alias');
+    const historicalRow = container.querySelector('[data-generated-revision="1"]')!;
+    expect(historicalRow.querySelector('.status-chip-degraded')?.textContent).toBe('Prior approval inactive');
+    expect(historicalRow.querySelector('.status-chip-current')).toBeNull();
+    expect(container.textContent).not.toContain('Reviewed and approved.');
+    expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
     await act(async () => {
       fireEvent.click(getByRole(container, 'checkbox', {
         name: 'I reviewed this GENERATED context and its source evidence.',

@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_local_evidence_note",
+  "status": "LOCAL_PASS_SUPPLEMENTAL_RECORD",
+  "recorded_at_utc": "2026-12-26T11:09:48Z",
+  "repository": "M-TechLabs/MJobs",
+  "requirement_id": "MJ-REQ-218",
+  "issue": 219,
+  "parent_requirement_id": "MJ-REQ-294",
+  "parent_issue": 295,
+  "deliverable": {
+    "number": 61,
+    "title": "Unit tests"
+  },
+  "scope": "Supplemental tracked evidence record for the seven MJ-REQ-218 matching unit assertions only: required skill, preferred skill, missing skill, remote mismatch, salary mismatch, seniority mismatch, and education preferred vs required. It records executed local targeted unit nodes on fictional in-memory data and does not change canonical acceptance or issue state.",
+  "pre_write_repository_check": {
+    "branch": "MulattoTech/evidence-mj-req-218-matching-1226",
+    "base_ref": "origin/main",
+    "base_revision": "e35a5610b0bd4492066a10ce5c0d396f96056193",
+    "working_tree_clean_before_note": true,
+    "commits_ahead_of_origin_main_before_note": 0,
+    "remote_branch_present": false,
+    "current_writer_check": "No open PR, open issue, or remote feature branch was found for MJ-REQ-218 deliverable-61 evidence; the separate #295 deliverables worker owns its own worktree/branch and separate rows.",
+    "equivalent_tracked_evidence_check": "No standalone tracked MJ-REQ-218 evidence file was referenced by planning/CAPABILITY_MATRIX.json. Its two evidence entries are prose-only, so tools.verification.deliverables reports NO_EVIDENCE for row 61. Historical pointers docs/evidence/2026-11-02-pro-boundaries/historical-issue-reconciliation.json and docs/evidence/2026-12-12-local-rechecks.json mention the matching module or a prior local recheck, but neither is a matrix-linked tracked evidence record for this gap."
+  },
+  "tested_source": {
+    "revision": "e35a5610b0bd4492066a10ce5c0d396f96056193",
+    "tree": "6aad90b7f87016123bc0cc21ea039678d023234e",
+    "branch": "MulattoTech/evidence-mj-req-218-matching-1226",
+    "base_ref": "origin/main",
+    "working_tree_clean_during_execution": true,
+    "python": "Python 3.12.10 (Windows)",
+    "pytest": "pytest 9.2.0",
+    "execution_mode": "Targeted headless pytest nodes only; fictional in-memory data; no network, live provider, Docker, browser, GUI, or database."
+  },
+  "source_files": [
+    {
+      "path": "tests/unit/test_matching_requirements_sustain_219.py",
+      "role": "pinned matching unit tests",
+      "sha256": "6f3067b7b37ceb65586682d52ba70a1ae5d277a7881e09c187de33ac7b8c31c8",
+      "git_blob_sha1": "693992bf701b711c2456b74bcd613c316a7afb4f"
+    },
+    {
+      "path": "services/matching/components.py",
+      "role": "matching component implementation under test",
+      "sha256": "1e0d712973ad9b4cfe28bc6a2886d0c7011b555b24b982d6d2d185db60f7c437",
+      "git_blob_sha1": "41b96278a798a2fb56f97c6475eb61bce1b2a5ff"
+    }
+  ],
+  "assertion_mapping": [
+    {
+      "assertion": "required skill",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill"
+      ],
+      "observed_assertions": "A fictional posting requiring Python scores required_skills 100.0 when the approved verified Python fact is present; an unverified Python fact scores required_skills 0.0 with empty matched provenance."
+    },
+    {
+      "assertion": "preferred skill",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill"
+      ],
+      "observed_assertions": "A fictional posting preferring AWS scores preferred_skills 100.0 when the approved verified AWS fact is present."
+    },
+    {
+      "assertion": "missing skill",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill"
+      ],
+      "observed_assertions": "Missing required Python scores required_skills 0.0 while missing preferred AWS scores preferred_skills 0.0, and the preferred-missing composite score exceeds the required-missing composite score."
+    },
+    {
+      "assertion": "remote mismatch",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit"
+      ],
+      "observed_assertions": "Fictional REMOTE_US against REMOTE preference scores 100.0; canonical ONSITE against REMOTE preference is KNOWN with raw_score 20.0, source LOCATION_ALIGNMENT, and a mismatch explanation."
+    },
+    {
+      "assertion": "salary mismatch",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit"
+      ],
+      "observed_assertions": "Fictional 130000-160000 against a 120000 minimum scores 100.0; 80000-100000 against 120000 is KNOWN with raw_score 20.0, source SALARY_BELOW_TARGET, and a below-target explanation."
+    },
+    {
+      "assertion": "seniority mismatch",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority"
+      ],
+      "observed_assertions": "A fictional Junior Systems Engineer title against desired Junior Systems Engineer scores title_similarity 100.0; Senior Systems Engineer scores below that title similarity and below the composite score."
+    },
+    {
+      "assertion": "education preferred vs required",
+      "test_nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]"
+      ],
+      "observed_assertions": "With no education fact, required BACHELORS_REQUIRED scores 40.0 while preferred BACHELORS_PREFERRED scores 60.0 with source EDUCATION_PREFERRED; an approved Bachelor of Science fact scores 100.0 for both preferred and required; two incomplete-degree fictional descriptions score 60.0 with EDUCATION_PREFERRED for preferred and 20.0 for required."
+    }
+  ],
+  "pinned_targeted_nodes": [
+    "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]",
+    "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]"
+  ],
+  "executed_commands": [
+    {
+      "command": "python -B -m pytest -p no:cacheprovider --collect-only -q tests/unit/test_matching_requirements_sustain_219.py",
+      "exit_code": 0,
+      "result": "PASS",
+      "summary": "9 tests collected in 0.31s; collected node identities match pinned_targeted_nodes."
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider \"tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill\" \"tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill\" \"tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit\" \"tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit\" \"tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority\" \"tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education\" \"tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education\" \"tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]\" \"tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]\" -q --tb=short",
+      "exit_code": 0,
+      "result": "PASS",
+      "summary": "9 passed in 0.31s; 0 failed, 0 skipped, 0 errors."
+    }
+  ],
+  "coverage_result": {
+    "seven_assertions_evidenced": true,
+    "missing_assertions": [],
+    "limitation": "This establishes the enumerated MJ-REQ-218 unit cases on the recorded fictional inputs only; it does not establish broader matcher, degree, currency, API, UI, provider, hosted-CI, or whole-requirement behavior beyond those cases."
+  },
+  "historical_context": {
+    "summary": "planning/CAPABILITY_MATRIX.json records MJ-REQ-218 as PASS using two prose evidence entries: corrected PR head a46454d223167329287e6d74f4fc7d810dd2742e with test blob 693992bf701b711c2456b74bcd613c316a7afb4f and implementation blob 8246237c4ba8506441a1fe1c54fc8d5e9637a4a5, and hosted run 40263302872 job 121380111200 with nine target cases. The current test blob still matches 693992bf701b711c2456b74bcd613c316a7afb4f; the current implementation blob is 41b96278a798a2fb56f97c6475eb61bce1b2a5ff (hash recorded above).",
+    "relationship_to_this_record": "This supplemental record binds fresh executed local outcomes to current origin/main e35a5610b0bd4492066a10ce5c0d396f96056193 and its exact current test and implementation blobs; it does not recast the historical hosted run as a run on this revision."
+  },
+  "validation_scope_limits": {
+    "canonical_files_not_edited": [
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/acceptance/MJ-REQ-294-deliverables.json",
+      "planning/REQUIREMENT_INDEX.json",
+      "planning/REFERENCE_GAP_MATRIX.json",
+      "planning/TRACEABILITY.csv",
+      "planning/IMPLEMENTATION_STATE.json",
+      "docs/OWNERSHIP_INDEX.json"
+    ],
+    "issues_not_edited": [
+      219,
+      295
+    ],
+    "product_and_test_files_not_edited": true,
+    "other_deliverables_rows_not_edited": true,
+    "not_run": [
+      "Full unit, integration, browser, and Compose suites",
+      "Hosted CI or independent review on this record",
+      "Live providers, real ATS, network requests, Docker, GUI, database, and external submissions",
+      "Canonical matrix, manifest, index, or issue changes; wiring this note into canonical evidence and removing the row-61 open gap remains a separate coordinator/deliverables-worker action"
+    ]
+  },
+  "pinned_ci_toolchain_run": {
+    "recorded_at_utc": "2026-12-26T12:32:16Z",
+    "purpose": "Addresses the independent review caveat that the top-level 2026-12-26T11:09:48Z run used the workstation global pytest 9.2.0 rather than the authoritative pinned toolchain.",
+    "preserves_historical_run": "The top-level recorded_at_utc, tested_source, source_files, assertion_mapping, pinned_targeted_nodes, executed_commands, coverage_result, historical_context, and validation_scope_limits entries above are the historical global pytest 9.2.0 run preserved unchanged and separately dated 2026-12-26T11:09:48Z; they are not relabeled as the pinned result.",
+    "workspace": {
+      "path": "H:/DEV/Orca/workspaces/MJobs/evidence-mj-req-218-pinned-1226",
+      "branch": "MulattoTech/evidence-mj-req-218-pinned-1226",
+      "checkpoint_commit": "821a1f550fecf1fb775a0698141eaf70a3dbedfc",
+      "checkpoint_tree": "b47b13b00c33dd9269ceaf9b6c6754f5d4a14eb3",
+      "latest_protected_main_commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+      "latest_protected_main_ref": "origin/main",
+      "compatibility_check": "git merge-base 821a1f550fecf1fb775a0698141eaf70a3dbedfc origin/main returned 03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842; the matching test, matching implementation, .github/test-requirements.txt, and requirements.lock git blobs at the checkpoint exactly match latest origin/main."
+    },
+    "tested_source": {
+      "revision": "821a1f550fecf1fb775a0698141eaf70a3dbedfc",
+      "tree": "b47b13b00c33dd9269ceaf9b6c6754f5d4a14eb3",
+      "test_file": "tests/unit/test_matching_requirements_sustain_219.py",
+      "test_file_sha256": "6f3067b7b37ceb65586682d52ba70a1ae5d277a7881e09c187de33ac7b8c31c8",
+      "test_file_git_blob_sha1": "693992bf701b711c2456b74bcd613c316a7afb4f",
+      "implementation_file": "services/matching/components.py",
+      "implementation_file_sha256": "1e0d712973ad9b4cfe28bc6a2886d0c7011b555b24b982d6d2d185db60f7c437",
+      "implementation_file_git_blob_sha1": "41b96278a798a2fb56f97c6475eb61bce1b2a5ff",
+      "working_tree_clean_during_execution": true
+    },
+    "pinned_toolchain": {
+      "venv_path": ".venv (worktree-local, gitignored)",
+      "python_executable": "H:/DEV/Orca/workspaces/MJobs/evidence-mj-req-218-pinned-1226/.venv/Scripts/python.exe",
+      "python_version": "3.12.10",
+      "python_version_pin_source": ".python-version contains 3.12; .github/workflows/ci.yml uses actions/setup-python with python-version 3.12 and installs requirements.lock plus .github/test-requirements.txt",
+      "pytest_version": "9.0.3",
+      "pip_version": "25.0.1",
+      "install_command": ".venv/Scripts/python.exe -m pip install --disable-pip-version-check -r requirements.lock -r .github/test-requirements.txt",
+      "install_exit_code": 0,
+      "indexed_configuration_sha256": {
+        ".python-version": "8dfda54ba2f66ab3a8ebab460f4338bbeea1fb1e0f85ce06fe3530aa3c64679b",
+        ".github/workflows/ci.yml": "30c081b5836004f43b1caaf3542c3a2308f952e28cd1fdd60c05cab3ba203c0d",
+        ".github/test-requirements.txt": "809d42169b35d0909db670a73e8649c342294ecaeb879870bf152802bbe59941",
+        ".github/docs-requirements.txt": "02c33cba4a2d052b37dc891119ee315e355073ed35e73cc78b81ed17b1fb5deb",
+        "requirements.lock": "0d2b46f83633cea05c38e2c09f7ca1be4c675423e3b93e30edd722d0b373ef1e",
+        "requirements.txt": "3df833062c4892da735d7f2df024f3ee0e9a1254ac45ce9559d9c3a6eae8b971"
+      },
+      "indexed_configuration_git_blob_sha1": {
+        ".python-version": "e4fba2183587225f216eeada4c78dfab6b2e65f5",
+        ".github/workflows/ci.yml": "37cbfb0310efe8f9635cf43b670ed28bde88577f",
+        ".github/test-requirements.txt": "54a72789b87543e58645c045cc27c2931d3b9d4d",
+        ".github/docs-requirements.txt": "cfffeebf3d095fc28840883a4da40b99eb647579",
+        "requirements.lock": "97e939f81d2ba8cb5ccefb547cc336cebece15c8",
+        "requirements.txt": "258abbbb7d1bd0f1a93781c4260163ac221c90ca"
+      },
+      "verified_pytest_cli": "pytest 9.0.3",
+      "verified_from_venv": "python --version -> Python 3.12.10; python -m pytest --version -> pytest 9.0.3; python -m pip show pytest -> Version: 9.0.3"
+    },
+    "executed_command": {
+      "command": ".venv/Scripts/python.exe -B -m pytest -p no:cacheprovider \"tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill\" \"tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill\" \"tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit\" \"tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit\" \"tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority\" \"tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education\" \"tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education\" \"tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]\" \"tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]\" -q --tb=short",
+      "node_count": 9,
+      "nodes": [
+        "tests/unit/test_matching_requirements_sustain_219.py::test_missing_required_skill_costs_more_than_missing_preferred_skill",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_unverified_candidate_skill_does_not_satisfy_a_required_skill",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_remote_preference_mismatch_is_a_known_low_fit",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_salary_below_candidate_minimum_is_a_known_low_fit",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_seniority_title_mismatch_scores_below_the_same_seniority",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_missing_preferred_education_is_less_penalized_than_required_education",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_approved_degree_meets_preferred_and_required_education",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Incomplete bachelor's degree]",
+        "tests/unit/test_matching_requirements_sustain_219.py::test_incomplete_preferred_degree_is_not_treated_as_a_required_failure[Bachelor's degree, not completed]"
+      ],
+      "exit_code": 0,
+      "result": "PASS",
+      "summary": "9 passed in 0.36s; 0 failed, 0 skipped, 0 errors.",
+      "output": ".........                                                                [100%]\n9 passed in 0.36s"
+    },
+    "scope_limits": "Only the nine mapped fictional matching nodes in the existing receipt were executed in the worktree-local Python 3.12.10/pytest 9.0.3 venv. No other tests, full suites, hosted checks, providers, GUI, Docker, old evidence folders, PRs, issues, or publication were used; manifest/index/canonical status and row 61 PARTIAL remain unchanged."
+  }
+}

@@ -8,6 +8,7 @@ sources, about 58,000 audit rows), not a benchmark and not the full
 hundreds-of-thousands target. Elapsed times are printed as observations only.
 """
 import copy
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import random
@@ -25,7 +26,7 @@ from sqlalchemy import create_engine, event, text
 
 from apps.api.main import COMPANY_SOURCE_LEGACY_PAGE_SIZE, create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from tests.integration.test_company_source_view_scale_232 import (
     AVAILABILITY_RULES, HISTORY_CAP, PAGE_SIZE, _company_id, _event_id,
     _is_history, _is_latest_availability, _source_id, _timestamp,
@@ -41,6 +42,7 @@ FIRST_PAGE_COMPANIES = range(8)
 EVENTS_PER_SOURCE = 25
 ENROLLMENTS_PER_COMPANY = 8
 SCALE_COMPANIES = 100
+SCALE_SOURCES = SCALE_COMPANIES
 SCALE_JOBS = 10_000
 SCALE_POSTINGS = 100_000
 SCALE_APPLICATIONS = 2_000
@@ -149,7 +151,7 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
             ):
                 connection.exec_driver_sql("ANALYZE " + table.name)
 
-    def _measure(self, call):
+    def _measure(self, call, *, replay_limit=None):
         statements = []
 
         def capture(_conn, _cursor, statement, parameters, _context, _executemany):
@@ -164,11 +166,25 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
         finally:
             event.remove(self.store.engine, "before_cursor_execute", capture)
         measured = []
-        with self.store.engine.connect() as connection:
+        with self.store.engine.begin() as connection:
+            # Bound replay work inside the small disposable container: keep
+            # captured-statement checks out of parallel workers, lower work_mem,
+            # and optionally fetch only a bounded number of replay rows instead
+            # of wrapping every statement in an unbounded COUNT(*).
+            connection.exec_driver_sql("SET LOCAL work_mem = '4MB'")
+            connection.exec_driver_sql("SET LOCAL max_parallel_workers_per_gather = 0")
+            connection.exec_driver_sql("SET LOCAL jit = off")
             for statement, parameters in statements:
                 params = parameters if isinstance(parameters, Mapping) else tuple(parameters)
-                returned = connection.exec_driver_sql(
-                    f"SELECT COUNT(*) FROM ({statement}) AS measured", params).scalar_one()
+                if replay_limit is None:
+                    returned = connection.exec_driver_sql(
+                        f"SELECT COUNT(*) FROM ({statement}) AS measured", params).scalar_one()
+                else:
+                    rows = connection.exec_driver_sql(
+                        f"SELECT 1 FROM ({statement}) AS measured LIMIT {int(replay_limit)}",
+                        params,
+                    ).fetchall()
+                    returned = len(rows)
                 measured.append((statement, parameters, returned))
         return result, measured, elapsed
 
@@ -355,8 +371,139 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
                 ),
                 {"profile_version": profile_version, "apps_last": SCALE_APPLICATIONS - 1},
             )
+            connection.execute(text(
+                "UPDATE applications SET created_at = to_char("
+                "(now() AT TIME ZONE 'UTC') - "
+                "(CAST(substring(id from 11) AS integer) / 25) * interval '1 day', "
+                "'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"')"
+            ))
+            connection.execute(
+                text(
+                    "INSERT INTO job_sources "
+                    "(id, provider, tenant, name, enabled, strategy, capabilities, "
+                    " poll_interval, concurrency, request_timeout, rate_limit, "
+                    " jitter_seconds, health_status, jobs_seen) "
+                    "SELECT 'scale-global-' || lpad(g::text, 3, '0'), 'rss', "
+                    "       'scale-tenant-' || lpad(g::text, 3, '0'), "
+                    "       'Scale Board ' || lpad(g::text, 3, '0'), true, 'API', "
+                    "       '{}'::json, 3600, 1, 5, 30, 0, 'HEALTHY', 100 "
+                    "FROM generate_series(0, :sources_last) AS g"
+                ),
+                {"sources_last": SCALE_SOURCES - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO company_job_sources "
+                    "(id, company_id, provider, tenant, endpoint, feed_url, "
+                    " career_url, collection_strategy, discovered_automatically, confidence) "
+                    "SELECT 'scale-source-' || lpad(g::text, 3, '0'), "
+                    "       'scale-co-' || lpad(g::text, 4, '0'), 'rss', "
+                    "       'scale-tenant-' || lpad(g::text, 3, '0'), "
+                    "       'https://scale-' || lpad(g::text, 4, '0') || '.example.invalid/jobs.xml', "
+                    "       'https://scale-' || lpad(g::text, 4, '0') || '.example.invalid/jobs.xml', "
+                    "       'https://scale-' || lpad(g::text, 4, '0') || '.example.invalid/jobs', "
+                    "       'RSS', true, 0.8 "
+                    "FROM generate_series(0, :sources_last) AS g"
+                ),
+                {"sources_last": SCALE_SOURCES - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO source_quality_observations "
+                    "(id, configured_source_id, company_source_id, source_endpoint, "
+                    " observed_at, succeeded, available, enumerated, accepted) "
+                    "SELECT 'scale-quality-' || lpad(g::text, 3, '0'), NULL, "
+                    "       'scale-source-' || lpad(g::text, 3, '0'), "
+                    "       'https://scale-' || lpad(g::text, 4, '0') || '.example.invalid/jobs.xml', "
+                    "       '2026-12-01T00:00:00+00:00', true, true, 100, 100 "
+                    "FROM generate_series(0, :sources_last) AS g"
+                ),
+                {"sources_last": SCALE_SOURCES - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO posting_snapshots "
+                    "(id, posting_id, raw, sha256, retrieved_at) "
+                    "SELECT 'scale-snap-' || lpad(g::text, 7, '0'), "
+                    "       'scale-post-' || lpad(g::text, 7, '0'), '{}'::json, "
+                    "       's' || lpad(g::text, 63, '0'), '2026-12-01T00:00:00+00:00' "
+                    "FROM generate_series(0, :postings_last) AS g"
+                ),
+                {"postings_last": SCALE_POSTINGS - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO posting_value_candidates "
+                    "(id, posting_id, posting_snapshot_id, company_source_id, "
+                    " quality_observation_id, observed_at, normalized, application_url) "
+                    "SELECT 'scale-candidate-' || lpad(g::text, 7, '0'), "
+                    "       'scale-post-' || lpad(g::text, 7, '0'), "
+                    "       'scale-snap-' || lpad(g::text, 7, '0'), "
+                    "       'scale-source-' || lpad((g % :sources)::text, 3, '0'), "
+                    "       'scale-quality-' || lpad((g % :sources)::text, 3, '0'), "
+                    "       '2026-12-01T00:00:00+00:00', "
+                    "       json_build_object('attributes', json_build_object("
+                    "         'source_id', 'scale-global-' || lpad((g % :sources)::text, 3, '0'))), "
+                    "       'http://127.0.0.1:1/apply/' || (g % :jobs)::text "
+                    "FROM generate_series(0, :postings_last) AS g"
+                ),
+                {
+                    "sources": SCALE_SOURCES,
+                    "jobs": SCALE_JOBS,
+                    "postings_last": SCALE_POSTINGS - 1,
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO posting_value_candidates "
+                    "(id, posting_id, posting_snapshot_id, company_source_id, "
+                    " quality_observation_id, observed_at, normalized, application_url) "
+                    "VALUES "
+                    "('scale-candidate-bad-number', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{\"attributes\": {\"source_id\": 123}}'::json, 'http://127.0.0.1:1/apply/0'), "
+                    "('scale-candidate-bad-bool', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{\"attributes\": {\"source_id\": true}}'::json, 'http://127.0.0.1:1/apply/0'), "
+                    "('scale-candidate-bad-empty', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{\"attributes\": {\"source_id\": \"\"}}'::json, 'http://127.0.0.1:1/apply/0'), "
+                    "('scale-candidate-bad-array', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{\"attributes\": {\"source_id\": [\"scale-global-000\"]}}'::json, "
+                    " 'http://127.0.0.1:1/apply/0'), "
+                    "('scale-candidate-bad-object', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{\"attributes\": \"not-an-object\"}'::json, 'http://127.0.0.1:1/apply/0'), "
+                    "('scale-candidate-bad-top-level', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{\"source_id\": \"scale-global-000\"}'::json, 'http://127.0.0.1:1/apply/0'), "
+                    "('scale-candidate-bad-missing', 'scale-post-0000000', 'scale-snap-0000000', "
+                    " 'scale-source-000', 'scale-quality-000', '2026-12-01T00:00:00+00:00', "
+                    " '{}'::json, 'http://127.0.0.1:1/apply/0')"
+                )
+            )
+            recent_discovery = (
+                datetime.now(timezone.utc) - timedelta(hours=12)
+            ).isoformat()
+            connection.execute(
+                text(
+                    "INSERT INTO audit_events (id, entity_id, action, payload, timestamp) "
+                    "SELECT 'scale-discovery-' || lpad(g::text, 6, '0'), 'fixture', "
+                    "       'JOB_DISCOVERED', "
+                    "       json_build_object('job_id', 'scale-job-' || lpad(g::text, 6, '0')), "
+                    "       :discovery_timestamp "
+                    "FROM generate_series(0, :jobs_last) AS g"
+                ),
+                {
+                    "discovery_timestamp": recent_discovery,
+                    "jobs_last": SCALE_JOBS - 1,
+                },
+            )
             for table in (
                 m.companies, m.jobs, m.routes, m.postings, m.applications,
+                m.job_sources, m.company_sources, m.source_quality_observations,
+                m.posting_snapshots, m.posting_value_candidates, m.audit,
             ):
                 connection.exec_driver_sql("ANALYZE " + table.name)
         seed_elapsed = time.perf_counter() - seed_started
@@ -367,11 +514,15 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
                 "jobs": connection.execute(text("SELECT COUNT(*) FROM canonical_jobs")).scalar_one(),
                 "postings": connection.execute(text("SELECT COUNT(*) FROM job_postings")).scalar_one(),
                 "applications": connection.execute(text("SELECT COUNT(*) FROM applications")).scalar_one(),
+                "sources": connection.execute(text("SELECT COUNT(*) FROM company_job_sources")).scalar_one(),
+                "candidates": connection.execute(text("SELECT COUNT(*) FROM posting_value_candidates")).scalar_one(),
             }
         self.assertEqual(counts["companies"], SCALE_COMPANIES)
+        self.assertEqual(counts["sources"], SCALE_SOURCES)
         self.assertEqual(counts["jobs"], SCALE_JOBS)
         self.assertEqual(counts["postings"], SCALE_POSTINGS)
         self.assertEqual(counts["applications"], SCALE_APPLICATIONS)
+        self.assertEqual(counts["candidates"], SCALE_POSTINGS + 7)
 
         jobs_started = time.perf_counter()
         jobs_p1 = self.client.get("/jobs", params={"profile_id": "fixture", "limit": SCALE_PAGE_SIZE})
@@ -428,6 +579,37 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
         self.assertEqual(legacy_apps_body["pending_count"], SCALE_APPLICATIONS)
         self.assertEqual(len(legacy_apps_body["applications"]), 200)
 
+        analytics_response, analytics_measured, analytics_elapsed = self._measure(
+            lambda: self.client.get(
+                "/profiles/fixture/analytics", params={"days": 90}
+            ),
+            replay_limit=SCALE_SOURCES + 1,
+        )
+        analytics_status = analytics_response.status_code
+        attribution_queries = [
+            (statement, returned)
+            for statement, _params, returned in analytics_measured
+            if "job_postings" in statement.lower()
+            or "posting_value_candidates" in statement.lower()
+        ]
+        analytics_observation = {
+            "status": analytics_status,
+            "elapsed_s": round(analytics_elapsed, 4),
+            "attribution_query_count": len(attribution_queries),
+            "max_attribution_rows": (
+                max(returned for _, returned in attribution_queries)
+                if attribution_queries else None
+            ),
+        }
+        if analytics_status == 200:
+            report = analytics_response.json()
+            analytics_observation.update({
+                "jobs_total": report.get("jobs", {}).get("total"),
+                "applications_total": report.get("applications", {}).get("total"),
+                "source_rows": len(report.get("source_effectiveness", [])),
+                "company_source_rows": len(report.get("company_source_effectiveness", [])),
+            })
+
         print("MJREQ231_SCALE_TARGETS_POSTGRES_RESULT " + repr({
             "counts": counts,
             "page_size": SCALE_PAGE_SIZE,
@@ -440,6 +622,187 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
             "applications_history_page2_count": len(apps_p2_body["applications"]),
             "applications_legacy_count": len(legacy_apps_body["applications"]),
             "applications_pending_count": legacy_apps_body["pending_count"],
+            "analytics": analytics_observation,
+        }))
+
+        self.assertEqual(analytics_status, 200, analytics_response.text)
+        report = analytics_response.json()
+        self.assertEqual(report["jobs"]["total"], SCALE_JOBS)
+        self.assertEqual(report["applications"]["total"], SCALE_APPLICATIONS)
+        expected_jobs_per_source = SCALE_JOBS // SCALE_SOURCES
+        expected_apps_per_source = SCALE_APPLICATIONS // SCALE_SOURCES
+        self.assertEqual(len(report["source_effectiveness"]), SCALE_SOURCES)
+        for row in report["source_effectiveness"]:
+            self.assertEqual(row["jobs"], expected_jobs_per_source)
+            self.assertEqual(row["jobs_with_applications"], expected_apps_per_source)
+            self.assertEqual(row["application_rate"], 20.0)
+        self.assertEqual(len(report["company_source_effectiveness"]), SCALE_SOURCES)
+        for row in report["company_source_effectiveness"]:
+            self.assertEqual(row["jobs"], expected_jobs_per_source)
+            self.assertEqual(row["jobs_with_applications"], expected_apps_per_source)
+            self.assertEqual(row["application_rate"], 20.0)
+        self.assertEqual(report["source_attribution_coverage"], {
+            "jobs_with_global_source": SCALE_JOBS,
+            "jobs_without_global_source": 0,
+            "jobs_with_company_source": SCALE_JOBS,
+            "jobs_without_company_source": 0,
+        })
+        self.assertIsNone(report["average_match"]["value"])
+        self.assertEqual(report["average_match"]["sample_size"], 0)
+        self.assertEqual(report["salary_distribution"], [])
+        self.assertTrue(attribution_queries)
+        for statement, returned in attribution_queries:
+            self.assertIn("count(distinct", statement.lower())
+            self.assertLessEqual(returned, SCALE_SOURCES, statement)
+
+        source_started = time.perf_counter()
+        source_response = self.client.get(
+            "/analytics/source-attribution", params={"profile_id": "fixture"}
+        )
+        source_elapsed = time.perf_counter() - source_started
+        self.assertEqual(source_response.status_code, 200, source_response.text)
+        source_report = source_response.json()
+        self.assertEqual(source_report["total_jobs"], SCALE_JOBS)
+        self.assertEqual(source_report["sampled_jobs"], 5000)
+        self.assertTrue(source_report["truncated"])
+        self.assertEqual(len(source_report["jobs"]), 5000)
+        source_job_ids = [row["job_id"] for row in source_report["jobs"]]
+        self.assertEqual(source_job_ids, sorted(source_job_ids))
+        self.assertEqual(source_report["candidate_sample"], {
+            "sampled": 50_000,
+            "total_count": 50_007,
+            "truncated": True,
+        })
+        self.assertEqual(source_report["fastest_discovery"]["sources_total_count"], SCALE_SOURCES)
+        self.assertFalse(source_report["fastest_discovery"]["sources_truncated"])
+        self.assertEqual(len(source_report["fastest_discovery"]["sources"]), SCALE_SOURCES)
+        self.assertEqual(source_report["fastest_discovery"]["compared_jobs"], 0)
+        self.assertEqual(source_report["coverage"], {
+            "total_jobs": SCALE_JOBS,
+            "sampled_jobs": 5000,
+            "first_discovered": 5000,
+            "authoritative_posting": 0,
+            "application_source": 0,
+        })
+        print("MJREQ231_SOURCE_ATTRIBUTION_POSTGRES_RESULT " + repr({
+            "status": source_response.status_code,
+            "elapsed_s": round(source_elapsed, 4),
+            "jobs_shown": len(source_report["jobs"]),
+            "candidate_sample": source_report["candidate_sample"],
+            "fastest_sources": len(source_report["fastest_discovery"]["sources"]),
+            "coverage": source_report["coverage"],
+        }))
+
+    def test_advisor_company_report_batches_application_reads_on_postgresql(self):
+        profile_version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert(), [
+                {"id": "advisor-pg-company-a", "name": "Advisor PG Company A",
+                 "domain": "advisor-pg-a.example.invalid"},
+                {"id": "advisor-pg-company-b", "name": "Advisor PG Company B",
+                 "domain": "advisor-pg-b.example.invalid"},
+            ])
+            connection.execute(
+                text(
+                    "INSERT INTO canonical_jobs "
+                    "(id, company_id, requisition, title, description, skills, "
+                    " location, remote_type, attributes) "
+                    "SELECT 'advisor-pg-job-' || lpad(g::text, 4, '0'), "
+                    "       CASE WHEN g < 600 THEN 'advisor-pg-company-a' "
+                    "            ELSE 'advisor-pg-company-b' END, "
+                    "       'advisor-pg-req-' || lpad(g::text, 4, '0'), "
+                    "       'Advisor PG Role ' || lpad(g::text, 4, '0'), "
+                    "       'Synthetic advisor scale fixture.', "
+                    "       '[]'::json, 'Remote', 'REMOTE', '{}'::json "
+                    "FROM generate_series(0, 1199) AS g"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO application_routes "
+                    "(id, job_id, company_id, provider, tenant, requisition, url) "
+                    "SELECT 'advisor-pg-route-' || lpad(g::text, 4, '0'), "
+                    "       'advisor-pg-job-' || lpad(g::text, 4, '0'), "
+                    "       CASE WHEN g < 600 THEN 'advisor-pg-company-a' "
+                    "            ELSE 'advisor-pg-company-b' END, "
+                    "       'fixture', 'advisor-pg-fixture', "
+                    "       'advisor-pg-req-' || lpad(g::text, 4, '0'), "
+                    "       'http://127.0.0.1:1/advisor/' || g::text "
+                    "FROM generate_series(0, 1199) AS g"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO applications "
+                    "(id, job_id, route_id, profile_id, profile_version, state, "
+                    " target, fact_ids, trace, document_version, created_at) "
+                    "SELECT 'advisor-pg-app-' || lpad(g::text, 4, '0'), "
+                    "       'advisor-pg-job-' || lpad(g::text, 4, '0'), "
+                    "       'advisor-pg-route-' || lpad(g::text, 4, '0'), "
+                    "       'fixture', :profile_version, 'PREPARED', 'MOCK', "
+                    "       '[]'::json, '{}'::json, 1, '2026-01-02T12:00:00+00:00' "
+                    "FROM generate_series(0, 1199) AS g"
+                ),
+                {"profile_version": profile_version},
+            )
+            audit = []
+            for application_id, status, sequence, timestamp in (
+                ("advisor-pg-app-0000", "APPLIED", 1, "2026-01-03T10:00:00+00:00"),
+                ("advisor-pg-app-0000", "INTERVIEW", 2, "2026-01-04T10:00:00+00:00"),
+                ("advisor-pg-app-1100", "OFFER", 1, "2026-01-06T10:00:00+00:00"),
+            ):
+                audit.append({
+                    "id": f"advisor-pg-event-{application_id}-{sequence}",
+                    "entity_id": identity(
+                        "application-tracking", "fixture", application_id),
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": {
+                        "status": status, "attribution": "USER_REPORTED",
+                        "sequence": sequence,
+                    },
+                    "timestamp": timestamp,
+                })
+            connection.execute(m.audit.insert(), audit)
+            for table in (m.companies, m.jobs, m.routes, m.applications, m.audit):
+                connection.exec_driver_sql("ANALYZE " + table.name)
+
+        response, measured, elapsed = self._measure(
+            lambda: self.client.get(
+                "/profiles/fixture/advisor/company-report",
+                params={"start_date": "2026-01-01", "end_date": "2026-01-31"},
+            ),
+            replay_limit=501,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["companies"], [
+            {
+                "company_id": "advisor-pg-company-a",
+                "company": "Advisor PG Company A",
+                "applications_created": 600,
+                "milestone_application_count": 1,
+                "milestones": {"APPLIED": 1, "INTERVIEW": 1},
+            },
+            {
+                "company_id": "advisor-pg-company-b",
+                "company": "Advisor PG Company B",
+                "applications_created": 600,
+                "milestone_application_count": 1,
+                "milestones": {"OFFER": 1},
+            },
+        ])
+        application_queries = [
+            (statement, returned) for statement, _params, returned in measured
+            if "from applications" in statement.lower()
+        ]
+        self.assertEqual(len(application_queries), 3)
+        for statement, returned in application_queries:
+            self.assertIn("LIMIT", statement.upper())
+            self.assertLessEqual(returned, 500, statement)
+        print("MJREQ231_ADVISOR_REPORT_POSTGRES_RESULT " + repr({
+            "status": response.status_code,
+            "elapsed_s": round(elapsed, 4),
+            "application_queries": len(application_queries),
+            "max_application_rows": max(returned for _, returned in application_queries),
         }))
 
 

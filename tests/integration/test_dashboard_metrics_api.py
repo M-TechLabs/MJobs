@@ -7,11 +7,12 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, update
+from sqlalchemy import event, insert, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
+from services.applications.user_confirmation import record_user_confirmation
 from services.company_discovery.sources import upsert_company_job_source
 from services.tracking.applications import set_application_pipeline_status
 from services.audit_history import record_company_discovered
@@ -196,6 +197,111 @@ class DashboardMetricsApiTests(unittest.TestCase):
         after = self.client.get("/profiles/metrics-profile/dashboard/metrics")
         self.assertEqual(after.status_code, 200, after.text)
         self.assertEqual(after.json()["metrics"]["jobs_discovered_today"], 1)
+
+    def test_dashboard_metrics_batch_deep_application_history_reads(self):
+        batch_count = 600
+        applications, routes, audit = [], [], []
+        for index in range(batch_count):
+            application_id = f"metrics-batch-app-{index:03d}"
+            route_id = f"metrics-batch-route-{index:03d}"
+            state = (
+                "REVIEW_REQUIRED" if index < 10
+                else "CONFIRMED" if index == 10
+                else "PREPARED"
+            )
+            routes.append({
+                "id": route_id, "job_id": "job-strong", "company_id": "metrics-company",
+                "provider": "greenhouse", "tenant": "metrics",
+                "requisition": application_id, "url": f"https://example.test/apply/{application_id}",
+            })
+            applications.append({
+                "id": application_id, "job_id": "job-strong", "route_id": route_id,
+                "profile_id": "metrics-profile", "profile_version": self.profile_version,
+                "state": state, "target": "MOCK", "fact_ids": [], "trace": [],
+                "document_version": 1, "confirmation": None,
+                "created_at": self.today_timestamp, "submitted_at": None,
+            })
+            if index < 5:
+                status = "INTERVIEW"
+            elif index < 8:
+                status = "OFFER"
+            elif index < 10:
+                status = "APPLIED"
+            else:
+                status = None
+            if status is not None:
+                audit.append({
+                    "id": f"metrics-batch-status-{index:03d}",
+                    "entity_id": identity("application-tracking", "metrics-profile", application_id),
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": {"status": status, "attribution": "USER_REPORTED", "sequence": 1},
+                    "timestamp": self.today_timestamp,
+                })
+        audit.append({
+            "id": "metrics-batch-external-011",
+            "entity_id": identity("application-tracking", "metrics-profile", "metrics-batch-app-011"),
+            "action": "EXTERNAL_APPLICATION_REPORTED",
+            "payload": {"source": "MANUAL"},
+            "timestamp": self.today_timestamp,
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(insert(m.routes), routes)
+            connection.execute(insert(m.applications), applications)
+            connection.execute(insert(m.audit), audit)
+        record_user_confirmation(
+            self.store, "metrics-profile", "metrics-batch-app-010",
+            request_id="metrics-batch-confirmation",
+            confirmed_at=self.today_timestamp,
+            confirmation_url="https://example.test/confirmation",
+            confirmation_text="Synthetic dashboard confirmation.",
+            reference_number="DASH-REF-1",
+        )
+        statements = []
+
+        def capture(_connection, _cursor, statement, _parameters, _context, _many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement.lower())
+
+        event.listen(self.store.engine, "before_cursor_execute", capture)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture)
+        response = self.client.get("/profiles/metrics-profile/dashboard/metrics")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["metrics"], {
+            "jobs_discovered_today": 1,
+            "unique_jobs": 4,
+            "duplicates_merged": 1,
+            "new_companies": 1,
+            "direct_company_sources_added": 1,
+            "strong_matches": 1,
+            "applications_prepared": 603,
+            "applications_submitted": 4,
+            "confirmations_reported_by_you": 1,
+            "manual_reviews": 11,
+            "interviews": 6,
+            "offers": 4,
+        })
+        application_selects = [
+            statement for statement in statements if "from applications" in statement
+        ]
+        self.assertTrue(application_selects)
+        for statement in application_selects:
+            self.assertTrue(
+                any(token in statement for token in ("limit", "group by", "count(")),
+                statement,
+            )
+        audit_selects = [
+            statement for statement in statements if "from audit_events" in statement
+        ]
+        self.assertTrue(audit_selects)
+        for statement in audit_selects:
+            self.assertTrue(
+                any(token in statement for token in (
+                    "limit", "group by", "count(", "row_number() over",
+                )),
+                statement,
+            )
 
 
 if __name__ == "__main__":

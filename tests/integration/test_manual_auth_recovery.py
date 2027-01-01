@@ -14,6 +14,7 @@ from workers.operations import admit_inline
 class ManualAuthRecoveryApiTests(unittest.TestCase):
     setUp = sessions.ManualAuthSessionApiTests.setUp
     tearDown = sessions.ManualAuthSessionApiTests.tearDown
+    bound_manual_auth_body = sessions.ManualAuthSessionApiTests.bound_manual_auth_body
 
     def test_old_held_browser_remains_visible_beyond_recent_operations(self):
         from sqlalchemy import insert
@@ -147,7 +148,7 @@ class ManualAuthRecoveryApiTests(unittest.TestCase):
                    return_value='MANUAL_AUTH_WINDOW_CLOSED') as legacy, \
                 patch('services.applications.manual_auth_isolated.open_isolated_manual_auth_window',
                       return_value='MANUAL_AUTH_WINDOW_CLOSED') as isolated:
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 200, response.text)
         isolated.assert_called_once()
         legacy.assert_not_called()

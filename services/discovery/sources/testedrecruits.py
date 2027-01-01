@@ -5,7 +5,6 @@ not assert control of the company's domain or expose application capabilities.
 """
 from __future__ import annotations
 
-from html import unescape
 import re
 import threading
 from types import SimpleNamespace
@@ -41,13 +40,7 @@ _COUNT = re.compile(r"\bCurrent\s+Job\s+Postings\s*:\s*([0-9]+(?:,[0-9]{3})*)\b"
 
 
 def _plain_text(value: str, limit: int) -> str:
-    value = str(value or "")[:MAX_BODY_BYTES]
-    for _ in range(2):
-        value = unescape(value)
-    parsed = BeautifulSoup(value, "html.parser")
-    for element in parsed(("script", "style", "noscript", "template")):
-        element.decompose()
-    return parsed.get_text(" ", strip=True)[:limit]
+    return " ".join(structured_text(str(value or "")[:MAX_BODY_BYTES]).split())[:limit]
 
 
 class _ListingTransport(httpx.BaseTransport):
@@ -220,7 +213,10 @@ class TestedRecruits:
         with self._status_lock:
             self.status = "NOT_CHECKED"
         content = self._get_listing()
-        soup = BeautifulSoup(content, "html.parser")
+        soup = BeautifulSoup(
+            content, "html.parser",
+            parser_kwargs={"on_duplicate_attribute": "ignore"},
+        )
         count_matches = _COUNT.findall(soup.get_text(" ", strip=True))
         declared_count = int(count_matches[0].replace(",", "")) if len(count_matches) == 1 else None
         if declared_count is not None and declared_count > MAX_LISTINGS:
@@ -245,8 +241,12 @@ class TestedRecruits:
                 continue
             title_link = title_cell.find("a", href=True)
             descriptions = row.select("td.job-description")
-            description = next((str(cell) for cell in descriptions
-                                if cell.get_text(" ", strip=True)), "")
+            description = ""
+            for cell in descriptions:
+                candidate = _plain_text(str(cell), 50_000)
+                if candidate:
+                    description = candidate
+                    break
             if title_link is None:
                 malformed = True
                 continue
@@ -266,7 +266,7 @@ class TestedRecruits:
             rows.append({
                 "id": posting_id,
                 "title": job_title,
-                "description": _plain_text(description, 50_000),
+                "description": description,
                 "company_name": company_name,
                 "posting_url": f"{HOST}/posting/{posting_id}",
             })

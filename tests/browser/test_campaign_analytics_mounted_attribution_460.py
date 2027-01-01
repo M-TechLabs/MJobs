@@ -109,9 +109,22 @@ class CampaignAnalyticsMountedAttribution460BrowserTests(unittest.TestCase):
                     feed_a_daily = feed_a_card.get_by_role(
                         "region", name="Daily campaign event totals")
                     expect(feed_a_daily).to_be_visible()
-                    expect(feed_a_daily.locator("li.campaign-daily-row")).to_have_count(1)
+                    expect(feed_a_daily.locator("li.campaign-daily-row")).to_have_count(4)
                     expect(feed_a_daily).to_contain_text(
                         "2026-10-08: 1 runs; 1 counted; 4 jobs")
+                    feed_a_rows = feed_a_daily.locator("li.campaign-daily-row")
+                    expect(feed_a_rows.filter(has_text="2026-10-08:")).to_contain_text(
+                        "Qualified matches: 1; applications: 1; responses: 1; "
+                        "interviews: 0; offers: 0; rejections: 0; withdrawals: 0.")
+                    expect(feed_a_rows.filter(has_text="2026-10-10:")).to_contain_text(
+                        "0 runs; 0 counted; 0 known jobs, total unknown")
+                    expect(feed_a_rows.filter(has_text="2026-10-10:")).to_contain_text(
+                        "Qualified matches: 0; applications: 0; responses: 1; "
+                        "interviews: 0; offers: 0; rejections: 0; withdrawals: 0.")
+                    expect(feed_a_rows.filter(has_text="2026-10-11:")).to_contain_text(
+                        "applications: 1; responses: 0; interviews: 1; offers: 0")
+                    expect(feed_a_rows.filter(has_text="2026-10-12:")).to_contain_text(
+                        "offers: 1; rejections: 0; withdrawals: 0.")
                     feed_a_daily.get_by_text(
                         "Search run records", exact=True).click()
                     feed_a_runs = feed_a_daily.get_by_role(
@@ -159,9 +172,15 @@ class CampaignAnalyticsMountedAttribution460BrowserTests(unittest.TestCase):
                     expect(feed_b_card).to_have_count(1)
                     feed_b_daily = feed_b_card.get_by_role(
                         "region", name="Daily campaign event totals")
-                    expect(feed_b_daily.locator("li.campaign-daily-row")).to_have_count(1)
+                    expect(feed_b_daily.locator("li.campaign-daily-row")).to_have_count(3)
                     expect(feed_b_daily).to_contain_text(
                         "2026-10-09: 1 runs; 1 counted; 2 jobs")
+                    feed_b_rows = feed_b_daily.locator("li.campaign-daily-row")
+                    expect(feed_b_rows.filter(has_text="2026-10-10:")).to_contain_text(
+                        "responses: 1; interviews: 0; offers: 0")
+                    expect(feed_b_rows.filter(has_text="2026-10-11:")).to_contain_text(
+                        "responses: 0; interviews: 0; offers: 0; rejections: 1; "
+                        "withdrawals: 0.")
 
                     unknown_source = region.locator("article.fact").filter(
                         has_text="Source: UNKNOWN")

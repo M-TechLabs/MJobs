@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, func, select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -259,6 +259,142 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
         self.assertEqual(self.client.get("/analytics/source-attribution", params={
             "profile_id": "missing-profile",
         }).status_code, 404)
+
+    def _candidate_reference(self, connection, job_id=None):
+        query = (
+            select(
+                m.posting_value_candidates.c.posting_id,
+                m.posting_value_candidates.c.posting_snapshot_id,
+                m.posting_value_candidates.c.company_source_id,
+                m.posting_value_candidates.c.quality_observation_id,
+            )
+            .select_from(m.posting_value_candidates.join(
+                m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id))
+        )
+        if job_id is not None:
+            query = query.where(m.postings.c.job_id == job_id)
+        return connection.execute(query.limit(1)).mappings().one()
+
+    def test_candidate_sample_is_bounded_with_truthful_counts(self):
+        with self.store.engine.begin() as connection:
+            reference = self._candidate_reference(connection, "job-alpha-first")
+            extra = 50_001
+            connection.execute(m.posting_value_candidates.insert(), [{
+                "id": f"scale-candidate-{index:05d}",
+                "posting_id": reference["posting_id"],
+                "posting_snapshot_id": reference["posting_snapshot_id"],
+                "company_source_id": reference["company_source_id"],
+                "quality_observation_id": reference["quality_observation_id"],
+                "observed_at": "2026-05-01T07:00:00+00:00",
+                "normalized": {"attributes": {
+                    "provider": "mock", "tenant": "alpha",
+                    "source_id": "collector-alpha",
+                }},
+                "application_url": "https://alpha.example.test/apply/job-alpha-first",
+            } for index in range(extra)])
+            total_candidates = connection.execute(
+                select(func.count()).select_from(m.posting_value_candidates)
+            ).scalar_one()
+        self.assertGreater(total_candidates, 50_000)
+        statements = []
+
+        def capture(_connection, _cursor, statement, _parameters, _context, _many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement.lower())
+
+        event.listen(self.store.engine, "before_cursor_execute", capture)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture)
+        response = self.client.get("/analytics/source-attribution", params={"profile_id": "fixture"})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["candidate_sample"], {
+            "sampled": 50_000,
+            "total_count": total_candidates,
+            "truncated": True,
+        })
+        candidate_row_queries = [
+            statement for statement in statements
+            if "posting_value_candidates" in statement and "normalized" in statement
+        ]
+        self.assertTrue(candidate_row_queries)
+        for statement in candidate_row_queries:
+            self.assertIn("limit", statement)
+
+    def test_fastest_discovery_sources_are_bounded_with_truthful_metadata(self):
+        with self.store.engine.begin() as connection:
+            sources = [{
+                "id": f"extra-source-{index:03d}", "provider": "mock",
+                "tenant": f"extra-{index:03d}", "name": f"Extra Board {index:03d}",
+                "enabled": True, "strategy": "PUBLIC_JSON", "capabilities": {},
+                "poll_interval": 300, "concurrency": 1, "request_timeout": 10,
+                "rate_limit": 30, "jitter_seconds": 0, "health_status": "HEALTHY",
+                "jobs_seen": 0,
+            } for index in range(100)]
+            connection.execute(m.job_sources.insert(), sources)
+            reference = self._candidate_reference(connection, "job-alpha-first")
+            connection.execute(m.posting_value_candidates.insert(), [{
+                "id": f"extra-candidate-{index:03d}",
+                "posting_id": reference["posting_id"],
+                "posting_snapshot_id": reference["posting_snapshot_id"],
+                "company_source_id": reference["company_source_id"],
+                "quality_observation_id": reference["quality_observation_id"],
+                "observed_at": "2026-05-01T09:00:00+00:00",
+                "normalized": {"attributes": {
+                    "provider": "mock", "tenant": f"extra-{index:03d}",
+                    "source_id": f"extra-source-{index:03d}",
+                }},
+                "application_url": "https://extra.example.test/apply",
+            } for index in range(100)])
+        response = self.client.get("/analytics/source-attribution", params={"profile_id": "fixture"})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        fastest = response.json()["fastest_discovery"]
+        self.assertEqual(len(fastest["sources"]), 100)
+        self.assertEqual(fastest["sources_total_count"], 103)
+        self.assertTrue(fastest["sources_truncated"])
+        ordering = [
+            (-row["first_discoveries"], -row["observed_jobs"], row["source"].casefold())
+            for row in fastest["sources"]
+        ]
+        self.assertEqual(ordering, sorted(ordering))
+
+    def test_job_tied_source_lists_are_bounded_with_truthful_metadata(self):
+        with self.store.engine.begin() as connection:
+            sources = [{
+                "id": f"tied-source-{index:03d}", "provider": "mock",
+                "tenant": f"tied-{index:03d}", "name": f"Tied Board {index:03d}",
+                "enabled": True, "strategy": "PUBLIC_JSON", "capabilities": {},
+                "poll_interval": 300, "concurrency": 1, "request_timeout": 10,
+                "rate_limit": 30, "jitter_seconds": 0, "health_status": "HEALTHY",
+                "jobs_seen": 0,
+            } for index in range(25)]
+            connection.execute(m.job_sources.insert(), sources)
+            reference = self._candidate_reference(connection, "job-tied")
+            connection.execute(m.posting_value_candidates.insert(), [{
+                "id": f"tied-candidate-{index:03d}",
+                "posting_id": reference["posting_id"],
+                "posting_snapshot_id": reference["posting_snapshot_id"],
+                "company_source_id": reference["company_source_id"],
+                "quality_observation_id": reference["quality_observation_id"],
+                "observed_at": "2026-05-01T10:00:00+00:00",
+                "normalized": {"attributes": {
+                    "provider": "mock", "tenant": f"tied-{index:03d}",
+                    "source_id": f"tied-source-{index:03d}",
+                }},
+                "application_url": "https://tied.example.test/apply",
+            } for index in range(25)])
+        response = self.client.get("/analytics/source-attribution", params={"profile_id": "fixture"})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        job = next(row for row in response.json()["jobs"] if row["job_id"] == "job-tied")
+        first = job["first_discovered"]
+        self.assertIsNone(first["source"])
+        self.assertTrue(first["tied"])
+        self.assertEqual(len(first["sources"]), 20)
+        self.assertEqual(first["sources"], sorted(first["sources"]))
+        self.assertEqual(first["sources_total_count"], 27)
+        self.assertTrue(first["sources_truncated"])
 
 
 if __name__ == "__main__":

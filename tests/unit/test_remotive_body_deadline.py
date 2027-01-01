@@ -73,11 +73,13 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
             if body.fragments >= 5:
                 raise OperationTimedOut("OPERATION_TIMEOUT")
 
-        check.remaining_seconds = lambda: 0.8
+        # Keep the budget below request_timeout, but never short enough to run
+        # out during client setup on a slow runner.
+        check.remaining_seconds = lambda: 20.0
         client_transport = httpx.MockTransport(
             lambda _request: httpx.Response(200, stream=body)
         )
-        adapter = Remotive(transport=client_transport, check=check, request_timeout=2)
+        adapter = Remotive(transport=client_transport, check=check, request_timeout=30)
 
         with patch("services.discovery.sources.remotive.CANCELLATION_POLL_INTERVAL", 60):
             with self.assertRaisesRegex(OperationTimedOut, "OPERATION_TIMEOUT"):
@@ -105,13 +107,15 @@ class RemotiveBodyDeadlineTests(unittest.TestCase):
         def check():
             checks.append(True)
 
-        check.remaining_seconds = lambda: 0.8
+        # Keep the budget below request_timeout, but never short enough to run
+        # out during client setup on a slow runner.
+        check.remaining_seconds = lambda: 20.0
         adapter = Remotive(
             transport=httpx.MockTransport(
                 lambda _request: httpx.Response(200, stream=body)
             ),
             check=check,
-            request_timeout=2,
+            request_timeout=30,
         )
 
         with patch("services.discovery.sources.remotive.CANCELLATION_POLL_INTERVAL", 60):

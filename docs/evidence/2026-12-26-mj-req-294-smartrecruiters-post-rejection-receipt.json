@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "record_type": "supplemental_smartrecruiters_same_origin_post_rejection_receipt",
+  "recorded_at_utc": "2026-12-26T14:25:22Z",
+  "repository": "M-TechLabs/MJobs",
+  "issue": 295,
+  "parent_requirement_id": "MJ-REQ-294",
+  "base_commit": "b6eae8c3e117f12bccd04692841e5b17bd814274",
+  "branch": "MulattoTech/accept-295-smartrecruiters-post-rejection-1226",
+  "scope": "Adds only the independently reviewed SmartRecruiters same-origin POST /controlled-dry-run/runs rejection coverage to the existing five-node synthetic mounted test tree, plus this dated receipt. Earlier historic five-provider and seven-provider receipts, manifest, canonical matrix/index, rows and grades remain unchanged; rows 62/63 remain PARTIAL; #295 stays open.",
+  "changes_vs_base": {
+    "modified": [
+      {
+        "path": "tests/browser/test_smartrecruiters_review_journey_295.py",
+        "previous_git_blob_sha1": "2ab014b1d5334d6ea55044fa93f2784057f1e6ce",
+        "new_git_blob_sha1": "2bfbe4b604fd4ec827ca5a906b121e8a6ef230d5",
+        "sha256": "39c3328fa77440345cab42087514362c140ed64a5aee73d35f9c7684dbceeab7",
+        "bytes": 25198,
+        "independently_reviewed_source_commit": "00a366f3035ccb0f98bf8196b1184b724bf731e4",
+        "independently_reviewed_source_parent": "de0fc72487879b73a5c5e32984672d987c7a2052"
+      }
+    ],
+    "added": [
+      "docs/evidence/2026-12-26-mj-req-294-smartrecruiters-post-rejection-receipt.json"
+    ],
+    "other_files_changed_vs_base": false,
+    "previous_receipts_unchanged": {
+      "docs/evidence/2026-12-26-mj-req-294-seven-provider-mounted-evidence.json": "eab90ced84c986f98534801078b54c1b66916464",
+      "historic_five_provider_source_commit": "4503c3ac82c991973f02303e19e5b66228dbe469",
+      "historic_five_provider_commit_unchanged": true
+    },
+    "manifest_canonical_guard_product_historical_edits_vs_base": false,
+    "candidate_counts": {
+      "PASS": 26,
+      "PARTIAL": 44,
+      "NOT_RUN": 0
+    },
+    "rows_62_63_partial": true,
+    "status_note": "#295 OPEN; rows 61/62/63 PARTIAL; amended #225 remains separate and unchanged"
+  },
+  "changed_test_coverage": {
+    "provider": "smartrecruiters",
+    "test_node": "tests/browser/test_smartrecruiters_review_journey_295.py::SmartRecruitersReviewJourney295Tests::test_mounted_smartrecruiters_review_readback_and_unsupported_run_boundary",
+    "new_same_origin_post_rejection": [
+      "GET /profiles/fixture/applications/{application_id}/rehearsal returns truthful manual-review snapshot: fields [], blockers [DOM_INSPECTION_REQUIRED], ready false, submission_enabled false, latest_review null, 64-hex fingerprint",
+      "same-origin direct POST /profiles/fixture/applications/{application_id}/controlled-dry-run/runs with request_id and truthful fingerprint returns 409 {\"detail\":{\"code\":\"CONTROLLED_DRY_RUN_ROUTE_UNSUPPORTED\"}}",
+      "GET /controlled-dry-run/runs/{run_id} returns 404 {\"detail\":{\"code\":\"CONTROLLED_DRY_RUN_NOT_FOUND\"}}",
+      "GET /controlled-dry-run/runs/latest remains IDLE and attempts, operations, audit records, application state and application_attempts count are unchanged",
+      "no provider egress or external submission occurs"
+    ],
+    "scope_boundary": "Synthetic owned-loopback mounted SPA/API/worker test only; no live provider, form fill, upload, confirmation, submission or full seven-stage claim. Earlier SmartRecruiters GET preview-only coverage remains present in the same test."
+  },
+  "combined_test_tree": {
+    "files": [
+      {
+        "provider": "recruitee",
+        "path": "tests/browser/test_recruitee_review_journey_295.py",
+        "git_blob_sha1": "d649ef3e898fe746860319d1074b613520371811",
+        "sha256": "ec6f2327de0262b4246431f807074dee73940b35c3daaa46f0a5814bcdeb128f",
+        "bytes": 13107
+      },
+      {
+        "provider": "breezy",
+        "path": "tests/browser/test_breezy_review_journey_295.py",
+        "git_blob_sha1": "34bb4176f836ed7603229ee60349a44b0b14b7b5",
+        "sha256": "89e0397e66e7549e544d0e301e45357e2d2c5762e9dba7a870a6d23fd583a134",
+        "bytes": 19588
+      },
+      {
+        "provider": "ashby",
+        "path": "tests/browser/test_ashby_review_journey_295.py",
+        "git_blob_sha1": "d53ceef04326d58fc5b9529cb15f78a567def210",
+        "sha256": "fcb03bdb7e380aee4cc18c607d140332487fa336a08e10f6c157758b2b1f002f",
+        "bytes": 23142
+      },
+      {
+        "provider": "smartrecruiters",
+        "path": "tests/browser/test_smartrecruiters_review_journey_295.py",
+        "git_blob_sha1": "2bfbe4b604fd4ec827ca5a906b121e8a6ef230d5",
+        "sha256": "39c3328fa77440345cab42087514362c140ed64a5aee73d35f9c7684dbceeab7",
+        "bytes": 25198
+      },
+      {
+        "provider": "workable",
+        "path": "tests/browser/test_workable_review_journey_295.py",
+        "git_blob_sha1": "dae0139c46206db0010dca153089fff4fb45cd4e",
+        "sha256": "ec9ce0639cec04fc01efafd26f77e934f176569e895501b491d1b13a1395b8a1",
+        "bytes": 22059
+      }
+    ],
+    "five_nodes_run_serially_once": [
+      "tests/browser/test_recruitee_review_journey_295.py::test_recruitee_required_question_stays_blocked_after_local_review_and_reload",
+      "tests/browser/test_breezy_review_journey_295.py::test_breezy_mounted_review_rehearsal_receipt_and_unsupported_controlled_run",
+      "tests/browser/test_ashby_review_journey_295.py::test_ashby_mounted_form_review_rehearsal_receipt_and_durable_readback",
+      "tests/browser/test_smartrecruiters_review_journey_295.py::SmartRecruitersReviewJourney295Tests::test_mounted_smartrecruiters_review_readback_and_unsupported_run_boundary",
+      "tests/browser/test_workable_review_journey_295.py::test_mounted_workable_review_rehearsal_receipt_and_unsupported_dry_run"
+    ],
+    "historic_other_greenhouse_lever_nodes_rerun": false
+  },
+  "web_build": {
+    "node_version": "v24.24.0",
+    "npm_version": "11.21.3",
+    "offline": true,
+    "commands": [
+      "npm ci --prefix apps/web --offline --no-audit --no-fund --cache <local-npm-cache>",
+      "npm run build --prefix apps/web --offline --no-audit --no-fund --cache <local-npm-cache>"
+    ],
+    "install_started_at_utc": "2026-12-26T14:23:42.1612544Z",
+    "build_started_at_utc": "2026-12-26T14:23:44.4591488Z",
+    "build_completed_at_utc": "2026-12-26T14:23:46.9609499Z",
+    "nested_lifecycle_runtime": "npm debug logs verified outer npm ci, npm run build and nested npm run typecheck all used Node v24.24.0 and npm 11.21.3",
+    "node27_alpha_caveat_in_this_run": false,
+    "emitted_assets": {
+      "apps/web/dist/index.html": {
+        "bytes": 411,
+        "sha256": "1638f32a774d5b286264a10bdce55517c39596adb3ccf36c75d4a7910b1e2ba2"
+      },
+      "apps/web/dist/assets/index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "apps/web/dist/assets/index-m9WMXJ5T.js": {
+        "bytes": 1835465,
+        "sha256": "86d00b03768c83cb00e32c8703e76eb40d0cad35112d3c82b4027e6e38f30464"
+      }
+    },
+    "emitted_assets_match_pinned_node24_build": true
+  },
+  "execution_receipt": {
+    "runtime": {
+      "worktree_local_venv": true,
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "playwright": "1.63.0",
+      "xdist": "absent",
+      "execution_mode": "one serial single-process pytest invocation of five nodes once"
+    },
+    "started_at_utc": "2026-12-26T14:23:52.0326275Z",
+    "completed_at_utc": "2026-12-26T14:24:36.3619152Z",
+    "exit_code": 0,
+    "result": "5 passed in 41.95s; 0 failed, 0 skipped, 0 errors",
+    "junit_receipt": {
+      "file_basename": "mjobs-295-seven-provider-mounted-changed-junit.xml",
+      "bytes": 1114,
+      "sha256": "e544a4a35582ad8f1177f980fc2c0b3fbabff5e7820a2d771f1b2282d03e094e",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "suite_time_seconds": 41.948,
+      "timestamp_utc": "2026-12-26T14:23:52.363421Z",
+      "testcases": [
+        {
+          "classname": "tests.browser.test_recruitee_review_journey_295",
+          "name": "test_recruitee_required_question_stays_blocked_after_local_review_and_reload",
+          "time_seconds": 8.967
+        },
+        {
+          "classname": "tests.browser.test_breezy_review_journey_295",
+          "name": "test_breezy_mounted_review_rehearsal_receipt_and_unsupported_controlled_run",
+          "time_seconds": 8.238
+        },
+        {
+          "classname": "tests.browser.test_ashby_review_journey_295",
+          "name": "test_ashby_mounted_form_review_rehearsal_receipt_and_durable_readback",
+          "time_seconds": 8.371
+        },
+        {
+          "classname": "tests.browser.test_smartrecruiters_review_journey_295.SmartRecruitersReviewJourney295Tests",
+          "name": "test_mounted_smartrecruiters_review_readback_and_unsupported_run_boundary",
+          "time_seconds": 7.816
+        },
+        {
+          "classname": "tests.browser.test_workable_review_journey_295",
+          "name": "test_mounted_workable_review_rehearsal_receipt_and_unsupported_dry_run",
+          "time_seconds": 6.749
+        }
+      ],
+      "local_absolute_path_omitted_from_tracked_doc": true,
+      "raw_junit_local_only": true
+    }
+  },
+  "non_egress_boundaries": {
+    "synthetic_loopback_only": true,
+    "non_loopback_requests_blocked_by_tests": true,
+    "real_provider_or_network_requests": false,
+    "external_submissions": "OFF",
+    "full_suites_run": false,
+    "greenhouse_lever_rerun": false,
+    "docker_hosted_issue_pr_publication": false,
+    "seven_stage_or_live_provider_claim": false,
+    "rows_62_63_partial": true
+  },
+  "unresolved_evidence": [
+    "Rows 62/63 remain PARTIAL; no live provider, seven-stage, fill/upload/validation/confirmation/submission claim is added.",
+    "Greenhouse/Lever read-only nodes from the historic seven-provider receipt were not rerun and remain local untracked evidence.",
+    "Earlier historic five-provider and seven-provider receipts remain unchanged; their Node 24.21.0 / nested Node 27 alpha author caveat is historic only and is not repeated in this fresh pinned Node 24.24.0 build."
+  ]
+}

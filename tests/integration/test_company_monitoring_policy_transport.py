@@ -293,7 +293,10 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
         stack.enter_context(patch.object(PublicCompanyClient, '_wait', admit))
         return stack
 
-    def _real_tls_worker_policy_samples(self, rate, expected_peak):
+    def _real_tls_worker_policy_samples(self, rate, expected_peak, *, request_timeout):
+        # Each job page is held 1.3 s and one timed-out probe halts sampling, so
+        # leave room for slow runners. The 2 s budget has its own stall test.
+        # At 15 rpm a timeout above 4 s would also allow a second probe worker.
         rows = [dict(id=str(index), title='Python Engineer', content_text='Python SQL',
                      url=f'https://employer.example/jobs/{index}') for index in range(8)]
         self.fixture.pages['/jobs.json'] = json.dumps(dict(version='https://jsonfeed.org/version/1.1', items=rows))
@@ -305,7 +308,7 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
         with TestClient(app(self.fixture.store)) as api:
             response = api.put(f"/company-sources/{self.fixture.source['id']}/monitoring", json=dict(
                 source_version=source_version(self.fixture.source), revision=0, poll_interval=300,
-                request_timeout=2, rate_limit=rate, concurrency=2, jitter_seconds=17))
+                request_timeout=request_timeout, rate_limit=rate, concurrency=2, jitter_seconds=17))
             self.assertEqual(response.status_code, 200, response.text)
             monitor = response.json()
             response = api.post(f"/company-sources/{self.fixture.source['id']}/refresh", json={'profile_id':'fixture'})
@@ -385,10 +388,10 @@ class CompanyMonitoringPolicyTransportTests(unittest.TestCase):
             reopened.engine.dispose()
 
     def test_real_tls_worker_policy_parallel_sampling_receipt_and_fresh_readback(self):
-        self._real_tls_worker_policy_samples(60, 2)
+        self._real_tls_worker_policy_samples(60, 2, request_timeout=10)
 
     def test_real_tls_floor_fifteen_rpm_five_samples_save_receipt(self):
-        self._real_tls_worker_policy_samples(15, 1)
+        self._real_tls_worker_policy_samples(15, 1, request_timeout=4)
 
     def test_actual_tls_header_and_body_stalls_observe_two_second_request_budget(self):
         for path in ('/stall-header', '/stall-body'):

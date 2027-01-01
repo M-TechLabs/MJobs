@@ -75,6 +75,26 @@ beforeEach(() => {vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);});
 afterEach(() => {if (root) act(() => root!.unmount()); document.body.innerHTML = ''; root = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks();});
 
 describe('CampaignAnalytics', () => {
+  it('shows daily funnel activity and distinguishes unavailable counts from zero', async () => {
+    const base = report('profile-a');
+    const campaign = base.campaigns[0];
+    const request = vi.fn(async () => report('profile-a', {campaigns: [{...campaign,
+      qualified_matches: 1,
+      time_series: [
+        {date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 2, known_new_jobs: 0,
+          discovered_jobs: 0, qualified_matches: 1, applications: 2, responses: 1,
+          interviews: 1, offers: 0, rejections: 0, withdrawals: 0},
+        {date: '2026-01-03', search_runs: 0, runs_with_new_job_counts: 0, known_new_jobs: 0,
+          discovered_jobs: null},
+      ],
+    }]}));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request}/>);
+    const daily = host.querySelector('[aria-label="Daily campaign event totals"]')!;
+    expect(daily.textContent).toContain('Daily campaign activity (UTC)');
+    expect(daily.textContent).toContain('Qualified matches: 1; applications: 2; responses: 1; interviews: 1; offers: 0');
+    expect(daily.textContent).toContain('0 known jobs, total unknown');
+    expect(daily.textContent).toContain('applications: unavailable');
+  });
   it('requests the exact encoded profile and selected UTC window', async () => {
     const request = vi.fn(async () => report('profile/a', {window: {start_at: '2026-01-01T00:00:00.000000+00:00', end_at: '2026-02-01T00:00:00.000000+00:00'}}));
     await mount(<CampaignAnalytics profileId="profile/a" startAt="2026-01-01T00:00:00Z" endAt="2026-02-01T00:00:00Z" request={request}/>);

@@ -1,8 +1,9 @@
 """Recalculate deterministic matches against stored jobs without provider requests."""
+from copy import deepcopy
 import re
 from math import isfinite
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, upsert
@@ -757,8 +758,20 @@ def _candidate_jobs(connection, candidate_job_ids):
     return sorted(jobs, key=lambda job: job["id"])
 
 
+def _evaluation_time(connection):
+    """Read the database clock at evaluation, independent of queue and publication times."""
+    if connection.dialect.name == "postgresql":
+        return connection.scalar(select(func.clock_timestamp()))
+    if connection.dialect.name == "sqlite":
+        return connection.exec_driver_sql(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+        ).scalar_one()
+    return None
+
+
 def recalculate(store, profile_id, profile_version=None, check=None, *, candidate_job_ids=None,
-                scoring_criteria=None, allow_source_less_discovery=True):
+                scoring_criteria=None, allow_source_less_discovery=True, on_evaluation=None):
+    """Optionally deliver one complete, explicitly scoped evaluation to its caller."""
     check = check or (lambda: None)
     candidate_job_ids = _normalize_candidate_job_ids(candidate_job_ids)
     with store.engine.begin() as connection:
@@ -773,9 +786,19 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
         feedback_preferences = list_feedback_preferences_on(
             connection, profile_id,
         )["items"]
+        jobs = _candidate_jobs(connection, candidate_job_ids)
+        capture = (on_evaluation is not None and scoring_criteria is not None
+                   and candidate_job_ids == [job["id"] for job in jobs])
+        if capture:
+            from services.matching.saved_search_results import job_input_sha256
+            inputs = deepcopy(profile), deepcopy(feedback_preferences)
+            evaluated_at = _evaluation_time(connection)
+            results = []
         job_ids = []
-        for job in _candidate_jobs(connection, candidate_job_ids):
+        for job in jobs:
             check()
+            if capture:
+                job_digest = job_input_sha256(job)
             if scoring_criteria is None:
                 explanation = score_ordinary_match(
                     job, profile, feedback_preferences=feedback_preferences,
@@ -820,6 +843,13 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                 "profile_id": profile_id, "profile_version": profile["version"], **explanation}, replace=True)
             if not selected_search_unavailable:
                 job_ids.append(job['id'])
+                if capture:
+                    results.append({"job_id": job["id"], "job_input_sha256": job_digest,
+                                    **deepcopy(explanation)})
         record_discovery_requests(connection, job_ids, profile,
             allow_source_less=allow_source_less_discovery)
         store._audit(connection, profile_id, "MATCHES_RECALCULATED", {"profile_version": profile["version"]})
+    # A missing row or unavailable baseline makes the entire batch unknown.
+    # Deliver frozen inputs and outputs only if the scoring transaction committed.
+    if capture and evaluated_at is not None and job_ids == candidate_job_ids:
+        on_evaluation(*inputs, evaluated_at, results)

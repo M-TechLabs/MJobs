@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "task_id": "task_14e1dadda317",
+  "objective": "Own #461 local mounted/readback acceptance, independently verify bc7e3cec and 845bd0ad on current protected main, exercise ordinary queued decision retry ownership and route-id guards, and preserve held backend/#1964/#2299/notifications paths",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_3ffbc2c2a1d4)",
+  "branch": "MulattoTech/sweep-1250-461",
+  "head_sha": "1d69b6a3de93385d7481879e7a1f0a0a9f39bafa",
+  "routing_state": "VERIFY",
+  "next_action": "Exact tested source commit 1d69b6a3de93385d7481879e7a1f0a0a9f39bafa is on branch MulattoTech/sweep-1250-461 after independently reverified bc7e3cece/204698985/845bd0ad9 against protected main 42c76c42ff0469a53e832cb8c94f4ea4f98941fd (unchanged; branch merged current main at 204698985). Added a focused same-version Reload batch stale-error recovery fix with mounted tests preserving retry request_id ownership. All locally provable #461 web/mounted/browser and lock-matched Python unit/integration checks pass on the exact source commit, including a process-local pypdf 7.2.0 override matching all 48 application pins. Coordinator may publish/integrate source commit 1d69b6a3d. Keep #461 open/PARTIAL and preserve held #1964/#2299 UI, backend routes, and real notifications.",
+  "created_at": "2026-12-27T19:44:00+00:00",
+  "requirements": [
+    "MJ-REF-050"
+  ],
+  "tests": [
+    {
+      "command": "apps/web/node_modules/.bin/vitest run src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox-connected.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx on source commit 1d69b6a3d (lock-matched 234/234 installed node_modules; package-lock SHA-256 9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C) -> 6 files, 49 passed. Includes ordinary mounted refresh failure/Retry, pending decision busy/retry ownership, encoded profile/job route segments, dot-segment profile/job rejection, cutoff/source/event evidence readback, and new same-version Reload batch stale-error recovery with preserved request_id",
+      "result": "PASS"
+    },
+    {
+      "command": "apps/web/node_modules/.bin/eslint src/daily-review-inbox.tsx src/daily-review-inbox-connected.tsx src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx; apps/web/node_modules/.bin/tsc --noEmit; apps/web/node_modules/.bin/vite build (fresh apps/web/dist) on source commit 1d69b6a3d -> eslint 0, tsc 0, vite build 0",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe with process-local PYTHONPATH to cached pypdf 7.2.0 wheel on source commit 1d69b6a3d: 48/48 requirements.txt pins matched (0 missing, 0 mismatch; pypdf runtime 7.2.0); pytest -q -p no:cacheprovider tests/unit/test_daily_review_inbox.py tests/integration/test_daily_review_inbox_routes_461.py tests/integration/test_daily_review_inbox_digest_reopen_461.py -> 34 passed. Test tooling pins matched for pytest et al.; pytest-xdist/execnet absent but not needed for serial targeted runs",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe with the pypdf 7.2.0 PYTHONPATH override using rebuilt apps/web/dist on source commit 1d69b6a3d: pytest -q -p no:cacheprovider tests/browser/test_daily_review_inbox_interactions_461.py tests/browser/test_daily_review_inbox_connected_461.py -> 4 passed, 6 subtests passed (headless loopback Chromium; profile-scoped review/snooze PUTs, reload and reopened SQLite persistence, foreign scope empty, blocked unrelated writes/non-loopback requests, no application/operation effects, invalid-profile and initial-load Retry recovery)",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check clean; python -m tools.verification.commit_provenance --commit HEAD PASS (2 source files); diff origin/main..HEAD preserves held backend routes, #1964/#2299 UI and notifications (only inbox web source/tests/handoff docs changed); protected main and origin/main read at 42c76c42ff0469a53e832cb8c94f4ea4f98941fd",
+      "result": "PASS"
+    },
+    {
+      "command": "Gitleaks/secret scan (no scan grant), hosted CI / required, live PostgreSQL/Redis, real notifications/providers, fresh non-author PR review/formal acceptance and remote writes -> NOT_RUN",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

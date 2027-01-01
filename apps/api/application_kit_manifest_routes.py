@@ -23,6 +23,8 @@ class ApplicationAnswerItem(BaseModel):
 class ApplicationKitGenerationInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     generate: Literal[True]
+    expected_profile_version: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_manifest_version: int | None = Field(default=None, ge=1)
     answers: list[ApplicationAnswerItem] = Field(default_factory=list, max_length=100)
 
 
@@ -32,13 +34,17 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
     @router.get("/profiles/{profile_id}/applications/{application_id}/application-kit-manifest")
     def application_kit_manifest(profile_id: str, application_id: str):
         from services.applications.kit_manifest import (
-            ApplicationKitNotFound, build_application_kit_manifest_for_application,
+            ApplicationKitManifestMismatch, ApplicationKitNotFound,
+            build_application_kit_manifest_for_application,
         )
         try:
             return build_application_kit_manifest_for_application(
                 store, profile_id, application_id)
         except ApplicationKitNotFound:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except ApplicationKitManifestMismatch:
+            raise HTTPException(
+                409, {"code": "APPLICATION_KIT_MANIFEST_CHANGED"}) from None
 
     @router.post("/profiles/{profile_id}/applications/{application_id}/application-kit-manifest")
     def prepare_application_kit_manifest(profile_id: str, application_id: str,
@@ -46,6 +52,7 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
         """Persist an immutable kit manifest version; identical retries reuse it."""
         from services.applications.kit_manifest import (
             ApplicationKitNotFound, generate_application_kit,
+            ApplicationKitManifestMismatch,
             prepare_application_kit_manifest_for_application,
         )
         from services.automation.global_switches import GlobalAutomationSwitchDisabled
@@ -54,11 +61,16 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
             if value is not None:
                 return generate_application_kit(
                     store, profile_id, application_id, output_dir, answers=value.answers,
+                    expected_profile_version=value.expected_profile_version,
+                    expected_manifest_version=value.expected_manifest_version,
                     application_registry=application_registry)
             return prepare_application_kit_manifest_for_application(
                 store, profile_id, application_id)
         except ApplicationKitNotFound:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except ApplicationKitManifestMismatch:
+            raise HTTPException(
+                409, {"code": "APPLICATION_KIT_MANIFEST_CHANGED"}) from None
         except (GlobalAutomationSwitchDisabled, PreparationError) as error:
             raise HTTPException(409, {"code": error.code}) from None
 
@@ -67,13 +79,17 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
     )
     def latest_application_kit_manifest(profile_id: str, application_id: str):
         from services.applications.kit_manifest import (
-            ApplicationKitManifestNotFound, ApplicationKitNotFound,
+            ApplicationKitManifestMismatch, ApplicationKitManifestNotFound,
+            ApplicationKitNotFound,
             get_latest_application_kit_manifest,
         )
         try:
             return get_latest_application_kit_manifest(store, profile_id, application_id)
         except ApplicationKitNotFound:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except ApplicationKitManifestMismatch:
+            raise HTTPException(
+                409, {"code": "APPLICATION_KIT_MANIFEST_CHANGED"}) from None
         except ApplicationKitManifestNotFound:
             raise HTTPException(
                 404, {"code": "APPLICATION_KIT_MANIFEST_NOT_FOUND"}) from None
@@ -84,7 +100,8 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
     def application_kit_manifest_version(profile_id: str, application_id: str,
                                           manifest_version: int):
         from services.applications.kit_manifest import (
-            ApplicationKitManifestNotFound, ApplicationKitNotFound,
+            ApplicationKitManifestMismatch, ApplicationKitManifestNotFound,
+            ApplicationKitNotFound,
             get_application_kit_manifest_version,
         )
         try:
@@ -92,6 +109,9 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
                 store, profile_id, application_id, manifest_version)
         except ApplicationKitNotFound:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except ApplicationKitManifestMismatch:
+            raise HTTPException(
+                409, {"code": "APPLICATION_KIT_MANIFEST_CHANGED"}) from None
         except ApplicationKitManifestNotFound:
             raise HTTPException(
                 404, {"code": "APPLICATION_KIT_MANIFEST_NOT_FOUND"}) from None
@@ -101,12 +121,16 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
     )
     def application_kit_follow_up(profile_id: str, application_id: str, manifest_version: int):
         from services.applications.kit_manifest import (
-            ApplicationKitManifestNotFound, ApplicationKitNotFound, read_kit_follow_up,
+            ApplicationKitManifestMismatch, ApplicationKitManifestNotFound,
+            ApplicationKitNotFound, read_kit_follow_up,
         )
         try:
             content = read_kit_follow_up(store, profile_id, application_id, manifest_version)
         except (ApplicationKitNotFound, ApplicationKitManifestNotFound):
             raise HTTPException(404, {"code": "APPLICATION_KIT_FOLLOW_UP_NOT_FOUND"}) from None
+        except ApplicationKitManifestMismatch:
+            raise HTTPException(
+                409, {"code": "APPLICATION_KIT_MANIFEST_CHANGED"}) from None
         except ValueError:
             raise HTTPException(409, {"code": "APPLICATION_KIT_FOLLOW_UP_CHANGED"}) from None
         return Response(content, media_type="text/plain", headers={

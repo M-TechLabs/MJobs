@@ -150,6 +150,55 @@ class ApplicationFormReviewWorkerTests(unittest.TestCase):
                     self.assertNotIn(private, serialized)
         self.assertEqual(self.store.count("application_attempts"), 0)
 
+    def test_workday_unlabeled_required_field_persists_review_and_replays(self):
+        route_url = (
+            "https://acme.wd5.myworkdayjobs.com/en-US/Acme/job/"
+            "San-Francisco/Software_Engineer_R12345"
+        )
+        self.configure_provider_route("workday", route_url, "acme", "R12345")
+        operation = self.make_operation(
+            route_url=route_url, provider="workday",
+            request_id="workday-unlabeled-required",
+            input_fingerprint="e" * 64,
+        )
+        html = (
+            '<form><input id="custom-question-1" name="custom_question" '
+            'type="text" required aria-label="" value="PRIVATE_UNLABELED_VALUE" '
+            'data-workday-conditional="false" '
+            'data-workday-repeatable="false"></form>'
+        )
+        fetch_html = Mock(return_value=html)
+
+        result = handle_form_review(
+            self.store, operation, fetch_html=fetch_html, check=lambda: None,
+        )
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["analysis"]["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["analysis"]["reason"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(result["analysis"]["fields"], [{
+            "id": "custom-question-1", "name": "custom_question",
+            "type": "text", "required": True,
+            "review_reason": "UNLABELED_REQUIRED_FIELD",
+        }])
+        self.assertIsNotNone(result["analysis"]["dynamic_review"])
+        replay_fetch = Mock(side_effect=AssertionError("replay refetched"))
+        replay = handle_form_review(
+            self.store, operation, fetch_html=replay_fetch, check=lambda: None,
+        )
+        self.assertEqual(replay, result)
+        replay_fetch.assert_not_called()
+        fetch_html.assert_called_once_with(route_url)
+        from workers.application_form_review import form_review_saved
+        with self.store.engine.connect() as connection:
+            self.assertTrue(form_review_saved(connection, operation))
+        events = self.audit_events(operation["id"])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"]["analysis"], result["analysis"])
+        serialized = json.dumps(events[0]["payload"])
+        self.assertNotIn("PRIVATE_UNLABELED_VALUE", serialized)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
     def test_icims_required_contact_review_persists_and_replays_without_actions(self):
         route_url = "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job"
         self.configure_provider_route("icims", route_url, "example", "6534")

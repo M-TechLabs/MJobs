@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-NO-GO-CORRECTION-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "review_comment_url": "https://github.com/M-TechLabs/MJobs/pull/2350#issuecomment-8161799284",
+  "recorded_at_utc": "2026-12-28T19:38:00Z",
+  "prior_head": "c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",
+  "prior_head_tree": "050bfea1b3ed3879216279da1b64dc56682e857b",
+  "live_protected_main_observed": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+  "merge_base": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "prior_head_merge_projection_tree": "23135051481814255ce56e525f70ff55c476bf9e",
+  "tested_runtime_source_commit": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+  "tested_runtime_source_tree": "02ad5a016393ca4027dcb899969ca8e85e118c0c",
+  "correction_scope": "Documentation, planning and handoff correction only; no runtime source, test source, lockfile or dependency bytes changed. The corrected PR branch runtime/test source tree remains 02ad5a016393ca4027dcb899969ca8e85e118c0c, identical to reviewed source e6eaea9d34b1578fff4cef68789e51dbb98e8b5a. The exact correction commit head and merge projection tree against live main are reported in the PR #2350 body and worker handoff because a commit cannot contain its own SHA.",
+  "canonical_promotion_reverted": {
+    "files_restored_to_live_main": [
+      "planning/REFERENCE_GAP_MATRIX.json",
+      "planning/REQUIREMENT_INDEX.json",
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_DASHBOARD.md"
+    ],
+    "effect": "MJ-REF-054 remains PARTIAL in the canonical reference-gap matrix and canonical index/dashboard remain at live main values (41 PASS / 14 PARTIAL / 69.5%). This PR makes no canonical acceptance promotion; integration owner records formal PASS/closure after merge.",
+    "evidence_retained": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json",
+      "docs/evidence/2026-12-28-mj-ref-054-archive-replacement-selection.json",
+      "docs/evidence/2026-12-28-mj-ref-054-archive-withdrawal-recovery.json",
+      "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json",
+      "docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json",
+      "docs/evidence/2026-12-28-mj-ref-054-reopen-identical-retry-recovery.json",
+      "docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json",
+      "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
+      "planning/agent_handoffs/MJ-REF-054.json"
+    ]
+  },
+  "held_path_overlap": {
+    "pr_2205": {
+      "state": "OPEN draft held",
+      "held_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+      "held_head_merge_base": "02cfbbf46e6c8a5c927a4c238925e55d6155051b",
+      "overlapping_path": "services/applications/kit_manifest.py",
+      "owner": "@MulattoTech (PR #2205 author; no assignee; held draft)",
+      "other_pr_change": "Adds profile: dict to _draft_answers_artifact and passes profile=profile at its call site for one-time owner-answer approval/ordering behavior.",
+      "this_pr_change": "Changes the same _draft_answers_artifact call site and surrounding _build_manifest_on_connection gating for valid answer-export digest checks, excluded archived/failed draft answers and active selected replacement documents; required #465 preparation/lineage behavior cannot be removed without losing required behavior.",
+      "ordering_boundary": "No #2205 answer-approval/reuse ordering behavior or other #2205 path changed by this branch; #2205 branch and head remain untouched.",
+      "clearance_serialization_needed": "Lead/integration owner and PR #2205 owner must serialize merge order. Whichever PR lands second must rebase preserving both #2205's profile=profile argument/signature change and this PR's archive-aware digest call-site gating, then rerun #2205 owner-approval ordering tests and #465 kit tests. No #2205 clearance is claimed; #2350 is not mergeable past this hold until Lead/#2205 owner serialize or clear it."
+    },
+    "pr_2019": {
+      "held_head": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+      "overlapping_path": "planning/SESSION_HANDOFF.md",
+      "resolution": "Overlap removed by restoring planning/SESSION_HANDOFF.md to live main; held PR #2019 head unchanged.",
+      "overlap_removed": true
+    },
+    "parked_pr_2249": {
+      "held_head": "9ff4a3e6d71f9d22612b3728e95aaf7aae266d16",
+      "overlapping_path": "planning/REFERENCE_GAP_MATRIX.json",
+      "resolution": "Overlap removed by restoring planning/REFERENCE_GAP_MATRIX.json to live main; parked PR #2249 head unchanged.",
+      "overlap_removed": true
+    },
+    "pr_2299": {
+      "held_head": "05117977e308b805777bc0f51481da30f3c80196",
+      "overlap": "none"
+    },
+    "pr_2269": {
+      "held_head": "a22be4973abbcaa424adfd6c38a4ade6c6cfe6077",
+      "overlap": "none"
+    },
+    "pr_2376": {
+      "held_head": "4e5420e5eb5047b8003e2409d9c612761d212c41",
+      "overlap": "none"
+    }
+  },
+  "held_paths_unchanged": {
+    "apps_web_src_main_tsx": true,
+    "services_applications_mock_adapter_py": true,
+    "external_application_submission": "OFF"
+  },
+  "tests_on_correction_worktree": [
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py tests/unit/test_application_kit_body_lineage_465.py tests/unit/test_application_kit_durable_paths_465.py tests/unit/test_application_kit_generation_465.py tests/unit/test_application_kit_generation_rejection_465.py tests/unit/test_application_kit_historical_recovery_465.py tests/unit/test_application_kit_manifest_465.py tests/unit/test_application_kit_manifest_route_465.py tests/unit/test_application_kit_reopen_465.py tests/unit/test_application_kit_reviewed_answer_binding_465.py",
+      "result": "71 passed in 92.60s"
+    },
+    {
+      "command": "npm --prefix apps/web exec -- vitest run --root apps/web --maxWorkers=1 --no-file-parallelism src/application-kit-review.test.tsx src/application-kit-review-controls.test.tsx src/application-kit-review-interactions.test.tsx src/application-kit-generation-failure.test.tsx src/application-kit-readback-recovery.test.tsx src/application-answer-matching-root-retry.test.tsx",
+      "result": "6 files / 69 tests passed in 37.93s"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 406 ms; typecheck + Vite; index-CDm9mMr0.js 1,845,655 bytes sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f; index-CQcYaQye.css 266,940 bytes sha256 ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 11.95s"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m tools.verification.catalogue; .venv/Scripts/python.exe -m tools.verification.progress validate; .venv/Scripts/python.exe -m tools.verification.progress_dashboard --check; git diff --check",
+      "result": "PASS; PASS; CURRENT; PASS"
+    }
+  ],
+  "prior_source_bound_heavy_evidence_not_rerun_on_docs_only_correction": {
+    "runtime_test_source_commit": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+    "runtime_test_source_tree": "02ad5a016393ca4027dcb899969ca8e85e118c0c",
+    "mounted_headless_chromium": "12 passed in 110.57s on byte-identical runtime/test source tree; not rerun for docs/planning correction under heavy-fixture lease rules",
+    "guarded_disposable_postgresql_17": "9 passed, 6 subtests passed in 22.46s on byte-identical runtime/test source tree; not rerun for docs/planning correction under heavy-fixture lease rules"
+  },
+  "prior_head_hosted_ci": {
+    "workflow_run": 52349063568,
+    "required_check": "CI / required failed on c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",
+    "failing_job": "Python / unit and integrity (job 161911770196): 1 failed, 13722 passed, 138 skipped, 2 xfailed",
+    "sole_failure": "tests/unit/test_database_lifecycle_bounds_004.py::DatabaseLifecycleBoundsTests::test_control_read_connect_timeout_fails_closed_as_unavailable (OSError: [Errno 39] Directory not empty: '/tmp/mjobs-db-bounds-jeokjwmv')",
+    "fix_pr": "PR #2376 open, GO-ready, head 4e5420e5eb5047b8003e2409d9c612761d212c41, not merged; shared test not edited here",
+    "new_head_ci": "Not manually rerun; ordinary push triggers fresh exact-head CI, whose state is reported in the PR body and worker handoff; not described as green."
+  },
+  "remaining_gates": [
+    "Lead/integration owner serialization/clearance with PR #2205 owner for services/applications/kit_manifest.py held-path overlap (preserve #2205 profile= call site/signature and #465 archive-aware digest gating on rebase).",
+    "Hosted CI / required green on the exact correction head; inherited #004 teardown failure remains until PR #2376 lands or otherwise clears on exact head.",
+    "Fresh independent non-author review GO on the exact correction head.",
+    "audit-go label, queue/auto-merge, merge and issue #465 closure remain with Lead/integration owner.",
+    "Full local suites, Redis/RQ runtime and live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF."
+  ]
+}

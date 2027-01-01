@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-135-REQUIRED-DOCUMENT-REPLACEMENT-READBACK-20261228",
+  "recorded_at_utc": "2026-12-28T17:09:39Z",
+  "requirement_id": "MJ-REQ-135",
+  "github_issue": 136,
+  "issue_title": "[MJ-REQ-135] Application Validation",
+  "repository": "MulattoTech/MJobs",
+  "status": "PARTIAL",
+  "canonical_pr": 2382,
+  "scope": "Complete owned normal dynamic-field validation readback when a different active generated document content replaces an archived required resume or cover letter and earlier accepted evidence is reopened. Current required generated-document target resolution now requires exactly one validated active deterministic generated revision per required kind: ambiguous duplicate active documents, same-version active replacements while the original archived document exists, restored documents whose content differs from the exact archived payload, non-deterministic replacement document identities, and invalid claim/provenance or resume quality-audit bindings fail closed to scoped 200 REVIEW_REQUIRED empty fields/null fingerprint. Exact archive restore of the original unchanged content and new validated document versions (ordinary or reviewed repair) remain allowed. Earlier superseded fingerprints remain 409 DYNAMIC_FIELDS_STALE after recovery; all checks are read-only and preserve application progress, supporting selection and earlier preflight receipts across reopen. Real external submission remains OFF.",
+  "source": {
+    "branch": "MulattoTech/sweep-1447-136-validation",
+    "verified_protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+    "prior_exact_head": "00faec38a3619b980e7bef174274e1d8adf6a60c",
+    "tested_commit": "25c0807c65533f166010a419fd14d7b749ed144d",
+    "tested_tree": "f3258c10add28e44a781c5b44f7a0f48313c05cb",
+    "source_change_paths": [
+      "apps/api/dynamic_application_fields.py",
+      "tests/integration/test_dynamic_application_fields_supporting_selection_136.py"
+    ],
+    "source_sha256": {
+      "apps/api/dynamic_application_fields.py": "3a712e7c922dfa78cf27b5084773f6abc22052d8a288bd109976e4b6c1a8d281",
+      "tests/integration/test_dynamic_application_fields_supporting_selection_136.py": "811ab5c42b2c08afe2db17b1fdae2f4c006bcd47c9e99633186ea62c655c40fb"
+    }
+  },
+  "delivered_behavior": {
+    "replacement_and_ambiguity_fail_closed": "For each required current document kind, readback now accepts exactly one active generated revision. Multiple active rows for the same kind/current version (for example a restored original plus an active replacement, or colliding generated/reviewed rows) are treated as ambiguous and fail closed. An active replacement row at the current version while a same-kind/version generated document is archived is rejected unless it is the exact restored original.",
+    "restored_content_exactness": "When an active document has archive history, its latest event must be DOCUMENT_ARCHIVE_RESTORED and the archived event payload must match the row's exact generated revision identity, version, profile_version and sha256 dict. Restoring a row after its content/sha was replaced fails closed until the exact archived content is restored; an exact restore recovers the same refreshed fingerprint.",
+    "document_identity_and_validation": "Active required generated documents must have deterministic generated ids for the application/kind/version (or the reviewed-cover-letter identity for approved cover-letter repair), matching current application document/profile versions, bounded non-empty files/sha256 key sets, valid generation_context claim_validation, and for resumes a matching jd_quality_audit document_id/application_id/document_version/profile_version/artifact_sha256 binding. Canonical files, sha256, fact_ids, template, generation_model and a generation_context digest feed the resolved target fingerprint.",
+    "exact_repair_and_progress": "Archiving the required resume and inserting a different active generated resume row at the same version keeps readback fail closed (200 REVIEW_REQUIRED empty fields/null fingerprint) for bare and expected-fingerprint reads across reopen; restoring the original while the replacement remains active stays fail closed; withdrawing the replacement leaves the exact restored original and recovers the refreshed fingerprint while the earlier superseded fingerprint remains 409 DYNAMIC_FIELDS_STALE. Tampered in-place sha content also fails closed until the exact archived content is restored. Application state/trace, attempts (0), operations (0), earlier preflight payloads and supporting selection remain unchanged across archive/restore/reopen operations.",
+    "new_document_version_repair": "Existing current-form refresh regressions continue to accept ordinary newly prepared document versions (valid deterministic generated rows) with refreshed preflight fingerprints while rejecting earlier fingerprints."
+  },
+  "executed_checks": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/sweep-1447-136-validation -ExpectedHead 25c0807c65533f166010a419fd14d7b749ed144d",
+      "result": "PASS",
+      "details": "Lock-matched workspace Python 3.12.10 verified on exact tested commit; pip check reported 'No broken requirements found.'; exit 0."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py -k archived_required_resume_replacement -p no:cacheprovider (baseline 00faec38a source before fix)",
+      "result": "FAIL_AS_EXPECTED",
+      "details": "Deterministic baseline failure on prior head: the new regression failed with 3 failed replacement-active subtests because active replacement rows at the same archived version returned 200 READY with field rows under bare and expected-fingerprint reads, and the subsequent ambiguous restore assertion also accepted READY instead of failing closed. All pass after the source fix."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "25c0807c65533f166010a419fd14d7b749ed144d",
+      "tests": 11,
+      "subtests": 18,
+      "duration_seconds": 47.55,
+      "details": "Focused supporting-selection, superseded-required-mapping, legacy target-value, unavailable-target, allowed-edit, current-form refresh, required document/context restore and archived replacement/exact-restore regressions on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_dynamic_application_fields_supporting_selection_136.py tests/integration/test_dynamic_application_fields_preflight_136.py tests/integration/test_dynamic_application_fields_preflight_malformed_136.py tests/integration/test_dynamic_application_fields_preflight_readback_136.py tests/integration/test_dynamic_application_fields_preflight_unavailable_136.py tests/integration/test_dynamic_application_fields_stale_withdrawn_136.py tests/unit/test_application_validation_preflight_metadata_136.py tests/unit/test_preflight_metadata_readback_136.py tests/unit/test_preflight_review_restart_136.py tests/integration/test_dynamic_application_fields_api.py tests/integration/test_dynamic_application_fields_app_mount.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "25c0807c65533f166010a419fd14d7b749ed144d",
+      "tests": 50,
+      "subtests": 122,
+      "duration_seconds": 123.24,
+      "details": "All issue-136 validation/readback fixtures plus existing dynamic-fields API/app-mount suites on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/integration/test_application_supporting_documents.py tests/integration/test_fleet_t04_b_supporting_documents.py tests/integration/test_application_preflight.py tests/unit/test_application_preflight_dynamic_metadata.py tests/integration/test_fleet_t02_workday_dynamic_review.py tests/integration/test_fleet_t02_lead_dynamic_review.py tests/integration/test_application_form_review_flow.py tests/integration/test_mock_dynamic_review.py tests/unit/test_mock_dynamic_review.py tests/integration/test_fleet_t13_a_preflight_review.py tests/integration/test_legal_question_preflight.py tests/unit/test_application_validation_required_identity_136.py tests/integration/test_application_validation_135.py tests/unit/test_application_review_queue.py -p no:cacheprovider",
+      "result": "PASS",
+      "revision": "25c0807c65533f166010a419fd14d7b749ed144d",
+      "tests": 120,
+      "subtests": 204,
+      "duration_seconds": 180.05,
+      "details": "Existing affected supporting-document, preflight, dynamic-review, Workday, form-review, legal-question, validation and review-queue unit/integration suites on the exact committed tree."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m py_compile apps/api/dynamic_application_fields.py tests/integration/test_dynamic_application_fields_supporting_selection_136.py ; .venv\\Scripts\\python.exe -m tools.verification.catalogue ; .venv\\Scripts\\python.exe -m tools.verification.progress validate ; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check ; .venv\\Scripts\\python.exe -m tools.ci.check_repository ; .venv\\Scripts\\python.exe -m tools.ownership_index --check ; git diff --check fd49c00a234553d2323cedbd53c5517cadf2f7a0..HEAD ; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "result": "PASS",
+      "revision": "25c0807c65533f166010a419fd14d7b749ed144d",
+      "details": "Compile PASS; catalogue PASS; progress journal PASS; dashboard CURRENT; public repository policy PASS (0 errors); ownership index current; diff whitespace clean; commit provenance PASS for 2 source files. Ruff count unchanged from baseline (7 pre-existing style findings in these files, no new findings)."
+    }
+  ],
+  "not_run_or_limited": {
+    "hosted_ci_required": "NOT_RUN until updated branch head is pushed and PR #2382 checks run",
+    "independent_non_author_review": "NOT_RUN; Lead owns fresh exact-head review GO",
+    "one_use_secret_scan_gitleaks": "NOT_RUN; normal CI secret scan or pinned Docker image only under separate exact authority",
+    "postgresql": "NOT_RUN",
+    "redis": "NOT_RUN",
+    "live_native_ats_or_external_network": "NOT_RUN; local loopback synthetic fixtures only",
+    "external_application_submission": "OFF",
+    "full_repository_suites": "NOT_RUN",
+    "mounted_web_ui_build": "NOT_RUN; apps/web unchanged and apps/web/dist absent; browser root-flow requires a built UI and was not run",
+    "canonical_acceptance_matrix_update": "NOT_RUN; canonical planning files single-writer and left for integration owner",
+    "real_adapter_live_validation": "NOT_RUN; unsupported real adapter/live-ATS scope remains owner/integration acceptance decision"
+  },
+  "acceptance_gates_handed_to_lead": [
+    "Push exact head 25c0807c65533f166010a419fd14d7b749ed144d to existing canonical ready PR #2382 and observe hosted CI / required plus normal secret scan on the exact pushed head.",
+    "Fresh independent non-author exact-head review GO on the pushed head and resolution of any review threads.",
+    "Owner/integration decision on MJ-REQ-135 acceptance and universal real/live-ATS validation scope; issue #136 remains OPEN/PARTIAL and only Refs #136 is used.",
+    "Canonical CAPABILITY_MATRIX/REQUIREMENT_INDEX/IMPLEMENTATION_STATE/PR_QUEUE updates and issue closure remain with authorized integration owner.",
+    "Pinned Docker Gitleaks or normal CI secret scan only under separate exact authority; no local gitleaks binary used."
+  ],
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_external_network": "NONE; local loopback fixture only",
+    "personal_data": "NOT_USED; explicit fictional synthetic fixtures only",
+    "real_accounts_or_captcha_workarounds": "NONE",
+    "gui_or_desktop_window": "NONE; no browser launched in this slice",
+    "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
+    "settings_or_worktree_changes": "NONE; no production/settings/credentials/fixture-guard changes; existing worktrees preserved",
+    "holds_respected": [
+      "#108 run_requests",
+      "#141 policy",
+      "#465 kits",
+      "#2019",
+      "#2205",
+      "#2299",
+      "#2269",
+      "#2249 parked"
+    ]
+  }
+}

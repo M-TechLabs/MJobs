@@ -160,6 +160,95 @@ class ApplicationFormAnalysisTests(unittest.TestCase):
                 self.assertEqual(analysis["fields"][0]["sensitivity"], "STANDARD")
                 self.assertFalse(GreenhouseApplicationAdapter.requires_human_review(analysis))
 
+    def test_camel_case_sensitive_taxonomy_identifiers_drive_review_flags(self):
+        sensitive_ids = (
+            "authorizedToWork", "legallyAuthorizedToWork",
+            "authorizedToWorkInThisCountry", "desiredSalary", "expectedSalary",
+            "willingToTravel", "willingToRelocate", "resumeUpload",
+            "uploadResume", "coverLetterUpload", "uploadCoverLetter",
+        )
+        route_url = "https://boards.greenhouse.io/example/jobs/1234"
+        for identifier in sensitive_ids:
+            with self.subTest(identifier=identifier):
+                analysis = analyze_controls([{
+                    "tag": "input", "name": identifier, "id": "q1",
+                    "input_type": "text",
+                }])
+                self.assertEqual(analysis["status"], "PASS")
+                field = analysis["fields"][0]
+                self.assertEqual(field["sensitivity"], "SENSITIVE")
+                self.assertFalse(field["offline_eligible"])
+                self.assertTrue(GreenhouseApplicationAdapter.requires_human_review(analysis))
+
+                html = f'<form><input id="q1" name="{identifier}" type="text"></form>'
+                report = analyze_form_html("greenhouse", html, route_url=route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+
+        for identifier in ("firstName", "homepage", "packageVersion", "contactEmail"):
+            with self.subTest(benign=identifier):
+                analysis = analyze_controls([{
+                    "tag": "input", "name": identifier, "id": "q1",
+                    "input_type": "text",
+                }])
+                self.assertEqual(analysis["status"], "PASS")
+                self.assertEqual(analysis["fields"][0]["sensitivity"], "STANDARD")
+                self.assertFalse(GreenhouseApplicationAdapter.requires_human_review(analysis))
+
+    def test_duplicate_names_across_differing_input_types_are_ambiguous(self):
+        ambiguous_cases = (
+            ("text+email", ("text", "email")),
+            ("text+radio", ("text", "radio")),
+            ("radio+checkbox", ("radio", "checkbox")),
+            ("mixed-case text", ("TEXT", "text")),
+        )
+        for case_name, input_types in ambiguous_cases:
+            with self.subTest(case=case_name):
+                result = analyze_controls([
+                    {"tag": "input", "id": f"q{index}", "name": "duplicate",
+                     "input_type": input_type}
+                    for index, input_type in enumerate(input_types)
+                ])
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+                self.assertTrue(all(field["ambiguous"] for field in result["fields"]))
+                self.assertTrue(all(
+                    not field["offline_eligible"] for field in result["fields"]
+                ))
+                self.assertTrue(GreenhouseApplicationAdapter.requires_human_review(result))
+
+        for case_name, input_types in (
+            ("radio", ("radio", "radio")),
+            ("mixed-case radio", ("RADIO", "radio")),
+            ("checkbox", ("checkbox", "checkbox")),
+            ("mixed-case checkbox", ("CHECKBOX", "checkbox")),
+        ):
+            with self.subTest(group=case_name):
+                result = analyze_controls([
+                    {"tag": "input", "id": f"q{index}", "name": "choice",
+                     "input_type": input_type}
+                    for index, input_type in enumerate(input_types)
+                ])
+                self.assertEqual(result["status"], "PASS")
+                self.assertIsNone(result["reason"])
+                self.assertFalse(any(field["ambiguous"] for field in result["fields"]))
+
+        html = (
+            '<form><input id="a" name="contact" type="text">'
+            '<input id="b" name="contact" type="email"></form>'
+        )
+        review = analyze_form_html(
+            "greenhouse", html,
+            route_url="https://boards.greenhouse.io/example/jobs/1234",
+        )
+        self.assertEqual(review["status"], "REVIEW_REQUIRED")
+        self.assertEqual(review["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        self.assertEqual(
+            [field["review_reason"] for field in review["fields"]],
+            ["AMBIGUOUS_FIELD", "AMBIGUOUS_FIELD"],
+        )
+
     def test_conflicting_context_alias_cannot_demote_sensitive_taxonomy_field(self):
         cases = (
             {"labels": ["Willing to travel"], "nearby_text": "Contact email"},

@@ -3013,7 +3013,8 @@
       "result": "PASS",
       "evidence": [
         "Corrected PR candidate head a46454d223167329287e6d74f4fc7d810dd2742e on base 3dde716311194f6f1fa9c892816818796d7652b2: tests/unit/test_matching_requirements_sustain_219.py blob 693992bf701b711c2456b74bcd613c316a7afb4f uses canonical ONSITE against profile REMOTE; services/matching/components.py blob 8246237c4ba8506441a1fe1c54fc8d5e9637a4a5.",
-        "Hosted exact-head CI run 40263302872, job 121380111200 (Python / unit and integrity): PASS; JUnit artifact confirms 9 target cases, 0 failures/errors/skips. Full unit job: 2919 passed, 51 skipped, 3376 subtests passed."
+        "Hosted exact-head CI run 40263302872, job 121380111200 (Python / unit and integrity): PASS; JUnit artifact confirms 9 target cases, 0 failures/errors/skips. Full unit job: 2919 passed, 51 skipped, 3376 subtests passed.",
+        "docs/evidence/2026-12-26-mj-req-218-matching-unit-evidence.json"
       ],
       "note": "PASS is limited to the enumerated MJ-REQ-218 matching unit cases: required/preferred/missing skills, canonical ONSITE versus REMOTE mismatch, salary mismatch, title-seniority mismatch, preferred-versus-required education, and incomplete preferred-degree controls. Evidence is bound to the corrected test blob and exact-head hosted unit run above; no broader matcher, degree, currency, API, UI, or provider behavior is claimed.",
       "priority": "P1",
