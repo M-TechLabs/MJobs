@@ -27,5 +27,15 @@ describe('source value evidence', () => {
     expect(html).toContain('href="https://jobs.example/current"');
     expect(html).toContain('href="https://jobs.example/old"');
   });
+  it('renders eligible HTTPS routes and keeps malformed values inert', () => {
+    const valid = renderToStaticMarkup(<SourceValueEvidence resolution={resolution} />);
+    expect(valid).toContain('<p>Selected application URL: <a href="https://jobs.example/current" target="_blank" rel="noreferrer">https://jobs.example/current</a></p>');
+    expect(valid).toContain('<p>Previously used route: <a href="https://jobs.example/old" target="_blank" rel="noreferrer">https://jobs.example/old</a></p>');
+    const malformed = renderToStaticMarkup(<SourceValueEvidence resolution={{...resolution, selected_application_url:'https://user:secret@jobs.example/current', preserved_route_url:'https://'}} />);
+    expect(malformed).not.toContain('<a ');
+    expect(malformed).not.toContain('href=');
+    expect(malformed).not.toContain('secret@jobs.example');
+    for (const text of ['Selected source evidence','Application route needs review','The previously used route is preserved','Prepare using preserved route','existing application targets are unchanged']) expect(malformed).toContain(text);
+  });
   it('omits the panel when backend supplies no resolution', () => expect(renderToStaticMarkup(<SourceValueEvidence resolution={null} />)).toBe(''));
 });

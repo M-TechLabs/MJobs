@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 from services.documents.errors import PreparationError
+from services.documents.fact_eligibility import approved_fact_row
 
 
 STYLES = ("professional", "warm", "technical", "direct", "conversational", "formal")
@@ -256,9 +257,8 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
         raise PreparationError("COVER_LETTER_JOB_CONTEXT_MISSING",
                                "This letter needs a job title, company, posting skill terms, and a clear responsibility excerpt")
 
-    eligible = [row for row in facts if row.get("verified") is True and row.get("user_approved") is True
-                and row.get("confidence", 0) >= 80 and str(row.get("source") or "").strip()
-                and str(row.get("text") or "").strip()]
+    eligible = [approved for row in (facts if isinstance(facts, (list, tuple)) else [])
+                if (approved := approved_fact_row(row)) is not None]
     skill_terms = set().union(*(_tokens(value) for value in skills))
     responsibility_terms = set().union(*(_tokens(value) for value in responsibilities))
     target_terms = (skill_terms | responsibility_terms) - _STOP

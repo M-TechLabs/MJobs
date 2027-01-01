@@ -113,6 +113,11 @@ def test_worker_runs_and_later_events_reconcile_across_campaign_versions(tmp_pat
     store = Store(f"sqlite:///{(tmp_path / 'campaign-analytics.db').as_posix()}")
     try:
         source_id, first, second = run_campaign_fixture(store, tmp_path)
+        # Place an outcome on a separate UTC day to exercise a day with no run.
+        offer_id = identity("application-tracking-event", "fixture", first[1], "offer")
+        with store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == offer_id).values(
+                timestamp="2025-01-02T03:04:05+00:00"))
         with store.engine.connect() as connection:
             runs = dict(connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
                 m.audit.c.entity_id == "fixture", m.audit.c.action == "SEARCH_RUN_COMPLETED",
@@ -141,12 +146,23 @@ def test_worker_runs_and_later_events_reconcile_across_campaign_versions(tmp_pat
             assert group["source_label"] == SOURCE_LABEL
             assert group["sample_sizes"]["search_runs"] == 2
             assert group["discovered_jobs"] == 2
-            assert sum(day["discovered_jobs"] for day in group["time_series"]) == 2
+            assert sum(day["known_new_jobs"] for day in group["time_series"]) == 2
             assert group["applications"] == 2
             assert group["responses"] == group["interviews"] == 1
             assert group["outcomes"] == {"offers": 1, "rejections": 0, "withdrawals": 0, "unknown": 1}
             assert group["sample_sizes"]["raw_application_events"] == 4
             assert group["sample_sizes"]["deduplicated_application_events"] == 3
+            daily = group["time_series"]
+            assert sum(day["applications"] for day in daily) == 2
+            assert sum(day["responses"] for day in daily) == 1
+            assert sum(day["interviews"] for day in daily) == 1
+            assert sum(day["offers"] for day in daily) == 1
+            assert sum(day["rejections"] for day in daily) == 0
+            assert sum(day["withdrawals"] for day in daily) == 0
+            offer_day, = [day for day in daily if day["date"] == "2025-01-02"]
+            assert offer_day["offers"] == 1
+            assert offer_day["search_runs"] == 0
+            assert offer_day["discovered_jobs"] is None
             drilldown = group["drilldown"]
             assert not drilldown["search_runs_truncated"]
             for operation, application, version in (first, second):

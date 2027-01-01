@@ -24,7 +24,8 @@ from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
-FROZEN_NOW = datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)
+# setUp saves next_due from the real clock, so this must stay ahead of it.
+FROZEN_NOW = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)
 
 
 class _FrozenDateTime(datetime):

@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-PARTIAL-SELECTED-ARTIFACT-READBACK-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T14:03:00Z",
+  "scope": "Selected-artifact readback after one persisted/selected artifact becomes invalid while a reopened kit has unsubmitted owner edits, on exact tested source 7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15. Synthetic local data only; no provider, external submission, paid service, desktop window/dialog, host change, deployment or destructive cleanup was used.",
+  "source_bindings": {
+    "branch": "MulattoTech/sweep-1255-465",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish",
+    "previous_head": "5f2135ed85f4233552f4327f81a00f4574d43372",
+    "tested_source_commit": "7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15",
+    "tested_source_tree": "3635467df78b703792dc6bf86e401b7bb5e68760",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    },
+    "web_dist_assets": {
+      "index-CQcYaQye.css": {
+        "bytes": 266940,
+        "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      "index-D6XKLzkD.js": {
+        "bytes": 1842522,
+        "sha256": "a9e70b49769a91c2e5488ccd6244b1fdb5ae968dceb5839d21baa4b4c7d78220"
+      }
+    }
+  },
+  "implemented_behavior": {
+    "service": "Persisted-manifest readback validates signed identity/profile/job lineage as before, then reports only artifact names that fail document/binding verification in an extra top-level invalid_artifacts list; still-valid selected artifacts stay unchanged and readable. Preview readback marks only a malformed selected document/answer-export digest as generation_failed instead of refusing all selected artifacts. Strict write paths (manifest append/prepare) still require every artifact and refuse 409 APPLICATION_KIT_MANIFEST_CHANGED on an invalid latest manifest; invalid follow-up download remains 409 APPLICATION_KIT_MANIFEST_CHANGED while a valid follow-up remains downloadable beside another invalid artifact.",
+    "ui": "The kit-local UI recognizes invalid_artifacts, suppresses downloads and displays an integrity-check failure only for the invalid artifact, keeps still-valid selected artifact downloads and signed version lineage visible, and restores that readback after an APPLICATION_KIT_MANIFEST_CHANGED refusal while clearing stale review and retaining unsubmitted owner question/answer text."
+  },
+  "red_green_regressions": [
+    {
+      "test": "tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_partial_invalid_artifact_readback_retains_valid_selected_artifacts_and_lineage",
+      "before_fix": "FAIL: reopened readback after one cover-letter document digest became invalid returned 409 APPLICATION_KIT_MANIFEST_CHANGED instead of 200 partial readback",
+      "after_fix": "PASS: latest/version readback returns 200 with invalid_artifacts ['cover_letter'], unchanged manifest_id/profile/job, retained tailored_resume/draft_answers/follow_up and valid follow-up bytes; stale reviewed prepare refused 409 MANIFEST_CHANGED with manifest versions still [1]; restored document returns exact original manifest without invalid_artifacts"
+    },
+    {
+      "test": "existing kit manifest safety tests advanced in tests/unit/test_application_kit_manifest_route_465.py, tests/unit/test_application_kit_binding_integrity_465.py and tests/integration/test_application_kit_manifest_postgres_465.py",
+      "before_fix": "Whole-manifest 409 readback for one corrupt/tampered artifact; new partial readback failed initial baseline",
+      "after_fix": "PASS: lineage/identity tampering still refuses 409 for read/write; artifact-level corruption returns 200 partial readback with invalid_artifacts and raw non-normalized artifact entry, still-valid artifacts and lineage; strict append/write and invalid follow-up download remain 409"
+    },
+    {
+      "test": "apps/web/src/application-kit-review.test.tsx::retains valid selected artifacts, reviewed text and lineage when one selected artifact is invalid",
+      "before_fix": "New UI regression written with the behavior change (backend baseline red reproduced above)",
+      "after_fix": "PASS: invalid tailored_resume only is suppressed and labelled; cover_letter/draft_answers/follow_up downloads remain; owner reviewed text is retained after 409 MANIFEST_CHANGED while manifest version 2 lineage and valid downloads stay visible"
+    },
+    {
+      "test": "tests/browser/test_application_kit_reviewed_answers_465.py::test_reopened_partial_invalid_artifact_readback_retains_valid_artifacts_and_edits",
+      "before_fix": "New mounted witness written with the behavior change (backend baseline red reproduced above)",
+      "after_fix": "PASS: reopened kit shows cover_letter integrity failure and retains tailored_resume/draft_answers/follow_up downloads and version 1 lineage; owner typed reviewed edit, refused 409 MANIFEST_CHANGED retained text, valid artifacts, bytes and version lineage with manifest rows [1] and no submission controls/operations/attempts"
+    }
+  ],
+  "commands": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0430-2350-finish -ExpectedHead 7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15",
+      "result": "PASS: isolated lock-matched Python 3.12.10, pip check clean"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py::test_reopened_partial_invalid_artifact_readback_retains_valid_selected_artifacts_and_lineage (before fix)",
+      "result": "FAIL: 409 != 200 (red baseline reproduced)"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider <focused Application Kit 11 files>",
+      "result": "62 passed in 61.40s (includes advanced route/binding safety tests and new partial readback test)"
+    },
+    {
+      "command": "npm --prefix apps/web test -- --run <5 kit web files + application-answer-matching-root-retry.test.tsx>",
+      "result": "6 files, 66 tests passed in 27.80s"
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS in 337 ms: typecheck + Vite; dist/assets/index-D6XKLzkD.js 1,842.52 kB (sha256 a9e70b49769a91c2e5488ccd6244b1fdb5ae968dceb5839d21baa4b4c7d78220); existing >500 kB advisory only"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 12.74s"
+    },
+    {
+      "command": "Mounted headless Chromium under named slot lease (10 tests: manifest, downloads, download failures, prepare recovery, readback recovery, durable reopen, reviewed answers x4 including reopened partial invalid artifact readback with unsubmitted owner edits)",
+      "result": "10 passed in 84.10s on exact head; slot-1 claimed 2026-12-28T14:00:13Z and released test_exit=0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider"
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "result": "4 passed, 6 subtests passed in 8.15s; named slot-1 claimed 2026-12-28T13:59:49Z; fixture mjobs-fixture-985ab4db1e96 container 65836fad73ae01ae015ea84ab441b1aadf05e5e3bef172a1c30c1422df2d2e7a image sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f on 127.0.0.1:56818; Disposed; guard audit exit 0 and empty; slot released test_exit=0; logs documented under H:/DEV/MJobs-campaign/handoffs/pr2350-7cd6be28-*.txt"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit 7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15",
+      "result": "PASS; PASS; CURRENT; PASS; PASS: provenance complete for 7 source files"
+    }
+  ],
+  "hold_verification": {
+    "slice_changed_paths": [
+      "apps/web/src/application-kit-review.test.tsx",
+      "apps/web/src/application-kit-review.tsx",
+      "services/applications/kit_manifest.py",
+      "tests/browser/test_application_kit_reviewed_answers_465.py",
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py",
+      "tests/unit/test_application_kit_manifest_route_465.py"
+    ],
+    "excluded_paths_touched": [],
+    "excluded_note": "No #148 generator, #1 readback, supporting-documents, shared discovery, supporting-document, shared endpoint or unrelated inherited path changed.",
+    "apps_web_main_tsx_unchanged_vs_live_main": true,
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "pr_2205_ordering_boundary": "Held PR #2205 and its answer-approval ordering were left untouched; kit_manifest changed only manifest readback validation and invalid_artifacts reporting for kit artifacts."
+  },
+  "remaining_gates": [
+    "Normal non-force update to existing canonical PR #2350 branch and PR body update to exact published head under current publication capacity",
+    "Hosted PR CI secret scan and CI / required on the exact published head",
+    "Fresh independent non-author exact GO on the exact published head",
+    "audit-go label/queue/auto-merge and issue #465 closure remain with Lead/owner",
+    "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF"
+  ]
+}

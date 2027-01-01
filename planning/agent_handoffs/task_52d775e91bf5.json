@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "task_id": "task_52d775e91bf5",
+  "dispatch_id": "ctx_d62a09a2bd2c",
+  "orca_session_id": "orca_session_id:035fabd4-395c-4a9d-a3f8-ad1325873bf3",
+  "objective": "Finish issue #379 through the currently authorized gates: implement, test, commit and preserve exact review, scan, publication and owner admission evidence.",
+  "owner": "DeepSeek Harness worker",
+  "branch": "MulattoTech/dsh-0155-379",
+  "worktree": "H:/DEV/Orca/workspaces/MJobs/dsh-0155-379",
+  "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "preserved_prior_source_sha": "51c66bc9edda91491dd72cdb82e9d72da219e71e",
+  "tested_code_sha": "105d532125fae17dae14058a8b94c16cd1a863a2",
+  "routing_state": "LOCAL_TESTED_PARTIAL_HANDOFF",
+  "created_at": "2026-12-28T04:40:00Z",
+  "requirements": [
+    {
+      "id": "MJ-REF-009",
+      "issue": 379,
+      "status": "PARTIAL",
+      "tested_revision": "105d532125fae17dae14058a8b94c16cd1a863a2",
+      "note": "Resume workspace export/revision copy now follows the shared en/es locale boundary and each saved revision reads back only explicit valid stored source_language/document_language tags with the localized preservation statement. Deterministic component and Spanish browser acceptance prove the revision/download/compare copy, fail-closed untagged/malformed handling, unchanged export URLs/hashes, and unchanged Unicode source prose. Canonical planning acceptance was not changed, the issue remains OPEN, and Refs #379 is used."
+    }
+  ],
+  "preserved_candidate": {
+    "sha": "51c66bc9edda91491dd72cdb82e9d72da219e71e",
+    "content": "Spanish resume workspace export persistence, independent format export behavior, and saved artifact reopen readback candidate"
+  },
+  "addressed_gap": {
+    "description": "The resume workspace export path still rendered hardcoded English saved-version, download, and compare copy and did not display the explicit saved revision language metadata returned by the existing readback API.",
+    "implementation": [
+      "apps/web/src/i18n/catalog.ts adds matching en/es resumeWorkspace copy keys for saved revisions, download formats, compare summary, and unchanged-revision notice.",
+      "apps/web/src/resume-workspace.tsx uses the shared locale context for the saved-version export path and renders explicit normalized source_language/document_language readback with the existing localized preservation notice, omitting untagged, invalid, overlong, or malformed tags without inference.",
+      "apps/web/src/resume-workspace-client.ts types the optional explicit source_language/document_language revision fields.",
+      "apps/web/src/resume-workspace-language-379.test.tsx adds deterministic copy/revision acceptance for Spanish, English fallback, source-only, untagged, and malformed revision metadata plus unchanged-revision compare copy.",
+      "tests/browser/test_resume_workspace_spanish_failure_379.py now runs in the Spanish es-MX browser locale and asserts localized Saved versions/Download controls, revision language readback, unchanged exported TXT/DOCX bytes, and preserved PDF failure behavior."
+    ]
+  },
+  "per_criterion_evidence": [
+    {
+      "criterion": "Introduce locale-aware UI string boundary without rewriting core domain models.",
+      "status": "PASS_LOCAL",
+      "evidence": "Existing catalogFor/useLocale boundary remains intact and now also covers the resume workspace export/revision UI. No core domain model changed."
+    },
+    {
+      "criterion": "Store source language and generated-document language explicitly.",
+      "status": "PASS_LOCAL",
+      "evidence": "Backend explicit per-revision language persistence and export declarations from the preserved 51c66bc9 candidate remain unchanged. Resume workspace saved revision UI reads back only explicit valid normalized tags from the revision API and never infers a tag from source language or locale."
+    },
+    {
+      "criterion": "Unicode-safe parsing/search/export tests.",
+      "status": "PASS_LOCAL",
+      "evidence": "Focused 379 Python tests passed 24 tests with 25 subtests and 12 PostgreSQL-guarded skips; existing Unicode unit coverage remains green and Spanish browser acceptance preserves accented source text and exact artifact bytes."
+    },
+    {
+      "criterion": "At least one non-English UI locale and one non-English document path verified end-to-end.",
+      "status": "PASS_LOCAL_FOR_SPANISH_EXPORT_AND_READBACK_PATH",
+      "evidence": "Exact-head headless Chromium tests passed 5 tests with 6 subtests: Spanish es-MX resume workspace revision/export/download readback under synthetic PDF font failure, existing English resume workspace connected flow, Spanish Documents locale switch/reload/fallback, and Spanish generated document download readback. Generated prose translation is not claimed; UI/copy localization and explicit language tagging are verified."
+    },
+    {
+      "criterion": "Do not silently translate authoritative source text without preserving original.",
+      "status": "PASS_LOCAL",
+      "evidence": "The new copy/revision acceptance asserts authoritative Spanish and Unicode source text remains verbatim, export URLs and SHA-256 artifact bytes are unchanged, UI locale changes only labels, and language metadata displays only explicit stored tags with the localized preservation notice."
+    }
+  ],
+  "tests": [
+    {
+      "command": "pwsh -NoProfile -File H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0155-379 -ExpectedHead 105d532125fae17dae14058a8b94c16cd1a863a2 -CheckOnly",
+      "result": "PASS: lock-matched isolated Python environment; no broken requirements"
+    },
+    {
+      "command": "npm --prefix apps/web test -- src/resume-workspace-language-379.test.tsx src/resume-workspace.test.tsx src/resume-workspace-client.test.ts src/i18n/catalog.test.ts src/documents-screen.test.tsx src/document-history.test.tsx src/document-library.test.tsx",
+      "result": "PASS: 7 files, 151 tests passed on 105d53212"
+    },
+    {
+      "command": "npm --prefix apps/web run typecheck; npm --prefix apps/web run build; targeted eslint on changed web files",
+      "result": "PASS on 105d53212"
+    },
+    {
+      "command": "python -m pytest -q tests/browser/test_resume_workspace_spanish_failure_379.py tests/browser/test_resume_workspace_connected_flow.py tests/browser/test_documents_locale_379.py tests/browser/test_documents_spanish_generated_379.py -p no:cacheprovider -rs",
+      "result": "PASS: 5 passed, 6 subtests passed in 40.82s on 105d53212 using built web assets, isolated SQLite, local fixture origin, loopback browser server, and headless Chromium"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_resume_workspace_language_379.py tests/integration/test_document_language_e2e_379.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py -p no:cacheprovider",
+      "result": "PASS: 24 passed, 12 skipped (guarded PostgreSQL subclass NOT_RUN), 25 subtests passed on 105d53212"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 105d53212; git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "skipped_or_pending": [
+    "Guarded PostgreSQL resume-workspace language subclass: NOT_RUN (MJOBS_TEST_POSTGRES_URL not configured; no heavy lane used).",
+    "Gitleaks/secret scan: NOT_RUN (no scan authority granted; only pinned v8.30.1 fresh temporary clone action is authorized separately).",
+    "Remote push, PR/draft creation, ready mark, queue, hosted CI, merge: NOT_RUN (no remote write authority).",
+    "Independent non-author exact-head review and owner admission: PENDING Lead action.",
+    "Full repository suites and live providers: NOT_RUN by task scope."
+  ],
+  "scope_check": {
+    "held_redesign_pr": 2299,
+    "active_kit_prs": [2350, 2323],
+    "overlap": "none: held redesign and active kit file lists do not include apps/web/src/resume-workspace.tsx, apps/web/src/resume-workspace-client.ts, apps/web/src/i18n/catalog.ts, apps/web/src/resume-workspace-language-379.test.tsx, or tests/browser/test_resume_workspace_spanish_failure_379.py",
+    "no_ui_redesign_or_kit_manifest_edits": true,
+    "preserved_prior_work": true,
+    "no_remote_mutation_or_full_suite": true,
+    "no_nested_workers": true
+  },
+  "next_action": "Lead may use tested code head 105d532125fae17dae14058a8b94c16cd1a863a2 for draft admission, independent exact-head review, and a separately authorized one-use pinned gitleaks scan; issue #379 remains OPEN/PARTIAL and Refs is used."
+}

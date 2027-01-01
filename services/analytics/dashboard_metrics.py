@@ -15,7 +15,7 @@ _MANUAL_REVIEW_STATES = {
     "SUBMISSION_UNCONFIRMED", "UNKNOWN",
 }
 _INTERVIEW_STATUSES = {"INTERVIEW", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW"}
-_TRACKING_ACTIONS = {"APPLICATION_PIPELINE_STATUS", "EXTERNAL_APPLICATION_REPORTED"}
+_BATCH_ROWS = 500
 
 
 def dashboard_metrics(store, profile_id: str) -> dict:
@@ -77,57 +77,91 @@ def dashboard_metrics(store, profile_id: str) -> dict:
             m.matches.c.score >= 75,
         )).scalar_one()
 
-        applications = list(connection.execute(select(
-            m.applications.c.id,
-            m.applications.c.state,
-            m.applications.c.submitted_at,
-            m.applications.c.confirmation,
-        ).where(m.applications.c.profile_id == profile_id)).mappings())
+        state_rows = connection.execute(
+            select(m.applications.c.state, func.count().label("count"))
+            .where(m.applications.c.profile_id == profile_id)
+            .group_by(m.applications.c.state)
+        ).mappings()
+        state_counts = {row["state"]: int(row["count"]) for row in state_rows}
+        applications_prepared = sum(
+            count for state, count in state_counts.items()
+            if state != "EXTERNALLY_APPLIED"
+        )
+        manual_reviews = sum(
+            state_counts.get(state, 0) for state in _MANUAL_REVIEW_STATES
+        )
 
-        application_ids = {row["id"] for row in applications}
-        reported = active_report_ids(connection, profile_id, application_ids)
-        application_entities = {
-            identity("application-tracking", profile_id, application_id): application_id
-            for application_id in application_ids
-        }
-        tracking_rows = []
-        entity_ids = list(application_entities)
-        for offset in range(0, len(entity_ids), 500):
-            tracking_rows.extend(connection.execute(select(
-                m.audit.c.entity_id, m.audit.c.action, m.audit.c.payload,
-                m.audit.c.timestamp, m.audit.c.id,
-            ).where(
-                m.audit.c.entity_id.in_(entity_ids[offset:offset + 500]),
-                m.audit.c.action.in_(_TRACKING_ACTIONS),
-            )).mappings())
-
-    submitted = set()
-
-    latest_statuses = {}
-    for row in tracking_rows:
-        application_id = application_entities[row["entity_id"]]
-        payload = row["payload"]
-        if row["action"] == "EXTERNAL_APPLICATION_REPORTED":
-            submitted.add(application_id)
-        elif row["action"] == "APPLICATION_PIPELINE_STATUS":
-            sequence = payload.get("sequence", 0)
-            previous = latest_statuses.get(application_id)
-            ordering = (sequence, row["timestamp"], row["id"])
-            if previous is None or ordering > previous[0]:
-                latest_statuses[application_id] = (ordering, payload)
-
-    interviews = 0
-    offers = 0
-    for application_id, (_, payload) in latest_statuses.items():
-        if payload.get("attribution") not in {"USER_REPORTED", "EXTERNAL_USER_REPORTED"}:
-            continue
-        status = payload.get("status")
-        if status in _INTERVIEW_STATUSES:
-            interviews += 1
-        elif status == "OFFER":
-            offers += 1
-        if status == "APPLIED":
-            submitted.add(application_id)
+        confirmations_reported = 0
+        applications_submitted = 0
+        interviews = 0
+        offers = 0
+        last_id = None
+        while True:
+            query = select(m.applications.c.id).where(
+                m.applications.c.profile_id == profile_id,
+            )
+            if last_id is not None:
+                query = query.where(m.applications.c.id > last_id)
+            batch_ids = [
+                row[0] for row in connection.execute(
+                    query.order_by(m.applications.c.id).limit(_BATCH_ROWS)
+                )
+            ]
+            if not batch_ids:
+                break
+            last_id = batch_ids[-1]
+            confirmations_reported += len(
+                active_report_ids(connection, profile_id, batch_ids)
+            )
+            entities = {
+                identity("application-tracking", profile_id, application_id): application_id
+                for application_id in batch_ids
+            }
+            entity_ids = list(entities)
+            ranked = (
+                select(
+                    m.audit.c.entity_id.label("entity_id"),
+                    m.audit.c.payload["status"].as_string().label("status"),
+                    m.audit.c.payload["attribution"].as_string().label("attribution"),
+                    func.row_number().over(
+                        partition_by=m.audit.c.entity_id,
+                        order_by=(
+                            func.coalesce(
+                                m.audit.c.payload["sequence"].as_integer(), 0,
+                            ).desc(),
+                            m.audit.c.timestamp.desc(),
+                            m.audit.c.id.desc(),
+                        ),
+                    ).label("position"),
+                )
+                .where(
+                    m.audit.c.entity_id.in_(entity_ids),
+                    m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+                )
+                .subquery()
+            )
+            submitted = set()
+            for row in connection.execute(
+                select(m.audit.c.entity_id).where(
+                    m.audit.c.entity_id.in_(entity_ids),
+                    m.audit.c.action == "EXTERNAL_APPLICATION_REPORTED",
+                ).distinct().limit(len(entity_ids))
+            ):
+                submitted.add(entities[row[0]])
+            for row in connection.execute(
+                select(ranked.c.entity_id, ranked.c.status, ranked.c.attribution)
+                .where(ranked.c.position == 1)
+            ).mappings():
+                if row["attribution"] not in {"USER_REPORTED", "EXTERNAL_USER_REPORTED"}:
+                    continue
+                status = row["status"]
+                if status in _INTERVIEW_STATUSES:
+                    interviews += 1
+                elif status == "OFFER":
+                    offers += 1
+                if status == "APPLIED":
+                    submitted.add(entities[row["entity_id"]])
+            applications_submitted += len(submitted)
 
     return {
         "profile_id": profile_id,
@@ -139,14 +173,10 @@ def dashboard_metrics(store, profile_id: str) -> dict:
             "new_companies": int(new_companies),
             "direct_company_sources_added": int(direct_company_sources_added),
             "strong_matches": int(strong_matches),
-            "applications_prepared": sum(
-                application["state"] != "EXTERNALLY_APPLIED"
-                for application in applications
-            ),
-            "applications_submitted": len(submitted & application_ids),
-            "confirmations_reported_by_you": len(reported),
-            "manual_reviews": sum(row["state"] in _MANUAL_REVIEW_STATES
-                                   for row in applications),
+            "applications_prepared": applications_prepared,
+            "applications_submitted": applications_submitted,
+            "confirmations_reported_by_you": confirmations_reported,
+            "manual_reviews": manual_reviews,
             "interviews": interviews,
             "offers": offers,
         },

@@ -15,6 +15,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.audit_history import history_order_key, job_subject_snapshot
 
 
 FEEDBACK_CATEGORIES = frozenset({
@@ -98,6 +99,11 @@ def _append_once(connection, values: dict) -> None:
     return result.rowcount == 1
 
 
+def _history_order(item: Mapping) -> tuple:
+    """Order by parsed instant then stable event ID, never raw timestamp text."""
+    return history_order_key(item.get("created_at"), item["id"])
+
+
 def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
     """Append feedback once and return its stable, non-mutating proposal.
 
@@ -125,31 +131,38 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
             m.profiles.c.id == profile_id)).mappings().one_or_none()
         if profile is None:
             raise LookupError("Feedback profile not found")
-        job_exists = connection.execute(select(m.jobs.c.id).where(
-            m.jobs.c.id == job_id)).scalar_one_or_none()
-        if job_exists is None:
-            raise LookupError("Feedback job not found")
-        match_exists = connection.execute(select(m.matches.c.id).where(
-            m.matches.c.profile_id == profile_id,
-            m.matches.c.job_id == job_id,
-            m.matches.c.profile_version == profile["version"],
-        )).scalar_one_or_none()
-        if match_exists is None:
-            raise LookupError("Job is not currently matched to this profile")
-
-        created_at = now()
-        inserted = _append_once(connection, {
-            "id": event_id,
-            "entity_id": profile_id,
-            "action": "MATCH_FEEDBACK",
-            "payload": payload,
-            "timestamp": created_at,
-        })
         stored = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(m.audit.c.id == event_id,
                 m.audit.c.entity_id == profile_id,
-                m.audit.c.action == "MATCH_FEEDBACK")).mappings().one()
+                m.audit.c.action == "MATCH_FEEDBACK")).mappings().one_or_none()
+        if stored is None:
+            job_exists = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.id == job_id)).scalar_one_or_none()
+            if job_exists is None:
+                raise LookupError("Feedback job not found")
+            match_exists = connection.execute(select(m.matches.c.id).where(
+                m.matches.c.profile_id == profile_id,
+                m.matches.c.job_id == job_id,
+                m.matches.c.profile_version == profile["version"],
+            )).scalar_one_or_none()
+            if match_exists is None:
+                raise LookupError("Job is not currently matched to this profile")
+            payload = {**payload, "subject_snapshot": job_subject_snapshot(connection, job_id)}
+            inserted = _append_once(connection, {
+                "id": event_id,
+                "entity_id": profile_id,
+                "action": "MATCH_FEEDBACK",
+                "payload": payload,
+                "timestamp": now(),
+            })
+            stored = connection.execute(select(
+                m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+            ).where(m.audit.c.id == event_id,
+                    m.audit.c.entity_id == profile_id,
+                    m.audit.c.action == "MATCH_FEEDBACK")).mappings().one()
+        else:
+            inserted = False
 
     stored_payload = stored["payload"]
     if not isinstance(stored_payload, Mapping):
@@ -165,7 +178,7 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
         "feedback": {
             "id": stored["id"],
             "category": category,
-            "created_at": stored["timestamp"],
+            "created_at": stored["timestamp"] if isinstance(stored["timestamp"], str) else "",
         },
         "replayed": not inserted,
         "preference_proposal": dict(stored_payload["proposal"]),
@@ -173,16 +186,23 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
 
 
 def list_feedback(store, profile_id: str, job_id: str) -> dict:
-    """Return append-only feedback history for an existing profile/job pair."""
+    """Return durable feedback history for a profile/job pair.
+
+    Stored learning events stay readable after the target job is disabled or
+    removed, while an unknown profile/job pair still raises :class:`LookupError`.
+    History is ordered by parsed instant and stable event ID so legacy timestamp
+    formats, ties and undated/malformed timestamps cannot reorder the recorded
+    source history or change its latest item.
+    """
     profile_id = _required_identifier(profile_id, "profile_id")
     job_id = _required_identifier(job_id, "job_id")
     with store.engine.connect() as connection:
         profile_exists = connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id)).scalar_one_or_none()
-        job_exists = connection.execute(select(m.jobs.c.id).where(
-            m.jobs.c.id == job_id)).scalar_one_or_none()
-        if profile_exists is None or job_exists is None:
+        if profile_exists is None:
             raise LookupError("Feedback profile or job not found")
+        job_exists = connection.execute(select(m.jobs.c.id).where(
+            m.jobs.c.id == job_id)).scalar_one_or_none() is not None
         rows = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(
@@ -197,7 +217,14 @@ def list_feedback(store, profile_id: str, job_id: str) -> dict:
         category = payload.get("category")
         if category not in FEEDBACK_CATEGORIES:
             continue
-        items.append({"id": row["id"], "category": category, "created_at": row["timestamp"]})
+        items.append({
+            "id": row["id"],
+            "category": category,
+            "created_at": row["timestamp"] if isinstance(row["timestamp"], str) else "",
+        })
+    items.sort(key=_history_order)
+    if not job_exists and not items:
+        raise LookupError("Feedback profile or job not found")
     return {"profile_id": profile_id, "job_id": job_id, "items": items,
             "latest": items[-1] if items else None}
 
@@ -241,68 +268,110 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
         job_id = feedback_payload.get("job_id")
         if category not in FEEDBACK_CATEGORIES or not isinstance(job_id, str):
             raise ValueError("Stored feedback cannot support a preference")
-        job = connection.execute(select(m.jobs.c.company_id, m.jobs.c.attributes).where(
-            m.jobs.c.id == job_id,
-        )).mappings().one_or_none()
-        if job is None or not isinstance(job["company_id"], str) or not job["company_id"]:
-            raise ValueError("Stored feedback job has no company identity")
-        company_id = job["company_id"]
-        attributes = job["attributes"]
-        level = attributes.get("experience_level") if isinstance(attributes, Mapping) else None
-        seniority_level = (
-            level if dimension == "seniority" and category == "TOO_SENIOR"
-            and isinstance(level, str) and level in EXPLICIT_EXPERIENCE_LEVELS else None
-        )
-
         event_id = identity("user-match-preference", 1, profile_id, request_id)
-        payload = {
-            "job_id": job_id,
-            "company_id": company_id,
-            "feedback_id": feedback_id,
-            "category": category,
-            "seniority_level": seniority_level,
-            "dimension": dimension,
-            "direction": direction,
-            "request_id": request_id,
-        }
-        inserted = _append_once(connection, {
-            "id": event_id,
-            "entity_id": profile_id,
-            "action": "MATCH_PREFERENCE_APPLIED",
-            "payload": payload,
-            "timestamp": now(),
-        })
         stored = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(
             m.audit.c.id == event_id,
             m.audit.c.entity_id == profile_id,
             m.audit.c.action == "MATCH_PREFERENCE_APPLIED",
-        )).mappings().one()
-
-    stored_payload = stored["payload"]
-    expected_payload = dict(payload)
-    if isinstance(stored_payload, Mapping) and "seniority_level" not in stored_payload:
-        expected_payload.pop("seniority_level")
-    if stored_payload != expected_payload:
-        raise FeedbackConflict("Preference request ID was reused with different review content")
-    stored_seniority_level = (
-        stored_payload.get("seniority_level")
-        if isinstance(stored_payload, Mapping) else None
-    )
+        )).mappings().one_or_none()
+        if stored is not None:
+            inserted = False
+            stored_payload = stored["payload"]
+            if (not isinstance(stored_payload, Mapping)
+                    or stored_payload.get("job_id") != job_id
+                    or stored_payload.get("category") != category
+                    or stored_payload.get("feedback_id") != feedback_id
+                    or stored_payload.get("dimension") != dimension
+                    or stored_payload.get("direction") != direction
+                    or stored_payload.get("request_id") != request_id):
+                raise FeedbackConflict(
+                    "Preference request ID was reused with different review content")
+            result_job_id = stored_payload["job_id"]
+            result_company_id = stored_payload.get("company_id")
+            result_category = stored_payload["category"]
+            result_dimension = stored_payload["dimension"]
+            result_direction = stored_payload["direction"]
+            stored_seniority_level = stored_payload.get("seniority_level")
+        else:
+            job = connection.execute(select(
+                m.jobs.c.company_id, m.jobs.c.attributes).where(
+                m.jobs.c.id == job_id,
+            )).mappings().one_or_none()
+            if (job is None or not isinstance(job["company_id"], str)
+                    or not job["company_id"]):
+                raise ValueError("Stored feedback job has no company identity")
+            company_id = job["company_id"]
+            attributes = job["attributes"]
+            level = (attributes.get("experience_level")
+                     if isinstance(attributes, Mapping) else None)
+            seniority_level = (
+                level if dimension == "seniority" and category == "TOO_SENIOR"
+                and isinstance(level, str) and level in EXPLICIT_EXPERIENCE_LEVELS
+                else None
+            )
+            payload = {
+                "job_id": job_id,
+                "company_id": company_id,
+                "feedback_id": feedback_id,
+                "category": category,
+                "seniority_level": seniority_level,
+                "dimension": dimension,
+                "direction": direction,
+                "request_id": request_id,
+                "subject_snapshot": job_subject_snapshot(connection, job_id),
+            }
+            inserted = _append_once(connection, {
+                "id": event_id,
+                "entity_id": profile_id,
+                "action": "MATCH_PREFERENCE_APPLIED",
+                "payload": payload,
+                "timestamp": now(),
+            })
+            stored = connection.execute(select(
+                m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+            ).where(
+                m.audit.c.id == event_id,
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action == "MATCH_PREFERENCE_APPLIED",
+            )).mappings().one()
+            stored_payload = stored["payload"]
+            expected_payload = dict(payload)
+            expected_payload.pop("subject_snapshot", None)
+            comparable_payload = (
+                {key: value for key, value in stored_payload.items()
+                 if key != "subject_snapshot"}
+                if isinstance(stored_payload, Mapping) else stored_payload
+            )
+            if (isinstance(comparable_payload, Mapping)
+                    and "seniority_level" not in comparable_payload):
+                expected_payload.pop("seniority_level", None)
+            if comparable_payload != expected_payload:
+                raise FeedbackConflict(
+                    "Preference request ID was reused with different review content")
+            stored_seniority_level = (
+                comparable_payload.get("seniority_level")
+                if isinstance(comparable_payload, Mapping) else None
+            )
+            result_job_id = job_id
+            result_company_id = company_id
+            result_category = category
+            result_dimension = dimension
+            result_direction = direction
     return {
         "profile_id": profile_id,
         "replayed": not inserted,
         "preference": {
             "id": stored["id"],
-            "job_id": job_id,
-            "company_id": company_id,
+            "job_id": result_job_id,
+            "company_id": result_company_id,
             "feedback_id": feedback_id,
-            "category": category,
+            "category": result_category,
             "seniority_level": stored_seniority_level,
-            "dimension": dimension,
-            "direction": direction,
-            "created_at": stored["timestamp"],
+            "dimension": result_dimension,
+            "direction": result_direction,
+            "created_at": stored["timestamp"] if isinstance(stored["timestamp"], str) else "",
         },
     }
 
@@ -351,8 +420,9 @@ def list_feedback_preferences_on(connection, profile_id: str) -> dict:
             "seniority_level": payload.get("seniority_level"),
             "dimension": "overall" if dimension == "overall_fit" else dimension,
             "direction": direction,
-            "created_at": row["timestamp"],
+            "created_at": row["timestamp"] if isinstance(row["timestamp"], str) else "",
         })
+    items.sort(key=_history_order)
     by_dimension = {}
     for item in items:
         by_dimension[item["dimension"]] = item

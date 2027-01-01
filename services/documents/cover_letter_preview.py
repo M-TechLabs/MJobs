@@ -12,6 +12,7 @@ from services.documents.cover_letter import (
 )
 from services.documents.company_claim_sources import company_claim_sources
 from services.documents.errors import PreparationError
+from services.documents.fact_eligibility import approved_fact_row
 from services.company_discovery.company_context import approved_company_context_for_job
 
 
@@ -249,10 +250,7 @@ def build_cover_letter_preview(
     source_fact_fingerprints = {}
     for fact_id in fact_ids:
         row = fact_rows.get(fact_id)
-        if (row is None or row.get("verified") is not True or row.get("user_approved") is not True
-                or type(row.get("confidence")) not in (int, float) or row["confidence"] < 80
-                or not isinstance(row.get("source"), str) or not row["source"].strip()
-                or not isinstance(row.get("text"), str) or not row["text"].strip()):
+        if row is None or approved_fact_row(row) is None:
             _fail("COVER_LETTER_PREVIEW_EVIDENCE_INVALID", "A selected career fact is no longer eligible")
         fingerprint = tailor.source_fact_fingerprint(row)
         source_fact_fingerprints[fact_id] = fingerprint

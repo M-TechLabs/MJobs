@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "task_id": "task_dfc3420095de",
+  "dispatch_id": "ctx_5f447ab75d37",
+  "orca_session_id": "orca_session_id:7d4cb09c-0f3d-49ca-b7c0-3704e7688c42",
+  "objective": "Finish issue #19 through existing canonical PR #2371: implement, test and commit locally actionable selector and browser-fallback ambiguity gaps, preserve candidate bytes and hand remaining gates with the exact head to Lead.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/dsh-0505-19-finish",
+  "pr": 2371,
+  "starting_candidate_head": "f306b6e1cd0ccb97a8820bdcd17ea9309d8070f8",
+  "tested_source_commit": "067f4b27e52dbc81e7546f9028e5c284a76291ca",
+  "tested_source_tree": "1b20a68f530b1060cad0feccafaaa1c73ded3499",
+  "live_main_checked": "8cdb6f40857610f7ea06def7b647aec585210f02",
+  "routing_state": "REVIEW",
+  "created_at": "2026-12-28T12:37:26Z",
+  "requirements": [
+    "MJ-REQ-018"
+  ],
+  "changed_paths": [
+    "services/discovery/sources/strategy_decision.py",
+    "tests/unit/test_mj_req_018_strategy_decision.py",
+    "tests/integration/test_mj_req_018_structured_first_browser_decision.py",
+    "docs/evidence/2026-12-28-mj-req-018-selector-ambiguity-correction.md",
+    "planning/agent_handoffs/task_dfc3420095de.json"
+  ],
+  "evaluation_findings": [
+    "Existing candidate head f306b6e1cd0ccb97a8820bdcd17ea9309d8070f8 and all prior candidate commits were preserved; live main 8cdb6f40857610f7ea06def7b647aec585210f02 drifted only in disjoint paths and merge-tree check was clean.",
+    "Failing regressions reproduced three scope-consistent gaps: contradictory available=true browser-fallback reasons were promoted to configured/selected; duplicate tenant keys in MJOBS_BROWSER_COLLECTION_ORIGINS were silently collapsed; and a configured browser fallback (rung 6) lost to an accessibility-only candidate (rung 7).",
+    "Commit 067f4b27e fixes all three with fail-closed normalization, duplicate-key rejection and rung-6-before-rung-7 ordering while keeping explicit browser tie behavior and structured-first precedence.",
+    "Exact source tree verification: focused 66 passed; affected 20-file suite 393 passed with 184 subtests; adjacent 46 passed with 4 PostgreSQL-gated skips (not counted as passed); ambiguous ATS retention 1 passed; repository gates PASS."
+  ],
+  "remaining_gates": [
+    "Push the new source commit and docs-only follow-up to existing PR #2371 without force; hosted CI / required and PR CI secret scan are the required hosted checks and no manual rerun/audit/queue is performed.",
+    "Fresh independent non-author exact-head review GO on the final docs-only branch head; this worker authored commit 067f4b27e affecting candidate bytes.",
+    "Issue #132 OCR runtime remains OPEN/PARTIAL and blocked; live providers, real Chromium/browser runtime, PostgreSQL/Redis/Docker integration, full suite, deployment and owner acceptance reconciliation are NOT_RUN."
+  ],
+  "evidence_path": "docs/evidence/2026-12-28-mj-req-018-selector-ambiguity-correction.md"
+}

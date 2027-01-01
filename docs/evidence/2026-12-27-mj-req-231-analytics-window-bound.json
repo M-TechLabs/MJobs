@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-231",
+  "issue": 232,
+  "status": "PARTIAL",
+  "scope": "Bound profile analytics database reads to the requested time window before Python aggregation.",
+  "base_revision": "c74be0273a19d8bc6309da21f0fbbad6b9e07cea",
+  "validated_at_utc": "2026-12-27T03:37:44Z",
+  "fixture": {
+    "out_of_window_audit_events": 1000,
+    "in_window_audit_events": 5,
+    "out_of_window_applications": 1000,
+    "in_window_applications": 3,
+    "api_readback_jobs": 4,
+    "api_readback_applications": 3
+  },
+  "resource_metric": {
+    "audit_event_rows_eligible_after_window_filter": 5,
+    "audit_event_rows_without_window_filter": 1005,
+    "application_rows_eligible_after_window_filter": 3,
+    "application_rows_without_window_filter": 1003,
+    "timing_or_heap_measurement": "NOT_RUN"
+  },
+  "checks": [
+    {
+      "command": "python -m pytest -q tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_reads_only_its_window_with_large_historical_inputs",
+      "result": "PASS: 1 passed in 1.37s"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_analytics_report.py",
+      "result": "PASS: 10 passed, 4 subtests passed in 5.29s"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "remaining_scope": [
+    "100,000 historical postings, 10,000 canonical jobs, and 2,000 applications database-scale proof remain NOT_RUN.",
+    "Sustained-scale and larger-host resource proof remain NOT_RUN.",
+    "Hosted CI, independent review, merge, and release acceptance remain NOT_RUN or pending their gates.",
+    "This slice does not change canonical acceptance status; issue 232 remains PARTIAL."
+  ]
+}

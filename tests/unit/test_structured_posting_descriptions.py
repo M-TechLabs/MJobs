@@ -1,4 +1,5 @@
 """Public posting descriptions retain structure needed by downstream evidence."""
+import time
 import unittest
 
 from services.discovery.sources.greenhouse import Greenhouse
@@ -59,6 +60,566 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         )
 
         self.assertEqual(result, "Visible duty")
+
+    def test_structured_text_omits_commented_and_collapsed_hidden_content(self):
+        result = structured_text(
+            "<p>Visible duty</p>"
+            "<div style='display:/*comment*/none'>"
+            "<p>Commented display sentinel</p></div>"
+            "<div style='/*comment*/visibility : hidden !important'>"
+            "<p>Commented visibility sentinel</p></div>"
+            "<table><tr style='visibility:collapse'>"
+            "<td>Collapsed row sentinel</td></tr>"
+            "<tr><td>Visible row</td></tr></table>"
+        )
+
+        self.assertEqual(result, "Visible duty\nVisible row")
+
+    def test_structured_text_omits_closed_dialog_and_details_content(self):
+        result = structured_text(
+            "<p>Visible duty</p>"
+            "<dialog><p>Closed dialog sentinel</p></dialog>"
+            "<details><summary>Role summary</summary>"
+            "<p>Closed details sentinel</p></details>"
+            "<dialog open><p>Open dialog duty</p></dialog>"
+            "<details open><summary>Expanded summary</summary>"
+            "<p>Expanded details duty</p></details>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible duty\nRole summary\nOpen dialog duty\nExpanded summary\n"
+            "Expanded details duty",
+        )
+        for sentinel in ("Closed dialog sentinel", "Closed details sentinel"):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_omits_content_visibility_and_document_metadata(self):
+        result = structured_text(
+            "<html><head><title>Head title sentinel</title></head>"
+            "<body><p>Visible duty</p>"
+            "<div style='content-visibility: hidden !important'>"
+            "Content visibility sentinel</div>"
+            "<p>Visible tail</p></body></html>"
+        )
+
+        self.assertEqual(result, "Visible duty\nVisible tail")
+        self.assertNotIn("Head title sentinel", result)
+        self.assertNotIn("Content visibility sentinel", result)
+
+    def test_structured_text_preserves_visible_sibling_under_visibility_hidden_ancestor(self):
+        result = structured_text(
+            "<p>Visible lead</p>"
+            "<div style='visibility:hidden'>"
+            "<span>Inherited hidden sibling sentinel</span>"
+            "<span style='visibility:visible'>Visible sibling duty</span>"
+            "<div><span style='visibility:visible'>Nested visible duty</span></div>"
+            "</div>"
+            "<div style='visibility:hidden'><p>Fully hidden sentinel</p></div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible lead\nVisible sibling duty\nNested visible duty\nVisible tail",
+        )
+        for sentinel in ("Inherited hidden sibling sentinel", "Fully hidden sentinel"):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_uses_last_winning_style_declaration(self):
+        result = structured_text(
+            "<p>Visible lead</p>"
+            "<div style='display:none; display:block'>Visible display override</div>"
+            "<div style='visibility:hidden; visibility:visible'>"
+            "Visible visibility override</div>"
+            "<div style='display:block !important; display:none'>"
+            "Visible important display</div>"
+            "<div style='visibility:hidden !important; visibility:visible'>"
+            "Hidden important sentinel</div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible lead\nVisible display override\nVisible visibility override\n"
+            "Visible important display\nVisible tail",
+        )
+        self.assertNotIn("Hidden important sentinel", result)
+
+    def test_structured_text_handles_comments_and_quoted_style_values(self):
+        result = structured_text(
+            "<p>Visible lead</p>"
+            "<div style=\"font-family:'/*'; display:none\">"
+            "Quoted comment hidden sentinel</div>"
+            "<div style=\"content:'display:none;'\">Visible quoted value</div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible lead\nVisible quoted value\nVisible tail",
+        )
+        self.assertNotIn("Quoted comment hidden sentinel", result)
+
+    def test_structured_text_collapses_source_whitespace_around_inline_formatting(self):
+        result = structured_text(
+            "<p>\n"
+            "  Build\n"
+            "  <strong>reliable\n"
+            "    <em>nested</em></strong>\n"
+            "  services for teams.\n"
+            "</p>"
+        )
+
+        self.assertEqual(result, "Build reliable nested services for teams.")
+
+    def test_structured_text_preserves_spacing_between_visible_siblings_in_hidden_ancestor(self):
+        result = structured_text(
+            "<p>Alpha "
+            "<span style='visibility:hidden'>"
+            "<span style='visibility:visible'><strong>Beta</strong></span>\n"
+            "<span>hidden sibling sentinel</span>\n"
+            "<span style='visibility:visible'><em>Delta</em></span>"
+            "</span> Epsilon</p>"
+        )
+
+        self.assertEqual(result, "Alpha Beta Delta Epsilon")
+        self.assertNotIn("hidden sibling sentinel", result)
+
+    def test_structured_text_preserves_inline_formatting_and_hidden_sibling_in_nested_list(self):
+        result = structured_text(
+            "<ul>\n"
+            "  <li>\n"
+            "    <strong>Build</strong> <span hidden>secret sentinel</span>\n"
+            "    <em>reliable</em> systems.\n"
+            "  </li>\n"
+            "  <li>Mentor <span style='visibility:hidden'><span>hidden</span> "
+            "<span style='visibility:visible'>teams</span></span>.</li>\n"
+            "</ul>"
+        )
+
+        self.assertEqual(result, "- Build reliable systems.\n- Mentor teams.")
+        self.assertNotIn("secret sentinel", result)
+
+    def test_structured_text_preserves_preformatted_whitespace_at_inline_boundary(self):
+        result = structured_text(
+            "<div>Lead <pre>  indented line\n\n    code  block  </pre> Tail</div>"
+        )
+
+        self.assertEqual(
+            result,
+            "Lead\n  indented line\n\n    code  block  \nTail",
+        )
+
+    def test_structured_text_preserves_visible_inline_preformatted_code_whitespace(self):
+        result = structured_text(
+            "<p>Run <code style='white-space: pre'>  npm  test  </code> now.</p>"
+        )
+
+        self.assertEqual(result, "Run   npm  test   now.")
+
+    def test_structured_text_preserves_preformatted_whitespace_without_hidden_content(self):
+        result = structured_text(
+            "<pre>  visible  <span hidden>hidden attr sentinel</span>tail  \n"
+            "  <span style='visibility:hidden'><span>visibility hidden sentinel</span>"
+            "<span style='visibility:visible'>shown</span></span>  end</pre>"
+        )
+
+        self.assertEqual(result, "  visible  tail  \n  shown  end")
+        self.assertNotIn("hidden attr sentinel", result)
+        self.assertNotIn("visibility hidden sentinel", result)
+
+    def test_structured_text_preserves_placeholder_like_ordinary_text_across_tags(self):
+        result = structured_text(
+            "<p>Literal \ue000mj173<span>pre0\ue001</span> marker</p>"
+            "<pre>  preformatted  </pre>"
+            "<p><span hidden>hidden content sentinel</span>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Literal \ue000mj173pre0\ue001 marker\n  preformatted  \nVisible tail",
+        )
+        self.assertNotIn("hidden content sentinel", result)
+
+    def test_structured_text_preserves_placeholder_markers_with_multiple_pre_blocks(self):
+        result = structured_text(
+            "<p>\ue000mj173<!--split-->pre0\ue001 and \ue000mj173<span>pre1\ue001</span></p>"
+            "<pre>  first  </pre><pre>  second  </pre>"
+        )
+
+        self.assertEqual(
+            result,
+            "\ue000mj173pre0\ue001 and \ue000mj173pre1\ue001\n  first  \n  second  ",
+        )
+
+    def test_structured_text_bounds_placeholder_fallback_on_private_use_input(self):
+        private_use = "".join(chr(code_point) for code_point in range(0xE000, 0xF900))
+        payload = (
+            private_use
+            + "\ue000mj173pre"
+            + "x" * 100_000
+            + " literal \ue000mj173pre0\ue001 "
+            + "<pre>  preformatted  </pre>"
+        )
+
+        started = time.perf_counter()
+        result = structured_text(payload)
+        elapsed = time.perf_counter() - started
+
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(
+            result,
+            private_use
+            + "\ue000mj173pre"
+            + "x" * 100_000
+            + " literal \ue000mj173pre0\ue001\n  preformatted  ",
+        )
+
+    def test_structured_text_handles_deeply_nested_markup_without_recursion_error(self):
+        depth = 2_000
+        result = structured_text(
+            "<div>" * depth
+            + "<span style='visibility:hidden'>"
+            "<span style='visibility:visible'>Deep visible duty</span>"
+            " deep hidden sentinel</span>"
+            + "</div>" * depth
+        )
+
+        self.assertEqual(result, "Deep visible duty")
+        self.assertNotIn("deep hidden sentinel", result)
+
+    def test_structured_text_omits_clipped_words_inside_preformatted_content(self):
+        result = structured_text(
+            "<pre>  visible <span style='visibility:hidden'>"
+            "<span style='visibility:visible'>shown</span> hidden</span>  "
+            "<span style='clip: rect(0, 0, 0, 0)'>clipped rect sentinel</span>tail  </pre>"
+            "<p>Normal <span style='clip-path: inset(50%)'>clipped path sentinel</span> "
+            "<span style='clip: rect(1px, 1px, 1px, 1px)'>clipped pixel sentinel</span>"
+            "text.</p>"
+        )
+
+        self.assertEqual(result, "  visible shown  tail  \nNormal text.")
+        for sentinel in (
+            "hidden",
+            "clipped rect sentinel",
+            "clipped path sentinel",
+            "clipped pixel sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_omits_clipped_overflow_and_circle_words(self):
+        result = structured_text(
+            "<div>Before "
+            "<span style='height: 0; overflow: hidden'>overflow clipped sentinel</span> "
+            "<span style='clip-path: inset(0 50% 0 50%)'>inset edge sentinel</span> "
+            "<span style='clip-path: circle(0)'>circle clipped sentinel</span> "
+            "<span style='max-width: 0; overflow-x: hidden'>width clipped sentinel</span>"
+            "After</div>"
+        )
+
+        self.assertEqual(result, "Before After")
+        for sentinel in (
+            "overflow clipped sentinel",
+            "inset edge sentinel",
+            "circle clipped sentinel",
+            "width clipped sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_honors_nested_white_space_overrides(self):
+        result = structured_text(
+            "<pre style='white-space: normal'>  a   b\n c  </pre>"
+            "<p style='white-space: pre-line'>  line  one\n    line two  </p>"
+            "<pre>  outer  <span style='white-space: normal'>  inner   text  </span>"
+            "  tail  </pre>"
+        )
+
+        self.assertEqual(
+            result,
+            "a b c\nline one\nline two\n  outer   inner text   tail  ",
+        )
+
+    def test_structured_text_decodes_css_escapes_for_hidden_and_preformatted_styles(self):
+        result = structured_text(
+            "<p>Visible "
+            "<span style='clip-path: \\69 nset(50%)'>escape clip sentinel</span>"
+            "text</p>"
+            "<div style='display: n\\6f ne'>escape display sentinel</div>"
+            "<div style='visibility: h\\69 dden'>escape visibility sentinel</div>"
+            "<div style='dis\\70 lay: none'>escape property sentinel</div>"
+            "<div style='display:none !\\69mportant'>escape important sentinel</div>"
+            "<p style='white-space: p\\72 e'>  kept  </p>"
+        )
+
+        self.assertEqual(result, "Visible text\n  kept  ")
+        for sentinel in (
+            "escape clip sentinel",
+            "escape display sentinel",
+            "escape visibility sentinel",
+            "escape property sentinel",
+            "escape important sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_matches_first_duplicate_attribute_semantics(self):
+        result = structured_text(
+            "<pre style='white-space: normal' style='white-space: pre'>"
+            "  collapsed  dup  </pre>"
+            "<div style='visibility:hidden' style='visibility:visible'>"
+            "hidden visibility dup sentinel</div>"
+            "<div style='clip-path: inset(50%)' style='clip-path: none'>"
+            "clipped dup sentinel</div>"
+            "<div style='display:block' style='display:none'>Visible first display dup</div>"
+            "<span aria-hidden='true' aria-hidden='false'>aria hidden dup sentinel</span>"
+        )
+
+        self.assertEqual(result, "collapsed dup\nVisible first display dup")
+        for sentinel in (
+            "hidden visibility dup sentinel",
+            "clipped dup sentinel",
+            "aria hidden dup sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_understands_white_space_shorthand_and_prefixed_clip(self):
+        result = structured_text(
+            "<pre style='white-space: preserve nowrap'>  kept  two  </pre>"
+            "<p style='white-space: preserve-breaks wrap'>  line  one\n    line two  </p>"
+            "<p style='white-space: preserve-spaces wrap'>  spaced   kept\nnext  </p>"
+            "<p>Before <span style='-webkit-clip-path: inset(50%)'>webkit clip sentinel</span>"
+            " <span style='clip: rect(auto, 0, auto, 0)'>auto rect sentinel</span>after</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "  kept  two  \nline one\nline two\n  spaced   kept next  \nBefore after",
+        )
+        for sentinel in ("webkit clip sentinel", "auto rect sentinel"):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_matches_cascade_precedence_for_shorthand_declarations(self):
+        result = structured_text(
+            "<p style='white-space: pre; white-space-collapse: collapse'>  a   b\n c  </p>"
+            "<p style='white-space-collapse: preserve'>  kept   spaces\n next  </p>"
+            "<p style='white-space-collapse: preserve-breaks'>  line  one\n  line two  </p>"
+            "<p style='white-space-collapse: preserve-spaces'>  space   kept\nnext  </p>"
+            "<p>Before <span style='width:0; overflow:hidden; overflow-x:visible'>"
+            "Visible x overflow</span> "
+            "<span style='width:0; overflow-x:hidden'>Hidden x overflow</span>after</p>"
+            "<p>Before <span style='display:none; all:initial'>Visible all reset</span> after</p>"
+            "<p>Before <span style='all:initial; display:none'>Hidden all then none</span>"
+            " after</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "a b c\n  kept   spaces\n next  \nline one\nline two\n"
+            "  space   kept next  \nBefore Visible x overflow after\n"
+            "Before Visible all reset after\nBefore after",
+        )
+        self.assertNotIn("Hidden x overflow", result)
+        self.assertNotIn("Hidden all then none", result)
+
+    def test_structured_text_resolves_inherited_overflow_and_box_dimensions(self):
+        result = structured_text(
+            "<div style='overflow:hidden'>"
+            "<span style='overflow:inherit; height:0'>Hidden inherited overflow</span>"
+            "</div>"
+            "<div style='overflow-x:hidden'>"
+            "<span style='overflow-x:inherit; width:0'>Hidden inherited overflow x</span>"
+            "</div>"
+            "<div style='width:0'>"
+            "<span style='width:inherit; height:10px; overflow:hidden'>"
+            "Hidden inherited width</span>"
+            "</div>"
+            "<div style='overflow:hidden'>"
+            "<span style='overflow:inherit; height:10px'>Visible inherited overflow tall</span>"
+            "</div>"
+            "<div style='overflow:hidden'>"
+            "<span style='all:inherit; height:0'>Hidden all inherit overflow</span>"
+            "</div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(result, "Visible inherited overflow tall\nVisible tail")
+        for sentinel in (
+            "Hidden inherited overflow",
+            "Hidden inherited overflow x",
+            "Hidden inherited width",
+            "Hidden all inherit overflow",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_resolves_calculated_and_percentage_zero_sizes(self):
+        result = structured_text(
+            "<p>Label <span style='width: calc(0px); overflow: hidden'>"
+            "Hidden calc width</span> "
+            "<span style='height: min(0px, 10px); overflow: hidden'>"
+            "Hidden min height</span> Tail</p>"
+            "<div style='height: calc(0px)'>"
+            "<span style='height: inherit; overflow: hidden'>"
+            "Hidden inherited calc height</span></div>"
+            "<div style='width: 0'>"
+            "<span style='width: 100%; overflow: hidden; height: 10px'>"
+            "Hidden percentage width</span></div>"
+            "<div style='width: 0; overflow: visible'>"
+            "<span style='max-width: 100%; overflow: hidden'>"
+            "Hidden max percentage width</span></div>"
+            "<div style='width: calc(0px)'>"
+            "<span style='width: inherit; overflow: hidden; height: 10px'>"
+            "Hidden inherited calc width</span></div>"
+            "<pre>  Label <span style='width: calc(0px); overflow: hidden'>"
+            "Hidden pre calc</span>  Tail  </pre>"
+            "<p>Visible <span style='width: calc(10px); overflow: hidden'>"
+            "calc width</span> label</p>"
+            "<p>Visible near label</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Label Tail\n  Label   Tail  \nVisible calc width label\n"
+            "Visible near label",
+        )
+        for sentinel in (
+            "Hidden calc width",
+            "Hidden min height",
+            "Hidden inherited calc height",
+            "Hidden percentage width",
+            "Hidden max percentage width",
+            "Hidden inherited calc width",
+            "Hidden pre calc",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_handles_nested_axis_calculated_sizes_and_exponents(self):
+        result = structured_text(
+            "<p>Label <span style='width:0e0px; overflow-x:hidden'>"
+            "Hidden exponent zero</span> Tail</p>"
+            "<p>Label <span style='width:calc(0px+0px); overflow-x:hidden'>"
+            "Visible invalid calc syntax</span> Tail</p>"
+            "<div style='width:calc(0px + 0px)'>"
+            "<div style='width:inherit'><div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Hidden nested percentage x</div></div></div>"
+            "<div style='width:calc(0px)'>"
+            "<div style='width:inherit; overflow-y:hidden; height:10px'>"
+            "Visible axis y label</div></div>"
+            "<div style='width:calc(200px)'>"
+            "<div style='width:inherit'><div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Visible nested label</div></div></div>"
+            "<div style='height:calc(0px)'>"
+            "<div style='height:inherit; overflow-y:hidden'>"
+            "Hidden inherited height axis y</div></div>"
+            "<pre>  Label <span style='width:calc(0px * 2); overflow-x:hidden'>"
+            "Hidden pre calc product</span>  Tail  </pre>"
+        )
+
+        self.assertEqual(
+            result,
+            "Label Tail\nLabel Visible invalid calc syntax Tail\nVisible axis y label\n"
+            "Visible nested label\n  Label   Tail  ",
+        )
+        for sentinel in (
+            "Hidden exponent zero",
+            "Hidden nested percentage x",
+            "Hidden inherited height axis y",
+            "Hidden pre calc product",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_resolves_nested_auto_width_and_calc_unary_syntax(self):
+        result = structured_text(
+            "<div style='width:calc(0px)'><div>Visible label before "
+            "<div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Hidden auto wrapper pct</div> after label</div></div>"
+            "<div style='width:calc(0px)'><div style='width:auto'>"
+            "<div style='max-width:100%; overflow-x:hidden'>"
+            "Hidden explicit auto wrapper</div></div></div>"
+            "<div style='width:calc(200px)'><div>"
+            "<div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Visible nested auto label</div></div></div>"
+            "<p>Unary <span style='width:calc(- 0px); overflow-x:hidden'>"
+            "Visible spaced unary</span> label</p>"
+            "<p>Unary <span style='width:calc(+ 0px); overflow-x:hidden'>"
+            "Visible spaced plus</span> label</p>"
+            "<p>Unary <span style='width:calc(--0px); overflow-x:hidden'>"
+            "Visible double sign</span> label</p>"
+            "<p>Unary <span style='width:calc(-0px); overflow-x:hidden'>"
+            "Hidden valid unary</span> label</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible label before after label\nVisible nested auto label\n"
+            "Unary Visible spaced unary label\nUnary Visible spaced plus label\n"
+            "Unary Visible double sign label\nUnary label",
+        )
+        for sentinel in ("Hidden auto wrapper pct", "Hidden explicit auto wrapper",
+                         "Hidden valid unary"):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_resolves_flex_and_grid_zero_child_visibility(self):
+        result = structured_text(
+            "<div style='display:flex'>"
+            "<span style='flex:0 0 0px; overflow:hidden'>"
+            "Hidden flex basis child</span>"
+            "<span style='flex-basis:0px; flex-grow:0; flex-shrink:0; "
+            "overflow:hidden'>Hidden flex basis long</span>"
+            "<span>Visible flex label</span></div>"
+            "<div style='display:flex; width:200px'>"
+            "<span style='width:0; flex:1 1 auto; overflow:hidden'>"
+            "Visible grown flex</span> <span>Visible grow label</span></div>"
+            "<div style='display:grid; grid-template-columns:0px 1fr; width:200px'>"
+            "<span style='overflow:hidden'>Hidden grid track zero</span>"
+            "<span>Visible grid label</span></div>"
+            "<div style='display:grid; grid-template-columns:0px 1fr; width:200px'>"
+            "<span style='overflow:hidden'><span style='width:100%; "
+            "overflow-x:hidden; height:10px'>Hidden grid nested</span></span>"
+            "<span>Visible grid nested label</span></div>"
+            "<div style='display:flex; width:calc(0px)'><div>"
+            "<div style='width:100%; overflow-x:hidden; height:20px'>"
+            "Visible flex auto label</div></div></div>"
+            "<div style='display:flex; width:calc(0px)'>"
+            "<div style='overflow:hidden'><div style='width:100%; "
+            "overflow-x:hidden; height:20px'>Hidden flex auto label</div>"
+            "</div></div>"
+            "<div style='display:grid; width:calc(0px)'><div>"
+            "<div style='width:100%; overflow-x:hidden; height:20px'>"
+            "Visible grid auto label</div></div></div>"
+            "<div style='display:grid; grid-template-columns:calc(0px+0px) 1fr; "
+            "width:200px'><span style='overflow:hidden'>"
+            "Visible invalid grid calc</span> "
+            "<span>Visible invalid grid label</span></div>"
+            "<p style='display:flex'>"
+            "<span style='flex:0 0 calc(0px + 0px); overflow:hidden'>"
+            "Hidden flex calc basis</span>"
+            "<span>Visible calc basis label</span></p>"
+            "<p style='display:flex'>"
+            "<span style='flex:0 0 calc(0px+0px); overflow:hidden'>"
+            "Visible invalid flex calc</span> <span>Visible invalid label</span></p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible flex label\n"
+            "Visible grown flex Visible grow label\n"
+            "Visible grid label\n"
+            "Visible grid nested label\n"
+            "Visible flex auto label\n"
+            "Visible grid auto label\n"
+            "Visible invalid grid calc Visible invalid grid label\n"
+            "Visible calc basis label\n"
+            "Visible invalid flex calc Visible invalid label",
+        )
+        for sentinel in (
+            "Hidden flex basis child",
+            "Hidden flex basis long",
+            "Hidden grid track zero",
+            "Hidden grid nested",
+            "Hidden flex auto label",
+            "Hidden flex calc basis",
+        ):
+            self.assertNotIn(sentinel, result)
 
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (

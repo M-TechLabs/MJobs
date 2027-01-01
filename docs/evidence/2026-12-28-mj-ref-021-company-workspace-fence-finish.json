@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-021-COMPANY-WORKSPACE-FENCE-FINISH-20261228",
+  "recorded_at_utc": "2026-12-28T12:40:01Z",
+  "requirement_id": "MJ-REF-021",
+  "github_issue": 391,
+  "issue_title": "[MJ-REF-021] Company intelligence and advisor workspace with revision history",
+  "issue_state": "OPEN",
+  "result": "PARTIAL",
+  "scope": "Continuation of canonical PR #2367 from exact starting head cfa2a5bbbd1c673749ad950c634a696ceb62fb79 in the exclusive workspace H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish. Verified the requested protected base object c12568c809948de3e22c791e58b0e5cd004dda6f, live origin/main, and a clean merge projection before editing. Audited the existing company context refresh, verified alias binding, revision fencing, mounted routes, and generated-context panel checks. Found and fixed two actionable revision-fence gaps in source commit 23ebcc326c89b5bc194d66a782d6738741397010: refresh now rechecks verified company name/alias binding inside its write transaction so a company rename or shared-alias change during fetch/summarization rejects with COMPANY_CONTEXT_SUMMARY_INVALID without writing, and restore idempotency replay now requires the caller's exact expected_profile_version so cross-version replay raises COMPANY_CONTEXT_REQUEST_CONFLICT with rows unchanged. All five supported MJ-REF-021 company-workspace criteria remain PASS_LOCAL_SYNTHETIC on the tested source commit using synthetic sources only; overall MJ-REF-021 remains PARTIAL because independent non-author review on the changed head, PostgreSQL/Redis connected readback, live-deployment acceptance, and owner admission remain NOT_RUN.",
+  "reconciled_live_state": {
+    "starting_head": "cfa2a5bbbd1c673749ad950c634a696ceb62fb79",
+    "protected_base_requested": "c12568c809948de3e22c791e58b0e5cd004dda6f",
+    "live_origin_main_at_start_check": "c12568c809948de3e22c791e58b0e5cd004dda6f",
+    "live_origin_main_before_publication": "8cdb6f40857610f7ea06def7b647aec585210f02",
+    "live_main_advanced_during_work": "origin/main merged PR #2363 after the initial c12568c809948de3e22c791e58b0e5cd004dda6f verification; c12568c809948de3e22c791e58b0e5cd004dda6f remains present and is an ancestor of 8cdb6f40857610f7ea06def7b647aec585210f02.",
+    "protected_base_still_present": true,
+    "base_is_ancestor_of_live_main": true,
+    "merge_base": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "merge_projection_at_source_head_against_live_origin_main": {
+      "command": "git merge-tree --write-tree --no-messages origin/main HEAD",
+      "live_main": "8cdb6f40857610f7ea06def7b647aec585210f02",
+      "head": "23ebcc326c89b5bc194d66a782d6738741397010",
+      "tree": "94fa5b139f26f0c919e7761a8619949c2e73c294",
+      "exit_code": 0,
+      "clean": true
+    },
+    "pr": 2367,
+    "pr_branch": "MulattoTech/dsh-0445-391-finish",
+    "pr_head_before_update": "cfa2a5bbbd1c673749ad950c634a696ceb62fb79",
+    "pr_state": "OPEN, ready, Refs #391 only, no Closes"
+  },
+  "actionable_gaps_and_fixes": [
+    {
+      "gap": "refresh_company_context validated company name/alias binding before source fetch and summarization, but its write transaction did not recheck it. A company rename or a verified alias becoming shared during fetch/summarization therefore persisted a PENDING revision with company_name_bound=false that could never be approved.",
+      "fix": "services/company_discovery/company_context_refresh.py: refresh_company_context now calls _company_name_bound inside the locked write transaction after source, profile, replay, and revision checks; a failed current binding raises COMPANY_CONTEXT_SUMMARY_INVALID before any row is written.",
+      "regression": "tests/integration/test_company_context_refresh.py::CompanyContextRefreshTests::test_company_rename_during_generation_rejects_without_writing and test_shared_verified_alias_during_generation_rejects_without_writing"
+    },
+    {
+      "gap": "restore_generated_company_context idempotency replay compared prior profile_version only with the archived revision, ignoring the caller's expected_profile_version. Replaying the same request_id under a newer active profile version returned the old-version revision as replayed instead of raising a request conflict.",
+      "fix": "services/company_discovery/company_context_refresh.py: restore replay now requires prior.profile_version == expected_profile_version in addition to matching the archived target, so a cross-version replay raises COMPANY_CONTEXT_REQUEST_CONFLICT and leaves all rows unchanged.",
+      "regression": "tests/integration/test_company_context_refresh.py::CompanyContextRefreshTests::test_restore_replay_rejects_a_different_profile_version"
+    }
+  ],
+  "criteria_coverage": "All five supported MJ-REF-021 acceptance criteria remain PASS_LOCAL_SYNTHETIC on exact source commit 23ebcc326c89b5bc194d66a782d6738741397010 with synthetic sources only; no canonical acceptance matrix was changed and issue #391 remains OPEN/PARTIAL pending owner admission and remaining gates.",
+  "tested_revision": {
+    "source_commit": "23ebcc326c89b5bc194d66a782d6738741397010",
+    "tested_commit": "23ebcc326c89b5bc194d66a782d6738741397010",
+    "evidence_only_commit_on_top": true,
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish",
+    "branch": "MulattoTech/dsh-0505-2367-finish",
+    "owned_changed_files": [
+      "services/company_discovery/company_context_refresh.py",
+      "tests/integration/test_company_context_refresh.py"
+    ],
+    "web_assets_unchanged_since": "cfa2a5bbbd1c673749ad950c634a696ceb62fb79"
+  },
+  "executed_validation": {
+    "resource_gate": "Targeted test/build/validator runs were preceded by memory checks with at least 8 GiB free physical memory and no more than 90 percent committed: recorded pairs freeGB/committedPct were 12.5/87, 19.37/79, 18.45/74.5, 19.63/72.9, and 19.27/73.3. No Docker fixture, WSL action, nested worker, or desktop UI was started.",
+    "commands": [
+      {
+        "command": "pytest -q tests/integration/test_company_context_refresh.py -k \"rename_during_generation or shared_verified_alias_during_generation or restore_replay_rejects\" (pre-fix red run)",
+        "result": "EXPECTED_RED",
+        "details": "3 failed, 22 deselected; all three new regressions failed before the fix."
+      },
+      {
+        "command": "pytest -q tests/integration/test_company_context_refresh.py -k \"rename_during_generation or shared_verified_alias_during_generation or restore_replay_rejects\" (post-fix)",
+        "result": "PASS",
+        "details": "3 passed, 22 deselected in 3.11s."
+      },
+      {
+        "command": "H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish -ExpectedHead 23ebcc326c89b5bc194d66a782d6738741397010",
+        "result": "PASS",
+        "details": "Lock-matched isolated Python 3.12.10 venv and pip check passed on exact head 23ebcc326c89b5bc194d66a782d6738741397010."
+      },
+      {
+        "command": "pytest -q -rs -p no:cacheprovider tests/integration/test_company_context_refresh.py tests/integration/test_company_context_refresh_mount.py tests/integration/test_advisor_company_report.py tests/integration/test_company_context.py tests/integration/test_company_workspace.py",
+        "gate": {"free_physical_gb": 12.5, "committed_percent": 87},
+        "result": "PASS",
+        "details": "76 passed, 19 subtests passed in 116.60s on exact head 23ebcc326c89b5bc194d66a782d6738741397010; 0 failed, 0 skipped."
+      },
+      {
+        "command": "pytest -q -rs -p no:cacheprovider tests/unit/test_company_context_refresh_origin.py tests/unit/test_company_summary_support_101.py tests/unit/test_employer_statement_391.py tests/unit/test_company_claim_sources.py tests/integration/test_company_context_documents.py tests/integration/test_company_claim_line_breaks.py tests/integration/test_cover_letter_preview_api.py tests/integration/test_reviewed_cover_letter_prepare_binding.py",
+        "gate": {"free_physical_gb": 19.37, "committed_percent": 79},
+        "result": "PASS",
+        "details": "121 passed, 1 skipped, 1008 subtests passed in 158.93s on exact head 23ebcc326c89b5bc194d66a782d6738741397010; the skip is the existing POSIX-only descriptor-relative open test in test_reviewed_cover_letter_prepare_binding.py, reported as skipped and not passed."
+      },
+      {
+        "command": "npx vitest run src/company-generated-context.test.tsx src/company-intelligence-workspace.test.tsx src/company-advisor-report.test.tsx src/company-context-history.test.tsx --maxWorkers=1",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 18.45, "committed_percent": 74.5},
+        "result": "PASS",
+        "details": "4 test files passed; 61 tests passed (44 in company-generated-context.test.tsx), 0 failed, 0 skipped. Locked node_modules and unchanged package-lock.json/package.json were used; no install was run."
+      },
+      {
+        "command": "npm run build && npm run lint",
+        "workdir": "apps/web",
+        "gate": {"free_physical_gb": 19.63, "committed_percent": 72.9},
+        "result": "PASS",
+        "details": "tsc --noEmit and locked Vite 8.4.4 production build succeeded with 253 modules; existing >500 kB chunk advisory only. Frontend lint PASS (515 files)."
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check; python -m tools.verification.commit_provenance --commit 23ebcc326c89b5bc194d66a782d6738741397010",
+        "gate": {"free_physical_gb": 19.27, "committed_percent": 73.3},
+        "result": "PASS",
+        "details": "Catalogue validation PASS; progress journal validation PASS; progress dashboard CURRENT; git diff --check PASS; commit provenance complete for 2 source files."
+      },
+      {
+        "command": "PostgreSQL/Redis connected readback",
+        "result": "NOT_RUN",
+        "details": "No named fixture lease, isolated PostgreSQL/Redis target, or authorized durable-store window was provided; no fixture or container was started."
+      },
+      {
+        "command": "Independent non-author review GO on exact changed head; hosted CI / required and PR CI secret scan; real live-deployment acceptance; owner admission; full suite",
+        "result": "NOT_RUN",
+        "details": "Candidate bytes changed in source commit 23ebcc326c89b5bc194d66a782d6738741397010, so prior review cannot be reused and another independent non-author review GO is required on the exact published head. Hosted CI and the normal PR CI secret-scan path are observed only after non-force publication; no audit label, merge queue action, manual rerun, local gitleaks binary, or live deployment was used. Issue #391 remains OPEN/PARTIAL under the owner decision of 2026-12-24."
+      }
+    ]
+  },
+  "remaining_gates": {
+    "independent_review_of_new_head": "NOT_RUN - source commit 23ebcc326c89b5bc194d66a782d6738741397010 plus the evidence-only commit on top changed candidate bytes; independent non-author GO is required on the exact published head.",
+    "hosted_ci_required_and_secret_scan": "NOT_RUN - normal non-force PR branch update triggers hosted CI / required and the CI secret-scan path on the final exact head; no audit label, queue action, or manual rerun is permitted.",
+    "postgres_redis_connected_acceptance": "NOT_RUN - no named lease or isolated targets authorized; PostgreSQL/Redis readback remains unverified locally.",
+    "live_deployment_acceptance": "NOT_RUN - no deployment window or production change authorized; loopback synthetic tests are not deployment acceptance.",
+    "owner_admission": "NOT_RUN - owner decision 2026-12-24 keeps issue #391 open after 1.0 pending owner access/credentials; canonical matrices remain PARTIAL.",
+    "full_suite": "NOT_RUN - policy forbids full local suites in this task."
+  },
+  "guardrails": {
+    "synthetic_only": true,
+    "no_real_provider_calls_or_external_submission": true,
+    "no_secrets_or_settings_changes": true,
+    "no_desktop_window_or_dialog": true,
+    "owned_paths_only": [
+      "services/company_discovery/company_context_refresh.py",
+      "tests/integration/test_company_context_refresh.py",
+      "docs/evidence/2026-12-28-mj-ref-021-company-workspace-fence-finish.json",
+      "planning/agent_handoffs/task_4196942d6461.json"
+    ],
+    "untouched": [
+      "#465 Application Kit paths and PR #2350",
+      "held shared UI paths and prior held 391 branches/worktrees",
+      "canonical planning/acceptance matrices",
+      "legacy C:/Tools/Diagnostics and old evidence folders"
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-2205-DISJOINT-RESHAPE-20261228",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "pr": 2350,
+  "recorded_at_utc": "2026-12-28T19:47:22Z",
+  "prior_head": "6b3bfbaea9dfb09ee7a32cc1c4cadfdc3bc649c6",
+  "prior_head_tree": "2103a95af2f31853958b7d5f4475b19af91d167b",
+  "live_protected_main_observed": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+  "merge_base": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "prior_head_merge_projection_tree": "e85fb629d249183684b0b857abe77db338b0baae",
+  "held_pr_2205": {
+    "state": "OPEN draft held",
+    "head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+    "merge_base": "02cfbbf46e6c8a5c927a4c238925e55d6155051b",
+    "owner": "@MulattoTech (PR #2205 author; no assignee; held draft)",
+    "path": "services/applications/kit_manifest.py",
+    "change": "Adds a profile: dict parameter to _draft_answers_artifact and passes profile=profile at the _build_manifest_on_connection call site. PR #2205 head and all #2205 paths remain untouched by this reshape."
+  },
+  "overlap_analysis": {
+    "before": "On prior head 6b3bfbaea, PR #2350 rewrote the three-line draft-answers call site (base lines 133-135: `if answer_export is not None:` / `artifacts[\"draft_answers\"] = _draft_answers_artifact(` / `answer_export, profile_id=profile_id, job_id=application[\"job_id\"])`) inside _build_manifest_on_connection. PR #2205 edits the same lines to pass profile=profile. A 3-way merge of prior head 6b3bfbaea and held #2205 head 8d18b4e (merge base 02cfbbf) conflicted only in services/applications/kit_manifest.py at that call site.",
+    "reshape": "PR #2350 now leaves the three-line `if answer_export is not None:` / `_draft_answers_artifact(...)` call site byte-identical to live main and leaves the _draft_answers_artifact signature and body unchanged. Answer-export digest gating and draft-answers failure handling now run before the active-document loop (setting answer_export to None after recording any failure); archived artifact-name missing marking also runs before the active-document loop with the same guard and the active binding loop's existing generation_failures.pop(name, None) clearing an archived placeholder when a valid active replacement binds. Final manifest artifacts, generation_failures entries, manifest identity, persisted readback/history and all other kit behavior are unchanged.",
+    "after": "git merge-file -p (reshaped worktree file, base 02cfbbf file, held #2205 8d18b4e file) exited 0 with no conflict markers; the merged file compiles (py_compile exit 0) and contains #2205's `profile=profile` call site and `profile: dict` signature alongside this PR's archive-aware gating. Because a commit cannot contain its own SHA, the reshape commit head/tree and fresh merge projections against live main and held #2205 head are reported in the PR #2350 body and worker handoff."
+  },
+  "behavior_preserved": [
+    "Active replacement document selection and immutable historical manifest/readback behavior unchanged.",
+    "Valid answer-export TXT digest gating (ANSWER_EXPORT_DIGEST_INVALID on missing/malformed/unsupported digest), exclusion of archived/failed draft answers (ARCHIVED answer export becomes DOCUMENT_ARCHIVED missing entry when no active export exists), and archived required artifact names becoming DOCUMENT_ARCHIVED missing entries only when no active binding or recorded failure explains the name are preserved.",
+    "Expected-manifest/profile-version fences, reviewed-answer idempotency, partial repair/regeneration, follow-up refusal and all other #465 Application Kit behavior unchanged."
+  ],
+  "tests_on_reshape_worktree": [
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_binding_integrity_465.py tests/unit/test_application_kit_body_lineage_465.py tests/unit/test_application_kit_durable_paths_465.py tests/unit/test_application_kit_generation_465.py tests/unit/test_application_kit_generation_rejection_465.py tests/unit/test_application_kit_historical_recovery_465.py tests/unit/test_application_kit_manifest_465.py tests/unit/test_application_kit_manifest_route_465.py tests/unit/test_application_kit_reopen_465.py tests/unit/test_application_kit_reviewed_answer_binding_465.py",
+      "result": "71 passed in 94.28s"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_application_state_machine_137.py tests/unit/test_application_state_contract.py tests/integration/test_application_preview.py",
+      "result": "37 passed, 620 subtests passed in 14.07s"
+    },
+    {
+      "command": "git merge-file -p (worktree services/applications/kit_manifest.py, base 02cfbbf, held #2205 8d18b4e) + .venv/Scripts/python.exe -m py_compile merged",
+      "result": "merge-file exit 0 (clean, no conflict markers); py_compile exit 0"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS (exit 0)"
+    }
+  ],
+  "not_rerun_on_reshape_head": {
+    "web_vitest_and_build": "NOT_RUN: no apps/web file changed by this backend-only reshape; prior head 6b3bfbaea had 6 files / 69 tests passed and build PASS on identical web source.",
+    "mounted_headless_chromium": "NOT_RUN on reshape head; prior source-bound evidence on 2026-12-27 tree 02ad5a016393ca4027dcb899969ca8e85e118c0c (12 passed) is not restated as exact reshape-head evidence.",
+    "guarded_disposable_postgresql_17": "NOT_RUN on reshape head; prior source-bound evidence on 2026-12-27 tree 02ad5a016393ca4027dcb899969ca8e85e118c0c (9 passed, 6 subtests) is not restated as exact reshape-head evidence; heavy fixtures require campaign slot lease and current free-RAM rules.",
+    "full_local_suites_redis_rq_live_provider_ats_deployment": "NOT_RUN; out of targeted scope; real external application submission remains OFF."
+  },
+  "remaining_gates": [
+    "PR #2205 held-path clearance/confirmation remains with Lead/integration owner and PR #2205 owner (@MulattoTech): no #2205 head/path was modified and no clearance is claimed by this worker; the reshaped #2350 diff is now textually disjoint from #2205 in services/applications/kit_manifest.py and verified conflict-free in 3-way merge while preserving both sides.",
+    "Hosted CI / required green on the exact reshape head; inherited #004 teardown failure remains until PR #2376 lands or otherwise clears; CI is not manually rerun.",
+    "Fresh independent non-author review GO on the exact reshape head; earlier review/NO-GO does not cover changed bytes.",
+    "audit-go label, queue/auto-merge, merge and issue #465 closure remain with Lead/integration owner; PR body stays Refs #465 only.",
+    "Preserved named holds #2299, #2269, #2019, #2205 and parked #2249 at observed heads; held paths apps/web/src/main.tsx and services/applications/mock_adapter.py untouched; external submission OFF."
+  ]
+}

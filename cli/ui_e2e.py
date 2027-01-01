@@ -24,7 +24,7 @@ from reportlab.pdfgen import canvas
 
 from cli.live_feedback import capture_redacted_screenshot
 from cli.acceptance_audit import application_audit_trace
-from cli.compose_recovery import collect_persisted_job_inventory
+from cli.compose_recovery import collect_persisted_job_inventory, _response_json
 from cli import local_persistence_acceptance as persistence
 from cli.ui_navigation import navigate_to_tab
 from cli.ui_e2e_jobs_journey import (
@@ -732,7 +732,7 @@ def request_local_json(request_context, method, base_url, path, *, sleep=time.sl
             sleep(0.1)
             continue
         assert response.ok, (path, response.status)
-        return response.json()
+        return _response_json(response)
     raise AssertionError("unreachable local JSON retry state")
 
 
@@ -892,7 +892,7 @@ def reload_saved_it_search_readback(page, base_url, navigate, *, profile_id, sav
         return None
 
     try:
-        payload = response.json()
+        payload = _response_json(response)
     except ValueError:
         return None
     rows = payload.get("search_profiles") if isinstance(payload, dict) else None
@@ -940,7 +940,7 @@ def create_fixture_us_remote_search(put, request, profile_id):
         "remote_regions": ["US"],
         "scheduler": scheduler,
     })
-    assert response.ok and response.json().get("id") == search_id, (
+    assert response.ok and _response_json(response).get("id") == search_id, (
         "Step 16 search save did not return the fresh search ID")
     saved = request("/search-profiles/" + search_id)
     criteria = saved.get("criteria") or {}
@@ -1152,7 +1152,8 @@ def _onboarding_preflight(base_url):
         health.raise_for_status()
         readiness = client.get("/readiness")
         readiness.raise_for_status()
-    validate_onboarding_preflight(settings.json(), health.json(), readiness.json())
+    validate_onboarding_preflight(_response_json(settings), _response_json(health),
+                                  _response_json(readiness))
 
 
 def wait_for_ui_action_idle(page, button_name, *, timeout=None):
@@ -1311,7 +1312,7 @@ def observe_employer_verification_opt_in(page, get_json, save_profile, profile_i
             or incoming != {"version": 1, "mode": "GREENHOUSE_RECIPROCAL_V1", "activation_id": None}
             or type(incoming["version"]) is not int):
         raise ValueError("Normal UI opt-in did not use the current version and an absent client activation")
-    after, acknowledgement = get_json("/profiles/" + profile_id), response.json()
+    after, acknowledgement = get_json("/profiles/" + profile_id), _response_json(response)
     policy = verification_policy_snapshot(after)
     if (not isinstance(after, dict) or not isinstance(acknowledgement, dict)
             or acknowledgement.get("id") != profile_id
@@ -1481,7 +1482,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
 
     def operation_lineage(response, step, *, operation_kind):
         assert response.status == 202, response.text()
-        payload = response.json()
+        payload = _response_json(response)
         operation_id = payload.get("operation_id")
         post_data = response.request.post_data_json or {}
         request_id = post_data.get("request_id")
@@ -1581,7 +1582,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 return request_local_json(context.request, "GET", base_url, path)
             response = context.request.get(base_url + path)
             assert response.ok, (path, response.status)
-            return response.json()
+            return _response_json(response)
 
         def download_document(document_id, format):
             path = f"/profiles/{profile_id}/documents/{document_id}/{format}"
@@ -1696,7 +1697,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                             and urlsplit(response.url).path == "/profiles") as profile_saved:
                         save_profile()
                     assert profile_saved.value.status == 200, profile_saved.value.text()
-                    profile_id = profile_saved.value.json()["id"]
+                    profile_id = _response_json(profile_saved.value)["id"]
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
                     assert profile_id and not profile_id.startswith("demo-")
                     profile = request("/profiles/" + profile_id)
@@ -1755,7 +1756,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                             and urlsplit(response.url).path == resumes_path) as stored:
                         page.get_by_role("button", name="Store resume", exact=True).click()
                     assert stored.value.status == 201
-                    row = stored.value.json()
+                    row = _response_json(stored.value)
                     expect(resume_row_for(row)).to_be_visible()
                     expect(page.get_by_label("Choose a resume (up to 10 MiB)")).to_be_enabled()
                     uploaded[format] = (row, filename, data)
@@ -1789,7 +1790,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                         and urlsplit(response.url).path == extract_path) as started:
                     resume_row_for(pdf).get_by_role("button", name="Extract and review", exact=True).click()
                 assert started.value.status == 202
-                operation_id = started.value.json()["operation_id"]
+                operation_id = _response_json(started.value)["operation_id"]
                 assert _SAFE_OPERATION_ID.fullmatch(operation_id)
                 review = page.get_by_role("region", name="Resume extraction review")
                 expect(review).to_be_visible()
@@ -2020,7 +2021,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     assert response.status == 202, response.text()
                     discovery_request = response.request.post_data_json
                     assert discovery_request["search_profile_id"] == search["id"]
-                    operation_id = response.json()["operation_id"]
+                    operation_id = _response_json(response)["operation_id"]
                     deadline = time.monotonic() + 120
                     while time.monotonic() < deadline:
                         operation = request("/operations/" + operation_id)
@@ -2407,7 +2408,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                             and urlsplit(response.url).path == fact_path) as rejected:
                         rejection_button.click()
                     assert rejected.value.status == 200, rejected.value.text()
-                    receipt = rejected.value.json()
+                    receipt = _response_json(rejected.value)
                     assert receipt["profile_id"] == profile_id
                     assert receipt["fact_id"] == fact["fact_id"]
                     assert receipt["decision"] == "REJECT"
@@ -2496,7 +2497,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             uploaded_response=context.request.post(base_url+'/profiles/'+profile_id+'/resumes', data=uploaded_original_text,
                 headers={'X-Filename':'comparison-base.txt','Content-Type':'text/plain'})
             assert uploaded_response.status==201, uploaded_response.text()
-            uploaded_original=uploaded_response.json()
+            uploaded_original=_response_json(uploaded_response)
             comparison.get_by_role('button',name='Refresh base resumes',exact=True).click()
             comparison.get_by_label('Base resume',exact=True).select_option('u:'+uploaded_original['revision_id'])
             comparison.get_by_role('button',name='Compare selected resumes',exact=True).click()
@@ -2555,7 +2556,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             }
             omission = {"fact_id": sql_fact_id, "kind": "skill", "text": "SQL"}
             comparison_receipt = generated_resume_omission_receipt(
-                compared.value.json(), base=base_document, tailored=selected_resume, omitted_fact=omission,
+                _response_json(compared.value), base=base_document, tailored=selected_resume, omitted_fact=omission,
                 profile_id=profile_id, application_id=identifier, job_id=application["job_id"])
             result = comparison.get_by_role("region", name="Resume comparison result", exact=True)
             expect(result.get_by_role("heading", name="Generated base · v2", exact=True)).to_be_visible()
@@ -2849,7 +2850,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                         editor, rejected_again = reject_pending_fact_in_profile(fact)
                         if rejected_again.status == 409:
                             assert is_fact_rejection_version_conflict(
-                                rejected_again.status, rejected_again.json())
+                                rejected_again.status, _response_json(rejected_again))
                             stale_alert = page.get_by_role("alert").filter(
                                 has_text="Fact review belongs to a different profile version. Reload before reviewing.")
                             expect(stale_alert).to_be_visible()
@@ -2867,8 +2868,8 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                                 reload_button.click()
                             assert current_profile_response.value.status == 200
                             assert current_reviews_response.value.status == 200
-                            current_profile = current_profile_response.value.json()
-                            current_reviews = current_reviews_response.value.json()
+                            current_profile = _response_json(current_profile_response.value)
+                            current_reviews = _response_json(current_reviews_response.value)
                             assert current_profile["id"] == profile_id
                             assert current_profile["version"] == latest_profile["version"]
                             assert current_reviews["profile_id"] == profile_id
@@ -3261,7 +3262,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 journal.begin("Submit to local mock")
                 page.get_by_role("button", name="Submit to local mock", exact=True).click()
             assert admission.value.status == 202
-            admitted = admission.value.json()
+            admitted = _response_json(admission.value)
             if acceptance_run_id is not None and onboarding:
                 final_lineage, admitted_operation = operation_lineage(
                     admission.value, 49, operation_kind="APPLY_MOCK")
@@ -3358,7 +3359,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             assert intent['submit'] is True
             repeated_response = context.request.post(base_url + "/profiles/" + profile_id + "/applications/" + identifier + "/mock-run", data={"submit": True, "request_id": intent['requestId']})
             assert repeated_response.status == 202
-            repeated = repeated_response.json()
+            repeated = _response_json(repeated_response)
             assert repeated["state"] == "COMPLETED"
             assert repeated['replayed'] is True
             assert request("/profiles/" + profile_id + "/applications/" + identifier)["confirmation"] == confirmed["confirmation"]
@@ -3401,7 +3402,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                         and urlsplit(response.url).path == tracking_path) as tracking_saved:
                     tracking_ui.get_by_role("button", name="Update status", exact=True).click()
                 assert tracking_saved.value.status == 200
-                tracking_before_reload = tracking_saved.value.json()
+                tracking_before_reload = _response_json(tracking_saved.value)
                 tracking_readback = request(
                     f"/profiles/{profile_id}/applications/{identifier}/tracking")
                 assert tracking_readback["status"] == "READY"
@@ -3445,7 +3446,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                         response.request.method == "GET" and response.url == base_url + audit_path) as loaded_audit:
                     navigation("Activity")
                 assert loaded_audit.value.ok
-                audit_history = loaded_audit.value.json()
+                audit_history = _response_json(loaded_audit.value)
                 scoped_audit_events = [event for event in audit_history["events"]
                                        if event.get("application_id") == identifier]
                 audit_ui = page.get_by_role("region", name="Audit history", exact=True)

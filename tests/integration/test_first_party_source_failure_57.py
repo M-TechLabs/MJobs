@@ -744,7 +744,17 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
         with self.store.engine.connect() as connection:
             row = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == operation["id"])).mappings().one())
+            receipts = [dict(audit) for audit in connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["discovery_operation_id"].as_string() == operation["id"],
+            )).mappings()]
         self.assertEqual(row["state"], "COMPLETED")
+        self.assertIsNone(self.bound["identity_authorization"])
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(
+            receipts[0]["payload"]["discovery_method"], "VERIFIED_OFFICIAL_ATS_BOARD",
+        )
+        self.assertTrue(receipts[0]["payload"]["independent_verification"])
         after = self._collector()
         self.assertEqual(after["health_status"], "HEALTHY")
         self.assertEqual(after["consecutive_failures"], 0)
