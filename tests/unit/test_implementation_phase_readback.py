@@ -131,6 +131,12 @@ class PhaseReadbackCliTests(unittest.TestCase):
         (self.root / "cacheonly").mkdir()
         (self.root / "cacheonly" / "__pycache__").mkdir()
         (self.root / "cacheonly" / "__pycache__" / "cache.pyc").write_bytes(b"\x00")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "fixture@example.invalid"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Fixture"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.root, check=True)
+        self.fixture_commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
         self.write_ledger(base_ledger())
 
     def write_ledger(self, ledger: object) -> None:
@@ -435,7 +441,7 @@ class PhaseReadbackCliTests(unittest.TestCase):
                 lambda d: d["evidence_bindings"].__setitem__(
                     0, {"path": "src/ok.py"}
                 ),
-                "evidence_bindings[0] fields must be exactly path, sha256",
+                "evidence_bindings[0] fields must be exactly path, sha256, commit for directories or path, sha256 for files",
             ),
         }
         for name, (mutate, expected) in cases.items():
@@ -1058,7 +1064,7 @@ class PhaseReadbackCliTests(unittest.TestCase):
             lambda d: d["evidence_bindings"][0].update(path="gone.py"),
             "evidence path does not exist: gone.py",
         )
-        # Directory evidence is bound to its deterministic manifest digest.
+        # Directory evidence must be bound to an ancestor commit, not the live tree.
         directory_digest = hashlib.sha256(
             b"child.txt\0" + hashlib.sha256(b"child\n").hexdigest().encode() + b"\n"
         ).hexdigest()
@@ -1068,7 +1074,7 @@ class PhaseReadbackCliTests(unittest.TestCase):
             ledger["evidence_bindings"] = [
                 row for row in ledger["evidence_bindings"] if row["path"] != "dir/child.txt"
             ]
-            ledger["evidence_bindings"].append({"path": "dir", "sha256": directory_digest})
+            ledger["evidence_bindings"].append({"path": "dir", "sha256": directory_digest, "commit": self.fixture_commit})
 
         ledger = base_ledger()
         directory_ledger(ledger)
@@ -1076,9 +1082,20 @@ class PhaseReadbackCliTests(unittest.TestCase):
         valid = self.run_cli("--check", root=self.root)
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
         (self.root / "dir" / "changed.txt").write_bytes(b"changed\n")
-        stale_directory = self.run_cli("--check", root=self.root)
-        self.assertEqual(stale_directory.returncode, 1, stale_directory.stdout + stale_directory.stderr)
-        self.assertIn("evidence is stale: dir", stale_directory.stdout)
+        unchanged_snapshot = self.run_cli("--check", root=self.root)
+        self.assertEqual(unchanged_snapshot.returncode, 0, unchanged_snapshot.stdout + unchanged_snapshot.stderr)
+        wrong_digest = deepcopy(ledger)
+        wrong_digest["evidence_bindings"][-1]["sha256"] = "0" * 64
+        self.write_ledger(wrong_digest)
+        rejected_digest = self.run_cli("--check", root=self.root)
+        self.assertEqual(rejected_digest.returncode, 1, rejected_digest.stdout + rejected_digest.stderr)
+        self.assertIn("evidence is stale: dir", rejected_digest.stdout)
+        unreadable = deepcopy(ledger)
+        unreadable["evidence_bindings"][-1]["commit"] = "f" * 40
+        self.write_ledger(unreadable)
+        rejected_commit = self.run_cli("--check", root=self.root)
+        self.assertEqual(rejected_commit.returncode, 1, rejected_commit.stdout + rejected_commit.stderr)
+        self.assertIn("directory binding commit is unreadable", rejected_commit.stdout)
 
     def test_evidence_bindings_are_checkout_eol_independent(self) -> None:
         # A Windows autocrlf checkout has CRLF text while the repository blob

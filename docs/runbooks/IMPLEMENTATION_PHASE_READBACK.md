@@ -62,10 +62,13 @@ reordered or invented criteria fail closed.
   canonical bytes: text files have CRLF normalized to LF so a Windows
   `core.autocrlf` checkout and a Linux CI checkout validate the same ledger,
   while files containing NUL bytes are hashed byte-for-byte. A directory binding
-  is the SHA-256 of the deterministic directory-walk manifest (each directory's
-  own sorted filenames first, then subdirectories in sorted name order
-  recursively, as relative-path NUL per-file canonical SHA-256 newline
-  entries), excluding transient hidden and cache entries. The local
+  also records a full commit SHA that must be readable and an ancestor of HEAD;
+  its SHA-256 covers the deterministic manifest of files under that directory
+  as stored in that recorded commit, excluding transient hidden and cache
+  entries. Directory bindings describe the recorded commit snapshot, so later
+  unrelated additions or edits in the live directory do not make them stale.
+  Any evidence file added or changed by this PR must have its own live file
+  binding. The local
   evidence consumer rejects stale, unbound, orphan, duplicate or malformed
   evidence before deriving any disposition.
 - Optional `protected_receipts` entries bind a receipt by exact SHA-256,

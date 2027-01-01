@@ -21,6 +21,9 @@ import json
 import math
 import os
 import re
+import subprocess
+import tarfile
+import io
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -58,6 +61,7 @@ DEPENDENCY_KEYS = frozenset({"issue", "requirement", "state", "affects"})
 CHECK_KEYS = frozenset({"command", "result"})
 RECEIPT_KEYS = frozenset({"path", "sha256", "evidence_id"})
 EVIDENCE_BINDING_KEYS = frozenset({"path", "sha256"})
+DIRECTORY_BINDING_KEYS = frozenset({"path", "sha256", "commit"})
 DIRECTORY_DIGEST_IGNORED_NAMES = frozenset({
     "__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     "node_modules", "dist", "build", "coverage",
@@ -232,6 +236,45 @@ def _evidence_digest(root: Path, entry: str) -> tuple[str | None, str | None]:
         return hashlib.sha256("".join(entries).encode("utf-8")).hexdigest(), None
     except OSError:
         return None, f"evidence path is unreadable: {entry}"
+
+
+def _committed_directory_digest(root: Path, entry: str, commit: str) -> tuple[str | None, str | None]:
+    """Hash the deterministic directory manifest from an ancestor Git commit."""
+    if not isinstance(commit, str) or not HEX40.fullmatch(commit):
+        return None, "directory binding commit must be a full lowercase commit SHA"
+    try:
+        subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=root,
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"],
+                                  cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if ancestor.returncode != 0:
+            return None, "directory binding commit is not an ancestor of HEAD"
+        result = subprocess.run(["git", "archive", "--format=tar", commit, entry],
+                                cwd=root, check=True, capture_output=True)
+        prefix = entry.rstrip("/") + "/"
+        entries: list[str] = []
+        with tarfile.open(fileobj=io.BytesIO(result.stdout), mode="r:") as archive:
+            members = archive.getmembers()
+            for member in members:
+                if not member.isfile():
+                    continue
+                path = member.name.replace("\\", "/")
+                if not path.startswith(prefix):
+                    continue
+                relative = path[len(prefix):]
+                if any(part.startswith(".") or part in DIRECTORY_DIGEST_IGNORED_NAMES for part in PurePosixPath(relative).parts) or relative.endswith(DIRECTORY_DIGEST_IGNORED_SUFFIXES):
+                    continue
+                stream = archive.extractfile(member)
+                if stream is None:
+                    return None, f"directory binding commit is unreadable: {commit}"
+                blob = stream.read()
+                digest = hashlib.sha256(_canonical_evidence_bytes(blob)).hexdigest()
+                entries.append(f"{relative}\0{digest}\n")
+        if not entries:
+            return None, f"evidence directory is empty: {entry}"
+        return hashlib.sha256("".join(sorted(entries)).encode("utf-8")).hexdigest(), None
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        return None, f"directory binding commit is unreadable: {commit}"
 
 
 def _validate_string_list(
@@ -454,8 +497,10 @@ def _validate_evidence_bindings(
     invalid_paths: set[str] = set()
     for index, row in enumerate(value):
         label = f"evidence_bindings[{index}]"
-        if not isinstance(row, dict) or set(row) != EVIDENCE_BINDING_KEYS:
-            errors.append(f"{label} fields must be exactly path, sha256")
+        is_directory = isinstance(row, dict) and "commit" in row
+        expected_keys = DIRECTORY_BINDING_KEYS if is_directory else EVIDENCE_BINDING_KEYS
+        if not isinstance(row, dict) or set(row) != expected_keys:
+            errors.append(f"{label} fields must be exactly path, sha256, commit for directories or path, sha256 for files")
             if isinstance(row, dict) and isinstance(row.get("path"), str):
                 invalid_paths.add(row["path"])
             continue
@@ -480,14 +525,20 @@ def _validate_evidence_bindings(
             if isinstance(path, str):
                 invalid_paths.add(path)
         elif path_ok:
-            actual, digest_problem = _evidence_digest(root, path)
+            if is_directory:
+                actual, digest_problem = _committed_directory_digest(root, path, row.get("commit"))
+            else:
+                actual, digest_problem = _evidence_digest(root, path)
             if digest_problem:
                 errors.append(f"{label}.{digest_problem}")
                 invalid_paths.add(path)
             elif actual != digest:
                 errors.append(f"{label} evidence is stale: {path}")
                 invalid_paths.add(path)
-        normalized.append({"path": path, "sha256": digest})
+        normalized_row = {"path": path, "sha256": digest}
+        if is_directory:
+            normalized_row["commit"] = row.get("commit")
+        normalized.append(normalized_row)
     return normalized, seen_paths, invalid_paths
 
 
