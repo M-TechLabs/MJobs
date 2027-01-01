@@ -6,6 +6,10 @@ from sqlalchemy import delete, insert, select
 
 from packages.persistence import models as m
 from packages.persistence.store import now
+from services.discovery.campaign_configuration import (
+    build_campaign_configuration,
+    validate_campaign_configuration,
+)
 from services.discovery.search_profiles import _clean_search_scheduler, save_search_profile
 from services.discovery.sources.collect import configure_source
 
@@ -27,7 +31,20 @@ _CRITERIA_KEYS = {
     "salary_unknown_allowed", "date_window", "date_start", "date_end", "clearance_levels",
     "exclude_clearance_required", "excluded_work_authorization_flags", "excluded_conditions",
     "max_travel_percent", "radius_miles", "radius_latitude", "radius_longitude", "job_filters",
+    "campaign_configuration",
 }
+
+
+def _editable_campaign_settings(configuration):
+    return {
+        "document_policy": configuration["document_policy"],
+        "automation_policy": {
+            "allow_scheduled_discovery": configuration[
+                "automation_policy"
+            ]["allow_scheduled_discovery"],
+        },
+        "limits": configuration["limits"],
+    }
 
 
 def export_settings(store, profile_id):
@@ -51,6 +68,21 @@ def export_settings(store, profile_id):
         {key: source[key] for key in _SOURCE_POLICY_KEYS} for source in sources.values()])}
     for row in rows:
         criteria = dict(row["criteria"] or {})
+        if "campaign_configuration" in criteria:
+            effective_criteria = {
+                key: value for key, value in criteria.items()
+                if key != "campaign_configuration"
+            }
+            try:
+                validate_campaign_configuration(
+                    criteria["campaign_configuration"],
+                    criteria=effective_criteria,
+                    source_ids=list(row["source_ids"] or []),
+                )
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "Stored saved search contains invalid campaign settings",
+                ) from None
         scheduler = criteria.pop("scheduler", None)
         if set(criteria) - _CRITERIA_KEYS:
             raise ValueError("Stored saved search contains unsupported settings")
@@ -227,10 +259,11 @@ def _validate_source_policies(policies):
         validator.engine.dispose()
 
 
-def _validate_searches_without_writes(store, profile_id, searches):
+def _validate_searches_without_writes(store, profile_id, searches, source_ids_by_name=None):
     """Reuse the existing saved-search validator against an isolated in-memory store."""
     from packages.persistence.store import Store
 
+    source_ids_by_name = source_ids_by_name or {}
     validator = Store("sqlite:///:memory:")
     try:
         validator.migrate()
@@ -240,13 +273,38 @@ def _validate_searches_without_writes(store, profile_id, searches):
             ))
         validated = []
         for search in searches:
+            source_ids = list(source_ids_by_name.get(search["name"].casefold(), []))
+            criteria = dict(search["criteria"])
+            campaign_configuration = criteria.get("campaign_configuration")
+            if "campaign_configuration" in criteria:
+                if not isinstance(campaign_configuration, dict):
+                    raise ValueError("Saved search criteria are invalid")
+                if ("configuration_version" in campaign_configuration
+                        or "schema_version" in campaign_configuration):
+                    effective_criteria = {
+                        key: value for key, value in criteria.items()
+                        if key != "campaign_configuration"
+                    }
+                    if "scheduler" in search:
+                        effective_criteria["scheduler"] = search["scheduler"]
+                    try:
+                        validated_configuration = validate_campaign_configuration(
+                            campaign_configuration,
+                            criteria=effective_criteria,
+                            source_ids=source_ids,
+                        )
+                    except (TypeError, ValueError):
+                        raise ValueError("Saved search criteria are invalid") from None
+                    criteria["campaign_configuration"] = _editable_campaign_settings(
+                        validated_configuration,
+                    )
             data = {
                 "id": uuid4().hex,
                 "profile_id": profile_id,
                 "name": search["name"],
                 "enabled": search["enabled"],
                 "source_ids": [],
-                **search["criteria"],
+                **criteria,
             }
             if "scheduler" in search:
                 data["scheduler"] = search["scheduler"]
@@ -260,8 +318,23 @@ def _validate_searches_without_writes(store, profile_id, searches):
             with validator.engine.connect() as connection:
                 row = connection.execute(select(m.search_profiles).where(
                     m.search_profiles.c.id == identifier)).mappings().one()
+            row_criteria = dict(row["criteria"])
+            if "campaign_configuration" in row_criteria:
+                stored_configuration = row_criteria["campaign_configuration"]
+                effective_criteria = {
+                    key: value for key, value in row_criteria.items()
+                    if key != "campaign_configuration"
+                }
+                try:
+                    row_criteria["campaign_configuration"] = build_campaign_configuration(
+                        effective_criteria,
+                        source_ids,
+                        settings=_editable_campaign_settings(stored_configuration),
+                    )
+                except (TypeError, ValueError):
+                    raise ValueError("Saved search criteria are invalid") from None
             validated.append({"id": uuid4().hex, "name": row["name"], "enabled": row["enabled"],
-                              "criteria": dict(row["criteria"]), "source_ids": []})
+                              "criteria": row_criteria, "source_ids": []})
         return validated
     finally:
         validator.engine.dispose()
@@ -270,7 +343,9 @@ def _validate_searches_without_writes(store, profile_id, searches):
 def import_settings(store, profile_id, payload):
     """Validate then atomically replace the target profile's allowlisted settings."""
     searches, source_ids_by_name, source_policies = _validate_envelope(payload)
-    clean_searches = _validate_searches_without_writes(store, profile_id, searches)
+    clean_searches = _validate_searches_without_writes(
+        store, profile_id, searches, source_ids_by_name,
+    )
     all_source_ids = {source_id for values in source_ids_by_name.values() for source_id in values}
     timestamp = now()
     for row in clean_searches:
@@ -284,6 +359,127 @@ def import_settings(store, profile_id, payload):
             m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
         if profile_exists is None:
             raise ValueError("Career profile does not exist")
+        # Keep durable campaign/history references attached to the same owned
+        # saved search when its name is replaced by import. Rows from another
+        # profile are never considered, and unmatched names still use new IDs.
+        existing_searches = [dict(row) for row in connection.execute(
+            select(m.search_profiles).where(
+                m.search_profiles.c.profile_id == profile_id,
+            ).order_by(m.search_profiles.c.id).with_for_update()).mappings()
+        ]
+        by_name = {row["name"]: row for row in existing_searches}
+        by_folded = {}
+        for row in existing_searches:
+            by_folded.setdefault(row["name"].casefold(), []).append(row)
+        assigned_ids = set()
+        unresolved = []
+        for row in clean_searches:
+            previous = by_name.get(row["name"])
+            if previous is None:
+                matches = by_folded.get(row["name"].casefold()) or []
+                if len(matches) == 1:
+                    previous = matches[0]
+            if previous is not None:
+                row["id"] = previous["id"]
+                row["created_at"] = previous["created_at"]
+                assigned_ids.add(previous["id"])
+            else:
+                unresolved.append(row)
+        if unresolved:
+            # A settings import can rename a campaign and later restore its old
+            # display name. Recover only previously owned identity for that
+            # exact name from durable import/run history so restored lineage
+            # stays attached without borrowing another campaign's pinned runs.
+            requested_names = {row["name"] for row in unresolved}
+            candidates = {name: [] for name in requested_names}
+
+            def remember_identity(name, identifier):
+                if (not isinstance(name, str) or name not in requested_names
+                        or not isinstance(identifier, str)
+                        or not identifier or len(identifier) > 128
+                        or identifier in candidates[name]):
+                    return
+                candidates[name].append(identifier)
+
+            for stored_payload in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action == "SETTINGS_IMPORTED",
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(200)).scalars():
+                if not isinstance(stored_payload, dict):
+                    continue
+                identities = stored_payload.get("owned_search_identities")
+                if not isinstance(identities, list) or len(identities) > 200:
+                    continue
+                for identity in identities:
+                    if isinstance(identity, dict):
+                        remember_identity(identity.get("name"), identity.get("id"))
+            for run_payload in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action.in_((
+                    "SEARCH_RUN_COMPLETED", "SEARCH_RUN_FAILED", "SEARCH_RUN_CANCELLED",
+                )),
+                m.audit.c.payload["campaign_snapshot"]["name"].as_string().in_(
+                    list(requested_names),
+                ),
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(200)).scalars():
+                snapshot = (
+                    run_payload.get("campaign_snapshot")
+                    if isinstance(run_payload, dict) else None
+                )
+                if isinstance(snapshot, dict):
+                    remember_identity(
+                        snapshot.get("name"),
+                        snapshot.get("id") or run_payload.get("campaign_id"),
+                    )
+            for operation_params in connection.execute(select(m.operations.c.params).where(
+                m.operations.c.kind == "DISCOVER",
+                m.operations.c.entity_id == profile_id,
+                m.operations.c.params["campaign_snapshot"]["name"].as_string().in_(
+                    list(requested_names),
+                ),
+            ).order_by(
+                m.operations.c.updated_at.desc(), m.operations.c.id.desc(),
+            ).limit(200)).scalars():
+                snapshot = (
+                    operation_params.get("campaign_snapshot")
+                    if isinstance(operation_params, dict) else None
+                )
+                if isinstance(snapshot, dict):
+                    remember_identity(snapshot.get("name"), snapshot.get("id"))
+
+            candidate_ids = {
+                identifier for identifiers in candidates.values() for identifier in identifiers
+            }
+            foreign_ids = set()
+            tombstoned_ids = set()
+            if candidate_ids:
+                foreign_ids = {
+                    identifier for identifier, owner in connection.execute(
+                        select(m.search_profiles.c.id, m.search_profiles.c.profile_id).where(
+                            m.search_profiles.c.id.in_(candidate_ids),
+                        )
+                    ) if owner != profile_id
+                }
+                # Never resurrect a deleted saved-search identity: deleting a
+                # profile writes a deletion tombstone and the saved-search API
+                # refuses any later reuse of that ID.
+                tombstoned_ids = set(connection.execute(
+                    select(m.audit.c.entity_id).where(
+                        m.audit.c.entity_id.in_(candidate_ids),
+                        m.audit.c.action == "SEARCH_PROFILE_DELETION_REQUESTED",
+                    )
+                ).scalars())
+            existing_by_id = {row["id"]: row for row in existing_searches}
+            for row in unresolved:
+                for identifier in candidates.get(row["name"], []):
+                    if (identifier in assigned_ids or identifier in foreign_ids
+                            or identifier in tombstoned_ids):
+                        continue
+                    row["id"] = identifier
+                    if identifier in existing_by_id:
+                        row["created_at"] = existing_by_id[identifier]["created_at"]
+                    assigned_ids.add(identifier)
+                    break
         for identifier, policy in sorted(source_policies.items()):
             configure_source(store, **{key: policy[key] for key in _SOURCE_POLICY_KEYS - {"id"}},
                              connection=connection, preserve_existing=True)
@@ -301,10 +497,21 @@ def import_settings(store, profile_id, payload):
         for row in clean_searches:
             connection.execute(insert(m.search_profiles).values(
                 id=row["id"], profile_id=profile_id, name=row["name"], enabled=row["enabled"],
-                criteria=row["criteria"], source_ids=row["source_ids"], created_at=timestamp,
+                criteria=row["criteria"], source_ids=row["source_ids"],
+                created_at=row.get("created_at", timestamp),
                 updated_at=timestamp,
             ))
-        store._audit(connection, profile_id, "SETTINGS_IMPORTED", {"saved_search_count": len(clean_searches)})
+        identities = []
+        seen_identities = set()
+        for row in [*existing_searches, *clean_searches]:
+            key = (row["name"], row["id"])
+            if key not in seen_identities and len(identities) < 200:
+                seen_identities.add(key)
+                identities.append({"name": row["name"], "id": row["id"]})
+        store._audit(connection, profile_id, "SETTINGS_IMPORTED", {
+            "saved_search_count": len(clean_searches),
+            "owned_search_identities": identities,
+        })
     rule_count = sum("scheduler" in row["criteria"] for row in clean_searches)
     return {"imported_count": len(clean_searches), "search_profile_count": len(clean_searches),
             "automation_rule_count": rule_count, "source_configuration_count": len(clean_searches)}

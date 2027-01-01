@@ -62,6 +62,21 @@ def _canonical_digest(value):
     ).hexdigest()
 
 
+def _same_json_structure(left, right):
+    """Compare projection values without Python's bool/int coercion."""
+    if type(left) is not type(right):
+        return False
+    if type(left) is dict:
+        return left.keys() == right.keys() and all(
+            _same_json_structure(left[key], right[key]) for key in left
+        )
+    if type(left) is list:
+        return len(left) == len(right) and all(
+            _same_json_structure(a, b) for a, b in zip(left, right)
+        )
+    return left == right
+
+
 class OwnedPublicSourceContainment(OwnedPublicContainment):
     """Drop-in public-source containment with exact child-source cleanup."""
 
@@ -740,12 +755,13 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
         # binding readback, never from a response self-reported hash.
         _require(row.get("kind") == "COMPANY_DISCOVER" and row.get("entity_id") == COMPANY_ID
                  and isinstance(params, dict)
-                 and params == binding["public_params"]
+                 and _same_json_structure(params, binding["public_params"])
                  and isinstance(projection_digest, str)
                  and SHA256.fullmatch(projection_digest) is not None
                  and projection_digest == _canonical_digest(params)
                  and type(row.get("attempt_count")) is int and 0 <= row["attempt_count"] <= 1
-                 and row.get("retry_count") == 0 and row.get("cancel_requested") is False
+                 and type(row.get("retry_count")) is int and row["retry_count"] == 0
+                 and row.get("cancel_requested") is False
                  and row.get("state") in ACTIVE_COLLECTION_STATES | CHILD_TERMINAL,
                  "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED")
         if getattr(self, "_native_employer_cleanup", None) is not None:

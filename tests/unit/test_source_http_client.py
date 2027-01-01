@@ -198,19 +198,21 @@ class SourceHttpClientTests(unittest.TestCase):
         self.assertEqual(raised.exception.retry_seconds, 120)
 
     def test_body_deadline_closes_response_before_source_time_limit(self):
+        # Drive the client's monotonic clock explicitly. A loaded CI runner can
+        # stall between reading the worker budget and dispatching the request,
+        # expiring a short wall-clock budget before any body is streamed. The
+        # controlled clock keeps dispatch inside the 50ms budget and advances
+        # past the body deadline only while the response body is iterated.
         clock = [100.0]
 
-        class ControlledSlowStream(httpx.SyncByteStream):
+        class SlowStream(httpx.SyncByteStream):
             def __init__(self):
-                self.entered = False
+                self.iterated = False
                 self.closed = False
 
             def __iter__(self):
-                self.entered = True
+                self.iterated = True
                 yield b'{"jobs": ['
-                # The controlled clock moves only here, after the stream has been
-                # entered and its first chunk delivered, so the body deadline
-                # expires deterministically without a wall-clock sleep.
                 clock[0] = 100.1
                 yield b"]}"
 
@@ -224,14 +226,52 @@ class SourceHttpClientTests(unittest.TestCase):
             def remaining_seconds(self):
                 return max(0.0, 100.05 - clock[0])
 
-        stream = ControlledSlowStream()
-        with patch.object(http_client.time, "monotonic", side_effect=lambda: clock[0]):
+        stream = SlowStream()
+        with patch.object(http_client.time, "monotonic",
+                          side_effect=lambda: clock[0]):
             with self.assertRaises(SourceError) as raised:
                 adapter(lambda _request: httpx.Response(200, stream=stream),
                         check=BudgetCheck()).get_json("https://example.invalid/api")
-        self.assertTrue(stream.entered)
         self.assertEqual(raised.exception.code, "SOURCE_TIME_LIMIT")
+        self.assertTrue(stream.iterated,
+                        "The response body was never streamed before the budget expired")
         self.assertTrue(stream.closed)
+
+    def test_pre_dispatch_budget_expiry_skips_dispatch_without_body_stream(self):
+        # Model the loaded-runner stall that used to make the body-deadline
+        # fixture flaky: setup after the budget read spends the whole 50ms
+        # budget before the transport starts. Production must fail closed
+        # before dispatch, leaving no request or response stream to close.
+        clock = [100.0]
+        requests = []
+        stream = TrackingStream([b'{"jobs": []}'])
+
+        class BudgetCheck:
+            def __call__(self):
+                pass
+
+            def remaining_seconds(self):
+                return max(0.0, 100.05 - clock[0])
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(200, stream=stream)
+
+        real_client = httpx.Client
+
+        def stalled_setup(*args, **kwargs):
+            clock[0] += 0.06
+            return real_client(*args, **kwargs)
+
+        with patch.object(http_client.httpx, "Client", side_effect=stalled_setup), \
+                patch.object(http_client.time, "monotonic",
+                             side_effect=lambda: clock[0]):
+            with self.assertRaises(SourceError) as raised:
+                adapter(handler, check=BudgetCheck()).get_json(
+                    "https://example.invalid/api")
+        self.assertEqual(raised.exception.code, "SOURCE_TIME_LIMIT")
+        self.assertEqual(requests, [])
+        self.assertFalse(stream.closed)
 
     def test_local_budget_expiry_wins_over_matching_body_deadline(self):
         clock = [100.0]

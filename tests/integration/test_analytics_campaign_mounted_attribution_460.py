@@ -568,11 +568,36 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
         )
         self.assertEqual(
             campaign_a_feed_a["time_series"],
-            [{
-                "date": "2026-10-08", "search_runs": 1,
-                "runs_with_new_job_counts": 1, "known_new_jobs": 4,
-                "discovered_jobs": 4,
-            }],
+            [
+                {
+                    "date": "2026-10-08", "search_runs": 1,
+                    "runs_with_new_job_counts": 1, "known_new_jobs": 4,
+                    "discovered_jobs": 4, "qualified_matches": 1,
+                    "applications": 1, "responses": 1, "interviews": 0,
+                    "offers": 0, "rejections": 0, "withdrawals": 0,
+                },
+                {
+                    "date": "2026-10-10", "search_runs": 0,
+                    "runs_with_new_job_counts": 0, "known_new_jobs": 0,
+                    "discovered_jobs": None, "qualified_matches": 0,
+                    "applications": 0, "responses": 1, "interviews": 0,
+                    "offers": 0, "rejections": 0, "withdrawals": 0,
+                },
+                {
+                    "date": "2026-10-11", "search_runs": 0,
+                    "runs_with_new_job_counts": 0, "known_new_jobs": 0,
+                    "discovered_jobs": None, "qualified_matches": 0,
+                    "applications": 1, "responses": 0, "interviews": 1,
+                    "offers": 0, "rejections": 0, "withdrawals": 0,
+                },
+                {
+                    "date": "2026-10-12", "search_runs": 0,
+                    "runs_with_new_job_counts": 0, "known_new_jobs": 0,
+                    "discovered_jobs": None, "qualified_matches": 0,
+                    "applications": 0, "responses": 0, "interviews": 0,
+                    "offers": 1, "rejections": 0, "withdrawals": 0,
+                },
+            ],
         )
 
         campaign_a_feed_b = groups[("campaign-a", "feed-b")]
@@ -1193,6 +1218,22 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
             lambda body: group_of(
                 body, "campaign-a", "feed-a",
             )["time_series"][0].update(date="2026-10-14"),
+        )
+        def daily_response_negative(body):
+            group = group_of(body, "campaign-a", "feed-a")
+            group["time_series"][0]["responses"] = -1
+
+        def daily_response_sum_mismatch(body):
+            group = group_of(body, "campaign-a", "feed-a")
+            group["time_series"][0]["responses"] = group["responses"] + 1
+
+        add(
+            "time series daily funnel count is negative",
+            daily_response_negative,
+        )
+        add(
+            "time series daily funnel sum disagrees with group total",
+            daily_response_sum_mismatch,
         )
         add(
             "causal limitation disclosure only matches the word because",

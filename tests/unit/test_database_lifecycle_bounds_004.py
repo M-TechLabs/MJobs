@@ -462,6 +462,10 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self._assert_bounded(started)
         self.assertTrue(entered.wait(2))
         self.control.unstall("connect")
+        # The released worker still opens the database file. Let it finish before
+        # cleanup removes the temporary directory.
+        self.assertTrue(self.control.close_event.wait(10),
+                        "late-created connection was not closed")
 
     def test_database_timeout_has_fixed_safe_classification(self):
         error = DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT")

@@ -884,6 +884,33 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
         withdrawals = sorted(entry["withdrawals"],
                              key=lambda item: (item["occurred_at"], item["application_id"],
                                                item["record_kind"], item["kind"]))
+        # Use the same deduplicated records as the funnel so daily totals
+        # reconcile with drill-through, including days without discovery runs.
+        daily = {row["date"]: row for row in time_series}
+        for field, records, timestamp in (
+            ("qualified_matches", matches, "evaluated_at"),
+            ("applications", applications, "created_at"),
+            ("responses", responses, "occurred_at"),
+            ("interviews", interviews, "occurred_at"),
+            ("offers", offers, "occurred_at"),
+            ("rejections", rejections, "occurred_at"),
+            ("withdrawals", withdrawals, "occurred_at"),
+        ):
+            for record in records:
+                moment = _parse_utc(record[timestamp])
+                day = moment.date().isoformat() if moment else "UNKNOWN"
+                row = daily.setdefault(day, {
+                    "date": day, "search_runs": 0,
+                    "runs_with_new_job_counts": 0, "known_new_jobs": 0,
+                    "discovered_jobs": None,
+                })
+                row[field] = row.get(field, 0) + 1
+        fields = ("qualified_matches", "applications", "responses", "interviews",
+                  "offers", "rejections", "withdrawals")
+        for row in daily.values():
+            for field in fields:
+                row.setdefault(field, 0)
+        time_series = [daily[day] for day in sorted(daily)]
         public_applications = [
             {key: value for key, value in item.items() if not key.startswith("_")}
             for item in applications

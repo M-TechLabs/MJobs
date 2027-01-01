@@ -696,3 +696,9 @@ cd83ade8fbba43efaf510ae5525bc4de0b0212e3:docs/evidence/2026-12-21-existing-e3933
 cd83ade8fbba43efaf510ae5525bc4de0b0212e3:docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verification.json:generic-api-key:167
 # Jobvite adapter evidence source_sha256 manifest entry; value is the SHA-256 of the public synthetic credential fixture, not a credential.
 48f371b46edae386bbc7e06029d13c000de06806:docs/evidence/2026-12-23-mj-req-122-l03-jobvite-adapter.json:generic-api-key:49
+# Verified Git object ID in historical MJ-REQ-290 evidence metadata; not a credential.
+85b028c431f9e70dd31b93ef9c4d50bc43f97800:docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json:generic-api-key:130
+# Verified Git object ID in historical MJ-REQ-290 evidence metadata; not a credential.
+cb0690d09c9db1fc19084f0b64721b1be9098815:docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json:generic-api-key:154
+# Verified Git object ID in historical MJ-REQ-290 evidence metadata; not a credential.
+cb0690d09c9db1fc19084f0b64721b1be9098815:docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json:generic-api-key:158

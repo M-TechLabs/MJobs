@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "task_id": "task_8d41e27d5c64",
+  "objective": "Resume aaa5f94dc and 1d69b6a3d, finish ordinary synthetic inbox and digest acceptance with isolated web modules and targeted tests, preserve #1964/#2299, held backend route and real-notification paths, and record exact per-criterion evidence and gaps",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_21b26862233a)",
+  "branch": "MulattoTech/sweep-1250-461",
+  "head_sha": "88c65ec65829a8da20c868dfae89c47a10b16dff",
+  "routing_state": "VERIFY",
+  "next_action": "Exact tested source commit 88c65ec65829a8da20c868dfae89c47a10b16dff adds one isolated web digest acceptance test (apps/web/src/daily-review-inbox-digest-461.test.tsx) on top of resumed aaa5f94dc/1d69b6a3d and protected main 42c76c42ff0469a53e832cb8c94f4ea4f98941fd. Targeted Vitest 7 files/51 passed, ESLint 0, tsc --noEmit PASS, fresh Vite build PASS, targeted Python unit/integration 34 passed with all 48 requirements pins matched and pypdf 7.2.0 override, headless browser 4 passed/6 subtests passed, and git diff --check clean on the exact commit. Evidence: docs/evidence/2026-12-27-mj-ref-050-daily-review-inbox-digest-acceptance.json and planning/REFERENCE_GAP_MATRIX.json note (result stays PARTIAL). Coordinator may publish/integrate source commit 88c65ec65; keep #461 open/PARTIAL because queue foundations MJ-PR-031/032/051/053 QUEUED and MJ-PR-055 IN_PROGRESS remain incomplete, and preserve held #1964/#2299 UI, backend inbox routes, notifications and external submission OFF.",
+  "created_at": "2026-12-27T20:15:00+00:00",
+  "requirements": [
+    "MJ-REF-050"
+  ],
+  "tests": [
+    {
+      "command": "apps/web/node_modules/.bin/vitest run src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox-digest-461.test.tsx src/daily-review-inbox-connected.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx on exact source commit 88c65ec65 -> 7 files, 51 passed; package-lock SHA-256 9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C matched installed apps/web/node_modules. New isolated module test covers explicit day/timezone/cutoff, all three kinds, rationale/source/date/unknowns, no submission controls or non-inbox requests, review/snooze request bodies, module reload persistence and deterministic empty state.",
+      "result": "PASS"
+    },
+    {
+      "command": "apps/web/node_modules/.bin/eslint src/daily-review-inbox.tsx src/daily-review-inbox-connected.tsx src/daily-review-inbox-mounted-461.test.tsx src/daily-review-inbox-interactions-461.test.tsx src/daily-review-inbox-readback-461.test.tsx src/daily-review-inbox-digest-461.test.tsx src/daily-review-inbox-connected.test.tsx src/daily-review-inbox.test.tsx src/review-queue-ledger.test.tsx; apps/web/node_modules/.bin/tsc --noEmit; apps/web/node_modules/.bin/vite build on exact source commit 88c65ec65 -> eslint 0, tsc 0, fresh Vite build 0 (assets index-CQcYaQye.css, index-C3OyGyx-.js)",
+      "result": "PASS"
+    },
+    {
+      "command": "PYTHONPATH=<cached pypdf 7.2.0> H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_daily_review_inbox.py tests/integration/test_daily_review_inbox_routes_461.py tests/integration/test_daily_review_inbox_digest_reopen_461.py on exact source commit 88c65ec65 -> 34 passed; 48/48 requirements.txt pins matched (0 missing, 0 mismatch; pypdf runtime 7.2.0)",
+      "result": "PASS"
+    },
+    {
+      "command": "PYTHONPATH=<cached pypdf 7.2.0> H:/DEV/MJobs/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/browser/test_daily_review_inbox_interactions_461.py tests/browser/test_daily_review_inbox_connected_461.py with fresh built apps/web/dist on exact source commit 88c65ec65 -> 4 passed, 6 subtests passed (headless loopback Chromium; review/snooze/reload, reopened SQLite, evidence/unknowns, no application/notification side effects, invalid-profile and initial-load Retry recovery)",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check clean; git diff --name-status origin/main..HEAD preserves held #1964/#2299 UI, backend inbox routes and notification paths (only inbox web source/tests and handoff/evidence files); protected main read at 42c76c42ff0469a53e832cb8c94f4ea4f98941fd; python -m tools.verification.commit_provenance --commit 88c65ec65829a8da20c868dfae89c47a10b16dff PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "Required queue foundations MJ-PR-031/032/051/053 QUEUED and MJ-PR-055 IN_PROGRESS (MJ-PR-148/149 MERGED); PostgreSQL/Redis, deployed runtime, hosted CI / required, scheduled email/send, OS process restart, real notifications/providers, fresh independent review, Gitleaks (no scan grant) and formal #461 acceptance/closure -> NOT_RUN or kept PARTIAL",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

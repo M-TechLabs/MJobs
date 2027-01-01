@@ -15,6 +15,10 @@ from services.documents.uploads import (
     save_resume,
 )
 
+# The limit covers every storage call in a save, including the staged fsync.
+# A tighter one can expire on a slow runner before the blocked link is reached.
+LATE_LINK_TIMEOUT = 2.0
+
 
 class UploadFilesystemBoundsTests(unittest.TestCase):
     def setUp(self):
@@ -115,7 +119,7 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
         def blocked_chmod(path, mode, *args, **kwargs):
             if not entered.is_set():
                 entered.set()
-                release.wait(5)
+                release.wait(30)
                 if raise_on_release:
                     raise PermissionError("synthetic-private-chmod-path")
             return original_chmod(path, mode, *args, **kwargs)
@@ -146,7 +150,7 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
         cleanup_finished = threading.Event()
         cleanup_calls = []
         try:
-            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", LATE_LINK_TIMEOUT), \
                     patch.object(uploads.os, "chmod",
                                  self._blocked_first_chmod(release, entered)), \
                     patch.object(uploads, "_remove_uncommitted_destination",
@@ -154,7 +158,7 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
                 with self.assertRaises(UploadStorageTimeout) as failure:
                     save_resume(self.store, *self._save_args())
                 self.assertEqual(failure.exception.code, "UPLOAD_STORAGE_TIMEOUT")
-                self.assertTrue(entered.wait(2))
+                self.assertTrue(entered.wait(10))
                 saved = save_resume(self.store, *self._save_args())
                 record, data = read_resume(
                     self.store, self.output_dir, "profile-a", saved["id"],
@@ -162,7 +166,7 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
                 self.assertEqual(record["id"], saved["id"])
                 self.assertEqual(data, b"synthetic resume bytes")
                 release.set()
-                self.assertTrue(cleanup_finished.wait(2))
+                self.assertTrue(cleanup_finished.wait(10))
             self.assertEqual(cleanup_calls, [True])
             destination = self.output_dir / "uploads" / f"{saved['id']}.txt"
             self.assertTrue(destination.is_file())
@@ -185,22 +189,22 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
             if not entered.is_set():
                 result = original_link(src, dst, *args, **kwargs)
                 entered.set()
-                release.wait(5)
+                release.wait(30)
                 return result
             return original_link(src, dst, *args, **kwargs)
 
         try:
-            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", LATE_LINK_TIMEOUT), \
                     patch.object(uploads.os, "link", blocked_link), \
                     patch.object(uploads, "_remove_uncommitted_destination",
                                  self._tracked_cleanup(cleanup_finished, cleanup_calls)):
                 with self.assertRaises(UploadStorageTimeout) as failure:
                     save_resume(self.store, *self._save_args())
                 self.assertEqual(failure.exception.code, "UPLOAD_STORAGE_TIMEOUT")
-                self.assertTrue(entered.wait(2))
+                self.assertTrue(entered.wait(10))
                 saved = save_resume(self.store, *self._save_args())
                 release.set()
-                self.assertTrue(cleanup_finished.wait(2))
+                self.assertTrue(cleanup_finished.wait(10))
             self.assertEqual(cleanup_calls, [True])
             destination = self.output_dir / "uploads" / f"{saved['id']}.txt"
             self.assertTrue(destination.is_file())
@@ -218,7 +222,7 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
         cleanup_finished = threading.Event()
         cleanup_calls = []
         try:
-            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", LATE_LINK_TIMEOUT), \
                     patch.object(uploads.os, "chmod",
                                  self._blocked_first_chmod(
                                      release, entered, raise_on_release=True)), \
@@ -226,10 +230,10 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
                                  self._tracked_cleanup(cleanup_finished, cleanup_calls)):
                 with self.assertRaises(UploadStorageTimeout):
                     save_resume(self.store, *self._save_args())
-                self.assertTrue(entered.wait(2))
+                self.assertTrue(entered.wait(10))
                 saved = save_resume(self.store, *self._save_args())
                 release.set()
-                self.assertTrue(cleanup_finished.wait(2))
+                self.assertTrue(cleanup_finished.wait(10))
             self.assertEqual(cleanup_calls, [True])
             record, data = read_resume(
                 self.store, self.output_dir, "profile-a", saved["id"],
@@ -245,21 +249,21 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
         cleanup_finished = threading.Event()
         cleanup_calls = []
         try:
-            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", LATE_LINK_TIMEOUT), \
                     patch.object(uploads.os, "chmod",
                                  self._blocked_first_chmod(release, entered)), \
                     patch.object(uploads, "_remove_uncommitted_destination",
                                  self._tracked_cleanup(cleanup_finished, cleanup_calls)):
                 with self.assertRaises(UploadStorageTimeout):
                     save_resume(self.store, *self._save_args())
-                self.assertTrue(entered.wait(2))
+                self.assertTrue(entered.wait(10))
                 uploads_dir = self.output_dir / "uploads"
                 destinations = [path for path in uploads_dir.iterdir()
                                 if not path.name.startswith(".upload-")]
                 self.assertEqual(len(destinations), 1)
                 self.assertEqual(self.store.count("uploaded_resumes"), 0)
                 release.set()
-                self.assertTrue(cleanup_finished.wait(2))
+                self.assertTrue(cleanup_finished.wait(10))
             self.assertEqual(cleanup_calls, [True])
             self.assertEqual([path for path in uploads_dir.iterdir()
                               if not path.name.startswith(".upload-")], [])

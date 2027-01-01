@@ -11,13 +11,15 @@ from services.documents.avoid_list import validate_content as validate_avoid_lis
 from services.documents.company_claim_sources import saved_letter_claim_sources
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.errors import PreparationError
+from services.documents.fact_eligibility import approved_fact_row
 from services.documents.quality_audit import audit_saved_resume, project_regeneration_audit
 from services.documents.private_storage import (
     PrivateStorageError,
     read_private_file_bytes,
 )
 from services.documents.validation import (
-    cover_letter_has_job_identity, validate_assertions, validate_formats,
+    cover_letter_has_job_identity, expected_source_fact_fingerprints,
+    validate_assertions, validate_formats,
 )
 
 
@@ -30,11 +32,64 @@ ANSWER_EXPORT_STORAGE_REFUSAL = (
 )
 
 
+def _saved_context(document, label):
+    """Return a persisted generation context or refuse a malformed shape."""
+    context = document.get("generation_context")
+    if context is None:
+        return {}
+    if not isinstance(context, dict):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            f"{label} generation context is invalid",
+        )
+    return context
+
+
+def _saved_story_refs(context, label):
+    refs = context.get("story_refs", [])
+    if not isinstance(refs, list) or any(not isinstance(ref, dict) for ref in refs):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            f"{label} story provenance is invalid",
+        )
+    return refs
+
+
+def _verify_retained_fact_fingerprints(profile, document, context, label):
+    try:
+        expected = expected_source_fact_fingerprints(
+            profile, document.get("fact_ids"),
+        )
+    except PreparationError as error:
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            f"{label} fact provenance is invalid",
+        ) from error
+    if context.get("source_fact_fingerprints") != expected:
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            f"{label} fact provenance differs from its profile snapshot",
+        )
+
+
+def _ensure_current_revision_profile(application, document, label):
+    if (application.get("document_version") is not None
+            and document.get("version") == application.get("document_version")
+            and document.get("profile_version")
+            != application.get("profile_version")):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            f"{label} belongs to an earlier profile snapshot and cannot "
+            "represent the current application revision",
+        )
+
+
 def validated_resume_preview(store, document, output_dir):
     """Validate immutable resume bytes and resolve any selected story revisions."""
     application = store.application(document["application_id"])
     document.setdefault("profile_id", application["profile_id"])
     document.setdefault("job_id", application["job_id"])
+    _ensure_current_revision_profile(application, document, "Resume")
     root = Path(output_dir).resolve()
     application_root = (root / document["application_id"]).resolve()
     if not application_root.is_relative_to(root):
@@ -52,10 +107,26 @@ def validated_resume_preview(store, document, output_dir):
     text = paths["txt"].read_text(encoding="utf-8")
     paragraphs = [paragraph.text for paragraph in Document(paths["docx"]).paragraphs]
     profile = store.profile(document["profile_id"], document["profile_version"])
-    context = document.get("generation_context") or {}
+    context = _saved_context(document, "Resume")
+    if "provenance_schema" in context and context.get("provenance_schema") != 1:
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            "Resume provenance schema is invalid",
+        )
+    if (("source_fact_fingerprints" in context)
+            and context.get("provenance_schema") != 1):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            "Resume provenance schema is missing",
+        )
+    if ("provenance_schema" in context
+            or "source_fact_fingerprints" in context):
+        _verify_retained_fact_fingerprints(
+            profile, document, context, "Resume",
+        )
     from services.documents.ai_resume import validate_saved_trace
     validate_saved_trace(store, document, profile, context)
-    story_refs = context.get("story_refs", [])
+    story_refs = _saved_story_refs(context, "Resume")
     selected_stories = []
     if story_refs:
         from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
@@ -80,6 +151,7 @@ def validated_resume_preview(store, document, output_dir):
 def validated_letter_preview(store, document, output_dir):
     application = store.application(document["application_id"])
     document.setdefault("profile_id", application["profile_id"])
+    _ensure_current_revision_profile(application, document, "Cover letter")
     root = Path(output_dir).resolve()
     application_root = (root / document["application_id"]).resolve()
     if not application_root.is_relative_to(root):
@@ -96,11 +168,30 @@ def validated_letter_preview(store, document, output_dir):
         raise PreparationError("DOCUMENT_CONTENT_MISMATCH", "Validated cover-letter formats are incomplete")
     text = paths["txt"].read_text(encoding="utf-8")
     profile = store.profile(document["profile_id"], document["profile_version"])
-    context = document.get("generation_context") or {}
-    if not isinstance(context, dict):
+    context = _saved_context(document, "Cover-letter")
+    if "provenance_schema" in context and context.get("provenance_schema") != 1:
         raise PreparationError(
             "DOCUMENT_CONTENT_MISMATCH",
-            "Cover-letter generation context is invalid",
+            "Cover-letter provenance schema is invalid",
+        )
+    if ((("source_fact_fingerprints" in context)
+         or ("company_claims" in context))
+            and context.get("provenance_schema") != 1):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            "Cover-letter provenance schema is missing",
+        )
+    snapshot = context.get("job_snapshot")
+    if snapshot is not None and not isinstance(snapshot, dict):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            "Cover-letter job snapshot provenance is invalid",
+        )
+    if (document.get("template") == COVER_LETTER_TEMPLATE
+            or context.get("user_edited") is True) and not isinstance(snapshot, dict):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            "Cover-letter job snapshot provenance is missing",
         )
     preferred_fact_ids = None
     if "ai_selected_fact_ids" in context:
@@ -118,7 +209,38 @@ def validated_letter_preview(store, document, output_dir):
                 "Cover-letter AI fact selection does not match its persisted revision",
             )
         preferred_fact_ids = list(selected)
-    story_refs = context.get("story_refs", [])
+    reviewed_markers = (
+        document.get("generation_model") == "deterministic-reviewed-preview-v1"
+        or context.get("user_edited") is True
+        or any(key in context for key in (
+            "review_status",
+            "approval_request_id",
+            "reviewed_preview_sha256",
+            "base_document_version",
+            "generated_preview_sha256",
+            "edited_text_sha256",
+        ))
+    )
+    retains_provenance = (
+        "provenance_schema" in context
+        or "source_fact_fingerprints" in context
+        or "company_claims" in context
+    )
+    if reviewed_markers or retains_provenance:
+        _verify_retained_fact_fingerprints(
+            profile, document, context, "Cover-letter",
+        )
+    expected_claims = None
+    if reviewed_markers or retains_provenance:
+        expected_claims = saved_letter_claim_sources(document)
+        if (expected_claims is None
+                or "company_claims" not in context
+                or context.get("company_claims") != expected_claims):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Cover-letter company claims differ from its retained source snapshot",
+            )
+    story_refs = _saved_story_refs(context, "Cover-letter")
     selected_stories = []
     if story_refs:
         from services.career_profile.story_selection import (
@@ -142,7 +264,8 @@ def validated_letter_preview(store, document, output_dir):
                 "Edited cover-letter text differs from its reviewed revision",
             )
         baseline_paragraphs, baseline_context = build_cover_letter(
-            profile, context.get("job_snapshot", {}), profile["facts"],
+            profile, snapshot if isinstance(snapshot, dict) else {},
+            profile["facts"],
             context.get("style"), context.get("length"),
             selected_stories=selected_stories,
             preferred_fact_ids=preferred_fact_ids,
@@ -167,12 +290,13 @@ def validated_letter_preview(store, document, output_dir):
         paragraphs = text[:-1].splitlines()
         from services.documents.validation import validate_reviewed_cover_letter_edit
         validate_reviewed_cover_letter_edit(
-            paragraphs, profile, document["fact_ids"], context.get("company_claims"),
+            paragraphs, profile, document["fact_ids"], expected_claims,
             baseline_text=baseline_text,
         )
     elif document["template"] == COVER_LETTER_TEMPLATE:
         paragraphs, _ = build_cover_letter(
-            profile, context.get("job_snapshot", {}), profile["facts"],
+            profile, snapshot if isinstance(snapshot, dict) else {},
+            profile["facts"],
             context.get("style"), context.get("length"),
             selected_stories=selected_stories,
             preferred_fact_ids=preferred_fact_ids,
@@ -196,11 +320,7 @@ def validated_letter_preview(store, document, output_dir):
 
 def _approved_fact(fact):
     """Mirror the preparation-time eligibility gate for one saved fact row."""
-    confidence = fact.get('confidence')
-    return (fact.get('verified') is True and fact.get('user_approved') is True
-            and isinstance(fact.get('text'), str) and bool(fact['text'].strip())
-            and isinstance(fact.get('source'), str) and bool(fact['source'].strip())
-            and type(confidence) in (int, float) and 80 <= confidence <= 100)
+    return approved_fact_row(fact) is not None
 
 
 def _validation_receipts(connection, application_id):
@@ -258,7 +378,9 @@ def application_documents(store, application_id, output_dir=None):
                                  if (row['profile_version'], identifier) in facts]
             row['missing_fact_ids'] = [identifier for identifier in row['fact_ids']
                                        if (row['profile_version'], identifier) not in facts]
-            adjustment=(row.get('generation_context') or {}).get('bullet_adjustment')
+            saved_context = row.get('generation_context')
+            adjustment = (saved_context.get('bullet_adjustment')
+                          if isinstance(saved_context, dict) else None)
             if isinstance(adjustment,dict) and 'target_responsibilities' in adjustment:
                 row['responsibility_context_valid']=False
                 try:
@@ -306,14 +428,14 @@ def application_documents(store, application_id, output_dir=None):
                     row['preview_text'] = validated_letter_preview(store, row, output_dir)
                     row['preview_error'] = None
                     row['company_claims'] = saved_letter_claim_sources(row)
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     row['preview_text'] = None
                     row['preview_error'] = "Cover-letter validation failed. Revise and prepare a new version before using this file."
             if row['kind'] == 'resume' and output_dir is not None:
                 try:
                     row['preview_text'] = validated_resume_preview(store, row, output_dir)
                     row['preview_error'] = None
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     row['preview_text'] = None
                     row['preview_error'] = "Resume validation failed. Revise and prepare a new version before using this file."
             if row['kind'] == 'resume':

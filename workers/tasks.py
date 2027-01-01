@@ -1,4 +1,5 @@
 """One durable operation claim per job, with sanitized failure persistence."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,7 @@ import re
 import time
 
 from sqlalchemy import and_, or_, select, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from packages.domain.operation_errors import ai_operation_error_category, operation_error_category
 from packages.domain.operation_mode import operation_mode_from_env
@@ -44,6 +45,11 @@ from services.discovery.sources.registry import (
     SourceAdapterRegistry,
 )
 from services.discovery.matching import recalculate
+from services.discovery.match_handoff import (
+    consume_match_handoff,
+    find_operation_match_handoff,
+    stage_match_handoff,
+)
 from services.documents.generate import prepare, PreparationError
 from services.documents.comparison import ComparisonUnavailable
 from services.career_profile.durable_extraction import (
@@ -421,12 +427,23 @@ _PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id,
                                     campaign_snapshot=None, profile_version=None):
+    from sqlalchemy.exc import NoResultFound
+
     from services.discovery.search_profiles import get_search_profile
     from services.discovery.campaign_configuration import validate_campaign_configuration
 
     if not isinstance(search_profile_id, str) or not search_profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_ID_INVALID")
-    search_profile = get_search_profile(store, search_profile_id)
+    try:
+        search_profile = get_search_profile(store, search_profile_id)
+    except NoResultFound:
+        # A settings replacement or other owner edit can remove the saved
+        # search after admission. Fail closed with the stable missing-search
+        # lineage code instead of leaking a generic database exception.
+        raise FixtureSearchUnavailable(
+            "FIXTURE_SEARCH_NOT_FOUND",
+            "Search profile not found",
+        ) from None
     if search_profile["profile_id"] != profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_PROFILE_MISMATCH")
     if not search_profile["enabled"]:
@@ -511,7 +528,8 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
     return search_profile
 
 
-def _saved_search_candidate_job_ids(store, source_id, search_profile, *, captured_job_ids=None):
+def _saved_search_candidate_job_ids(store, source_id, search_profile, *, captured_job_ids=None,
+                                    connection=None):
     """Filter only the current source or explicitly captured fixture jobs."""
     from services.discovery.cheap_prefilter_pipeline import prefilter_search_profile_postings
     from services.discovery.lifecycle import job_has_no_known_closure
@@ -553,11 +571,42 @@ def _saved_search_candidate_job_ids(store, source_id, search_profile, *, capture
         )),
         job_has_no_known_closure(),
     ).order_by(m.postings.c.id)
-    with store.engine.connect() as connection:
+    if connection is not None:
         postings = [dict(row) for row in connection.execute(statement).mappings()]
+    else:
+        with store.engine.connect() as reader:
+            postings = [dict(row) for row in reader.execute(statement).mappings()]
     result = prefilter_search_profile_postings(postings, search_profile)
     candidates = filter_jobs(result["candidates"], search_profile["criteria"])
     return tuple(sorted({posting["job_id"] for posting in candidates}))
+
+
+def _persist_campaign_evaluation(store, connection, run, evaluation):
+    from services.matching.saved_search_results import persist_captured_results
+
+    context = evaluation["context"]
+    if (run["status"] != "COMPLETED" or run["profile_id"] != context["profile_id"]
+            or run.get("profile_version") != context["profile_version"]
+            or run.get("campaign_id") != context["search_profile_id"]):
+        return
+    try:
+        with connection.begin_nested():
+            persist_captured_results(
+                store, connection=connection, request_id=identity("campaign-match-run", run["run_id"]),
+                **evaluation,
+            )
+    except NoResultFound:
+        # A deleted search cannot accept a new capture.
+        return
+    except ValueError as failure:
+        # These pre-insert refusals leave discovery history valid and scoring
+        # unknown. Storage failures and conflicting receipts must roll back.
+        if str(failure) not in {
+            "SEARCH_MATCH_CONTEXT_STALE", "SEARCH_MATCH_JOB_INPUTS_STALE",
+            "SEARCH_MATCH_EVALUATION_NOT_NEWER", "SEARCH_MATCH_EVALUATION_TIME_INVALID",
+            "SEARCH_MATCH_RESULT_BOUND", "SEARCH_MATCH_SCORE_INVALID",
+        }:
+            raise
 
 
 def execute_operation(operation_id, *, registry_module=None,
@@ -682,6 +731,9 @@ def execute_operation(operation_id, *, registry_module=None,
         diagnostic_outcome = None
         deadline = None
         collection_checkpoint = None
+        campaign_request = None
+        campaign_evaluation = None
+        staged_checkpoint = None
         resumed_history_baseline = None
         prepared_application_id = None
         try:
@@ -804,12 +856,37 @@ def execute_operation(operation_id, *, registry_module=None,
                         search_profile is not None
                         and "campaign_configuration" in search_profile["criteria"]
                     )
+                    # Ordinary saved-search collection defers matching to a durable
+                    # handoff staged in the same transaction as normalization and
+                    # deduplication. Campaign snapshots keep their existing replay
+                    # checkpoint path.
+                    handoff_enabled = (
+                        search_profile is not None and not configured_campaign
+                    )
+                    staged_handoff_id = None
+                    resumed_handoff = None
+                    if handoff_enabled:
+                        resumed_handoff = find_operation_match_handoff(
+                            store, operation_id,
+                        )
+                        if resumed_handoff is not None and (
+                                resumed_handoff["profile_id"] != primary
+                                or resumed_handoff["source_id"] != params["source_id"]
+                                or resumed_handoff["search_profile_id"]
+                                != search_profile["id"]):
+                            raise ValueError("MATCH_HANDOFF_SCOPE_MISMATCH")
+                    handoff_to_consume = None
                     collection_options = {}
                     baseline_counts = {
                         profile_id: len(job_ids) for profile_id, job_ids in before_job_ids.items()
                     }
                     if configured_campaign:
+                        # Only the collector's own committed checkpoint may change
+                        # the admitted request before publication of run history.
+                        campaign_request = deepcopy(params)
+
                         def persist_campaign_checkpoint(connection, result):
+                            nonlocal staged_checkpoint
                             checkpoint = _resume_collection_checkpoint(result, baseline_counts)
                             if checkpoint is None:
                                 raise ValueError("Invalid campaign collection checkpoint")
@@ -821,8 +898,51 @@ def execute_operation(operation_id, *, registry_module=None,
                             connection.execute(update(m.operations).where(statement).values(params={
                                 **current_params, _RESUME_COLLECTION_CHECKPOINT: checkpoint,
                             }))
+                            staged_checkpoint = deepcopy(checkpoint)
 
                         collection_options["persist_resume_checkpoint"] = persist_campaign_checkpoint
+                    if handoff_enabled:
+                        def persist_match_handoff(connection, job_ids, result):
+                            nonlocal staged_handoff_id
+                            summary = _resume_collection_checkpoint(
+                                result, baseline_counts,
+                            )
+                            if summary is None:
+                                raise ValueError("MATCH_HANDOFF_SUMMARY_INVALID")
+                            candidates = _saved_search_candidate_job_ids(
+                                store, params["source_id"], search_profile,
+                                captured_job_ids=set(job_ids),
+                                connection=connection,
+                            )
+                            # A resumed operation can collect only new postings,
+                            # while edits to the profile/search apply to all
+                            # currently eligible postings from this source.
+                            candidates = tuple(sorted(set(candidates) | set(
+                                _saved_search_candidate_job_ids(
+                                    store, params["source_id"], search_profile,
+                                    connection=connection,
+                                )
+                            )))
+                            staged_profile_version = store.profile(
+                                primary, params.get("profile_version"),
+                                connection=connection,
+                            )["version"]
+                            staged = stage_match_handoff(
+                                connection,
+                                operation_id=operation_id,
+                                profile_id=primary,
+                                profile_version=staged_profile_version,
+                                source_id=params["source_id"],
+                                search_profile_id=search_profile["id"],
+                                scoring_criteria=search_profile["criteria"],
+                                job_ids=candidates,
+                                collection_summary=summary,
+                            )
+                            staged_handoff_id = staged["handoff_id"]
+
+                        collection_options["persist_match_handoff"] = (
+                            persist_match_handoff
+                        )
                     if source_registry is not DEFAULT_SOURCE_ADAPTER_REGISTRY:
                         collection_options["registry"] = source_registry
                     if collection_contract is not None:
@@ -837,7 +957,34 @@ def execute_operation(operation_id, *, registry_module=None,
                         _validated_resume_collection_checkpoint(params)
                         if operation["attempt_count"] > 1 else None
                     )
-                    if resume_checkpoint is not None:
+                    if resumed_handoff is not None:
+                        # Collection committed with a durable normalization/dedupe
+                        # handoff on an earlier attempt. Resume at matching without
+                        # contacting the provider again.
+                        checkpoint = _validated_resume_collection_checkpoint({
+                            _RESUME_COLLECTION_CHECKPOINT:
+                                resumed_handoff["collection_summary"],
+                        })
+                        if checkpoint is None:
+                            raise ValueError("MATCH_HANDOFF_SUMMARY_INVALID")
+                        if records_search:
+                            # The resumed run scores with the staged criteria
+                            # snapshot, so its search history must describe that
+                            # snapshot rather than a later saved-search edit.
+                            history_filters = dict(
+                                resumed_handoff["scoring_criteria"],
+                            )
+                        collection_validation = checkpoint["collection_result"]
+                        if collection_validation is not None:
+                            collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
+                        history_results = checkpoint["jobs_seen"]
+                        history_duplicate_count = checkpoint["duplicates"]
+                        history_posting_activity = checkpoint["posting_activity"]
+                        resumed_history_baseline = checkpoint["baseline_match_counts"]
+                        _record_supported_collection_candidates(
+                            store, operation_id, params["source_id"], profile_ids)
+                        handoff_to_consume = resumed_handoff
+                    elif resume_checkpoint is not None:
                         # Collection already committed before a saved-search pause.
                         # Resume local scoring without re-collecting under cooldown.
                         collection_validation = resume_checkpoint["collection_result"]
@@ -894,6 +1041,8 @@ def execute_operation(operation_id, *, registry_module=None,
                             refresh_matches=search_profile is None,
                             **collection_options,
                         )
+                        if campaign_request is not None and staged_checkpoint is not None:
+                            campaign_request[_RESUME_COLLECTION_CHECKPOINT] = staged_checkpoint
                         collection_validation = collection_result.get("collection_result")
                         if collection_validation is not None:
                             collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
@@ -905,16 +1054,42 @@ def execute_operation(operation_id, *, registry_module=None,
                         collection_checkpoint = _resume_collection_checkpoint(
                             collection_result, baseline_counts,
                         )
+                        if handoff_enabled and staged_handoff_id is not None:
+                            handoff_to_consume = {
+                                "handoff_id": staged_handoff_id,
+                            }
                     if search_profile is not None:
                         candidate_job_ids = _saved_search_candidate_job_ids(
                             store, params["source_id"], search_profile
                         )
-                        recalculate(
-                            store, primary, profile_version=params.get("profile_version"),
-                            check=check, candidate_job_ids=candidate_job_ids,
-                            scoring_criteria=search_profile["criteria"],
-                            allow_source_less_discovery=False,
-                        )
+                        scoring_options = {}
+                        if configured_campaign and primary == operation["entity_id"]:
+                            def capture_evaluation(profile, feedback, evaluated_at, results):
+                                nonlocal campaign_evaluation
+                                from services.matching.saved_search_results import context_from_inputs
+                                campaign_evaluation = {
+                                    "context": context_from_inputs(store, search_profile, profile, feedback),
+                                    "evaluated_at": evaluated_at, "results": results,
+                                }
+
+                            scoring_options["on_evaluation"] = capture_evaluation
+                        if handoff_to_consume is not None:
+                            consume_match_handoff(
+                                store, handoff_to_consume["handoff_id"],
+                                check=check,
+                                profile_version=params.get("profile_version"),
+                                allow_source_less_discovery=False,
+                                recalculate_fn=recalculate,
+                                **scoring_options,
+                            )
+                        else:
+                            recalculate(
+                                store, primary, profile_version=params.get("profile_version"),
+                                check=check, candidate_job_ids=candidate_job_ids,
+                                scoring_criteria=search_profile["criteria"],
+                                allow_source_less_discovery=False,
+                                **scoring_options,
+                            )
                     for profile_id in profile_ids[1:]:
                         check()
                         recalculate(store, profile_id, check=check,
@@ -1365,6 +1540,16 @@ def execute_operation(operation_id, *, registry_module=None,
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
             if not current["lease_expires_at"] or current["lease_expires_at"] <= now():
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
+            if campaign_request is not None:
+                if current["kind"] != operation["kind"] or current["entity_id"] != operation["entity_id"]:
+                    return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
+                # Compare the locked operation, not live search settings. Later
+                # edits govern the next admission. JSON distinguishes true from 1.
+                if (json.dumps(current["params"], sort_keys=True)
+                        != json.dumps(campaign_request, sort_keys=True)):
+                    state, error, retry_failure = "BLOCKED", "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID", None
+                    pause_rescheduled = False
+                    malformed_campaign_history_suppressed = True
             if current["cancel_requested"] and operation["kind"] != "APPLY_MOCK":
                 state, error, retry_failure = "CANCELLED", "CANCEL_REQUESTED", None
                 pause_rescheduled = False
@@ -1374,6 +1559,10 @@ def execute_operation(operation_id, *, registry_module=None,
             # This follows the state/attempt fence above: a stale worker may
             # never acknowledge a newer owner, even when a receipt exists.
             result_saved = company_refresh_saved(connection, current) or dry_run_saved(connection, current)
+            if operation["kind"] == "APPLICATION_FORM_REVIEW":
+                from workers.application_form_review import form_review_saved
+
+                result_saved = form_review_saved(connection, current)
             if result_saved:
                 state, error, retry_failure = "COMPLETED", None, None
                 pause_rescheduled = False
@@ -1601,6 +1790,10 @@ def execute_operation(operation_id, *, registry_module=None,
                         },
                     )
                     if history_record is not None:
+                        if state == "COMPLETED" and campaign_evaluation is not None:
+                            _persist_campaign_evaluation(
+                                store, connection, history_record, campaign_evaluation,
+                            )
                         record_search_history(
                             store, history_record, connection=connection,
                         )

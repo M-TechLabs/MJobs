@@ -6,11 +6,13 @@ import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import update
 import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
-from packages.persistence.store import Store
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity
 from tests.integration.test_campaign_analytics_worker_460 import SOURCE_LABEL, run_campaign_fixture
 
 
@@ -18,6 +20,19 @@ def test_worker_campaign_versions_reconcile_in_chart_drillthrough(tmp_path):
     store = Store(f"sqlite:///{(tmp_path / 'browser-campaign.db').as_posix()}")
     try:
         _, first, second = run_campaign_fixture(store, tmp_path)
+        # Synthetic, deterministic UTC days make duplicate stage events and
+        # event-only days observable independently of the wall clock.
+        with store.engine.begin() as connection:
+            for key, timestamp in (
+                ("offer", "2025-01-02T03:04:05+00:00"),
+                ("response-1", "2025-01-03T03:04:05+00:00"),
+                ("response-2", "2025-01-04T03:04:05+00:00"),
+                ("interview", "2025-01-04T04:04:05+00:00"),
+            ):
+                event_id = identity("application-tracking-event", "fixture", first[1], key)
+                result = connection.execute(update(m.audit).where(m.audit.c.id == event_id)
+                                            .values(timestamp=timestamp))
+                assert result.rowcount == 1
         with bound_browser_socket() as sock:
             origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
             server = uvicorn.Server(uvicorn.Config(
@@ -54,6 +69,17 @@ def test_worker_campaign_versions_reconcile_in_chart_drillthrough(tmp_path):
                         card = region.locator("article").filter(has_text=SOURCE_LABEL)
                         daily = card.get_by_role("region", name="Daily campaign event totals")
                         expect(daily).to_be_visible()
+                        rows = daily.locator(".campaign-daily-row")
+                        offer_day = rows.filter(has_text="2025-01-02:")
+                        response_day = rows.filter(has_text="2025-01-03:")
+                        interview_day = rows.filter(has_text="2025-01-04:")
+                        expect(offer_day).to_have_count(1)
+                        expect(offer_day).to_contain_text("0 runs; 0 counted; 0 known jobs, total unknown")
+                        expect(offer_day).to_contain_text("responses: 0; interviews: 0; offers: 1; rejections: 0; withdrawals: 0")
+                        expect(response_day).to_have_count(1)
+                        expect(response_day).to_contain_text("applications: 0; responses: 1; interviews: 0; offers: 0")
+                        expect(interview_day).to_have_count(1)
+                        expect(interview_day).to_contain_text("applications: 0; responses: 0; interviews: 1; offers: 0")
                         artifact = os.environ.get("MJOBS_460_SCREENSHOT")
                         disclosure = daily.get_by_text("Search run records", exact=True)
                         if artifact and not disclosure.count():

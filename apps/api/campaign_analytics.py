@@ -28,6 +28,10 @@ _SAMPLE_SIZE_FIELDS = (
 )
 _COUNT_FIELDS = ("applications", "responses", "interviews")
 _OUTCOME_FIELDS = ("offers", "rejections", "withdrawals", "unknown")
+_DAILY_FUNNEL_FIELDS = (
+    "qualified_matches", "applications", "responses", "interviews",
+    "offers", "rejections", "withdrawals",
+)
 _RESPONSE_TARGETS = frozenset({
     "MOCK", "REAL", "EXTERNAL_REPORTED", "UNKNOWN",
 })
@@ -485,17 +489,26 @@ def _validate_campaign_analytics_response(
                     "search_runs", "runs_with_new_job_counts",
                     "known_new_jobs")):
                 raise _response_invalid()
-            if day["search_runs"] == 0:
-                raise _response_invalid()
             if day["runs_with_new_job_counts"] > day["search_runs"]:
                 raise _response_invalid()
             if (day.get("discovered_jobs") is not None
                     and not _nonnegative_int(day.get("discovered_jobs"))):
                 raise _response_invalid()
-            if day["runs_with_new_job_counts"] == day["search_runs"]:
+            if day["search_runs"] == 0:
+                if (day["runs_with_new_job_counts"] != 0
+                        or day["known_new_jobs"] != 0
+                        or day.get("discovered_jobs") is not None):
+                    raise _response_invalid()
+            elif day["runs_with_new_job_counts"] == day["search_runs"]:
                 if day.get("discovered_jobs") != day["known_new_jobs"]:
                     raise _response_invalid()
             elif day.get("discovered_jobs") is not None:
+                raise _response_invalid()
+            if any(not _nonnegative_int(day.get(field))
+                   for field in _DAILY_FUNNEL_FIELDS):
+                raise _response_invalid()
+            if day["search_runs"] == 0 and not any(
+                    day[field] > 0 for field in _DAILY_FUNNEL_FIELDS):
                 raise _response_invalid()
         if (sum(day["search_runs"] for day in time_series)
                 != sample_sizes.get("search_runs")):
@@ -505,6 +518,18 @@ def _validate_campaign_analytics_response(
             raise _response_invalid()
         if (sum(day["known_new_jobs"] for day in time_series)
                 != known_new_jobs):
+            raise _response_invalid()
+        daily_totals = {
+            field: sum(day[field] for day in time_series)
+            for field in _DAILY_FUNNEL_FIELDS
+        }
+        if (daily_totals["qualified_matches"] != (qualified_matches or 0)
+                or daily_totals["applications"] != group["applications"]
+                or daily_totals["responses"] != group["responses"]
+                or daily_totals["interviews"] != group["interviews"]
+                or daily_totals["offers"] != outcomes["offers"]
+                or daily_totals["rejections"] != outcomes["rejections"]
+                or daily_totals["withdrawals"] != outcomes["withdrawals"]):
             raise _response_invalid()
         if sample_sizes.get("search_runs") == 0 and discovered_jobs is not None:
             raise _response_invalid()

@@ -131,10 +131,30 @@ class Store:
         # Python's legacy SQLite transaction control does not implicitly begin
         # a transaction for DDL. Explicitly batch the fixture schema so each
         # table/index does not require its own durable commit. Keep the same
-        # journal, synchronous and foreign-key settings; partial DDL rolls back.
-        with self.engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN")
-            m.metadata.create_all(connection)
+        # journal and foreign-key settings, restore synchronous before the
+        # connection is reused, and preserve atomic rollback of partial DDL.
+        # Only this throwaway fixture schema commit skips durable fsync: under
+        # CI disk contention its fsync can exceed the production 5s database
+        # network bound (issue #2391). Test data commits keep normal
+        # synchronous durability; production bounds are unchanged.
+        with self.engine.connect() as connection:
+            raw = connection.connection.driver_connection
+            previous_synchronous = raw.execute("PRAGMA synchronous").fetchone()[0]
+            raw.execute("PRAGMA synchronous=OFF")
+            try:
+                with connection.begin():
+                    connection.exec_driver_sql("BEGIN")
+                    m.metadata.create_all(connection)
+            finally:
+                if not connection.invalidated:
+                    if int(previous_synchronous) == 1:
+                        raw.execute("PRAGMA synchronous=NORMAL")
+                    elif int(previous_synchronous) == 2:
+                        raw.execute("PRAGMA synchronous=FULL")
+                    elif int(previous_synchronous) == 3:
+                        raw.execute("PRAGMA synchronous=EXTRA")
+                    else:
+                        raw.execute("PRAGMA synchronous=OFF")
 
     @staticmethod
     def _business_tables():
@@ -523,6 +543,11 @@ class Store:
 
     def ai_task_settings(self, profile_id, *, connection=None):
         """Read non-secret selections for an existing profile in the caller's snapshot if supplied."""
+        # Restored legacy backups may replay task rows whose names are no
+        # longer part of the current AI task contract. Keep those rows
+        # archived in persistence, but never surface them as active task
+        # selections or let them block well-formed task configurations.
+        from services.ai.tasks import AI_TASKS
         with (self.engine.connect() if connection is None else nullcontext(connection)) as connection:
             self.profile(profile_id, connection=connection)
             rows = connection.execute(
@@ -532,10 +557,11 @@ class Store:
                 .order_by(m.ai_task_settings.c.task)
             ).mappings()
             return {row["task"]: {"provider": row["provider"], "model": row["model"]}
-                    for row in rows}
+                    for row in rows if row["task"] in AI_TASKS}
 
     def save_ai_task_settings(self, profile_id, selections):
         """Persist a validated task-keyed mapping atomically for one profile."""
+        from services.ai.tasks import AI_TASKS
         self.profile(profile_id)
         if not isinstance(selections, dict):
             raise ValueError("AI_TASK_CONFIG_INVALID")
@@ -561,7 +587,14 @@ class Store:
             }
             changed = False
             for task, selection in selections.items():
-                if (not isinstance(task, str) or not isinstance(selection, dict)
+                if not isinstance(task, str):
+                    raise ValueError("AI_TASK_CONFIG_INVALID")
+                if task not in AI_TASKS:
+                    # Archived legacy rows are retain-only; stale replay of
+                    # their keys must not rewrite stored old settings or
+                    # displace current task selections.
+                    continue
+                if (not isinstance(selection, dict)
                         or set(selection) != {"provider", "model"}):
                     raise ValueError("AI_TASK_CONFIG_INVALID")
                 effective_current = current.get(

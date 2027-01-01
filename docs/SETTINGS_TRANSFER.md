@@ -32,6 +32,27 @@ unknown fields, missing sources, policy conflicts, and malformed search criteria
 reject the entire import. No partial source creation or profile replacement is
 committed. Re-export after import or reload to verify the saved configuration.
 
+When an imported saved search has the same name as a search already owned by
+the target profile, replacement keeps that owned search identity. Queued
+campaign snapshots and run-history lineage stay attached to the same saved
+search, and any stale queued operation is fenced when the imported effective
+campaign configuration differs from its snapshot. Searches owned by other
+profiles are never matched or changed.
+
+If replacement removes or renames a campaign saved search that still has a
+queued source-bound manual run, the stale run fails closed as
+FIXTURE_SEARCH_NOT_FOUND with its pinned campaign/profile snapshot history
+preserved for readback.
+
+When an import restores a campaign's old display name, the target profile's
+durable import and run-history identities for that name are reused instead of
+creating a new saved-search identity or borrowing the renamed campaign's
+pinned runs. Restored campaigns therefore keep version lineage readable after
+reopen while other profiles and previous pinned snapshots stay isolated.
+Saved-search identities that were deleted are never reused: a deletion
+tombstone excludes that ID from historical recovery, and the restored search
+receives a fresh editable identity instead.
+
 
 Deployment environment controls such as notification enablement and the default
 browser-profile label are outside portable search-settings transfer. They are

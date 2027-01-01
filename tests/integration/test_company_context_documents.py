@@ -324,6 +324,14 @@ class CompanyContextDocumentTests(unittest.TestCase):
         for claim in claims:
             self.assertEqual([source["sentence"] for source in claim["sources"]],
                              ["Acme builds regional infrastructure."])
+        self.assertEqual(generated_letter["generation_context"]["provenance_schema"], 1)
+        self.assertEqual(
+            generated_letter["generation_context"]["company_claims"], claims,
+        )
+        self.assertEqual(
+            set(generated_letter["generation_context"]["source_fact_fingerprints"]),
+            set(generated_letter["fact_ids"]),
+        )
 
     def test_letter_includes_only_reviewed_context_and_preserves_source_snapshot(self):
         paragraphs, context = build_cover_letter(
