@@ -244,7 +244,7 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             "owned store profile lifecycle work must share one bounded dispatch",
         )
 
-    def test_bounded_scope_shares_one_deadline_and_fails_closed(self):
+    def test_bounded_scope_uses_one_dispatch_and_fails_closed(self):
         self.store.migrate()
         calls = self._count_bounded_dispatches()
 
@@ -352,6 +352,33 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertTrue(self.control.close_event.wait(2))
         with self.store.engine.connect() as recovered:
             self.assertEqual(recovered.exec_driver_sql("select 1").scalar_one(), 1)
+
+    def test_interrupted_scope_wait_discards_the_inflight_connection(self):
+        self.store.migrate()
+        entered, release = self.control.stall("fetchone")
+        self.addCleanup(release.set)
+        self.control.close_event.clear()
+        inflight = []
+
+        def read():
+            with self.store.engine.connect() as connection:
+                inflight.append(connection.connection.driver_connection)
+                return connection.exec_driver_sql("select 1").scalar_one()
+
+        def interrupt(_scope, _timeout):
+            self.assertTrue(entered.wait(2))
+            raise KeyboardInterrupt
+
+        with mock.patch.object(bounds_module._DatabaseScope, "wait", interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.store.run_bounded(read)
+
+        self.control.stalls.pop("fetchone")
+        with self.store.engine.connect() as fresh:
+            self.assertIsNot(fresh.connection.driver_connection, inflight[0])
+            self.assertEqual(fresh.exec_driver_sql("select 1").scalar_one(), 1)
+        release.set()
+        self.assertTrue(self.control.close_event.wait(2))
 
     def test_bounded_scope_commit_stall_fails_closed_and_pool_recovers(self):
         self.store.migrate()

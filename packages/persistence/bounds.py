@@ -101,8 +101,8 @@ class _DatabaseScope:
             return self.done
 
     def live_locked(self):
-        if not self.expired and time.monotonic() < self.call_deadline:
-            return not self.abandoned
+        if not self.abandoned and not self.expired and time.monotonic() < self.call_deadline:
+            return True
         self.expired = True
         self.lock.notify_all()
         # If the driver returned just past its limit, let the caller mark
