@@ -3356,7 +3356,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         with store.engine.connect() as connection:
             connection.execute(select(m.jobs.c.id).where(m.jobs.c.id == value.job_id)).one()
             try:
-                require_route_review(connection, value.job_id, value.route_mode, value.route_id)
+                require_route_review(connection, value.job_id, value.route_mode, value.route_id,
+                                     profile_id=value.profile_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
             if value.campaign_id is not None:

@@ -718,7 +718,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             expected_role_lens_version, eligible,
         )
         try:
-            require_route_review(connection, job_id, route_mode, route_id)
+            require_route_review(connection, job_id, route_mode, route_id, profile_id=profile_id)
         except ValueError as error:
             raise PreparationError(str(error), 'The selected source link differs from a preserved application route; review and select the route explicitly') from error
         routes = qualify_route_authority(connection, [dict(row) for row in connection.execute(

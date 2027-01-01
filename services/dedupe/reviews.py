@@ -1,7 +1,7 @@
 """Persistent ambiguous-duplicate review decisions."""
 from __future__ import annotations
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
@@ -123,6 +123,10 @@ def _merge_approved_review(store, review_id, timestamp):
         )).scalars()))
         from services.dedupe.ingestion_identity import lock_company_ingestion
         lock_company_ingestion(connection, company_ids)
+        # Cross-company review pairs carry FKs into both companies. Serialize
+        # approved merges before locking any profile, review or job row.
+        if connection.dialect.name == "postgresql":
+            connection.execute(select(func.pg_advisory_xact_lock(107746292, 299)))
         row = connection.execute(select(m.dedupe_reviews).where(
             m.dedupe_reviews.c.id == review_id).with_for_update()).mappings().one_or_none()
         if row is None:

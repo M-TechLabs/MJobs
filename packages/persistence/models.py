@@ -549,7 +549,7 @@ job_lifecycle_observations = table(
 Index("ix_lifecycle_job_time", job_lifecycle_observations.c.job_id, job_lifecycle_observations.c.observed_at)
 job_description_revisions = table(
     "job_description_revisions",
-    Column("job_id", ForeignKey("canonical_jobs.id"), nullable=False),
+    Column("job_id", String(128), nullable=False),
     Column("sequence", Integer, nullable=False),
     Column("candidate_id", ForeignKey("posting_value_candidates.id")),
     Column("description_hash", String(64), nullable=False),
@@ -562,6 +562,12 @@ job_description_revisions = table(
     Column("recorded_at", String(64), nullable=False),
     constraints=(UniqueConstraint("job_id", "sequence"),),
 )
+canonical_job_aliases = table(
+    "canonical_job_aliases",
+    Column("canonical_job_id", ForeignKey("canonical_jobs.id", ondelete="CASCADE"),
+           nullable=False),
+)
+Index("ix_canonical_job_aliases_canonical_job_id", canonical_job_aliases.c.canonical_job_id)
 source_application_link_observations = table(
     "source_application_link_observations",
     Column("candidate_id", ForeignKey("posting_value_candidates.id"), nullable=False),

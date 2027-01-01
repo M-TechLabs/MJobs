@@ -289,7 +289,8 @@ def _candidate_field_provenance(winner):
     return fields
 
 
-def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
+def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None,
+                       merged_route_id=None):
     """Apply one whole candidate bundle, with source authority outranking quality."""
     job = dict(connection.execute(select(m.jobs).where(m.jobs.c.id == job_id).with_for_update()).mappings().one())
     from services.discovery.lifecycle import capture_revision, resolve_lifecycle
@@ -340,15 +341,37 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
                  len({_json(row['normalized'][field]) for row in candidates}) > 1]
     if len({_json({k:v for k,v in row['normalized']['attributes'].items() if k.startswith('salary_')}) for row in candidates}) > 1:
         conflicts.append('salary')
-    # Only the canonical route created by these collectors may be updated here.
-    route = connection.execute(select(m.routes).where(m.routes.c.id == job_id,
-        m.routes.c.job_id == job_id).with_for_update()).mappings().one_or_none()
-    collector_owned_route = route is not None
-    if winner['authority'] == 'VERIFIED_ATS' and (route is None or route['url'] != winner['application_url']):
+    old_resolution = old_attrs.get('source_resolution') or {}
+    merged_route_id = merged_route_id or old_resolution.get('merged_route_id')
+    normalized = winner['normalized']
+
+    def exact_destination(item):
+        return (item['provider'] == normalized['attributes']['provider']
+                and item['tenant'] == normalized['attributes']['tenant']
+                and item['requisition'] == normalized['requisition']
+                and item['url'] == winner['application_url'])
+
+    # Approved merges own a durable, read-only route set. Keep its reviewed
+    # representative, or fall back to an exact destination if it was removed.
+    merged = bool(merged_route_id)
+    if merged:
+        routes = connection.execute(select(m.routes).where(m.routes.c.job_id == job_id)
+            .order_by(m.routes.c.id).with_for_update()).mappings().all()
+        route = next((item for item in routes if item['id'] == merged_route_id), None)
+        if route is None:
+            route = next((item for item in routes if exact_destination(item)), None)
+        if route is None and routes:
+            route = routes[0]
+        collector_owned_route = False
+    else:
+        # Only the canonical route created by these collectors may be updated.
+        route = connection.execute(select(m.routes).where(m.routes.c.id == job_id,
+            m.routes.c.job_id == job_id).with_for_update()).mappings().one_or_none()
+        collector_owned_route = route is not None
+    if not merged and winner['authority'] == 'VERIFIED_ATS' and (route is None or route['url'] != winner['application_url']):
         # A different enrolled board can win the job-value comparison without
         # retargeting the canonical route. Accept only its exact saved route.
         # A missing, ambiguous, or changed native destination still needs review.
-        normalized = winner['normalized']
         native_routes = connection.execute(select(m.routes).where(
             m.routes.c.job_id == job_id,
             m.routes.c.company_id == job['company_id'],
@@ -368,12 +391,7 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
             # A reviewed redirect can leave the aggregator route alongside the
             # collector's exact posting route. Use the winner's identity for
             # attribution, while keeping every route read-only in this branch.
-            normalized = winner['normalized']
-            routes = [item for item in routes
-                      if item['provider'] == normalized['attributes']['provider']
-                      and item['tenant'] == normalized['attributes']['tenant']
-                      and item['requisition'] == normalized['requisition']
-                      and item['url'] == winner['application_url']]
+            routes = [item for item in routes if exact_destination(item)]
         if len(routes) != 1:
             raise ValueError('SOURCE_VALUE_ROUTE_REVIEW_REQUIRED')
         route = routes[0]
@@ -399,6 +417,8 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
         preserved_route_id=route['id'] if mismatch else None, preserved_route_url=route['url'] if mismatch else None,
         candidates=[dict(id=row['id'], posting_id=row['posting_id'], company_source_id=row['company_source_id'],
             authority=row['authority'], quality=row['quality'], observed_at=row['observed_at']) for row in sorted(candidates, key=lambda row:row['id'])])
+    if merged:
+        attrs['source_resolution']['merged_route_id'] = route['id']
     values = {key: deepcopy(winner['normalized'][key]) for key in BUNDLE_FIELDS if key != 'attributes'}
     values['attributes'] = attrs
     connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(**values))
@@ -415,9 +435,28 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
     return job
 
 
-def require_route_review(connection, job_id, route_mode, route_id):
-    attrs = connection.execute(select(m.jobs.c.attributes).where(m.jobs.c.id == job_id)).scalar_one()
-    resolution = (attrs or {}).get('source_resolution') or {}
-    if resolution.get('route_review_required') and not (
-        str(route_mode).upper() == 'THIS_ROUTE' and route_id == resolution.get('preserved_route_id')):
-        raise ValueError('APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED')
+def require_route_review(connection, job_id, route_mode, route_id, *, profile_id=None):
+    job = connection.execute(select(m.jobs.c.attributes, m.jobs.c.company_id).where(
+        m.jobs.c.id == job_id)).mappings().one()
+    resolution = (job['attributes'] or {}).get('source_resolution') or {}
+    if not resolution.get('route_review_required'):
+        return
+    if str(route_mode).upper() == 'THIS_ROUTE':
+        if route_id == resolution.get('preserved_route_id'):
+            return
+        replayed_at = resolution.get('replayed_route_review_at')
+        if (profile_id and route_id and isinstance(replayed_at, str)
+                and resolution.get('selected_application_url') == resolution.get('preserved_route_url')):
+            from services.dedupe.merge import _preferred_route_choices
+            preserved, requested = (connection.execute(select(m.routes).where(
+                m.routes.c.job_id == job_id, m.routes.c.id == item,
+            )).mappings().one_or_none() for item in (resolution.get('preserved_route_id'), route_id))
+            if (preserved and requested
+                    and requested['url'] != preserved['url']
+                    and (requested['provider'], requested['tenant']) !=
+                        (preserved['provider'], preserved['tenant'])):
+                choice = _preferred_route_choices(connection, job['company_id'], profile_id).get(
+                    (profile_id, (requested['provider'], requested['tenant'])))
+                if choice and choice['preferred'] and choice['timestamp'] > replayed_at:
+                    return
+    raise ValueError('APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED')

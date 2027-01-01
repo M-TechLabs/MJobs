@@ -29,6 +29,7 @@ _JOB_REFERENCE_TABLES = {
     "applications",
     "company_discovery_requests",
     "company_name_confirmations",
+    "canonical_job_aliases",
     "dedupe_reviews",
     "job_description_revisions",
     "job_lifecycle_observations",
@@ -124,25 +125,37 @@ def _pinned_jobs(connection, job_ids):
     return pinned
 
 
-def _merge_description_revisions(connection, keep, drop):
-    statement = select(m.job_description_revisions).where(
-        m.job_description_revisions.c.job_id.in_([keep, drop]))
-    rows = [dict(row) for row in connection.execute(statement).mappings()]
-    rows.sort(key=lambda row: (
-        row.get("recorded_at") or "",
-        row.get("observed_at") or "",
-        row["job_id"],
-        row["sequence"],
-    ))
-    connection.execute(delete(m.job_description_revisions).where(
-        m.job_description_revisions.c.job_id.in_([keep, drop])))
-    for sequence, row in enumerate(rows, start=1):
-        values = dict(row)
-        values["id"] = identity("job-description", keep, sequence)
-        values["job_id"] = keep
-        values["sequence"] = sequence
-        connection.execute(insert(m.job_description_revisions).values(**values))
-    return len(rows)
+def _merge_profile_ids(connection, job_ids):
+    """Profiles whose match/view rows can be reinserted by this merge."""
+    return set(connection.execute(
+        select(m.matches.c.profile_id).where(m.matches.c.job_id.in_(job_ids))
+        .union(
+            select(m.profile_job_views.c.profile_id).where(m.profile_job_views.c.job_id.in_(job_ids)),
+            select(m.applications.c.profile_id).where(m.applications.c.job_id.in_(job_ids)),
+        )
+    ).scalars())
+
+
+def _record_canonical_membership(connection, keep, drop):
+    aliases = m.canonical_job_aliases
+    connection.execute(update(aliases).where(
+        aliases.c.canonical_job_id == drop).values(canonical_job_id=keep))
+    connection.execute(insert(aliases).values(id=drop, canonical_job_id=keep))
+
+
+def _require_no_pending_discovery(connection, drop):
+    requests = m.company_discovery_requests
+    operations = m.operations
+    # Lock the request before inspecting its operation binding. A concurrent
+    # authorization must finish first or observe the new trigger job.
+    operation_ids = connection.execute(select(requests.c.operation_id).where(
+        requests.c.trigger_job_id == drop,
+    ).order_by(requests.c.id).with_for_update()).scalars().all()
+    if connection.execute(select(operations.c.id).where(
+        operations.c.id.in_(op for op in operation_ids if op is not None),
+        operations.c.state.not_in(("COMPLETED", "CANCELLED", "DISCARDED")),
+    ).limit(1)).first() is not None:
+        raise ValueError("DUPLICATE_MERGE_DISCOVERY_PENDING")
 
 
 def _merge_matches(connection, keep, drop):
@@ -199,40 +212,13 @@ def _merge_job_views(connection, keep, drop):
         ))
 
 
-def _merge_ai_history(connection, keep, drop):
-    for row in connection.execute(select(m.ai_job_evaluations).where(
-            m.ai_job_evaluations.c.job_id == drop)).mappings().all():
-        target = connection.execute(select(m.ai_job_evaluations.c.id).where(
-            m.ai_job_evaluations.c.run_id == row["run_id"],
-            m.ai_job_evaluations.c.job_id == keep)).first()
-        if target is not None:
-            connection.execute(delete(m.ai_job_evaluations).where(
-                m.ai_job_evaluations.c.id == row["id"]))
-        else:
-            connection.execute(update(m.ai_job_evaluations).where(
-                m.ai_job_evaluations.c.id == row["id"]).values(
-                    id=identity(row["run_id"], keep), job_id=keep))
-    for row in connection.execute(select(m.ai_document_reviews).where(
-            m.ai_document_reviews.c.job_id == drop)).mappings().all():
-        target = connection.execute(select(m.ai_document_reviews.c.id).where(
-            m.ai_document_reviews.c.run_id == row["run_id"],
-            m.ai_document_reviews.c.job_id == keep)).first()
-        if target is not None:
-            connection.execute(delete(m.ai_document_reviews).where(
-                m.ai_document_reviews.c.id == row["id"]))
-        else:
-            connection.execute(update(m.ai_document_reviews).where(
-                m.ai_document_reviews.c.id == row["id"]).values(
-                    id=identity(row["run_id"], keep, "ai-document-review"),
-                    job_id=keep))
-
-
-def _preferred_route_choices(connection, company_id):
+def _preferred_route_choices(connection, company_id, profile_id=None):
     """Return the latest user-reviewed route choice per profile and route."""
     rows = connection.execute(select(
         m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp, m.audit.c.id,
     ).where(
         m.audit.c.action == _ROUTE_PREFERENCE_ACTION,
+        m.audit.c.entity_id == profile_id if profile_id is not None else True,
         m.audit.c.payload["company_id"].as_string() == company_id,
     ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings()
     latest = {}
@@ -281,13 +267,9 @@ def _resolution_route(connection, company_id, keep_routes, drop_routes,
                       *, preserved_route_ids=()):
     """Choose one existing route for canonical value resolution.
 
-    ``resolve_job_values`` requires either a collector-owned route whose id is
-    the job id or exactly one saved route. A surviving job with opaque route
-    ids may have several routes, including a user-preferred one. A route that
-    was already under review stays the representative so merging cannot clear
-    its preserved target or reroute a pinned application; otherwise expose the
-    user-preferred/active/most-authoritative route while restoring the others
-    and attaching the loser's routes afterwards.
+    Retain an existing review target first, then honor a reviewed preference
+    or an in-use route. The resolver uses this representative with all merged
+    routes present and does not modify any of their targets.
     """
     all_routes = {
         row["id"]: row for row in (*keep_routes, *drop_routes)
@@ -417,11 +399,8 @@ def restore_merge_route_review(connection, payload):
     Later source updates can withdraw or reclassify a preserved route. Replay
     restores the exact historical review instruction only while that route is
     still the same target and an application remains pinned to it. A route
-    that was retargeted, a newer route-review instruction, or a newer explicit
-    user route preference for another surviving route is legitimate newer
-    authority and is left untouched; a previously restored historical
-    instruction is cleared when such a newer preference supersedes it.
-    Application targets and outcomes are never changed here.
+    that was retargeted or a newer route-review instruction takes precedence.
+    Profile-specific preferences are evaluated when selecting an explicit route.
     """
     merge_result = payload.get("merge") if isinstance(payload, dict) else None
     instruction = (
@@ -459,33 +438,6 @@ def restore_merge_route_review(connection, payload):
     ).limit(1)).first()
     if pinned is None:
         return False
-    # A newer user-reviewed route preference for another route on the survivor
-    # is legitimate explicit authority; replay must not revive the historical
-    # review instruction over it.
-    review = payload.get("review")
-    merged_at = review.get("updated_at") if isinstance(review, dict) else None
-    superseded = False
-    if isinstance(merged_at, str) and merged_at:
-        preferred = {
-            identity
-            for (_, identity), choice in _preferred_route_choices(
-                connection, company_id).items()
-            if (choice["preferred"]
-                and isinstance(choice["timestamp"], str)
-                and choice["timestamp"] > merged_at)
-        }
-        if preferred:
-            preserved_identity = (route.get("provider"), route.get("tenant"))
-            competing = {
-                (row["provider"], row["tenant"])
-                for row in connection.execute(select(m.routes).where(
-                    m.routes.c.job_id == kept,
-                    m.routes.c.id != route_id,
-                )).mappings()
-                if (row["provider"], row["tenant"]) != preserved_identity
-                and row.get("url") != preserved_url
-            }
-            superseded = bool(preferred & competing)
     attributes = connection.execute(select(m.jobs.c.attributes).where(
         m.jobs.c.id == kept).with_for_update()).scalar_one_or_none()
     if not isinstance(attributes, dict):
@@ -493,36 +445,18 @@ def restore_merge_route_review(connection, payload):
     resolution = attributes.get("source_resolution")
     if not isinstance(resolution, dict):
         resolution = {}
-    if superseded:
-        if (resolution.get("route_review_required") is True
-                and resolution.get("preserved_route_id") == route_id
-                and resolution.get("preserved_route_url") == preserved_url
-                and resolution.get("selected_application_url") == preserved_url):
-            # Clear only the historical instruction this replay had restored;
-            # an active source review has a selected URL that differs from the
-            # preserved route URL and must stay required to prevent rerouting.
-            connection.execute(update(m.jobs).where(m.jobs.c.id == kept).values(
-                attributes={**attributes, "source_resolution": {
-                    **resolution,
-                    "route_review_required": False,
-                    "preserved_route_id": None,
-                    "preserved_route_url": None,
-                }},
-            ))
-            return True
-        return False
     if resolution.get("route_review_required") is True:
         # Current resolution already carries a route-review instruction from
         # later source authority. Preserve it, whether it matches the
         # historical instruction or names a newer route review.
         return False
+    review = payload.get("review") or {}
     desired = {
         "route_review_required": True,
+        "replayed_route_review_at": review.get("updated_at"),
         "preserved_route_id": route_id,
         "preserved_route_url": preserved_url,
     }
-    if all(resolution.get(key) == value for key, value in desired.items()):
-        return False
     connection.execute(update(m.jobs).where(m.jobs.c.id == kept).values(
         attributes={**attributes, "source_resolution": {
             **resolution, **desired,
@@ -562,6 +496,12 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     # so concurrent feeds cannot deadlock with an approved merge.
     from services.dedupe.ingestion_identity import lock_company_ingestion
     lock_company_ingestion(connection, [preview[left_job_id]])
+    profile_ids = _merge_profile_ids(connection, candidate_ids)
+    # Preparation holds its profile before locking a job. Reserve the same
+    # profile key-share locks that the match/view FK inserts will need.
+    connection.execute(select(m.profiles.c.id).where(
+        m.profiles.c.id.in_(profile_ids),
+    ).order_by(m.profiles.c.id).with_for_update(read=True, key_share=True)).all()
     locked = {}
     for job_id in candidate_ids:
         row = connection.execute(select(m.jobs).where(
@@ -569,6 +509,8 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
         if row is None:
             raise ValueError("DUPLICATE_MERGE_JOB_NOT_FOUND")
         locked[job_id] = dict(row)
+    if _merge_profile_ids(connection, candidate_ids) - profile_ids:
+        raise ValueError("DUPLICATE_MERGE_PROFILE_ASSOCIATIONS_CHANGED")
     left, right = candidate_ids
     if locked[left]["company_id"] != locked[right]["company_id"]:
         raise ValueError("DUPLICATE_MERGE_COMPANY_MISMATCH")
@@ -586,6 +528,7 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     if drop in _pinned_jobs(connection, (drop,)):
         raise ValueError("DUPLICATE_MERGE_USER_DATA_CONFLICT")
 
+    _require_no_pending_discovery(connection, drop)
     moved_postings = list(connection.execute(select(m.postings.c.id).where(
         m.postings.c.job_id == drop)).scalars())
     keep_routes = [dict(row) for row in connection.execute(select(m.routes).where(
@@ -604,7 +547,6 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
         m.postings.c.job_id == drop).values(job_id=keep))
     connection.execute(update(m.job_lifecycle_observations).where(
         m.job_lifecycle_observations.c.job_id == drop).values(job_id=keep))
-    _merge_description_revisions(connection, keep, drop)
     connection.execute(update(m.source_candidate_observations).where(
         m.source_candidate_observations.c.job_id == drop).values(job_id=keep))
     connection.execute(update(m.company_discovery_requests).where(
@@ -618,7 +560,6 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     affected_profiles.update(connection.execute(select(m.applications.c.profile_id).where(
         m.applications.c.job_id == keep)).scalars())
     _merge_job_views(connection, keep, drop)
-    _merge_ai_history(connection, keep, drop)
     _reconcile_reviews(connection, keep, drop)
     # selected_search_match_results are immutable historical captures; their
     # stored job_id is retained as captured rather than rewritten.
@@ -631,33 +572,29 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
         m.posting_value_candidates.join(
             m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id)
     ).where(m.postings.c.job_id == keep)).scalar_one()
+    representative = next(
+        (row for row in keep_routes if row["id"] == keep), None,
+    ) if not preserved_review_routes else None
+    if representative is None:
+        representative = _resolution_route(
+            connection, company_id, keep_routes, drop_routes,
+            preserved_route_ids=preserved_review_routes)
+    connection.execute(update(m.routes).where(
+        m.routes.c.job_id == drop).values(job_id=keep))
+    _record_canonical_membership(connection, keep, drop)
     if has_candidates:
-        if not preserved_review_routes and any(
-                row["id"] == keep for row in keep_routes):
-            connection.execute(update(m.routes).where(
-                m.routes.c.job_id == drop).values(job_id=keep))
-            resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
-        else:
-            representative = _resolution_route(
-                connection, company_id, keep_routes, drop_routes,
-                preserved_route_ids=preserved_review_routes)
-            if representative is None:
-                resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
-            else:
-                # Keep only the representative route visible to canonical
-                # resolution; restore every survivor route and attach the
-                # loser's routes immediately after resolution.
-                connection.execute(update(m.routes).where(
-                    m.routes.c.job_id == keep).values(job_id=drop))
-                connection.execute(update(m.routes).where(
-                    m.routes.c.id == representative["id"]).values(job_id=keep))
-                resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
-                connection.execute(update(m.routes).where(
-                    m.routes.c.job_id == drop).values(job_id=keep))
+        resolve_job_values(connection, keep, at=at, seen_at=at, profile=None,
+                           merged_route_id=representative["id"] if representative else None)
     else:
+        if representative is not None:
+            attrs = locked[keep]["attributes"] or {}
+            resolution = attrs.get("source_resolution") or {}
+            connection.execute(update(m.jobs).where(m.jobs.c.id == keep).values(
+                attributes={**attrs, "source_resolution": {
+                    **resolution, "merged_route_id": representative["id"],
+                }},
+            ))
         resolve_lifecycle(connection, keep)
-        connection.execute(update(m.routes).where(
-            m.routes.c.job_id == drop).values(job_id=keep))
     connection.execute(delete(m.jobs).where(m.jobs.c.id == drop))
     job = dict(connection.execute(select(m.jobs).where(
         m.jobs.c.id == keep)).mappings().one())

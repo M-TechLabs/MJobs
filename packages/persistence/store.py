@@ -896,6 +896,8 @@ class Store:
                            m.ai_job_evaluations.c.id)
             ).mappings()]
             from services.ai.input_freshness import current_fingerprints
+            from packages.persistence.job_membership import canonical_job_ids
+            canonical_ids = canonical_job_ids(connection, {row["job_id"] for row in evaluations})
             fingerprints = current_fingerprints(connection, list({row['job_id'] for row in evaluations}))
             reviewed = {(row["run_id"], row["job_id"]) for row in connection.execute(
                 select(m.ai_document_reviews.c.run_id, m.ai_document_reviews.c.job_id).where(
@@ -913,7 +915,9 @@ class Store:
             by_run[row["run_id"]].append({key: row[key] for key in (
                 "job_id", "title", "company", "deterministic_score", "category", "rationale")}
                 | {"document_reviewed": (row["run_id"], row["job_id"]) in reviewed,
-                   "input_status": input_status})
+                   "input_status": input_status}
+                | ({"canonical_job_id": canonical_ids[row["job_id"]]}
+                   if row["job_id"] in canonical_ids else {}))
         return [{
             "run_id": row["id"],
             "profile_version": row["profile_version"],
@@ -1686,9 +1690,12 @@ class Store:
                 m.matches.c.profile_version == (profile["version"] if profile else ""))).mappings().one_or_none()
             data["match"] = dict(match) if match else None
             data["postings"] = []
+            from packages.persistence.job_membership import historical_job_ids
+            revisions = m.job_description_revisions
             data['description_revisions'] = [dict(row) for row in connection.execute(
-                select(m.job_description_revisions).where(m.job_description_revisions.c.job_id == job_id)
-                .order_by(m.job_description_revisions.c.sequence)).mappings()]
+                select(revisions).where(or_(revisions.c.job_id == job_id,
+                    revisions.c.job_id.in_(historical_job_ids(job_id))))
+                .order_by(revisions.c.recorded_at, revisions.c.job_id, revisions.c.sequence)).mappings()]
             data['lifecycle_history'] = [dict(row) for row in connection.execute(
                 select(m.job_lifecycle_observations).where(m.job_lifecycle_observations.c.job_id == job_id)
                 .order_by(m.job_lifecycle_observations.c.observed_at, m.job_lifecycle_observations.c.id)).mappings()]

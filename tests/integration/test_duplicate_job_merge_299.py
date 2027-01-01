@@ -19,6 +19,7 @@ from services.dedupe.reviews import (
     save_review_candidate,
 )
 from services.dedupe.merge import _resolution_route
+from services.dedupe.source_values import require_route_review
 from services.dedupe.route_trust import set_preferred_application_route
 from services.dedupe.routes import (
     canonical_destination_key,
@@ -50,6 +51,7 @@ class _DuplicateMergeFixture(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-duplicate-merge-")
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.store = self._new_store()
         self.store.bind_workspace_mode("FIXTURE")
@@ -87,7 +89,6 @@ class _DuplicateMergeFixture(unittest.TestCase):
 
     def tearDown(self):
         self.store.engine.dispose()
-        self.temp.cleanup()
 
     def _collect_duplicates(self):
         import_company_feed_jobs(
@@ -220,8 +221,8 @@ class _DuplicateMergeFixture(unittest.TestCase):
         self.assertEqual(job["match"]["profile_version"], self.store.profile("fixture")["version"])
         self.assertIsNotNone(job["match"]["score"])
         self.assertGreaterEqual(len(job["description_revisions"]), 2)
-        self.assertTrue(all(row["job_id"] == employer_job
-                            for row in job["description_revisions"]))
+        self.assertEqual({row["job_id"] for row in job["description_revisions"]},
+                         {employer_job, aggregator_job})
 
         applications = self.store.applications("fixture")
         self.assertEqual(len(applications), 1)
@@ -292,6 +293,100 @@ class _DuplicateMergeFixture(unittest.TestCase):
         resolution = job["attributes"]["source_resolution"]
         self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
         self.assertFalse(resolution["route_review_required"])
+
+        reopened = self._reopen_store()
+        self.addCleanup(reopened.engine.dispose)
+        import_company_feed_jobs(
+            reopened, company_id="company", source_id=self.aggregator["id"],
+            provider="rss", tenant="aggregator", endpoint=self.aggregator["endpoint"],
+            strategy="RSS", profile_id="fixture", fetch_available=True,
+            items=[{"guid": "listing-999", "title": "Python Developer (Remote)",
+                    "description": "Updated aggregator description.",
+                    "location": "Remote - United States",
+                    "link": "https://indeed.com/redirect/updated-listing-999"}],
+        )
+        refreshed = reopened.job(employer_job)
+        self.assertEqual(refreshed["routes"], job["routes"])
+        self.assertEqual(refreshed["attributes"]["source_resolution"]["candidate_count"], 2)
+
+    def _captured_revisions_survive_merge(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        jobs = (employer_job, aggregator_job)
+        revisions = {row["id"]: row for job_id in jobs
+                     for row in self.store.job(job_id)["description_revisions"]}
+        self.assertEqual({row["job_id"] for row in revisions.values()}, set(jobs))
+        review = save_review_candidate(self.store, *jobs, 0.87, {"reason": "POSSIBLE"})
+        merged = record_review_decision(self.store, review["id"], "MERGE")
+        reopened = self._reopen_store()
+        self.addCleanup(reopened.engine.dispose)
+        readback = {row["id"]: row for row in reopened.job(
+            merged["merged_into_job_id"])["description_revisions"]}
+        self.assertEqual({key: readback.get(key) for key in revisions}, revisions)
+
+    def _captured_ai_history_survives_merge(self):
+        from services.ai.input_freshness import current_fingerprints
+
+        jobs = self._collect_duplicates()
+        profile = self.store.profile("fixture")
+        with self.store.engine.connect() as connection:
+            fingerprints = current_fingerprints(connection, jobs)
+        run = self.store.save_ai_evaluation_run(
+            "fixture", profile["version"],
+            {"minimum_score": 0, "max_input_candidates": 2, "max_ai_candidates": 2,
+             "max_document_candidates": 2}, "fixture", "fixture",
+            [{"job_id": job_id, "title": job_id, "company": "Synthetic Employer",
+              "deterministic_score": 90, "category": "STRONG", "rationale": "Fixture match"}
+             for job_id in jobs], job_fingerprints=fingerprints,
+        )
+        self.store.review_ai_document_candidates("fixture", run["run_id"], list(jobs))
+        review = save_review_candidate(self.store, *jobs, 0.87, {"reason": "POSSIBLE"})
+        merged = record_review_decision(self.store, review["id"], "MERGE")
+        survivor = merged["merged_into_job_id"]
+        reopened = self._reopen_store()
+        self.addCleanup(reopened.engine.dispose)
+        history, = reopened.ai_evaluation_history("fixture", run_id=run["run_id"])
+        self.assertEqual(history["evaluated_candidate_count"], 2)
+        evaluations = {row["job_id"]: row for row in history["evaluations"]}
+        self.assertEqual(set(evaluations), set(jobs))
+        for job_id, row in evaluations.items():
+            self.assertTrue(row["document_reviewed"])
+            self.assertEqual(row.get("canonical_job_id", job_id), survivor)
+
+    def _queued_discovery_survives_merge(self):
+        from services.company_discovery.requests import authorize_source_less_discovery
+        from services.matching.company_preferences import set_company_preference
+
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.company_id == "company").values(enabled=False))
+            attrs = connection.execute(select(m.jobs.c.attributes).where(
+                m.jobs.c.id == aggregator_job)).scalar_one()
+            connection.execute(update(m.jobs).where(m.jobs.c.id == aggregator_job).values(
+                attributes={**attrs, "source_resolution": {}},
+            ))
+        preference = set_company_preference(
+            self.store, "fixture", "company", "PREFERRED", "merge-discovery", aggregator_job,
+        )
+        self.assertEqual(preference["discovery"]["status"], "QUEUED", preference)
+        operation_id = preference["discovery"]["operation_id"]
+        with self.store.engine.connect() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(operation["params"]["trigger_job_id"], aggregator_job)
+        before = authorize_source_less_discovery(self.store, operation)
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        merged = record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(merged["merged_into_job_id"], employer_job)
+        reopened = self._reopen_store()
+        self.addCleanup(reopened.engine.dispose)
+        with reopened.engine.connect() as connection:
+            durable = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(durable, operation)
+        self.assertEqual(authorize_source_less_discovery(reopened, durable), before)
 
     def _preferred_route_merge_proof(self):
         employer_job, aggregator_job = self._collect_duplicates()
@@ -1186,6 +1281,16 @@ class _DuplicateMergeFixture(unittest.TestCase):
         self.assertEqual(
             fixture_preference["authority_at_review"], "VERIFIED_EMPLOYER",
         )
+        reopened = self._reopen_store()
+        self.addCleanup(reopened.engine.dispose)
+        with reopened.engine.begin() as connection:
+            from services.dedupe.merge import restore_merge_route_review
+            restore_merge_route_review(connection, review_audit_before[0]["payload"])
+            require_route_review(connection, aggregator_job, "THIS_ROUTE", newer_route_id,
+                                 profile_id="fixture")
+            with self.assertRaisesRegex(ValueError, "APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED"):
+                require_route_review(connection, aggregator_job, "THIS_ROUTE", newer_route_id,
+                                     profile_id=other_profile["id"])
         other_preference = set_preferred_application_route(
             self.store, other_profile["id"], "company", newer_route_id, True,
             "newer-reviewed-route-choice-other",
@@ -1223,7 +1328,9 @@ class _DuplicateMergeFixture(unittest.TestCase):
             self.store.job(aggregator_job, "fixture")["attributes"][
                 "source_resolution"
             ],
-            withdrawn,
+            {**withdrawn, "route_review_required": True, "preserved_route_id": aggregator_job,
+             "preserved_route_url": historical_url,
+             "replayed_route_review_at": review_audit_before[0]["payload"]["review"]["updated_at"]},
         )
         self.assertEqual(self.store.application(confirmed_application), confirmed_before)
         self.assertEqual(self.store.count("applications"), 1)
@@ -1341,7 +1448,7 @@ class _DuplicateMergeFixture(unittest.TestCase):
             self.store.job(aggregator_job, "fixture")["attributes"][
                 "source_resolution"
             ],
-            withdrawn,
+            restored,
         )
         self.assertEqual(self.store.application(confirmed_application), confirmed_before)
         self.assertEqual(self.store.count("applications"), 1)
@@ -1989,6 +2096,15 @@ class _DuplicateMergeFixture(unittest.TestCase):
 
 
 class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
+    def test_captured_revision_ids_and_content_survive_reopen(self):
+        self._captured_revisions_survive_merge()
+
+    def test_captured_ai_evaluations_and_receipts_survive_reopen(self):
+        self._captured_ai_history_survives_merge()
+
+    def test_queued_discovery_revalidates_original_proof_after_reopen(self):
+        self._queued_discovery_survives_merge()
+
     def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
         self._merge_preservation_proof()
 
@@ -2269,6 +2385,15 @@ class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
     def test_postgres_merge_preserves_routes_with_opaque_ids_and_source_resolution(self):
         self._opaque_route_merge_proof()
 
+    def test_postgres_captured_revision_ids_and_content_survive_reopen(self):
+        self._captured_revisions_survive_merge()
+
+    def test_postgres_captured_ai_evaluations_and_receipts_survive_reopen(self):
+        self._captured_ai_history_survives_merge()
+
+    def test_postgres_queued_discovery_revalidates_original_proof_after_reopen(self):
+        self._queued_discovery_survives_merge()
+
     def test_postgres_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
         self._preferred_route_merge_proof()
 
@@ -2286,6 +2411,145 @@ class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
 
     def test_postgres_merge_preserves_historical_route_review_and_pinned_application_receipt(self):
         self._pinned_historical_route_review_merge_proof()
+
+    def test_postgres_merge_and_preparation_use_profile_before_job(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from sqlalchemy import event
+
+        employer_job, aggregator_job = self._collect_duplicates()
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        merge_lock_attempt = Event()
+
+        def before_lock(connection, cursor, statement, parameters, context, executemany):
+            if "career_profiles" in statement and "FOR KEY SHARE" in statement:
+                merge_lock_attempt.set()
+
+        def after_lock(connection, cursor, statement, parameters, context, executemany):
+            if (not connection.info.get("preparing")
+                    and "canonical_jobs" in statement and "FOR UPDATE" in statement):
+                merge_lock_attempt.set()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            event.listen(self.store.engine, "before_cursor_execute", before_lock)
+            event.listen(self.store.engine, "after_cursor_execute", after_lock)
+            try:
+                with self.store.engine.begin() as preparation:
+                    preparation.info["preparing"] = True
+                    try:
+                        preparation.execute(select(m.profiles.c.id).where(
+                            m.profiles.c.id == "fixture").with_for_update()).one()
+                        future = pool.submit(record_review_decision, self.store, review["id"], "MERGE")
+                        self.assertTrue(merge_lock_attempt.wait(5))
+                        # Exercise the real preparation lock order with its
+                        # first job read while the merge is trying to advance.
+                        preparation.execute(select(m.jobs.c.id).where(
+                            m.jobs.c.id == employer_job).with_for_update()).one()
+                    finally:
+                        preparation.info.pop("preparing")
+                self.assertEqual(future.result(timeout=10)["merged_into_job_id"], employer_job)
+            finally:
+                event.remove(self.store.engine, "before_cursor_execute", before_lock)
+                event.remove(self.store.engine, "after_cursor_execute", after_lock)
+
+    def test_postgres_cross_company_review_does_not_deadlock_two_merges(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier, BrokenBarrierError, local
+        from unittest.mock import patch
+
+        from services.dedupe import merge
+
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "other-company", "name": "Other Company", "domain": "other.example",
+            })
+            for job_id in ("other-a", "other-b"):
+                upsert(connection, m.jobs, {
+                    "id": job_id, "company_id": "other-company", "requisition": job_id,
+                    "title": "Other Role", "description": "Cross-company lock fixture.",
+                    "skills": [], "location": "Dallas, TX", "remote_type": "ONSITE",
+                    "attributes": {},
+                })
+        first = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "FIRST"},
+        )
+        second = save_review_candidate(
+            self.store, "other-a", "other-b", 0.87, {"reason": "SECOND"},
+        )
+        shared = save_review_candidate(
+            self.store, aggregator_job, "other-b", 0.87, {"reason": "SHARED"},
+        )
+        barrier = Barrier(2)
+        local_state = local()
+        original = merge._pinned_jobs
+
+        def overlap_after_job_locks(connection, job_ids):
+            if not getattr(local_state, "checked", False):
+                local_state.checked = True
+                try:
+                    barrier.wait(timeout=2)
+                except BrokenBarrierError:
+                    # With serialization only one merge can take job locks.
+                    pass
+            return original(connection, job_ids)
+
+        with patch.object(merge, "_pinned_jobs", side_effect=overlap_after_job_locks), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(record_review_decision, self.store, review["id"], "MERGE")
+                       for review in (first, second)]
+            self.assertEqual([future.result(timeout=15)["merged_into_job_id"] for future in futures],
+                             [employer_job, "other-a"])
+        remaining, = list_duplicate_reviews(self.store)
+        self.assertEqual({remaining["left_job_id"], remaining["right_job_id"]},
+                         {employer_job, "other-a"})
+        self.assertEqual(remaining["evidence"], shared["evidence"])
+
+    def test_postgres_contact_link_cannot_commit_after_the_donor_pin_check(self):
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError
+        from threading import Event
+        from unittest.mock import patch
+
+        from services.dedupe import merge
+
+        employer_job, aggregator_job = self._collect_duplicates()
+        contact = create_professional_contact(self.store, "fixture", {
+            "name": "Jordan Recruiter", "role": "Recruiter",
+        }, "race-contact")
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        pin_checked = Event()
+        continue_merge = Event()
+        original = merge._pinned_jobs
+
+        def pause_at_final_pin_check(connection, job_ids):
+            pinned = original(connection, job_ids)
+            if tuple(job_ids) == (aggregator_job,):
+                pin_checked.set()
+                if not continue_merge.wait(8):
+                    raise AssertionError("Timed out waiting for concurrent job link")
+            return pinned
+
+        with patch.object(merge, "_pinned_jobs", side_effect=pause_at_final_pin_check), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            merging = pool.submit(record_review_decision, self.store, review["id"], "MERGE")
+            try:
+                self.assertTrue(pin_checked.wait(5))
+                linking = pool.submit(add_professional_contact_link, self.store, "fixture",
+                                      contact["id"], {"type": "job", "entity_id": aggregator_job,
+                                                      "label": "Python Developer"}, "race-link")
+                with self.assertRaises(TimeoutError):
+                    linking.result(timeout=1)
+            finally:
+                continue_merge.set()
+            self.assertEqual(merging.result(timeout=10)["merged_into_job_id"], employer_job)
+            with self.assertRaisesRegex(LookupError, "not available in this profile"):
+                linking.result(timeout=10)
+        self.assertEqual(self.store.count("professional_contact_links"), 0)
 
     def test_postgres_concurrent_merges_serialize_without_deadlock_or_duplicate_audit(self):
         import threading

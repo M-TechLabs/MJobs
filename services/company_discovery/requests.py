@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from sqlalchemy import String, case, cast, select, update
+from sqlalchemy import String, case, cast, func, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
@@ -1133,11 +1133,18 @@ def authorize_source_less_discovery(store, operation, *, connection=None):
                 or ((profile.get('preferences') or {}).get('company_discovery') or {}).get(
                     'company_discovery_enabled', True) is not True):
             raise ValueError('DISCOVERY_PROFILE_CHANGED')
-        job_id = params.get('trigger_job_id')
+        captured_job_id = params.get('trigger_job_id')
+        job_id = captured_job_id
         if job_id is not None:
-            job = conn.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one_or_none()
+            aliases = m.canonical_job_aliases
+            canonical_id = select(aliases.c.canonical_job_id).where(
+                aliases.c.id == captured_job_id).scalar_subquery()
+            job = conn.execute(select(m.jobs).where(
+                m.jobs.c.id == func.coalesce(canonical_id, captured_job_id),
+            )).mappings().one_or_none()
             if job is None or job['company_id'] != company_id or job['attributes'].get('fictional'):
                 raise ValueError('DISCOVERY_SOURCE_CHANGED')
+            job_id = job['id']
         elif params.get('trigger_reason') == 'HIGH_MATCH_JOB':
             raise ValueError('DISCOVERY_TRIGGER_INVALID')
         if params.get('trigger_reason') == 'HIGH_MATCH_JOB':
@@ -1169,14 +1176,14 @@ def authorize_source_less_discovery(store, operation, *, connection=None):
                     or not current_preference or current_preference.get('status') != 'PREFERRED'):
                 raise ValueError('DISCOVERY_PREFERENCE_CHANGED')
         trigger_id = identity('company-discovery-source-less-trigger-v1', profile_id,
-                              profile_version, company_id, job_id,
+                              profile_version, company_id, captured_job_id,
                               params['trigger_reason'], params.get('request_token'))
         receipt = conn.execute(select(m.audit.c.payload).where(
             m.audit.c.id == trigger_id,
             m.audit.c.entity_id == profile_id,
             m.audit.c.action == 'COMPANY_DISCOVERY_SOURCELESS_TRIGGER')).scalar_one_or_none()
         if (not isinstance(receipt, dict) or receipt.get('company_id') != company_id
-                or receipt.get('job_id') != job_id or receipt.get('reason') != params['trigger_reason']
+                or receipt.get('job_id') != captured_job_id or receipt.get('reason') != params['trigger_reason']
                 or receipt.get('operation_id') != operation.get('id')):
             raise ValueError('DISCOVERY_TRIGGER_INVALID')
         company = conn.execute(select(m.companies).where(
