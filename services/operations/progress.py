@@ -13,6 +13,7 @@ from packages.domain.operation_errors import (
     OPERATION_ERROR_CATEGORIES, operation_error_category, validate_operation_error_category,
 )
 from services.company_discovery.triggers import TRIGGERS
+from services.company_discovery.requests import _REQUEST_TRIGGER_PRIORITY
 
 
 _STEP_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
@@ -194,7 +195,7 @@ _PUBLIC_PARAM_ENUMS = {
     }),
     "route_mode": frozenset({"ALL_DISTINCT", "DEFAULT", "EMPLOYER_SITE", "THIS_ROUTE"}),
     "scheduler": frozenset({"saved-search-v1", "source-policy-v1"}),
-    "trigger_reason": frozenset(TRIGGERS),
+    "trigger_reason": frozenset(TRIGGERS | set(_REQUEST_TRIGGER_PRIORITY)),
 }
 _PUBLIC_CAMPAIGN_LIST_KEYS = frozenset({
     "cities", "clearance_levels", "company_exclude", "company_include",
