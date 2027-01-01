@@ -28,6 +28,7 @@ from services.applications.knowledge import application_adapter_knowledge
 from services.documents import tailor
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.artifacts import atomic_generate, publish_directory
+from services.documents.company_claim_sources import company_claim_sources
 from services.documents.cover_letter import (
     COMPANY_UNVERIFIED_MESSAGE, COVER_LETTER_TEMPLATE, build_cover_letter,
     with_verified_company_identity,
@@ -47,7 +48,11 @@ from services.documents.jd_quality import audit_and_regenerate
 from services.documents.page_fit import fit_to_page_target
 from services.documents.private_storage import PrivateStorageError, create_private_directory
 from services.documents.render import render_pdf
-from services.documents.validation import VALIDATOR, validate_assertions
+from services.documents.validation import (
+    VALIDATOR,
+    expected_source_fact_fingerprints,
+    validate_assertions,
+)
 from services.documents.templates import BASE_TEMPLATE, resume_layout, template_pair, contact_header, RESPONSIBILITY_EMPHASIS_TEMPLATES
 from services.applications.campaign_policy import (
     CampaignPolicyError,
@@ -758,6 +763,25 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             cover_letter_paragraphs, cover_letter_context = build_cover_letter(
                 profile, with_verified_company_identity(job), profile["facts"],
                 cover_letter_style, cover_letter_length, selected_stories=selected_stories)
+            cover_letter_context["source_fact_fingerprints"] = (
+                expected_source_fact_fingerprints(
+                    profile, cover_letter_context["fact_ids"],
+                )
+            )
+            company_context = cover_letter_context.get("company_context")
+            cover_letter_claims = (
+                company_claim_sources(company_context)
+                if company_context else []
+            )
+            if (company_context
+                    and company_context.get("content_origin") == "GENERATED"
+                    and not all(claim["sources"] for claim in cover_letter_claims)):
+                raise PreparationError(
+                    "COVER_LETTER_PREVIEW_EVIDENCE_INVALID",
+                    "A company claim has no source sentence to review",
+                )
+            cover_letter_context["company_claims"] = cover_letter_claims
+            cover_letter_context["provenance_schema"] = 1
             cover_letter_context["job_id"] = job["id"]
             cover_letter_context.update(language_metadata)
         if role_lens and cover_letter_context is not None:
@@ -1238,6 +1262,10 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         context = dict(context or {})
         context.update(language_metadata)
         context['jd_quality_audit'] = quality_audit
+        context["source_fact_fingerprints"] = expected_source_fact_fingerprints(
+            profile, resume_ids,
+        )
+        context["provenance_schema"] = 1
         for kind, paragraphs in kinds.items():
             output_path = 'resume' if kind == 'resume' else 'cover letter'
             validate_avoid_list('\n'.join(paragraphs), profile.get('preferences'), output_path)

@@ -6,6 +6,7 @@ from services.discovery.skill_taxonomy import canonical_skill_id, extract_skill_
 
 from services.documents.templates import TAILORED_TEMPLATE as TEMPLATE, TAILORED_MODEL as MODEL
 from services.documents.errors import PreparationError
+from services.documents.fact_eligibility import eligible_fact_rows
 
 REWRITABLE_RESUME_FACT_KINDS = {
     'summary', 'responsibility', 'experience', 'accomplishment', 'project', 'technology_experience'
@@ -67,7 +68,7 @@ def _validate_user_rewrites(facts, selected_fact_ids, rewrites, *, allowed_kinds
             raise PreparationError('RESUME_REPHRASE_INVALID', 'Resume bullet wording has an invalid review record')
         fact_id = item['fact_id']
         source = eligible.get(fact_id)
-        if source is None or fact_id not in selected or source['kind'] not in allowed_kinds:
+        if source is None or fact_id not in selected or source.get('kind') not in allowed_kinds:
             raise PreparationError('RESUME_REPHRASE_FACT_INVALID',
                 'Only selected approved resume facts in supported sections may be rewritten')
         text = item['text'].strip()
@@ -152,8 +153,8 @@ def apply_saved_user_rewrites(facts, selected_fact_ids, saved):
 
 
 def eligible_rows(profile):
-    return [row for row in profile['facts'] if row['verified'] and row['user_approved'] and
-            row['confidence'] >= 80 and row['source'].strip()]
+    facts = profile.get('facts') if hasattr(profile, 'get') else None
+    return eligible_fact_rows(facts)
 
 
 def select_resume_rows(eligible, tailor_resume, requested):
