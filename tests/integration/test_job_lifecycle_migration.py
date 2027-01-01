@@ -70,6 +70,34 @@ class JobLifecycleMigrationTests(unittest.TestCase):
         command.upgrade(config, self.revision)
         return config, engine
 
+    def test_canonical_history_upgrade_preserves_rows_and_empty_downgrade_restores_fk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, engine = self._migrate_legacy(directory)
+            revisions = m.job_description_revisions
+            try:
+                with engine.begin() as connection:
+                    connection.execute(revisions.insert().values(
+                        id="captured", job_id="job", sequence=1, candidate_id="candidate",
+                        description_hash="a" * 64, material_hash="b" * 64,
+                        description="Original description", salary={}, remote_policy={},
+                        recorded_at="2026-10-03T00:00:00Z",
+                    ))
+                    before = connection.execute(select(revisions)).one()
+                command.upgrade(config, "20270101dm01")
+                self.assertEqual(
+                    {fk["referred_table"] for fk in inspect(engine).get_foreign_keys(revisions.name)},
+                    {"posting_value_candidates"},
+                )
+                with engine.connect() as connection:
+                    self.assertEqual(connection.execute(select(revisions)).one(), before)
+                command.downgrade(config, "20261223ac01")
+                self.assertEqual(
+                    {fk["referred_table"] for fk in inspect(engine).get_foreign_keys(revisions.name)},
+                    {"canonical_jobs", "posting_value_candidates"},
+                )
+            finally:
+                engine.dispose()
+
     def test_upgrade_preserves_legacy_rows_and_matches_declared_model_schema(self):
         with tempfile.TemporaryDirectory() as directory:
             config, engine = self._migrate_legacy(directory)
@@ -87,8 +115,16 @@ class JobLifecycleMigrationTests(unittest.TestCase):
                         actual = actual_columns[column.name]
                         self.assertEqual(actual["nullable"], column.nullable, column.name)
                         self.assertEqual(str(actual["type"]).lower(), str(column.type).lower(), column.name)
+                    foreign_keys = {
+                        foreign_key.target_fullname for column in table.columns
+                        for foreign_key in column.foreign_keys
+                    }
+                    if table is m.job_description_revisions:
+                        # This test targets the original migration, before captured
+                        # revision identity was separated from live membership.
+                        foreign_keys.add("canonical_jobs.id")
                     self.assertEqual(
-                        {foreign_key.target_fullname for column in table.columns for foreign_key in column.foreign_keys},
+                        foreign_keys,
                         {foreign_key["referred_table"] + "." + foreign_key["referred_columns"][0]
                          for foreign_key in database.get_foreign_keys(table.name)},
                     )

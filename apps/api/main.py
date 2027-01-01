@@ -3143,7 +3143,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.put("/duplicate-reviews/{review_id}")
     def duplicate_review_decision(review_id: str, value: DedupeDecisionInput):
-        return record_review_decision(store, review_id, value.action)
+        try:
+            return record_review_decision(store, review_id, value.action)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
 
     @app.get("/applications")
     def applications(profile_id: str | None = None,
@@ -3353,7 +3356,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         with store.engine.connect() as connection:
             connection.execute(select(m.jobs.c.id).where(m.jobs.c.id == value.job_id)).one()
             try:
-                require_route_review(connection, value.job_id, value.route_mode, value.route_id)
+                require_route_review(connection, value.job_id, value.route_mode, value.route_id,
+                                     profile_id=value.profile_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
             if value.campaign_id is not None:

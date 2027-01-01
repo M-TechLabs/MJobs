@@ -342,6 +342,13 @@ def contact_link_target_is_profile_associated(
             m.applications.c.id == entity_id, m.applications.c.profile_id == profile_id,
         ).limit(1)).first() is not None
     if entity_type == "job":
+        # A polymorphic link has no job FK. Hold the equivalent key-share
+        # lock through the insert so a canonical merge must see the link.
+        target = connection.execute(select(m.jobs.c.id).where(
+            m.jobs.c.id == entity_id,
+        ).with_for_update(read=True, key_share=True)).first()
+        if target is None:
+            return False
         return (connection.execute(select(m.matches.c.job_id).where(
             m.matches.c.profile_id == profile_id, m.matches.c.job_id == entity_id,
         ).limit(1)).first() is not None
@@ -382,6 +389,10 @@ def add_professional_contact_link(store, profile_id: str, contact_id: str,
         _ensure_profile(connection, profile_id)
         if _contact_row(connection, profile_id, contact_id) is None:
             raise LookupError("Professional contact is not available in this profile")
+        if link["entity_type"] == "job":
+            connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id,
+            ).with_for_update(read=True, key_share=True)).one()
         if not contact_link_target_is_profile_associated(
                 connection, profile_id, link["entity_type"], link["entity_id"]):
             raise LookupError("Linked company, job, or application is not available in this profile")
