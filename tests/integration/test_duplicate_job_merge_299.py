@@ -402,7 +402,7 @@ class _DuplicateMergeFixture(unittest.TestCase):
                 m.application_route_choices,
             ).where(m.application_route_choices.c.application_id == application_id)
              ).mappings().one())
-        self.assertEqual(after_migration["underlying_key"], employer_key)
+        self.assertEqual(after_migration["underlying_key"], legacy_route_key)
         self.assertEqual(after_migration["route_id"], "route-employer")
         self.assertEqual(self.store.count("canonical_jobs"), 1)
         self.assertEqual(self.store.count("job_postings"), 2)
