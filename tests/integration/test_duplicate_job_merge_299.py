@@ -18,8 +18,14 @@ from services.dedupe.reviews import (
     record_review_decision,
     save_review_candidate,
 )
+from services.dedupe.merge import _resolution_route
 from services.dedupe.route_trust import set_preferred_application_route
-from services.dedupe.routes import load_job_routes
+from services.dedupe.routes import (
+    canonical_destination_key,
+    load_job_routes,
+    persist_route_choices,
+    plan_application_routes,
+)
 from services.discovery.company_feed import import_company_feed_jobs
 from services.documents.errors import PreparationError
 from services.documents.generate import prepare
@@ -311,6 +317,14 @@ class _DuplicateMergeFixture(unittest.TestCase):
             self.store, employer_job, "fixture", self.root,
             route_mode="THIS_ROUTE", route_id="route-employer",
         )
+        legacy_route_key = "employer:company:req-123"
+        with self.store.engine.begin() as connection:
+            legacy_choice_id = identity(
+                "application-route-choice", application_id, legacy_route_key,
+            )
+            connection.execute(m.application_route_choices.update().where(
+                m.application_route_choices.c.application_id == application_id,
+            ).values(id=legacy_choice_id, underlying_key=legacy_route_key))
         review = save_review_candidate(
             self.store, aggregator_job, employer_job, 0.87, {"reason": "POSSIBLE"},
         )
@@ -342,7 +356,8 @@ class _DuplicateMergeFixture(unittest.TestCase):
             option["underlying_key"]: option["preferred_route"]["id"]
             for option in route_payload["selected"]
         }
-        self.assertEqual(selected["employer:company:req-123"], "route-employer")
+        employer_key = canonical_destination_key(aliases["route-employer"])
+        self.assertEqual(selected[employer_key], "route-employer")
         self.assertEqual(selected["employer:company:listing-999"], aggregator_job)
         self.assertEqual(len(route_payload["source_records"]), 2)
         self.assertEqual(
@@ -366,6 +381,23 @@ class _DuplicateMergeFixture(unittest.TestCase):
                 for route in option["aliases"]
             }
         self.assertTrue(replay_aliases["route-employer"]["preferred_by_profile"])
+        routes = load_job_routes(self.store, employer_job, "fixture")
+        route_plan = plan_application_routes(
+            routes, mode="THIS_ROUTE", route_id="route-employer",
+        )
+        with self.store.engine.begin() as connection:
+            before_migration = dict(connection.execute(select(
+                m.application_route_choices,
+            ).where(m.application_route_choices.c.application_id == application_id)
+             ).mappings().one())
+            self.assertEqual(before_migration["underlying_key"], legacy_route_key)
+            persist_route_choices(connection, application_id, route_plan)
+            after_migration = dict(connection.execute(select(
+                m.application_route_choices,
+            ).where(m.application_route_choices.c.application_id == application_id)
+             ).mappings().one())
+        self.assertEqual(after_migration["underlying_key"], employer_key)
+        self.assertEqual(after_migration["route_id"], "route-employer")
         self.assertEqual(self.store.count("canonical_jobs"), 1)
         self.assertEqual(self.store.count("job_postings"), 2)
         self.assertEqual(self.store.count("application_routes"), 3)
@@ -1983,6 +2015,24 @@ class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
 
     def test_merge_preserves_routes_with_opaque_ids_and_source_resolution(self):
         self._opaque_route_merge_proof()
+
+    def test_merge_resolution_honors_preferred_route_from_donor_job(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        set_preferred_application_route(
+            self.store, "fixture", "company", aggregator_job, True,
+            "preferred-donor-route",
+        )
+        with self.store.engine.connect() as connection:
+            keep_routes = [dict(row) for row in connection.execute(select(
+                m.routes,
+            ).where(m.routes.c.job_id == employer_job)).mappings()]
+            drop_routes = [dict(row) for row in connection.execute(select(
+                m.routes,
+            ).where(m.routes.c.job_id == aggregator_job)).mappings()]
+            selected = _resolution_route(
+                connection, "company", keep_routes, drop_routes,
+            )
+        self.assertEqual(selected["id"], aggregator_job)
 
     def test_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
         self._preferred_route_merge_proof()

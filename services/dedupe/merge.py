@@ -296,7 +296,10 @@ def _resolution_route(connection, company_id, keep_routes, drop_routes,
         all_routes[route_id] for route_id in sorted(preserved_route_ids)
         if route_id in all_routes
     ]
-    candidates = preserved or list(keep_routes) or list(drop_routes)
+    # A reviewed route preference applies to the employer's complete route set,
+    # including routes attached to the job that will be merged away. Keep the
+    # exact route object so existing application route choices remain valid.
+    candidates = preserved or [*keep_routes, *drop_routes]
     if not candidates:
         return None
     if not preserved:
