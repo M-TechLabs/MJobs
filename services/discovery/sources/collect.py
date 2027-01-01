@@ -795,13 +795,16 @@ def _global_source_snapshot_eligible(
 def collect_source(store, source_id, profile_id, profile_version=None, check=None, transport=None,
                    *, refresh_matches=True, import_guard=None, registry=None,
                    collection_contract=None, parent_operation_id=None, parent_operation_attempt=None,
-                   collection_operation=None, native_posting_id=None, persist_resume_checkpoint=None):
+                   collection_operation=None, native_posting_id=None, persist_resume_checkpoint=None,
+                   persist_match_handoff=None):
     """Capture source values, optionally deferring profile scoring to the caller.
 
     Saved-search workers defer scoring until persisted criteria admit candidates.
     The profile still supplies discovery-request ownership during capture.
     A supplied parent pair identifies only that live source-collection attempt.
     Its optional replay checkpoint is written in the same transaction as the postings.
+    An optional match handoff is staged in that same transaction with the
+    deduplicated canonical job IDs when deferred matching follows collection.
     Native posting selection observes one posting from a fresh, unbound Greenhouse
     collector. It neither reconciles the board inventory nor updates withdrawals.
     """
@@ -1280,6 +1283,20 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                           "observed_count": collection_result.observed_count,
                           "tail_matches": collection_result.tail_matches,
                       } if collection_result is not None else None)}
+            if persist_match_handoff is not None:
+                try:
+                    if parent_operation_id is None:
+                        raise SourceError("SOURCE_CHANGED")
+                    _collection_parent_lineage(connection, source_id, profile, parent_operation_id,
+                                               parent_operation_attempt, lock=True)
+                except SourceError:
+                    authority_rejected = True
+                    raise
+                persist_match_handoff(
+                    connection,
+                    sorted({entry[2] for entry in pending_candidates}),
+                    result,
+                )
             if persist_resume_checkpoint is not None:
                 try:
                     if parent_operation_id is None:

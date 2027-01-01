@@ -770,7 +770,8 @@ def _evaluation_time(connection):
 
 
 def recalculate(store, profile_id, profile_version=None, check=None, *, candidate_job_ids=None,
-                scoring_criteria=None, allow_source_less_discovery=True, on_evaluation=None):
+                scoring_criteria=None, allow_source_less_discovery=True,
+                scoring_lineage=None, on_evaluation=None):
     """Optionally deliver one complete, explicitly scoped evaluation to its caller."""
     check = check or (lambda: None)
     candidate_job_ids = _normalize_candidate_job_ids(candidate_job_ids)
@@ -848,7 +849,16 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                                     **deepcopy(explanation)})
         record_discovery_requests(connection, job_ids, profile,
             allow_source_less=allow_source_less_discovery)
-        store._audit(connection, profile_id, "MATCHES_RECALCULATED", {"profile_version": profile["version"]})
+        audit_payload = {"profile_version": profile["version"]}
+        if scoring_lineage is not None:
+            lineage = (
+                scoring_lineage(connection)
+                if callable(scoring_lineage) else scoring_lineage
+            )
+            if not isinstance(lineage, dict):
+                raise ValueError("MATCH_SCORING_LINEAGE_INVALID")
+            audit_payload["match_handoff"] = lineage
+        store._audit(connection, profile_id, "MATCHES_RECALCULATED", audit_payload)
     # A missing row or unavailable baseline makes the entire batch unknown.
     # Deliver frozen inputs and outputs only if the scoring transaction committed.
     if capture and evaluated_at is not None and job_ids == candidate_job_ids:
