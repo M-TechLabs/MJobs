@@ -333,6 +333,22 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             "READY_TO_SUBMIT",
         )
 
+    def test_low_confidence_cannot_be_persisted_with_pass(self):
+        from services.applications.preflight import latest_preflight, persist_preflight
+
+        result = self._run_ordinary_preflight()
+        self.assertEqual(result["result"], "PASS", result.get("reason"))
+        result["min_field_classification_confidence"] = 79.0
+        result["field_confidences"] = {
+            key: 79.0 for key in result["field_confidences"]
+        }
+
+        persist_preflight(self.store, self.application_id, result)
+
+        stored = latest_preflight(self.store, self.application_id)
+        self.assertEqual(stored["result"], "UNKNOWN")
+        self.assertEqual(stored["reason"], "INVALID_PREFLIGHT_EVIDENCE")
+
     def test_ordinary_mock_field_confidences_fail_closed_on_weak_metadata(self):
         from services.applications.form_analysis import analyze_questionnaire
         from services.applications.form_classification_receipts import (
