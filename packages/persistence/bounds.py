@@ -28,7 +28,7 @@ from weakref import ref
 
 from sqlalchemy import event
 from sqlalchemy.pool import QueuePool, SingletonThreadPool
-from sqlalchemy.pool.base import _ConnectionRecord
+from sqlalchemy.pool.base import _ConnectionFairy, _ConnectionRecord
 
 from packages.domain.sync_bounds import BoundedCallPool, BoundedCallTimeout
 
@@ -535,7 +535,10 @@ class DatabaseBounds:
         if raw is None:
             return
         scope.track_locked(raw)
-        if owner is not None and callable(getattr(owner, "invalidate", None)):
+        # First-connect dialect initialization uses an ad hoc proxy without
+        # a checkout to invalidate. The checkout event captures the real one.
+        fairy = getattr(owner, "_dbapi_connection", owner)
+        if isinstance(fairy, _ConnectionFairy):
             scope.raw_owners[id(raw)] = ref(owner)
         if id(raw) not in scope.raw_epochs:
             scope.raw_epochs[id(raw)] = self._raw_epoch(raw)

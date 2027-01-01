@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 import weakref
 
-from sqlalchemy import event, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import bounds as bounds_module
@@ -256,6 +256,17 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         with engine.connect() as peer:
             self.assertIsNot(peer.connection.dbapi_connection, checked_out[0])
             self.assertEqual(peer.execute(text("select 1")).scalar_one(), 1)
+
+    def test_first_checkout_in_scope_supports_sqlalchemy_default_queue_pool(self):
+        engine = create_engine(self.url)
+        self.addCleanup(engine.dispose)
+        bounds = bounds_module.install_database_bounds(engine)
+
+        def read():
+            with engine.connect() as connection:
+                return connection.exec_driver_sql("select 1").scalar_one()
+
+        self.assertEqual(bounds.run_bounded(read), 1)
 
     def test_expiry_between_scope_return_and_publication_discards_result_checkout(self):
         engine = self.store.engine
