@@ -33,9 +33,10 @@ from packages.domain.sync_bounds import BoundedCallPool, BoundedCallTimeout
 
 DATABASE_CONNECT_TIMEOUT_SECONDS = 10.0
 DATABASE_PING_TIMEOUT_SECONDS = 2.0
-DATABASE_NETWORK_TIMEOUT_SECONDS = 5.0
+DATABASE_NETWORK_TIMEOUT_SECONDS = 15.0
 DATABASE_RESET_TIMEOUT_SECONDS = 2.0
 DATABASE_FINALIZE_TIMEOUT_SECONDS = 2.0
+DATABASE_SCOPE_TIMEOUT_SECONDS = 30.0
 DATABASE_STATEMENT_TIMEOUT_MS = 30_000
 DATABASE_LOCK_TIMEOUT_MS = 10_000
 DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000
@@ -304,12 +305,14 @@ class DatabaseBounds:
             # retain the per-call lifecycle bounds below.
             return fn()
         if timeout is None:
+            # A scope can legitimately contain several bounded DBAPI calls.
+            # Keep the caller's scope below connect and network budgets, but
+            # do not use the shorter pool ping/reset/finalize budgets as the
+            # aggregate transaction deadline.
             timeout = min(
+                DATABASE_SCOPE_TIMEOUT_SECONDS,
                 DATABASE_CONNECT_TIMEOUT_SECONDS,
-                DATABASE_PING_TIMEOUT_SECONDS,
                 DATABASE_NETWORK_TIMEOUT_SECONDS,
-                DATABASE_RESET_TIMEOUT_SECONDS,
-                DATABASE_FINALIZE_TIMEOUT_SECONDS,
             )
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                 or not math.isfinite(timeout) or timeout <= 0):

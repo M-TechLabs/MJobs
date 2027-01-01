@@ -291,6 +291,18 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         with self.store.engine.connect() as fresh:
             self.assertEqual(fresh.execute(text("select 1")).scalar_one(), 1)
 
+    def test_default_scope_budget_allows_slow_multi_statement_work(self):
+        self.store.migrate()
+
+        def work():
+            with self.store.engine.begin() as connection:
+                first = connection.execute(text("select 1")).scalar_one()
+                time.sleep(2.1)
+                second = connection.execute(text("select 2")).scalar_one()
+            return first + second
+
+        self.assertEqual(self.store.run_bounded(work), 3)
+
     def test_bounded_scope_commit_stall_fails_closed_and_pool_recovers(self):
         self.store.migrate()
         self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .1)

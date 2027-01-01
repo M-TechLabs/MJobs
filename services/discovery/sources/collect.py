@@ -859,11 +859,10 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(last_attempt=timestamp, health_status="COLLECTING"))
 
     try:
-        bounded = getattr(store, "run_bounded", None)
-        if callable(bounded):
-            bounded(begin_collection, timeout=10.0)
-        else:
-            begin_collection()
+        # This transaction spans source locks, authority reads, and state
+        # updates. Bound each database lifecycle call without applying a
+        # shorter arbitrary deadline to the full multi-statement block.
+        begin_collection()
     except BaseException:
         _close_source_adapter(adapter)
         raise
