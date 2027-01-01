@@ -1521,6 +1521,7 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         session_data = "Synthetic session retry 172 cookie opaque token value"
         identifier = "retried-stopped-operation-172"
         request_id = "request-retried-stopped-operation-172"
+        safe_retry_metadata = {"action": "RETRY", "error_category": "NETWORK_ERROR"}
         priority = {
             "policy": "fresh-preparation-v1",
             "tier": 2,
@@ -1631,7 +1632,7 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         self.assertEqual(after_retry["state"], "QUEUED")
         self.assertEqual(after_retry["current_step"], "RETRYING")
         self.assertEqual(after_retry["retry_count"], 3)
-        self.assertEqual(after_retry["recovery_metadata"], {"action": "RETRY"})
+        self.assertEqual(after_retry["recovery_metadata"], safe_retry_metadata)
         self.assertIsNone(after_retry["completed_at"])
         self.assertEqual(after_retry["params"], params)
 
@@ -1668,7 +1669,7 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             self.assertEqual(detail["progress"], 40)
             self.assertEqual(detail["error"], "NETWORK_ERROR")
             self.assertEqual(detail["error_category"], "NETWORK_ERROR")
-            self.assertEqual(detail["recovery_metadata"], {"action": "RETRY"})
+            self.assertEqual(detail["recovery_metadata"], safe_retry_metadata)
             self.assertEqual(detail["params"], expected_params)
             self.assertEqual(detail["public_params_sha256"],
                              canonical_digest(expected_params))
@@ -1678,7 +1679,7 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             for row in (listed, requested):
                 self.assertEqual(row["params"], expected_params)
                 self.assertEqual(row["current_step"], "RETRYING")
-                self.assertEqual(row["recovery_metadata"], {"action": "RETRY"})
+                self.assertEqual(row["recovery_metadata"], safe_retry_metadata)
             self.assertEqual(responses["dead_letter"].json()["count"], 0)
             self.assertNotIn(identifier, json.dumps(responses["dead_letter"].json()))
             progress = next(row for row in responses["progress"].json()["operations"]
