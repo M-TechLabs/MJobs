@@ -23,7 +23,7 @@ from sqlalchemy import select, update
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications import run_requests
@@ -127,6 +127,65 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
                         dead_lettered_at="2026-12-28T00:01:00Z",
                     ))
         return store, origin, application_id, operation_id
+
+    def test_withdrawal_after_worker_freshness_check_blocks_attempt_reservation(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-reservation-withdrawal-race-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, _, operation_id = self.seed(root, record_reviews=True)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            retried = client.post(f"/operations/{operation_id}/retry")
+            self.assertEqual(retried.status_code, 202, retried.text)
+        from services.applications import attempt_history
+        actual_start_attempt = attempt_history.start_attempt
+
+        def withdraw_before_reservation(target, application, route, documents,
+                                        **kwargs):
+            current = target.profile(PROFILE_ID)
+            new_version = "synthetic-withdrawal-before-attempt-reservation"
+            contact = dict(current["contact"])
+            preferences = dict(contact.get("preferences") or {})
+            preferences[FIELD] = ""
+            contact["preferences"] = preferences
+            with target.engine.begin() as connection:
+                connection.execute(update(m.profiles).where(
+                    m.profiles.c.id == PROFILE_ID,
+                ).values(version=new_version))
+                connection.execute(m.profile_versions.insert().values(
+                    id=identity(PROFILE_ID, new_version),
+                    profile_id=PROFILE_ID,
+                    version=new_version,
+                    contact=contact,
+                    answers=current["answers"],
+                ))
+            return actual_start_attempt(
+                target, application, route, documents, **kwargs,
+            )
+
+        with patch.dict(os.environ, {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": store.url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": origin,
+            "MJOBS_OUTPUT_DIR": str(root),
+        }), patch(
+            "services.applications.attempt_history.start_attempt",
+            side_effect=withdraw_before_reservation,
+        ), patch(
+            "services.applications.mock_adapter.sync_playwright",
+            side_effect=AssertionError("browser must not start"),
+        ) as browser:
+            result = execute_operation(operation_id)
+        browser.assert_not_called()
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(
+            result["failure"]["code"], "APPLICATION_RUN_INPUT_CHANGED",
+        )
+        self.assertEqual(store.count("application_attempts"), 0)
 
     def dead_letter_item(self, client, operation_id):
         listed = client.get(

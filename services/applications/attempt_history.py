@@ -168,6 +168,12 @@ def start_attempt(store, application, route, documents, *, submit=False, request
         # route locks, so neither admission can miss a concurrently saved owner.
         from workers.operations import _lock as lock_operation_category
         lock_operation_category(connection, "application_automation")
+        # Profile saves claim this row before writing a new version and facts.
+        # Hold the same lock until the attempt reservation commits so authority
+        # cannot change between the freshness check and durable ownership.
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == application["profile_id"],
+        ).with_for_update()).scalar_one()
         current = connection.execute(select(m.applications).where(
             m.applications.c.id == application["id"]).with_for_update()).mappings().one()
         for key in ("route_id", "profile_id", "profile_version", "document_version", "target"):
@@ -238,6 +244,11 @@ def start_attempt(store, application, route, documents, *, submit=False, request
                         or operation_fingerprint != fingerprint
                         or input_fingerprint(operation_snapshot) != operation_fingerprint):
                     raise AttemptConflict("APPLICATION_RUN_INPUT_CHANGED")
+            from services.applications.run_requests import _profile_inputs_changed
+            if _profile_inputs_changed(
+                    connection, current,
+                    allow_missing_pinned="run_contract_version" not in params):
+                raise AttemptConflict("APPLICATION_RUN_INPUT_CHANGED")
         competing_operation = connection.execute(select(m.operations.c.id).where(
             m.operations.c.entity_id == current["id"],
             or_(

@@ -390,6 +390,14 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         row for row in pinned
         if (row["fact_id"] in wanted or row["id"] in wanted)
     ]
+    resolved = {
+        requested
+        for row in pinned_matches
+        for requested in (row["fact_id"], row["id"])
+        if requested in wanted
+    }
+    if resolved != set(wanted):
+        return True
     if not pinned_matches:
         return False
     if any(approved(row) is None for row in pinned_matches):
@@ -438,9 +446,26 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             return True
         if approved(candidates[0]) != pinned_row["text"]:
             return True
+        ancestors = {pinned_row["id"]}
+        ancestor = pinned_row
+        while True:
+            parent = next((row for row in identity_rows
+                           if row["id"] == ancestor["fact_id"]), None)
+            if parent is None or parent["id"] in ancestors:
+                break
+            ancestors.add(parent["id"])
+            ancestor = parent
         if any(
             approved(row) is not None
             and approved(row) != pinned_row["text"]
+            and row["id"] not in ancestors
+            for row in linked
+        ):
+            return True
+        if any(
+            row["fact_id"] == authoritative_fact_id
+            and approved(row) is None
+            and row["id"] not in ancestors
             for row in linked
         ):
             return True

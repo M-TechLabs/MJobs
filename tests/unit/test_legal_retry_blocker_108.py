@@ -482,6 +482,67 @@ def test_legacy_alias_reapproval_after_historical_withdrawal_allows_retry():
     assert blocker is None
 
 
+def test_removed_logical_withdrawal_still_blocks_legacy_alias_continuation():
+    blocker = _blocker(
+        pinned={"version": "v2", "contact": {}},
+        current={"version": "v4", "contact": {}},
+        operation_params={"request_id": "logical-withdrawal-alias"},
+        fact_ids=["row-v1-python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-alias", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(
+                id="row-v3-python", version="v3", fact_id="python",
+                user_approved=False,
+            ),
+            _fact_row(
+                id="row-v4-alias", version="v4", fact_id="row-v1-python",
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_superseded_value_before_pinned_legacy_alias_does_not_block():
+    blocker = _blocker(
+        pinned={"version": "v2", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "pre-pin-superseded-value"},
+        fact_ids=["row-v1-python"],
+        fact_rows=(
+            _fact_row(
+                id="row-v1-python", version="v1", fact_id="python",
+                text="Earlier approved value",
+            ),
+            _fact_row(
+                id="row-v2-alias", version="v2", fact_id="row-v1-python",
+                text="Pinned approved value",
+            ),
+            _fact_row(
+                id="row-v3-alias", version="v3", fact_id="row-v2-alias",
+                text="Pinned approved value",
+            ),
+        ),
+    )
+    assert blocker is None
+
+
+def test_every_requested_fact_id_must_resolve_to_pinned_approval():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "missing-pinned-fact"},
+        fact_ids=["python", "missing"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(id="row-v2-python", version="v2", fact_id="python"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
 def test_retired_legacy_alias_with_approved_conflicting_receipt_blocks_retry():
     blocker = _blocker(
         pinned={"version": "v1", "contact": {}},
