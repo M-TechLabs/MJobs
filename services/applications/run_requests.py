@@ -6,9 +6,10 @@ The existing audit/outbox schema is sufficient; no reservations are taken over.
 """
 from __future__ import annotations
 
+from datetime import datetime
 import re
 from urllib.parse import urlsplit
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.orm.exc import NoResultFound
 
@@ -142,12 +143,11 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        # Match attempt reservation: profile authority is locked before the
-        # application row on PostgreSQL, preventing a queue/reservation cycle.
+        # Match the pause check, controls writer and attempt reservation.
+        application = _application(connection, profile_id, application_id, lock=True)
         connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id,
         ).with_for_update()).scalar_one()
-        application = _application(connection, profile_id, application_id, lock=True)
         blocker = intervention_run_blocker(application, {
             "submit": submit, "run_contract_version": 1,
         })
@@ -231,16 +231,20 @@ def _current_profile_version(connection, profile_id):
 def _profile_version_row(connection, profile_id, version):
     if not isinstance(version, str) or not version:
         return None, "invalid"
+    canonical_id = identity(profile_id, version)
     try:
         row = connection.execute(select(
             m.profile_versions.c.id, m.profile_versions.c.contact,
-        ).where(
-            m.profile_versions.c.profile_id == profile_id,
-            m.profile_versions.c.version == version,
-        )).mappings().one_or_none()
+            m.profile_versions.c.profile_id, m.profile_versions.c.version,
+        ).where(or_(
+            m.profile_versions.c.id == canonical_id,
+            (m.profile_versions.c.profile_id == profile_id)
+            & (m.profile_versions.c.version == version),
+        ))).mappings().one_or_none()
         if row is None:
             return None, "ok"
-        if row["id"] != identity(profile_id, version) or row["contact"] is None:
+        if (row["id"] != canonical_id or row["profile_id"] != profile_id
+                or row["version"] != version or row["contact"] is None):
             return None, "invalid"
         return row["contact"], "ok"
     except MultipleResultsFound:
@@ -351,17 +355,43 @@ def _linked_fact_rows(rows, pinned_row):
     return [row for row_id, row in by_row_id.items() if row_id in visited]
 
 
-def _logical_fact_root_id(rows, pinned_row):
-    """Resolve the original logical fact_id before legacy row-id aliases."""
+def _fact_ancestry(rows, pinned_row):
+    """Resolve the original logical fact_id and its legacy row-id ancestry."""
     by_row_id = {row["id"]: row for row in rows}
     row = by_row_id.get(pinned_row["id"], pinned_row)
     visited = {row["id"]}
     while True:
         parent = by_row_id.get(row["fact_id"])
         if parent is None or parent["id"] in visited:
-            return row["fact_id"]
+            return row["fact_id"], visited
         visited.add(parent["id"])
         row = parent
+
+
+def _superseded_profile_versions(connection, profile_id, pinned_version):
+    """Find versions whose save receipts all precede the first pinned save."""
+    saved = {}
+    unreadable = set()
+    for timestamp, payload in connection.execute(select(m.audit.c.timestamp, m.audit.c.payload).where(
+        m.audit.c.entity_id == profile_id, m.audit.c.action == "PROFILE_SAVED",
+    )):
+        version = payload.get("version") if isinstance(payload, dict) else None
+        if not isinstance(version, str):
+            continue
+        try:
+            date = datetime.fromisoformat(timestamp)
+        except (TypeError, ValueError):
+            unreadable.add(version)
+            continue
+        if date.tzinfo is None:
+            unreadable.add(version)
+            continue
+        saved.setdefault(version, []).append(date)
+    if pinned_version in unreadable or pinned_version not in saved:
+        return set()
+    pinned_at = min(saved[pinned_version])
+    return {version for version, dates in saved.items()
+            if version not in unreadable and max(dates) < pinned_at}
 
 
 def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
@@ -410,21 +440,21 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         return False
     if any(approved(row) is None for row in pinned_matches):
         return True
-    pinned_approved = pinned_matches
-    identity_rows = None
-    for pinned_row in pinned_approved:
-        if identity_rows is None:
-            identity_rows = _profile_fact_identity_rows(
-                connection, profile_id,
-            )
+    identity_rows = _profile_fact_identity_rows(connection, profile_id)
+    superseded = None
+    for pinned_row in pinned_matches:
+        pinned_value = pinned_row["kind"], pinned_row["text"]
         linked = _linked_fact_rows(identity_rows, pinned_row)
+        if any(row["version"] == pinned_version and approved(row) != pinned_value
+               for row in linked):
+            return True
         linked_ids = {row["id"] for row in linked}
         candidates = [
             row for row in current if row["id"] in linked_ids
         ]
         if not candidates:
             return True
-        authoritative_fact_id = _logical_fact_root_id(
+        authoritative_fact_id, ancestors = _fact_ancestry(
             identity_rows, pinned_row,
         )
         direct = [
@@ -434,7 +464,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         if direct:
             if len(direct) != 1:
                 return True
-            if approved(direct[0]) != (pinned_row["kind"], pinned_row["text"]):
+            if approved(direct[0]) != pinned_value:
                 return True
             candidate_fact_ids = [row["fact_id"] for row in candidates]
             if len(set(candidate_fact_ids)) != len(candidate_fact_ids):
@@ -442,7 +472,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             if any(
                 row["id"] != direct[0]["id"]
                 and approved(row) is not None
-                and approved(row) != (pinned_row["kind"], pinned_row["text"])
+                and approved(row) != pinned_value
                 for row in candidates
             ):
                 return True
@@ -452,38 +482,19 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             continue
         if len(candidates) != 1:
             return True
-        if approved(candidates[0]) != (pinned_row["kind"], pinned_row["text"]):
+        if approved(candidates[0]) != pinned_value:
             return True
-        ancestors = {pinned_row["id"]}
-        ancestor = pinned_row
-        while True:
-            parent = next((row for row in identity_rows
-                           if row["id"] == ancestor["fact_id"]), None)
-            if parent is None or parent["id"] in ancestors:
-                break
-            ancestors.add(parent["id"])
-            ancestor = parent
-        if any(
-            approved(row) is not None
-            and approved(row) != (pinned_row["kind"], pinned_row["text"])
-            and row["id"] not in ancestors
-            for row in linked
-        ):
-            return True
-        if any(
-            row["fact_id"] == authoritative_fact_id
-            and approved(row) is None
-            and row["id"] not in ancestors
-            for row in linked
-        ):
-            return True
-        if any(
-            row["version"] == pinned_row["version"]
-            and row["id"] not in ancestors
-            and approved(row) != (pinned_row["kind"], pinned_row["text"])
-            for row in linked
-        ):
-            return True
+        for row in linked:
+            value = approved(row)
+            if (row["id"] in ancestors or value == pinned_value
+                    or (value is None and row["fact_id"] != authoritative_fact_id)):
+                continue
+            # An older branch can be superseded by the pinned approval even
+            # when no alias directly references its physical row ID.
+            if superseded is None:
+                superseded = _superseded_profile_versions(connection, profile_id, pinned_version)
+            if row["version"] not in superseded:
+                return True
     return False
 
 

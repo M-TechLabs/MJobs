@@ -17,9 +17,11 @@ from uuid import uuid4
 import httpx
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, select, text, update
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select, text, update
 from sqlalchemy.engine import make_url
 
+from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -326,7 +328,7 @@ execute_operation(sys.argv[1])
 
 
 class PostgresQueueReservationLockOrderTests(unittest.TestCase):
-    """Exercise queue admission against attempt reservation on PostgreSQL."""
+    """Exercise queue, attempt and controls admission on PostgreSQL."""
 
     def setUp(self):
         url = os.environ.get('MJOBS_SHARED_ADMISSION_POSTGRES_URL')
@@ -369,7 +371,7 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
         with self.admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{self.schema}" CASCADE'))
 
-    def test_queue_and_reservation_overlap_completes_without_deadlock(self):
+    def _reservation(self, store, request_id):
         app = self.store.application(self.app_id)
         with self.store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(
@@ -378,6 +380,9 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
                 m.documents.c.application_id == self.app_id,
                 m.documents.c.version == app['document_version'],
             )).mappings())
+        return history.start_attempt(store, app, route, docs, request_id=request_id)
+
+    def test_queue_and_reservation_overlap_completes_without_deadlock(self):
         barrier = threading.Barrier(2)
 
         def queue():
@@ -399,9 +404,7 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
             try:
                 barrier.wait(timeout=5)
                 try:
-                    return history.start_attempt(
-                        owned, app, route, docs, request_id='lock-order-overlap',
-                    )
+                    return self._reservation(owned, 'lock-order-overlap')
                 except history.AttemptConflict as error:
                     return error.code
             finally:
@@ -417,6 +420,72 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
             next(result for result in results if isinstance(result, str)),
             {'APPLICATION_ATTEMPT_IN_PROGRESS', 'APPLICATION_RUN_IN_PROGRESS'},
         )
+
+    def _overlap_with_public_lock(self, public_request, competing_request):
+        competing_store = Store(self.url)
+        self.addCleanup(competing_store.engine.dispose)
+        public_holds_application = threading.Event()
+        competitor_reached_application = threading.Event()
+
+        def application_lock(statement):
+            return 'FROM applications' in statement and 'FOR UPDATE' in statement
+
+        @event.listens_for(self.store.engine, 'after_cursor_execute')
+        def hold_public_application(connection, cursor, statement, *args):
+            if application_lock(statement) and not public_holds_application.is_set():
+                public_holds_application.set()
+                if not competitor_reached_application.wait(timeout=5):
+                    raise AssertionError('Competing request did not reach the application lock')
+
+        @event.listens_for(competing_store.engine, 'before_cursor_execute')
+        def signal_competing_application(connection, cursor, statement, *args):
+            if application_lock(statement):
+                competitor_reached_application.set()
+
+        def compete():
+            if not public_holds_application.wait(timeout=5):
+                raise AssertionError('Public request did not acquire the application lock')
+            try:
+                return competing_request(competing_store)
+            except history.AttemptConflict as error:
+                return error.code
+
+        endpoint = f'/profiles/{self.profile_id}/applications/{self.app_id}'
+        app = create_app(self.store, self.origin, self.root, operation_mode='FIXTURE')
+        try:
+            with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+                competitor = pool.submit(compete)
+                response = public_request(client, endpoint)
+                result = competitor.result(timeout=15)
+        finally:
+            event.remove(self.store.engine, 'after_cursor_execute', hold_public_application)
+        return response, result
+
+    def test_public_mock_run_pause_check_overlaps_reservation(self):
+        response, reservation = self._overlap_with_public_lock(
+            lambda client, endpoint: client.post(endpoint + '/mock-run', json={
+                'submit': False, 'request_id': 'public-run-overlap',
+            }),
+            lambda store: self._reservation(store, 'public-reservation-overlap'),
+        )
+        if isinstance(reservation, dict):
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()['detail']['code'], 'APPLICATION_ATTEMPT_IN_PROGRESS')
+        else:
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(reservation, 'APPLICATION_RUN_IN_PROGRESS')
+
+    def test_public_controls_writer_overlaps_queue(self):
+        response, queue = self._overlap_with_public_lock(
+            lambda client, endpoint: client.put(endpoint + '/controlled-dry-run/controls', json={
+                'paused': True, 'daily_limit': 1, 'request_id': 'public-pause-overlap',
+            }),
+            lambda store: queue_mock_run(store, self.profile_id, self.app_id,
+                                         request_id='controls-queue-overlap'),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['paused'])
+        self.assertEqual(queue, 'APPLICATION_AUTOMATION_PAUSED')
 
 
 class TransientControlReadRetryTests(unittest.TestCase):

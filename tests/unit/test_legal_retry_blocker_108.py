@@ -4,6 +4,7 @@ The shared retry/recovery blocker is used by the public retry API and the worker
 recovery path. A queued APPLY_MOCK operation must not become runnable again when
 its pinned legal declaration is changed, withdrawn or persisted unreadably.
 """
+import pytest
 from sqlalchemy import create_engine
 
 from packages.persistence import models as m
@@ -17,12 +18,12 @@ MARKER = "SYNTHETIC_RETRY_LEGAL_VALUE_DO_NOT_ECHO"
 
 def _legacy_operation_connection(*, pinned, current, operation_params=None,
                                  insert_versions=True, snapshot_id_overrides=None, fact_ids=None,
-                                 fact_rows=()):
+                                 fact_rows=(), saved_versions=()):
     """Return a connection with one synthetic legacy APPLY_MOCK queue row."""
     engine = create_engine("sqlite://")
     for table in (
         m.profiles, m.profile_versions, m.routes, m.applications, m.attempts,
-        m.operations, m.application_automation_mode_changes, m.facts,
+        m.operations, m.application_automation_mode_changes, m.facts, m.audit,
     ):
         table.create(engine)
     connection = engine.connect()
@@ -37,9 +38,15 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
             connection.execute(m.profile_versions.insert().values(
                 id=(snapshot_id_overrides or {}).get(
                     row["version"], identity("synthetic", row["version"])),
-                profile_id="synthetic",
-                version=row["version"], contact=row["contact"], answers=[],
+                profile_id=row.get("stored_profile_id", "synthetic"),
+                version=row.get("stored_version", row["version"]),
+                contact=row["contact"], answers=[],
             ))
+    for index, version in enumerate(saved_versions, start=1):
+        connection.execute(m.audit.insert().values(
+            id=f"save-{index}", entity_id="synthetic", action="PROFILE_SAVED",
+            payload={"version": version}, timestamp=f"2026-01-01T00:00:{index:02}+00:00",
+        ))
     connection.execute(m.routes.insert().values(
         id="route-1", job_id="job-1", company_id="company-1",
         provider="mock-ats", tenant="example", requisition="B",
@@ -63,12 +70,12 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
 
 
 def _blocker(*, pinned, current, operation_params=None, insert_versions=True,
-             snapshot_id_overrides=None, fact_ids=None, fact_rows=()):
+             snapshot_id_overrides=None, fact_ids=None, fact_rows=(), saved_versions=()):
     engine, connection, transaction = _legacy_operation_connection(
         pinned=pinned, current=current, operation_params=operation_params,
         insert_versions=insert_versions, snapshot_id_overrides=snapshot_id_overrides,
         fact_ids=fact_ids,
-        fact_rows=fact_rows,
+        fact_rows=fact_rows, saved_versions=saved_versions,
     )
     try:
         operation = dict(connection.execute(m.operations.select().where(
@@ -590,6 +597,61 @@ def test_superseded_value_before_pinned_legacy_alias_does_not_block():
             ),
         )
         assert blocker is None
+
+
+@pytest.mark.parametrize("historical_approved", [True, False])
+@pytest.mark.parametrize("saved_versions,refused", [
+    (("root", "other", "pin", "current"), False),
+    (("root", "other", "pin", "other", "current"), True),
+    (("root", "pin", "current"), True),
+])
+def test_nonancestor_receipt_requires_evidence_it_was_superseded(
+    historical_approved, saved_versions, refused,
+):
+    blocker = _blocker(
+        pinned={"version": "pin", "contact": {}},
+        current={"version": "current", "contact": {}},
+        fact_ids=["root-row"],
+        fact_rows=(
+            _fact_row(id="root-row", version="root", fact_id="python"),
+            _fact_row(id="other-row", version="other", fact_id="python",
+                      text="Superseded value", user_approved=historical_approved),
+            _fact_row(id="pinned-alias", version="pin", fact_id="root-row"),
+            _fact_row(id="current-alias", version="current", fact_id="pinned-alias"),
+        ),
+        saved_versions=saved_versions,
+    )
+    assert blocker == ("APPLICATION_RUN_INPUT_CHANGED" if refused else None)
+
+
+@pytest.mark.parametrize("ancestor_approved", [True, False])
+@pytest.mark.parametrize("current_fact_id", ["pinned-alias", "python"])
+def test_pinned_authority_checks_linked_ancestor(current_fact_id, ancestor_approved):
+    blocker = _blocker(
+        pinned={"version": "pin", "contact": {}},
+        current={"version": "current", "contact": {}},
+        fact_ids=["pinned-alias"],
+        fact_rows=(
+            _fact_row(id="root-row", version="pin", fact_id="python",
+                      text="Conflicting value" if ancestor_approved else "Python",
+                      user_approved=ancestor_approved),
+            _fact_row(id="pinned-alias", version="pin", fact_id="root-row"),
+            _fact_row(id="current-row", version="current", fact_id=current_fact_id),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+@pytest.mark.parametrize("metadata", [
+    {"stored_version": "other-version"},
+    {"stored_profile_id": "other-profile"},
+])
+def test_legacy_canonical_snapshot_with_wrong_metadata_is_not_absent(metadata):
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": None, **metadata},
+        current={"version": "v2", "contact": {}},
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
 
 
 def test_every_requested_fact_id_must_resolve_to_pinned_approval():

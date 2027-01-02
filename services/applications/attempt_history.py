@@ -168,17 +168,17 @@ def start_attempt(store, application, route, documents, *, submit=False, request
         # route locks, so neither admission can miss a concurrently saved owner.
         from workers.operations import _lock as lock_operation_category
         lock_operation_category(connection, "application_automation")
-        # Profile saves claim this row before writing a new version and facts.
-        # Hold the same lock until the attempt reservation commits so authority
-        # cannot change between the freshness check and durable ownership.
-        connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == application["profile_id"],
-        ).with_for_update()).scalar_one()
         current = connection.execute(select(m.applications).where(
             m.applications.c.id == application["id"]).with_for_update()).mappings().one()
         for key in ("route_id", "profile_id", "profile_version", "document_version", "target"):
             if current[key] != application[key]:
                 raise AttemptConflict("APPLICATION_ATTEMPT_INPUT_CHANGED")
+        # Profile saves claim this row before writing a new version and facts.
+        # Lock it after the application, as queue and pause admission do, and
+        # hold it until the attempt reservation commits.
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == current["profile_id"],
+        ).with_for_update()).scalar_one()
         live_route = connection.execute(select(m.routes).where(
             m.routes.c.id == current["route_id"]).with_for_update()).mappings().one()
         if any(live_route.get(key) != route.get(key)
