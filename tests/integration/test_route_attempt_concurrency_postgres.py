@@ -1,13 +1,17 @@
 """Actual row-lock and two-worker proof on an isolated disposable PostgreSQL schema."""
+from concurrent.futures import ThreadPoolExecutor
 import os
+import threading
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, select, text
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.applications import attempt_history
+from services.applications.external_capture import capture_external_application
 from tests.integration import test_route_attempt_concurrency as contract
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 
@@ -58,3 +62,83 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
 
     def test_receipt_recovery_and_ambiguous_owner(self):
         self.case.test_receipt_recovery_releases_only_proven_fenced_confirmed_owner()
+
+    def test_external_capture_and_reservation_overlap_without_deadlock(self):
+        case = self.case
+        store = case.store
+        app = store.application(case.app_ids[0])
+        with store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == app["route_id"])).mappings().one())
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == app["job_id"])).mappings().one())
+            company = dict(connection.execute(select(m.companies).where(
+                m.companies.c.id == job["company_id"])).mappings().one())
+        submitted = {
+            "profile_id": app["profile_id"],
+            "request_id": "pg-external-capture-lock-order-" + uuid4().hex,
+            "company": company["name"], "title": job["title"],
+            "source": "MANUAL", "applied_at": "2026-01-01T10:00:00Z",
+            "application_url": route["url"], "job_description": None,
+        }
+        reservation_holds_application = threading.Event()
+        capture_reached_application = threading.Event()
+
+        def application_lock(statement):
+            return "FROM applications" in statement and "FOR UPDATE" in statement
+
+        reserve_store = Store(case.url)
+        capture_store = Store(case.url)
+        self.addCleanup(reserve_store.engine.dispose)
+        self.addCleanup(capture_store.engine.dispose)
+
+        @event.listens_for(reserve_store.engine, "after_cursor_execute")
+        def hold_reservation(connection, cursor, statement, *args):
+            if (application_lock(statement)
+                    and not reservation_holds_application.is_set()):
+                reservation_holds_application.set()
+                if not capture_reached_application.wait(timeout=10):
+                    raise AssertionError(
+                        "External capture did not reach the application lock")
+
+        @event.listens_for(capture_store.engine, "before_cursor_execute")
+        def signal_capture(connection, cursor, statement, *args):
+            if (application_lock(statement)
+                    and not capture_reached_application.is_set()):
+                capture_reached_application.set()
+
+        def reserve():
+            current = reserve_store.application(app["id"])
+            with reserve_store.engine.connect() as connection:
+                live_route = dict(connection.execute(select(m.routes).where(
+                    m.routes.c.id == current["route_id"])).mappings().one())
+                documents = list(connection.execute(select(m.documents).where(
+                    m.documents.c.application_id == current["id"],
+                    m.documents.c.version == current["document_version"],
+                )).mappings())
+            return attempt_history.start_attempt(
+                reserve_store, current, live_route, documents,
+                request_id="pg-external-capture-lock-order",
+            )
+
+        def capture():
+            return capture_external_application(capture_store, dict(submitted))
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                reserved = pool.submit(reserve)
+                self.assertTrue(
+                    reservation_holds_application.wait(timeout=10),
+                    "Reservation did not acquire the application lock",
+                )
+                captured = pool.submit(capture)
+                reservation_result = reserved.result(timeout=20)
+                capture_result = captured.result(timeout=20)
+        finally:
+            event.remove(
+                reserve_store.engine, "after_cursor_execute", hold_reservation)
+            event.remove(
+                capture_store.engine, "before_cursor_execute", signal_capture)
+
+        self.assertFalse(reservation_result["replayed"])
+        self.assertEqual(capture_result["application_id"], app["id"])

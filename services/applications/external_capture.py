@@ -233,13 +233,21 @@ def capture_external_application(store, submitted: dict) -> dict:
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        current_profile = connection.execute(select(m.profiles).where(
-            m.profiles.c.id == data["profile_id"]).with_for_update()).mappings().one()
-        applications = [dict(row) for row in connection.execute(select(m.applications).where(
+        application_query = select(m.applications).where(
             m.applications.c.job_id == job_id,
             m.applications.c.profile_id == data["profile_id"],
         ).order_by(m.applications.c.created_at, m.applications.c.id)
-            .with_for_update()).mappings()]
+        # Match admission's application -> profile lock order so a concurrent
+        # attempt reservation cannot hold the application while waiting for
+        # this profile row. Re-read after the profile lock to observe a channel
+        # committed while this transaction waited, without acquiring another
+        # row lock after the profile fence.
+        applications = [dict(row) for row in connection.execute(
+            application_query.with_for_update()).mappings()]
+        current_profile = connection.execute(select(m.profiles).where(
+            m.profiles.c.id == data["profile_id"]).with_for_update()).mappings().one()
+        applications = [dict(row) for row in connection.execute(
+            application_query).mappings()]
         if len(applications) > 1 and (
             reconciliation != "APPLICATION_URL" or len(route_ids) != 1
         ):

@@ -6,7 +6,6 @@ The existing audit/outbox schema is sufficient; no reservations are taken over.
 """
 from __future__ import annotations
 
-from datetime import datetime
 import re
 from urllib.parse import urlsplit
 from sqlalchemy import or_, select
@@ -369,29 +368,31 @@ def _fact_ancestry(rows, pinned_row):
 
 
 def _superseded_profile_versions(connection, profile_id, pinned_version):
-    """Find versions whose save receipts all precede the first pinned save."""
+    """Find versions whose durable save receipts precede the first pinned save."""
     saved = {}
     unreadable = set()
-    for timestamp, payload in connection.execute(select(m.audit.c.timestamp, m.audit.c.payload).where(
+    positions = set()
+    for payload, in connection.execute(select(m.audit.c.payload).where(
         m.audit.c.entity_id == profile_id, m.audit.c.action == "PROFILE_SAVED",
     )):
-        version = payload.get("version") if isinstance(payload, dict) else None
-        if not isinstance(version, str):
-            continue
-        try:
-            date = datetime.fromisoformat(timestamp)
-        except (TypeError, ValueError):
+        if not isinstance(payload, dict):
+            return set()
+        version = payload.get("version")
+        if not isinstance(version, str) or not version:
+            return set()
+        sequence = payload.get("save_sequence")
+        if type(sequence) is not int or sequence < 1:
             unreadable.add(version)
             continue
-        if date.tzinfo is None:
-            unreadable.add(version)
-            continue
-        saved.setdefault(version, []).append(date)
+        if sequence in positions:
+            return set()
+        positions.add(sequence)
+        saved.setdefault(version, []).append(sequence)
     if pinned_version in unreadable or pinned_version not in saved:
         return set()
     pinned_at = min(saved[pinned_version])
-    return {version for version, dates in saved.items()
-            if version not in unreadable and max(dates) < pinned_at}
+    return {version for version, sequences in saved.items()
+            if version not in unreadable and max(sequences) < pinned_at}
 
 
 def _approved_facts_revoked(connection, application, *, current_version=_UNSET):

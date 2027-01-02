@@ -18,7 +18,8 @@ MARKER = "SYNTHETIC_RETRY_LEGAL_VALUE_DO_NOT_ECHO"
 
 def _legacy_operation_connection(*, pinned, current, operation_params=None,
                                  insert_versions=True, snapshot_id_overrides=None, fact_ids=None,
-                                 fact_rows=(), saved_versions=()):
+                                 fact_rows=(), saved_versions=(), saved_timestamps=None,
+                                 save_sequences=True):
     """Return a connection with one synthetic legacy APPLY_MOCK queue row."""
     engine = create_engine("sqlite://")
     for table in (
@@ -44,9 +45,16 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
                 contact=row["contact"], answers=[],
             ))
     for index, version in enumerate(saved_versions, start=1):
+        payload = {"version": version}
+        if save_sequences:
+            payload["save_sequence"] = index
+        timestamp = (
+            saved_timestamps[index - 1] if saved_timestamps is not None
+            else f"2026-01-01T00:00:{index:02}+00:00"
+        )
         connection.execute(m.audit.insert().values(
             id=f"save-{index}", entity_id="synthetic", action="PROFILE_SAVED",
-            payload={"version": version}, timestamp=f"2026-01-01T00:00:{index:02}+00:00",
+            payload=payload, timestamp=timestamp,
         ))
     connection.execute(m.routes.insert().values(
         id="route-1", job_id="job-1", company_id="company-1",
@@ -71,12 +79,14 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
 
 
 def _blocker(*, pinned, current, operation_params=None, insert_versions=True,
-             snapshot_id_overrides=None, fact_ids=None, fact_rows=(), saved_versions=()):
+             snapshot_id_overrides=None, fact_ids=None, fact_rows=(), saved_versions=(),
+             saved_timestamps=None, save_sequences=True):
     engine, connection, transaction = _legacy_operation_connection(
         pinned=pinned, current=current, operation_params=operation_params,
         insert_versions=insert_versions, snapshot_id_overrides=snapshot_id_overrides,
         fact_ids=fact_ids,
         fact_rows=fact_rows, saved_versions=saved_versions,
+        saved_timestamps=saved_timestamps, save_sequences=save_sequences,
     )
     try:
         operation = dict(connection.execute(m.operations.select().where(
@@ -623,6 +633,51 @@ def test_nonancestor_receipt_requires_evidence_it_was_superseded(
         saved_versions=saved_versions,
     )
     assert blocker == ("APPLICATION_RUN_INPUT_CHANGED" if refused else None)
+
+
+@pytest.mark.parametrize("historical_approved", [True, False])
+def test_clock_rollback_does_not_make_later_conflicting_receipt_pre_pin(
+    historical_approved,
+):
+    blocker = _blocker(
+        pinned={"version": "pin", "contact": {}},
+        current={"version": "current", "contact": {}},
+        fact_ids=["root-row"],
+        fact_rows=(
+            _fact_row(id="root-row", version="root", fact_id="python"),
+            _fact_row(id="other-row", version="other", fact_id="python",
+                      text="Superseded value", user_approved=historical_approved),
+            _fact_row(id="pinned-alias", version="pin", fact_id="root-row"),
+            _fact_row(id="current-alias", version="current", fact_id="pinned-alias"),
+        ),
+        saved_versions=("root", "other", "pin", "other", "current"),
+        saved_timestamps=(
+            "2026-01-01T00:00:01+00:00",
+            "2026-01-01T00:00:02+00:00",
+            "2026-01-01T00:00:03+00:00",
+            "2025-01-01T00:00:00+00:00",
+            "2026-01-01T00:00:05+00:00",
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_unsequenced_legacy_save_receipts_fail_closed_for_exemption():
+    blocker = _blocker(
+        pinned={"version": "pin", "contact": {}},
+        current={"version": "current", "contact": {}},
+        fact_ids=["root-row"],
+        fact_rows=(
+            _fact_row(id="root-row", version="root", fact_id="python"),
+            _fact_row(id="other-row", version="other", fact_id="python",
+                      text="Superseded value"),
+            _fact_row(id="pinned-alias", version="pin", fact_id="root-row"),
+            _fact_row(id="current-alias", version="current", fact_id="pinned-alias"),
+        ),
+        saved_versions=("root", "other", "pin", "current"),
+        save_sequences=False,
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
 
 
 @pytest.mark.parametrize("ancestor_approved", [True, False])

@@ -444,7 +444,24 @@ class Store:
                     self._audit(connection, profile["id"], "MATCHES_SNAPSHOT_REBOUND",
                                 {"from_profile_version": previous["version"], "to_profile_version": version,
                                  "count": len(prior_matches)})
-            self._audit(connection, profile["id"], "PROFILE_SAVED", {"version": version})
+            # The profile row lock serializes writers, so a monotonic save
+            # sequence provides durable ordering even when the wall clock moves
+            # backward. Legacy receipts without a sequence remain unordered.
+            prior_saves = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == profile["id"],
+                m.audit.c.action == "PROFILE_SAVED",
+            )).scalars()
+            save_sequence = 1 + max(
+                (payload.get("save_sequence", 0)
+                 for payload in prior_saves
+                 if isinstance(payload, dict)
+                 and type(payload.get("save_sequence")) is int
+                 and payload["save_sequence"] > 0),
+                default=0,
+            )
+            self._audit(connection, profile["id"], "PROFILE_SAVED", {
+                "version": version, "save_sequence": save_sequence,
+            })
             if preferences_changed:
                 self._audit(connection, profile["id"], "SETTING_CHANGED", {})
         return version

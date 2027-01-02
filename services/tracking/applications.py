@@ -191,12 +191,13 @@ def record_external_application_report(store, profile_id: str, application_id: s
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == profile_id).with_for_update()).one()
         application = connection.execute(select(m.applications).where(
             m.applications.c.id == application_id).with_for_update()).mappings().one()
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
+        # Match admission's application -> profile lock order.
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id).with_for_update()).one()
         existing_capture = connection.execute(select(m.audit).where(
             m.audit.c.id == capture_id)).mappings().one_or_none()
         if existing_capture is not None:
