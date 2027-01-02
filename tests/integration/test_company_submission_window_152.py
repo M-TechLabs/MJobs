@@ -22,6 +22,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import submission_admission as admission_module
 from services.applications.submission_admission import authorize_submission
+from services.documents.validation import VALIDATOR
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from tests.integration.test_spine import PROFILE
 
@@ -106,7 +107,7 @@ class CompanySubmissionWindowTests(unittest.TestCase):
                 entity_id=application_id, action="DOCUMENTS_VALIDATED",
                 timestamp=(EVALUATED_AT - timedelta(days=9)).isoformat(),
                 payload={
-                    "validator": "fixture",
+                    "validator": VALIDATOR,
                     "profile_version": self.profile_version,
                     "documents": [{
                         "id": document["id"],

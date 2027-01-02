@@ -32,11 +32,15 @@ def is_valid_confidence_score(value: object) -> bool:
     return math.isfinite(numeric) and 0.0 <= numeric <= 100.0
 
 
-def field_classification_confidence(field: object) -> float:
-    """Compute deterministic 0-100 classification confidence from safe metadata."""
+def field_metadata_confidence(field: object) -> float:
+    """Compute deterministic 0-100 confidence from safe metadata only.
+
+    Callers must establish an explicit classification basis (for example a
+    semantic taxonomy match or a reviewed ordinary-mock contract mapping)
+    before using this score. Context-only matches stay below the default 80
+    threshold and ambiguous or malformed fields fail closed at 0.
+    """
     if not isinstance(field, dict) or field.get("ambiguous") is True:
-        return 0.0
-    if not field.get("semantic_field_id"):
         return 0.0
     score = 60.0
     if field.get("labels"):
@@ -65,6 +69,15 @@ def field_classification_confidence(field: object) -> float:
         # Context-only matches stay below the default 80.0 admission gate.
         score = min(score, 70.0)
     return round(min(100.0, max(0.0, score)), 2)
+
+
+def field_classification_confidence(field: object) -> float:
+    """Compute deterministic 0-100 classification confidence from safe metadata."""
+    if not isinstance(field, dict) or field.get("ambiguous") is True:
+        return 0.0
+    if not field.get("semantic_field_id"):
+        return 0.0
+    return field_metadata_confidence(field)
 
 
 def analyze_field_confidences(analysis: object) -> dict[str, float] | None:

@@ -742,8 +742,11 @@ def _safe_answer_review_metadata(rows):
 def persist_preflight(store, application_id: str, result: dict) -> None:
     if result.get("result") not in ("PASS", "FAIL", "UNKNOWN"):
         raise ValueError("Unsupported question preflight result")
-    mappings = _safe_preflight_rows(result.get("mappings", []))
-    missing = _safe_preflight_rows(result.get("missing", []))
+    raw_mappings = result.get("mappings", [])
+    raw_missing = result.get("missing", [])
+    raw_answer_review = result.get("answer_review")
+    mappings = _safe_preflight_rows(raw_mappings)
+    missing = _safe_preflight_rows(raw_missing)
     payload = {
             "result": result["result"],
             "reason": result.get("reason"),
@@ -758,12 +761,11 @@ def persist_preflight(store, application_id: str, result: dict) -> None:
             "mappings": mappings,
             "missing": missing,
         }
-    answer_review = _safe_answer_review_metadata(result.get("answer_review"))
+    answer_review = _safe_answer_review_metadata(raw_answer_review)
     if answer_review:
         payload["answer_review"] = answer_review
-    # Omitting supplied evidence turns a refusal into an unrestricted legacy
-    # preflight. Keep malformed evidence explicitly invalid without logging
-    # raw control names, values, or non-finite numbers.
+    # Normalize confidence evidence before validating PASS so the gate sees
+    # the same values that will be persisted and read back.
     if "min_field_classification_confidence" in result:
         from services.applications.form_analysis import is_valid_confidence_score
 
@@ -782,6 +784,31 @@ def persist_preflight(store, application_id: str, result: dict) -> None:
             if has_acceptable_field_classification_confidence(
                 scores, expected_identities=_MOCK_STAGE_IDENTITIES, minimum_confidence=0)
             else {})
+    if payload["result"] == "PASS":
+        from services.applications.confidence_gate_policy import (
+            field_classification_confidence_acceptable,
+            preflight_questions_resolved,
+        )
+
+        malformed_evidence = (
+            not isinstance(raw_mappings, list) or len(mappings) != len(raw_mappings)
+            or not isinstance(raw_missing, list) or len(missing) != len(raw_missing)
+            or (raw_answer_review is not None and (
+                not isinstance(raw_answer_review, list)
+                or len(answer_review) != len(raw_answer_review)))
+        )
+        confidence_invalid = (
+            "min_field_classification_confidence" in payload
+            or "field_confidences" in payload
+        ) and not field_classification_confidence_acceptable(payload)
+        if (malformed_evidence or not preflight_questions_resolved(payload)
+                or confidence_invalid):
+            payload["result"] = "UNKNOWN"
+            payload["reason"] = (
+                payload.get("reason") or "INVALID_PREFLIGHT_EVIDENCE")
+    # Omitting supplied evidence turns a refusal into an unrestricted legacy
+    # preflight. Keep malformed evidence explicitly invalid without logging
+    # raw control names, values, or non-finite numbers.
     snapshot = build_dynamic_form_snapshot(result)
     if snapshot is not None:
         payload.update({

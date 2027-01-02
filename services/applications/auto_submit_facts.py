@@ -37,8 +37,6 @@ from services.tracking.applications import has_applied_tracking_evidence
 
 _SUBMISSION_STATES = frozenset({
     "SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
-_UNRESOLVED_REASONS = frozenset({
-    "UNMAPPED_REQUIRED_QUESTION", "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"})
 _DUPLICATE_HISTORY_BOUND = 1000
 
 
@@ -109,27 +107,34 @@ def _current_preflight(connection, application) -> dict | None:
 
 
 def _questions_resolved(preflight: dict) -> bool | None:
+    from services.applications.confidence_gate_policy import (
+        UNRESOLVED_QUESTION_REASONS,
+        preflight_questions_resolved,
+    )
+
+    if preflight_questions_resolved(preflight):
+        return True
     missing = preflight.get("missing")
     if not isinstance(missing, list):
         return None
+    if preflight.get("result") == "PASS":
+        # A PASS record that fails strict evidence checks is unresolved, not
+        # unknown: contradictory or malformed gates must refuse the fact.
+        return False
     reason = preflight.get("reason")
     if (missing or preflight.get("result") == "FAIL"
-            or (isinstance(reason, str) and reason in _UNRESOLVED_REASONS)):
+            or (isinstance(reason, str)
+                and reason in UNRESOLVED_QUESTION_REASONS)):
         return False
-    return True if preflight.get("result") == "PASS" else None
+    return None
 
 
 def _sensitive_review_required(preflight: dict) -> bool | None:
-    if preflight.get("reason") == "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION":
-        return True
-    reviews = preflight.get("answer_review", [])
-    if not isinstance(reviews, list) or any(
-            not isinstance(row, dict) or type(row.get("review_required")) is not bool
-            for row in reviews):
-        return None
-    if any(row["review_required"] for row in reviews):
-        return True
-    return False if _questions_resolved(preflight) is True else None
+    from services.applications.confidence_gate_policy import (
+        preflight_sensitive_review_required,
+    )
+
+    return preflight_sensitive_review_required(preflight)
 
 
 def _row_has_application_evidence(

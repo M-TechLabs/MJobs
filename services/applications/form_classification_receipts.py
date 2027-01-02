@@ -146,16 +146,11 @@ def _receipt_id(application_id: str, attempt_id: str) -> str:
 
 def _preflight_has_resolved_required_questions(preflight: object) -> bool:
     """A PASS preflight must also prove no unresolved required question remains."""
-    if not isinstance(preflight, dict) or preflight.get("missing") != []:
-        return False
-    if "answer_review" in preflight:
-        review = preflight["answer_review"]
-        if not isinstance(review, list):
-            return False
-        if any(not isinstance(row, dict) or row.get("review_required") is not False
-               for row in review):
-            return False
-    return True
+    from services.applications.confidence_gate_policy import (
+        preflight_questions_resolved,
+    )
+
+    return preflight_questions_resolved(preflight)
 
 
 def has_current_mock_pass(connection, application: dict, route: dict,
@@ -401,6 +396,89 @@ def analyze_visible_questionnaire(questionnaire: object, *, fixture_mode: str | 
     """Classify the fixed questionnaire identities at their actual mock stages."""
     expected = _expected_questionnaire(questionnaire, fixture_mode)
     return expected if expected is not None else {"status": "UNKNOWN", "stages": {}}
+
+
+def ordinary_mock_field_confidences(
+        questionnaire: object, analysis: object, *,
+        fixture_mode: str | None = None,
+) -> dict[str, float] | None:
+    """Derive per-field confidence for the fixed two-stage ordinary mock flow.
+
+    The ordinary mock contract explicitly classifies each questionnaire question
+    into a rendered stage identity, and the fixed workflow controls have only
+    their reviewed contract identity and structural input type. Each staged
+    identity receives the deterministic metadata confidence for that
+    classification evidence. Missing, ambiguous, malformed or non-canonical
+    evidence returns None so no confidence record is produced.
+    """
+    from services.applications.form_analysis import (
+        field_metadata_confidence,
+        is_valid_confidence_score,
+    )
+
+    if (not isinstance(questionnaire, dict)
+            or "owned_native" in questionnaire
+            or "template_version" in questionnaire
+            or "contract_sha256" in questionnaire):
+        return None
+    expected = analyze_visible_questionnaire(
+        questionnaire, fixture_mode=fixture_mode,
+    )
+    if expected.get("status") != "PASS":
+        return None
+    if (not isinstance(questionnaire.get("questions"), list)
+            or not isinstance(analysis, dict)
+            or analysis.get("status") != "PASS"
+            or not isinstance(analysis.get("fields"), list)):
+        return None
+    questions = questionnaire["questions"]
+    fields = analysis["fields"]
+    if (len(questions) != len(fields)
+            or any(not isinstance(question, dict) for question in questions)
+            or any(not isinstance(field, dict)
+                   or field.get("ambiguous") is True for field in fields)):
+        return None
+    fields_by_question = {}
+    for question, field in zip(questions, fields):
+        question_id = question.get("id")
+        if (not isinstance(question_id, str) or not question_id
+                or question_id in fields_by_question):
+            return None
+        fields_by_question[question_id] = field
+    scores: dict[str, float] = {}
+    stages = expected.get("stages")
+    if not isinstance(stages, dict):
+        return None
+    for stage in ("pre_review", "confirmation"):
+        rows = stages.get(stage)
+        if not isinstance(rows, list):
+            return None
+        for row in rows:
+            if not isinstance(row, dict):
+                return None
+            identity = row.get("identity")
+            question_id = row.get("question_id")
+            if (not isinstance(identity, str) or not identity
+                    or identity in scores):
+                return None
+            if question_id is not None:
+                field = fields_by_question.get(question_id)
+                if field is None:
+                    return None
+                score = field_metadata_confidence(field)
+            else:
+                # Fixed workflow controls have no questionnaire metadata row.
+                score = field_metadata_confidence({
+                    "name": identity,
+                    "input_type": row.get("input_type"),
+                    "ambiguous": False,
+                })
+            if not is_valid_confidence_score(score):
+                return None
+            scores[identity] = score
+    if set(scores) != set(_MOCK_STAGE_IDENTITIES):
+        return None
+    return scores
 
 
 def analyze_rendered_stages(pre_review_controls: object, confirmation_controls: object) -> dict:

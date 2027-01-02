@@ -562,6 +562,10 @@ def _route_limit_history(connection, application, job, *, active_attempt_id=None
 
 
 def _validated_materials(connection, application: dict) -> tuple[bool, bool, bool]:
+    from services.applications.confidence_gate_policy import (
+        document_validation_acceptable,
+    )
+
     documents = [dict(row) for row in connection.execute(select(m.documents).where(
         m.documents.c.application_id == application["id"],
         m.documents.c.version == application["document_version"],
@@ -570,24 +574,10 @@ def _validated_materials(connection, application: dict) -> tuple[bool, bool, boo
     validation = _latest_audit(
         connection, application["id"], "DOCUMENTS_VALIDATED")
     payload = validation["payload"] if validation is not None else None
-    evidence = payload.get("documents") if isinstance(payload, dict) else None
-    by_id = ({row.get("id"): row for row in evidence}
-             if isinstance(evidence, list)
-             and all(isinstance(row, dict) for row in evidence) else {})
-    quality_approved = bool(
-        documents
-        and isinstance(payload, dict)
-        and payload.get("profile_version") == application["profile_version"]
-        and isinstance(evidence, list)
-        and len(by_id) == len(evidence) == len(documents)
-        and all(
-            document["id"] in by_id
-            and by_id[document["id"]].get("fact_ids") == document["fact_ids"]
-            and by_id[document["id"]].get("sha256") == document["sha256"]
-            and by_id[document["id"]].get("claim_validation")
-            == (document.get("generation_context") or {}).get("claim_validation")
-            for document in documents
-        )
+    quality_approved = document_validation_acceptable(
+        payload,
+        profile_version=application["profile_version"],
+        documents=documents,
     )
 
     selected = application.get("fact_ids")
@@ -615,21 +605,19 @@ def _validated_materials(connection, application: dict) -> tuple[bool, bool, boo
         )
     )
 
+    from services.applications.confidence_gate_policy import (
+        preflight_questions_resolved,
+    )
+
     preflight = _latest_audit(
         connection, application["id"], "APPLICATION_QUESTION_PREFLIGHT")
     preflight_payload = preflight["payload"] if preflight is not None else None
-    answer_review = (preflight_payload.get("answer_review", [])
-                     if isinstance(preflight_payload, dict) else None)
     sensitive_answers_approved = bool(
         isinstance(preflight_payload, dict)
-        and preflight_payload.get("result") == "PASS"
         and preflight_payload.get("profile_version") == application["profile_version"]
         and preflight_payload.get("document_version") == application["document_version"]
         and preflight_payload.get("route_id") == application["route_id"]
-        and preflight_payload.get("missing") == []
-        and isinstance(answer_review, list)
-        and all(isinstance(row, dict) and row.get("review_required") is False
-                for row in answer_review)
+        and preflight_questions_resolved(preflight_payload)
     )
     return quality_approved, facts_verified, sensitive_answers_approved
 
