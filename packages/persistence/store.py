@@ -48,6 +48,26 @@ def identity(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def lock_profile_advisory(connection, profile_id):
+    """Fence profile mutations on PostgreSQL with one transaction-scoped key.
+
+    SQLite already serializes writers through its write transaction, so the
+    helper is a no-op there. This is an advisory lock only; it takes no row
+    lock and cannot invert with application/profile row lock orders.
+    """
+    if connection.dialect.name == "postgresql":
+        digest = hashlib.sha256(
+            f"mjobs-profile-advisory-v1\0{profile_id}".encode("utf-8")
+        ).digest()[:8]
+        key = int.from_bytes(digest, "big", signed=True)
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(:profile_lock_key)"),
+            {"profile_lock_key": key},
+        )
+    elif connection.dialect.name != "sqlite":
+        raise ValueError("Unsupported persistence backend")
+
+
 def _finite_salary_amount(attributes, key, is_number, dialect):
     """Guard JSON type and backend float conversion before evaluating the cast."""
     amount = attributes[key].as_float()
@@ -364,6 +384,7 @@ class Store:
             version = current
         same_match_inputs = bool(current) and self._match_input_projection(previous) == self._match_input_projection(profile)
         with self.engine.begin() as connection:
+            lock_profile_advisory(connection, profile["id"])
             if current is not None:
                 # Atomic compare-and-lock prevents an overlapping full-profile
                 # save from committing a snapshot based on an older approval.

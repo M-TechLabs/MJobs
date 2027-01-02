@@ -15,7 +15,7 @@ from sqlalchemy.orm.exc import NoResultFound
 from packages.domain.operation_types import validate_operation_type
 from packages.domain.profile import JobPreferences
 from packages.persistence import models as m
-from packages.persistence.store import identity, now
+from packages.persistence.store import identity, lock_profile_advisory, now
 from services.answers.legal_question_patterns import LEGAL_QUESTION_CLASSES
 from services.applications.automation_mode_gate import automation_mode_blocker
 from services.applications.attempt_history import (
@@ -142,20 +142,9 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        # Read the owner without a lock, then take the shared profile -> application
-        # lock order used by every application/profile transaction.
-        owner = connection.execute(select(m.applications.c.profile_id).where(
-            m.applications.c.id == application_id,
-            m.applications.c.profile_id == profile_id,
-        )).scalar_one_or_none()
-        if owner is None:
-            raise NoResultFound("APPLICATION_NOT_FOUND")
-        connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == owner,
-        ).with_for_update()).scalar_one()
+        # Fence profile mutations first without taking a profile row lock.
+        lock_profile_advisory(connection, profile_id)
         application = _application(connection, profile_id, application_id, lock=True)
-        if application["profile_id"] != owner:
-            raise NoResultFound("APPLICATION_NOT_FOUND")
         blocker = intervention_run_blocker(application, {
             "submit": submit, "run_contract_version": 1,
         })

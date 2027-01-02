@@ -15,7 +15,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
-from packages.persistence.store import identity, now
+from packages.persistence.store import identity, lock_profile_advisory, now
 from services.applications.browser_profiles import BrowserProfileUnsafe
 
 STARTED = "APPLICATION_ATTEMPT_STARTED_V1"
@@ -164,22 +164,16 @@ def start_attempt(store, application, route, documents, *, submit=False, request
         raise AttemptConflict("APPLICATION_ATTEMPT_SUPPORTING_SCOPE_MISMATCH")
     attempt_id = attempt_id_for_request(application["id"], request_id)
     with store.engine.begin() as connection:
+        # Fence profile mutations first. The advisory lock does not invert with
+        # application/profile row locks; it precedes the operation-category
+        # advisory lock in this transaction and no caller takes them in reverse.
+        lock_profile_advisory(connection, application["profile_id"])
         # Share the existing worker/manual admission lock before application and
         # route locks, so neither admission can miss a concurrently saved owner.
         from workers.operations import _lock as lock_operation_category
         lock_operation_category(connection, "application_automation")
-        # Read the owning profile without a lock, then preserve the shared
-        # profile -> application -> route lock order.
-        profile_id = connection.execute(select(m.applications.c.profile_id).where(
-            m.applications.c.id == application["id"],
-        )).scalar_one()
-        connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == profile_id,
-        ).with_for_update()).scalar_one()
         current = connection.execute(select(m.applications).where(
             m.applications.c.id == application["id"]).with_for_update()).mappings().one()
-        if current["profile_id"] != profile_id:
-            raise AttemptConflict("APPLICATION_ATTEMPT_INPUT_CHANGED")
         for key in ("route_id", "profile_id", "profile_version", "document_version", "target"):
             if current[key] != application[key]:
                 raise AttemptConflict("APPLICATION_ATTEMPT_INPUT_CHANGED")

@@ -239,7 +239,7 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
             time.sleep(0.025)
         self.fail(
             "PostgreSQL did not report actor B blocked by pause actor A on "
-            f"the profile-row FOR UPDATE fence; last observation={observed!r}"
+            f"the application-row FOR UPDATE fence; last observation={observed!r}"
         )
 
     def _pause_wait_diagnostics(self, pause_future, pause_errors):
@@ -311,7 +311,7 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
         def before_admission_fence(connection, cursor, statement, parameters,
                                    context, executemany):
             normalized = " ".join(statement.upper().split())
-            if "FROM CAREER_PROFILES" in normalized and "FOR UPDATE" in normalized:
+            if "FROM APPLICATIONS" in normalized and "FOR UPDATE" in normalized:
                 admission_started.set()
 
         event.listen(self.store_a.engine, "after_cursor_execute", after_control_insert)

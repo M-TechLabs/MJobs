@@ -20,7 +20,7 @@ from packages.domain.profile import (
 from packages.domain.employer_verification import disabled_preference
 from packages.domain.safety import Fact
 from packages.persistence import models as m
-from packages.persistence.store import identity, now
+from packages.persistence.store import identity, lock_profile_advisory, now
 from packages.persistence import resume_workspace as workspace
 from packages.persistence.resume_outcomes import (
     bindings as outcome_binding_rows,
@@ -762,6 +762,7 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
     try:
         with store.engine.begin() as connection:
             _lock_request(connection, request_id)
+            lock_profile_advisory(connection, profile["id"])
             replay = _read_receipt(connection, request_id, fingerprint)
             if replay:
                 return replay

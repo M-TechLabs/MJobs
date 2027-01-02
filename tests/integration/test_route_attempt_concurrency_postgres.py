@@ -1,5 +1,6 @@
 """Actual row-lock and two-worker proof on an isolated disposable PostgreSQL schema."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 import os
 import threading
 import unittest
@@ -12,6 +13,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import attempt_history
 from services.applications.external_capture import capture_external_application
+from services.applications.run_requests import queue_mock_run
 from tests.integration import test_route_attempt_concurrency as contract
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 
@@ -63,9 +65,69 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
     def test_receipt_recovery_and_ambiguous_owner(self):
         self.case.test_receipt_recovery_releases_only_proven_fenced_confirmed_owner()
 
-    def _capture_and_reservation_race(self, app, *, pause_reservation):
+    def _profile_save_overlaps_admission(self, application_id):
+        case = self.case
+        app = case.store.application(application_id)
+        payload = deepcopy(case.store.profile(app["profile_id"]))
+        payload["name"] = "Synthetic concurrent profile " + uuid4().hex
+        admission_store = Store(case.url)
+        save_store = Store(case.url)
+        save_holds_fence = threading.Event()
+        admission_reached_fence = threading.Event()
+        listeners = []
+
+        @event.listens_for(save_store.engine, "after_cursor_execute")
+        def hold_save(connection, cursor, statement, *args):
+            if (not save_holds_fence.is_set()
+                    and "pg_advisory_xact_lock" in statement
+                    and "profile_lock_key" in statement):
+                save_holds_fence.set()
+                if not admission_reached_fence.wait(timeout=10):
+                    raise AssertionError(
+                        "Admission did not reach the profile advisory fence")
+        listeners.append(
+            (save_store.engine, "after_cursor_execute", hold_save))
+
+        @event.listens_for(admission_store.engine, "before_cursor_execute")
+        def signal_admission(connection, cursor, statement, *args):
+            if "pg_advisory_xact_lock" in statement and "profile_lock_key" in statement:
+                admission_reached_fence.set()
+        listeners.append(
+            (admission_store.engine, "before_cursor_execute", signal_admission))
+
+        def admit():
+            return queue_mock_run(
+                admission_store, app["profile_id"], app["id"],
+                submit=False, request_id="pg-profile-save-" + uuid4().hex,
+            )
+
+        def save():
+            return save_store.save_profile(payload)
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                saved = pool.submit(save)
+                self.assertTrue(
+                    save_holds_fence.wait(timeout=10),
+                    "Profile save did not acquire the profile advisory fence",
+                )
+                admitted = pool.submit(admit)
+                admission_result = admitted.result(timeout=20)
+                saved_version = saved.result(timeout=20)
+        finally:
+            for engine, name, listener in listeners:
+                event.remove(engine, name, listener)
+            admission_store.engine.dispose()
+            save_store.engine.dispose()
+
+        self.assertEqual(admission_result["state"], "QUEUED")
+        self.assertFalse(admission_result["replayed"])
+        self.assertIsInstance(saved_version, str)
+
+    def _external_capture_overlaps_reservation(self, application_id):
         case = self.case
         store = case.store
+        app = store.application(application_id)
         with store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(
                 m.routes.c.id == app["route_id"])).mappings().one())
@@ -80,92 +142,33 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
             "source": "MANUAL", "applied_at": "2026-01-01T10:00:00Z",
             "application_url": route["url"], "job_description": None,
         }
-        def profile_lock(statement):
-            return "FROM career_profiles" in statement and "FOR UPDATE" in statement
-
-        def capture_main_profile_lock(statement):
-            return (profile_lock(statement)
-                    and "career_profiles.name" in statement)
-
-        def application_lock(statement):
-            return "FROM applications" in statement and "FOR UPDATE" in statement
-
-        reserve_store = Store(case.url)
         capture_store = Store(case.url)
+        reserve_store = Store(case.url)
+        capture_holds_profile = threading.Event()
+        reservation_acquired_application = threading.Event()
         listeners = []
-        if pause_reservation:
-            reservation_holds_profile = threading.Event()
-            capture_ready = threading.Event()
-            capture_attempted_first_lock = threading.Event()
-            capture_first_lock_kind = []
-            capture_holds_application = threading.Event()
-            capture_main_started = [False]
 
-            @event.listens_for(capture_store.engine, "before_cursor_execute")
-            def capture_main_first_lock(connection, cursor, statement, *args):
-                if capture_main_started[0]:
-                    return
-                if not (capture_main_profile_lock(statement)
-                        or application_lock(statement)):
-                    return
-                capture_main_started[0] = True
-                capture_ready.set()
-                if not reservation_holds_profile.wait(timeout=10):
+        @event.listens_for(capture_store.engine, "after_cursor_execute")
+        def hold_capture(connection, cursor, statement, *args):
+            if (not capture_holds_profile.is_set()
+                    and "FROM career_profiles" in statement
+                    and "FOR UPDATE" in statement
+                    and "career_profiles.name" in statement):
+                capture_holds_profile.set()
+                if not reservation_acquired_application.wait(timeout=10):
                     raise AssertionError(
-                        "Reservation did not acquire the profile lock")
-                capture_first_lock_kind.append(
-                    "application" if application_lock(statement) else "profile")
-                capture_attempted_first_lock.set()
-            listeners.append(
-                (capture_store.engine, "before_cursor_execute",
-                 capture_main_first_lock))
+                        "Reservation did not acquire the application row lock")
+        listeners.append(
+            (capture_store.engine, "after_cursor_execute", hold_capture))
 
-            @event.listens_for(capture_store.engine, "after_cursor_execute")
-            def capture_acquired_application(connection, cursor, statement, *args):
-                if application_lock(statement):
-                    capture_holds_application.set()
-            listeners.append(
-                (capture_store.engine, "after_cursor_execute",
-                 capture_acquired_application))
-
-            @event.listens_for(reserve_store.engine, "after_cursor_execute")
-            def hold_reservation(connection, cursor, statement, *args):
-                if profile_lock(statement) and not reservation_holds_profile.is_set():
-                    reservation_holds_profile.set()
-                    if not capture_ready.wait(timeout=10):
-                        raise AssertionError(
-                            "External capture did not reach its main transaction")
-                    if not capture_attempted_first_lock.wait(timeout=10):
-                        raise AssertionError(
-                            "External capture did not attempt its first lock")
-                    if capture_first_lock_kind[0] == "application":
-                        if not capture_holds_application.wait(timeout=10):
-                            raise AssertionError(
-                                "External capture did not acquire the application lock")
-            listeners.append(
-                (reserve_store.engine, "after_cursor_execute", hold_reservation))
-        else:
-            capture_holds_profile = threading.Event()
-            reservation_attempted_profile = threading.Event()
-
-            @event.listens_for(capture_store.engine, "after_cursor_execute")
-            def hold_capture(connection, cursor, statement, *args):
-                if (capture_main_profile_lock(statement)
-                        and not capture_holds_profile.is_set()):
-                    capture_holds_profile.set()
-                    if not reservation_attempted_profile.wait(timeout=10):
-                        raise AssertionError(
-                            "Reservation did not reach the profile lock")
-            listeners.append(
-                (capture_store.engine, "after_cursor_execute", hold_capture))
-
-            @event.listens_for(reserve_store.engine, "before_cursor_execute")
-            def signal_reservation_profile(connection, cursor, statement, *args):
-                if profile_lock(statement):
-                    reservation_attempted_profile.set()
-            listeners.append(
-                (reserve_store.engine, "before_cursor_execute",
-                 signal_reservation_profile))
+        @event.listens_for(reserve_store.engine, "after_cursor_execute")
+        def signal_reservation(connection, cursor, statement, *args):
+            if (not reservation_acquired_application.is_set()
+                    and "FROM applications" in statement
+                    and "FOR UPDATE" in statement):
+                reservation_acquired_application.set()
+        listeners.append(
+            (reserve_store.engine, "after_cursor_execute", signal_reservation))
 
         def reserve():
             current = reserve_store.application(app["id"])
@@ -178,7 +181,7 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
                 )).mappings())
             return attempt_history.start_attempt(
                 reserve_store, current, live_route, documents,
-                request_id="pg-lock-order-" + uuid4().hex,
+                request_id="pg-capture-reserve-" + uuid4().hex,
             )
 
         def capture():
@@ -186,38 +189,23 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
 
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                if pause_reservation:
-                    captured = pool.submit(capture)
-                    self.assertTrue(
-                        capture_ready.wait(timeout=10),
-                        "External capture did not reach its main transaction",
-                    )
-                    reserved = pool.submit(reserve)
-                else:
-                    captured = pool.submit(capture)
-                    self.assertTrue(
-                        capture_holds_profile.wait(timeout=10),
-                        "External capture did not acquire the profile lock",
-                    )
-                    reserved = pool.submit(reserve)
+                captured = pool.submit(capture)
+                self.assertTrue(
+                    capture_holds_profile.wait(timeout=10),
+                    "External capture did not acquire the profile row lock",
+                )
+                reserved = pool.submit(reserve)
                 reservation_result = reserved.result(timeout=20)
                 capture_result = captured.result(timeout=20)
         finally:
             for engine, name, listener in listeners:
                 event.remove(engine, name, listener)
-            reserve_store.engine.dispose()
             capture_store.engine.dispose()
+            reserve_store.engine.dispose()
 
-        return reservation_result, capture_result
+        self.assertFalse(reservation_result["replayed"])
+        self.assertEqual(capture_result["application_id"], app["id"])
 
-    def test_external_capture_and_reservation_overlap_without_deadlock(self):
-        # Scenario 1 catches external capture taking application -> profile;
-        # scenario 2 catches reservation taking application -> profile.
-        for app_id, pause_reservation in (
-                (self.case.app_ids[0], True),
-                (self.case.app_ids[1], False)):
-            app = self.case.store.application(app_id)
-            reservation_result, capture_result = self._capture_and_reservation_race(
-                app, pause_reservation=pause_reservation)
-            self.assertFalse(reservation_result["replayed"])
-            self.assertEqual(capture_result["application_id"], app["id"])
+    def test_profile_save_and_external_capture_overlap_admission_without_deadlock(self):
+        self._profile_save_overlaps_admission(self.case.app_ids[0])
+        self._external_capture_overlaps_reservation(self.case.app_ids[1])

@@ -255,29 +255,21 @@ def _validate_claimed(connection, operation, *, lock=True):
 
 
 def _lock_review_identity(connection, application_id):
-    """Match admission/declaration's profile -> application -> route order.
+    """Match admission/declaration's application -> profile -> route order.
 
     The operation lock follows these locks, so a declaration cannot hold the
     profile while waiting for an operation held by this worker.
     """
-    profile_id = connection.execute(select(m.applications.c.profile_id).where(
-        m.applications.c.id == application_id,
-    )).scalar_one_or_none()
-    if profile_id is None:
-        return
-    connection.execute(select(m.profiles.c.id).where(
-        m.profiles.c.id == profile_id,
-    ).with_for_update()).first()
     application = connection.execute(select(
         m.applications.c.profile_id, m.applications.c.route_id,
     ).where(m.applications.c.id == application_id).with_for_update()).first()
-    if application is None:
-        return
-    if application.profile_id != profile_id:
-        raise FormReviewError("FORM_REVIEW_INPUT_STALE")
-    connection.execute(select(m.routes.c.id).where(
-        m.routes.c.id == application.route_id,
-    ).with_for_update()).first()
+    if application is not None:
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == application.profile_id,
+        ).with_for_update()).first()
+        connection.execute(select(m.routes.c.id).where(
+            m.routes.c.id == application.route_id,
+        ).with_for_update()).first()
 
 
 def _validate_application(connection, operation, params, *, registry=None):

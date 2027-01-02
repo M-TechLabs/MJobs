@@ -129,18 +129,13 @@ def require_scope(store, profile_id, application_id):
 def lock_scope(connection, profile_id, application_id):
     if connection.dialect.name == "sqlite":
         connection.exec_driver_sql("BEGIN IMMEDIATE")
-    owner = connection.execute(select(m.applications.c.profile_id).where(
-        m.applications.c.id == application_id, m.applications.c.profile_id == profile_id,
-    )).scalar_one_or_none()
-    if owner is None:
-        raise ControlledDryRunError("APPLICATION_NOT_FOUND")
-    connection.execute(select(m.profiles.c.id).where(m.profiles.c.id == owner)
-                       .with_for_update()).first()
     app = connection.execute(select(m.applications.c.route_id).where(
-        m.applications.c.id == application_id, m.applications.c.profile_id == owner,
+        m.applications.c.id == application_id, m.applications.c.profile_id == profile_id,
     ).with_for_update()).first()
     if app is None:
         raise ControlledDryRunError("APPLICATION_NOT_FOUND")
+    connection.execute(select(m.profiles.c.id).where(m.profiles.c.id == profile_id)
+                       .with_for_update()).first()
     connection.execute(select(m.routes.c.id).where(m.routes.c.id == app.route_id)
                        .with_for_update()).first()
 

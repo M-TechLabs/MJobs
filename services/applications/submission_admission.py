@@ -975,15 +975,8 @@ def _authorize_transaction(
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        owner = connection.execute(select(m.applications.c.profile_id).where(
-            m.applications.c.id == application_id,
-        )).scalar_one()
-        profile = connection.execute(select(m.profiles).where(
-            m.profiles.c.id == owner).with_for_update()).mappings().one()
         application = dict(connection.execute(select(m.applications).where(
             m.applications.c.id == application_id).with_for_update()).mappings().one())
-        if application["profile_id"] != profile["id"]:
-            raise ValueError("APPLICATION_PROFILE_CHANGED")
         try:
             policy = submission_policy_for_application(connection, application, policy)
         except CampaignPolicyError as error:
@@ -994,6 +987,8 @@ def _authorize_transaction(
             return Decision(False, ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
         materials = ((True, True, True) if application["target"] == "MOCK"
                      else _validated_materials(connection, application))
+        profile = connection.execute(select(m.profiles).where(
+            m.profiles.c.id == application["profile_id"]).with_for_update()).mappings().one()
         if (active_attempt_id is not None
                 and profile["version"] != application["profile_version"]):
             return Decision(False, ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))

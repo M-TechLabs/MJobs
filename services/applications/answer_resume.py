@@ -171,25 +171,19 @@ def complete_resume_result(store, connection, operation):
     binding = params.get("resume_binding")
     if binding is None:
         return None
-    owner = connection.execute(select(m.applications.c.profile_id).where(
-        m.applications.c.id == binding["application_id"],
-        m.applications.c.profile_id == binding["profile_id"],
-    )).scalar_one_or_none()
-    if owner is None:
-        raise NoResultFound("APPLICATION_NOT_FOUND")
-    profile_head = connection.execute(select(m.profiles).where(
-        m.profiles.c.id == owner,
-    ).with_for_update()).mappings().one_or_none()
-    if profile_head is None:
-        raise NoResultFound("PROFILE_NOT_FOUND")
     application = connection.execute(select(m.applications).where(
         m.applications.c.id == binding["application_id"],
-        m.applications.c.profile_id == owner,
+        m.applications.c.profile_id == binding["profile_id"],
     ).with_for_update()).mappings().one_or_none()
     if application is None:
         raise NoResultFound("APPLICATION_NOT_FOUND")
     if application["target"] != "MOCK":
         raise AttemptConflict("APPLICATION_RUN_TARGET_UNSUPPORTED")
+    profile_head = connection.execute(select(m.profiles).where(
+        m.profiles.c.id == binding["profile_id"],
+    ).with_for_update()).mappings().one_or_none()
+    if profile_head is None:
+        raise NoResultFound("PROFILE_NOT_FOUND")
     profile = store.profile(binding["profile_id"], connection=connection)
     answer = _answer(profile, binding["answer_id"], binding["question"])
     preflight_row = connection.execute(select(m.audit).where(

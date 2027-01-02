@@ -48,25 +48,20 @@ def _completion_error(code: str):
 def _completion_identity(connection, profile_id: str, application_id: str,
                          review_operation_id: str, *, expected_route_url=None):
     """Load and validate the exact live Workday review identity under locks."""
-    # Preserve the shared profile -> application -> route lock order.
-    owner = connection.execute(select(m.applications.c.profile_id).where(
-        m.applications.c.id == application_id,
-        m.applications.c.profile_id == profile_id,
-    )).scalar_one_or_none()
-    if owner is None:
-        _completion_error("AUTH_COMPLETION_NOT_FOUND")
-    profile_version = connection.execute(select(m.profiles.c.version).where(
-        m.profiles.c.id == owner,
-    ).with_for_update()).scalar_one_or_none()
-    if not isinstance(profile_version, str) or not profile_version:
-        _completion_error("AUTH_COMPLETION_STALE")
+    # Preserve form-review admission's application -> profile -> route order.
     application = connection.execute(select(m.applications).where(
         m.applications.c.id == application_id,
-        m.applications.c.profile_id == owner,
+        m.applications.c.profile_id == profile_id,
     ).with_for_update()).mappings().one_or_none()
     if application is None:
         _completion_error("AUTH_COMPLETION_NOT_FOUND")
     if application["target"] != "REAL":
+        _completion_error("AUTH_COMPLETION_STALE")
+
+    profile_version = connection.execute(select(m.profiles.c.version).where(
+        m.profiles.c.id == profile_id,
+    ).with_for_update()).scalar_one_or_none()
+    if not isinstance(profile_version, str) or not profile_version:
         _completion_error("AUTH_COMPLETION_STALE")
     route_row = connection.execute(select(m.routes).where(
         m.routes.c.id == application["route_id"],
