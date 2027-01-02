@@ -2,24 +2,29 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 import hashlib
+from heapq import merge
+from itertools import groupby, islice
 import json
+import sqlite3
 import sys
 from uuid import uuid4
 
 from sqlalchemy import (
-    JSON, DateTime, Numeric, String, Text, and_, case, cast, create_engine, event, func, literal, literal_column, or_,
-    select, text, update,
+    JSON, BigInteger, DateTime, Numeric, String, Text, and_, case, cast, create_engine, event, extract, func, literal,
+    literal_column, or_, select, text, update,
 )
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import DBAPIError, NoResultFound
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
+from sqlalchemy.sql import ClauseElement, Executable
 
 from packages.domain.safety import Fact
 from packages.domain.profile import (
@@ -46,6 +51,192 @@ def now():
 
 def identity(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_NEWEST_BATCH_SIZE = 100
+
+
+def _effective_job_microseconds(attributes):
+    timestamp = effective_job_timestamp({"attributes": attributes})
+    if timestamp is None:
+        return None
+    elapsed = timestamp - _UTC_EPOCH
+    return (elapsed.days * 86400 + elapsed.seconds) * 1_000_000 + elapsed.microseconds
+
+
+def _sqlite_job_microseconds(attributes_json):
+    return _effective_job_microseconds(json.loads(attributes_json) if attributes_json is not None else None)
+
+
+def _postgres_newest_statement(statement):
+    stored_attributes = m.jobs.c.attributes
+    # JSON (unlike JSONB) can store escapes that PostgreSQL cannot decode to
+    # text. Even extracting an unrelated key parses those escapes. Replace the
+    # operator input with NULL for unsafe documents and rank them in Python.
+    attributes_text = cast(stored_attributes, Text)
+    unsafe = case((func.strpos(attributes_text, r"\u") > 0,
+                   ~func.pg_input_is_valid(attributes_text, "jsonb")), else_=False)
+    attributes = case((~unsafe, stored_attributes))
+    reported = func.nullif(attributes["reported_posted_at"].as_string(), "")
+    raw = func.nullif(attributes["reported_posted_at_raw"].as_string(), "")
+    first_seen = func.nullif(attributes["first_seen_at"].as_string(), "")
+    claim = case((reported.is_not(None), reported), (raw.is_(None), first_seen))
+    # Only the UTC subset that both parsers interpret identically is safe to
+    # rank in SQL. In particular PostgreSQL normalizes 24:00 and rounds excess
+    # fractional digits, whereas the effective timestamp parser does neither.
+    normalized = claim.op("~")(
+        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+        r"(\.[0-9]{1,6})?(Z|\+00:00)$"
+    ) & func.pg_input_is_valid(claim, "timestamp with time zone")
+    legacy = (unsafe | (claim.is_not(None) & ~func.coalesce(normalized, False))).label("newest_legacy")
+    microseconds = case((normalized, cast(
+        extract("epoch", cast(claim, DateTime(timezone=True))) * 1_000_000, BigInteger,
+    ))).label("newest_microseconds")
+    return statement.add_columns(legacy, microseconds).order_by(
+        legacy.desc(), microseconds.desc().nulls_last(), m.jobs.c.id.collate("C"),
+    )
+
+
+class _DeclareNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name, statement):
+        self.name = name
+        self.statement = statement
+
+
+@compiles(_DeclareNewestCursor, "postgresql")
+def _compile_newest_cursor(command, compiler, **kwargs):
+    query = compiler.process(command.statement, **kwargs)
+    return f"DECLARE {command.name} SCROLL CURSOR WITH HOLD FOR {query}"
+
+
+class _FetchNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name, position, *, absolute=False):
+        self.name = name
+        self.position = position
+        self.absolute = absolute
+
+
+@compiles(_FetchNewestCursor, "postgresql")
+def _compile_fetch_newest_cursor(command, compiler, **kwargs):
+    mode = "ABSOLUTE" if command.absolute else "FORWARD"
+    return f"FETCH {mode} {int(command.position)} FROM {command.name}"
+
+
+class _MoveNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name, position):
+        self.name = name
+        self.position = position
+
+
+@compiles(_MoveNewestCursor, "postgresql")
+def _compile_move_newest_cursor(command, compiler, **kwargs):
+    return f"MOVE ABSOLUTE {int(command.position)} IN {command.name}"
+
+
+class _CloseNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name):
+        self.name = name
+
+
+@compiles(_CloseNewestCursor, "postgresql")
+def _compile_close_newest_cursor(command, compiler, **kwargs):
+    return f"CLOSE {command.name}"
+
+
+@contextmanager
+def _postgres_newest_source(connection, payload_statement):
+    ranked_statement = _postgres_newest_statement(payload_statement)
+    # PostgreSQL cursors are insensitive, so hydration from this portal keeps
+    # rows at their ranked version even after a caller's same-transaction write
+    # under any isolation level. WITH HOLD also keeps the cursor valid across
+    # autocommit statements, where DECLARE would otherwise lack a transaction.
+    name = f"newest_{uuid4().hex}"
+    connection.execute(_DeclareNewestCursor(name, ranked_statement))
+    position = 0
+
+    def stream():
+        nonlocal position
+        while True:
+            with connection.execute(_FetchNewestCursor(name, _NEWEST_BATCH_SIZE)) as result:
+                batch = result.mappings().all()
+            position += len(batch)
+            yield from batch
+            if len(batch) < _NEWEST_BATCH_SIZE:
+                return
+
+    def load_legacy(keys):
+        rows = {}
+        # SQLite rowids are positions in the portal's leading legacy group.
+        for _, job_id, row_position in keys:
+            with connection.execute(_FetchNewestCursor(name, row_position, absolute=True)) as result:
+                rows[job_id] = result.mappings().one()
+        connection.execute(_MoveNewestCursor(name, position))
+        return rows
+
+    try:
+        with closing(_postgres_newest_rows(stream(), load_legacy)) as rows:
+            yield rows
+    except BaseException:
+        # An aborted PostgreSQL transaction closes the portal on rollback.
+        with suppress(DBAPIError):
+            connection.execute(_CloseNewestCursor(name))
+        raise
+    else:
+        connection.execute(_CloseNewestCursor(name))
+
+
+def _postgres_newest_rows(mappings, load_legacy):
+    def normalized_rows(rows):
+        for mapping in rows:
+            row = dict(mapping)
+            row.pop("newest_legacy")
+            yield row.pop("newest_microseconds"), row
+
+    groups = groupby(mappings, key=lambda row: row["newest_legacy"])
+    first = next(groups, None)
+    if first is None:
+        return
+    is_legacy, rows = first
+    if not is_legacy:
+        yield from (row for _, row in normalized_rows(rows))
+        return
+
+    # Older timestamps need the search parser. The application-host spill holds
+    # only ranking keys. Applicant payloads are refetched from PostgreSQL.
+    with closing(sqlite3.connect("")) as ranked:
+        ranked.execute("PRAGMA temp_store=FILE")
+        ranked.execute("CREATE TABLE legacy (microseconds INTEGER, job_id TEXT)")
+        ranked.executemany("INSERT INTO legacy VALUES (?, ?)", (
+            (_effective_job_microseconds(row["attributes"]), row["id"])
+            for _, row in normalized_rows(rows)
+        ))
+
+        def legacy_rows():
+            with closing(ranked.execute(
+                "SELECT microseconds, job_id, rowid FROM legacy ORDER BY microseconds DESC, job_id"
+            )) as keys:
+                while batch := list(islice(keys, _NEWEST_BATCH_SIZE)):
+                    payloads = load_legacy(batch)
+                    for timestamp, job_id, _ in batch:
+                        row = dict(payloads[job_id])
+                        row.pop("newest_legacy", None)
+                        row.pop("newest_microseconds", None)
+                        yield timestamp, row
+
+        _, remaining = next(groups, (False, ()))
+        for _, row in merge(legacy_rows(), normalized_rows(remaining), key=lambda item: (
+            item[0] is None, -(item[0] or 0), item[1]["id"],
+        )):
+            yield row
 
 
 def _finite_salary_amount(attributes, key, is_number, dialect):
@@ -94,8 +285,10 @@ class Store:
         self.database_bounds = install_database_bounds(self.engine)
         if sqlite:
             @event.listens_for(self.engine, "connect")
-            def foreign_keys(dbapi_connection, _):
+            def configure_sqlite(dbapi_connection, _):
                 dbapi_connection.execute("PRAGMA foreign_keys=ON")
+                dbapi_connection.create_function("effective_job_microseconds", 1, _sqlite_job_microseconds,
+                                                 deterministic=True)
 
     @contextmanager
     def read_snapshot(self):
@@ -1060,7 +1253,9 @@ class Store:
             valid_capabilities = {"FIXTURE_ONLY", "UNSUPPORTED", "REVIEW_REQUIRED", "UNKNOWN"}
             if application_capability not in valid_capabilities:
                 raise ValueError("application_capability must be a known application capability")
-        with self.engine.connect() if connection is None else nullcontext(connection) as connection:
+        postgres_newest = sort == "newest" and self.engine.dialect.name == "postgresql"
+        connect = self.read_snapshot if postgres_newest else self.engine.connect
+        with connect() if connection is None else nullcontext(connection) as connection:
             profile = self.profile(profile_id, connection=connection) if profile_id else None
             display_routes = select(m.routes.c.job_id, func.min(m.routes.c.id).label("route_id")).group_by(m.routes.c.job_id).subquery()
             # job_matches has no DB uniqueness constraint; pick one row per job for the active profile version.
@@ -1523,24 +1718,9 @@ class Store:
                     case((company_name == "", 1), else_=0), func.lower(company_name), m.jobs.c.id
                 )
             elif sort == "newest":
-                rows = [canonical_job_view(dict(row)) for row in connection.execute(statement).mappings()]
-                dated = [(effective_job_timestamp(row), row) for row in rows]
-                dated_rows = [(timestamp, row) for timestamp, row in dated if timestamp is not None]
-                unknown_rows = sorted((row for timestamp, row in dated if timestamp is None),
-                                      key=lambda row: row["id"])
-                dated_rows.sort(key=lambda item: item[1]["id"])
-                dated_rows.sort(key=lambda item: item[0], reverse=True)
-                ordered_rows = [row for _, row in dated_rows] + unknown_rows
-                if application_capability is not None or search_criteria is not None or row_filter is not None:
-                    selected_limit = None if limit is None else offset + limit
-                    ordered_rows = self._select_job_rows(
-                        connection, ordered_rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
-                        search_at=search_at, application_registry=application_registry,
-                    )
-                page = ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
-                self._attach_posting_counts(connection, page)
-                return page
+                if not postgres_newest:
+                    effective_time = func.effective_job_microseconds(m.jobs.c.attributes)
+                    statement = statement.order_by(effective_time.desc().nulls_last(), m.jobs.c.id)
             elif sort in {"salary_high", "salary_low"}:
                 attributes = m.jobs.c.attributes
                 currency_is_usd = attributes["salary_currency"].as_string() == "USD"
@@ -1583,13 +1763,16 @@ class Store:
                     sortable_salary.desc().nulls_last() if sort == "salary_high" else sortable_salary.asc().nulls_last(),
                     id_tie_breaker,
                 )
-            if application_capability is not None or search_criteria is not None or row_filter is not None:
+            if (postgres_newest or application_capability is not None
+                    or search_criteria is not None or row_filter is not None):
                 # The filter can stop before exhausting the SQL iterator. Close
                 # its cursor deterministically rather than retaining a read
                 # transaction/file handle until generator garbage collection.
                 selected_limit = None if limit is None else offset + limit
-                with connection.execute(statement.execution_options(yield_per=100)) as result:
-                    rows = (canonical_job_view(dict(row)) for row in result.mappings())
+                source = (_postgres_newest_source(connection, statement) if postgres_newest else
+                          closing(connection.execute(statement.execution_options(yield_per=100)).mappings()))
+                with source as ordered_rows:
+                    rows = (canonical_job_view(dict(row)) for row in ordered_rows)
                     selected = self._select_job_rows(
                         connection, rows, application_capability, selected_limit, search_criteria, row_filter,
                         scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,

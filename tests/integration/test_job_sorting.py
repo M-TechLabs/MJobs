@@ -1,17 +1,188 @@
 """Connected API acceptance for the persisted Newest job sort."""
+import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
+from unittest.mock import Mock
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy import insert, select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
+from tests.integration.test_database_indexes_sustain_165 import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def newest_store(request):
+    url = "sqlite://"
+    postgres = request.param != "sqlite"
+    autocommit = request.param == "postgresql-autocommit"
+    if postgres:
+        postgres_url = os.environ.get("MJOBS_TEST_POSTGRES_URL")
+        if not postgres_url:
+            pytest.skip("Requires isolated disposable PostgreSQL")
+        url = _disposable_postgres_url(postgres_url)
+    store = Store(url)
+    try:
+        with store.engine.connect() as connection:
+            if autocommit:
+                connection = connection.execution_options(isolation_level="AUTOCOMMIT")
+            elif request.param == "postgresql-repeatable-read":
+                connection = connection.execution_options(isolation_level="REPEATABLE READ")
+            if autocommit:
+                schema = "newest_" + uuid4().hex
+                connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                connection.exec_driver_sql(f'SET search_path TO "{schema}"')
+                m.metadata.create_all(connection)
+                try:
+                    yield store, connection
+                finally:
+                    connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+                return
+            with connection.begin() as transaction:
+                if postgres:
+                    schema = "newest_" + uuid4().hex
+                    connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                    connection.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+                m.metadata.create_all(connection)
+                yield store, connection
+                transaction.rollback()
+    finally:
+        store.engine.dispose()
+
+
+@pytest.mark.parametrize(("first", "second", "newest"), [
+    pytest.param({"reported_posted_at": None, "reported_posted_at_raw": "invalid",
+                  "first_seen_at": "2026-10-08T00:00:00Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00Z"}, "b", id="invalid-raw"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2 days ago", "reported_posted_at_reference_at": "2026-10-08",
+                  "first_seen_at": "2026-10-01"}, "b", id="relative"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2026-10-06"}, "b", id="date-only"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00.123456Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00.123457Z"}, "b", id="microseconds"),
+    pytest.param({"reported_posted_at": "2026-10-08T24:00:00Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00Z"}, "b", id="invalid-midnight"),
+    pytest.param({"reported_posted_at": "2026-10-05T07:00:00-05:00"},
+                 {"reported_posted_at": "2026-10-05T12:00:00Z"}, "a", id="equal-utc-instant"),
+    pytest.param({"reported_posted_at": "invalid", "first_seen_at": "2026-10-08T00:00:00Z"},
+                 {"first_seen_at": "2026-10-05"}, "b", id="first-seen-without-claim"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00.1234569Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00.123456Z"}, "a", id="fraction-truncates"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "Tue, 06 Oct 2026 00:00:00 GMT"}, "b", id="rss"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2 days ago", "first_seen_at": "2026-10-08"},
+                 "b", id="relative-first-seen-reference"),
+    pytest.param({"reported_posted_at": "invalid"},
+                 {"reported_posted_at_raw": "invalid"}, "a", id="unknown-tie"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2026-10-06T00:00:00Z",
+                  "unrelated": {"note": "before\x00after"}}, "b", id="escaped-nul-in-unrelated-field"),
+])
+def test_newest_pages_preserve_effective_timestamp(newest_store, first, second, newest):
+    store, connection = newest_store
+    _insert_newest_jobs(connection, [("b", second), ("a", first)])
+    oldest = "a" if newest == "b" else "b"
+    for offset, expected in enumerate([newest, oldest]):
+        page = store.jobs(sort="newest", limit=1, offset=offset, connection=connection)
+        assert [job["id"] for job in page] == [expected]
+    filtered = store.jobs(sort="newest", limit=1, connection=connection,
+                          row_filter=lambda rows: (row for row in rows if row["id"] != newest))
+    assert [job["id"] for job in filtered] == [oldest]
+
+
+def _insert_newest_jobs(connection, jobs):
+    connection.execute(insert(m.companies).values(id="newest-co", name="Newest", domain=""))
+    for job_id, attributes in jobs:
+        connection.execute(insert(m.jobs).values(
+            id=job_id, company_id="newest-co", requisition=job_id, title="Newest fixture",
+            description="Synthetic timestamp ordering row", skills=[], location="Remote",
+            remote_type="REMOTE", attributes=attributes,
+        ))
+        connection.execute(insert(m.routes).values(
+            id=f"route-{job_id}", job_id=job_id, company_id="newest-co", provider="fixture",
+            tenant="newest", requisition=job_id, url="https://example.invalid/apply",
+        ))
+
+
+@pytest.mark.parametrize("newest_store", ["postgresql", "postgresql-repeatable-read", "postgresql-autocommit"],
+                         indirect=True)
+def test_postgres_newest_spills_only_sort_keys_and_reloads_applicant_fields(newest_store, monkeypatch):
+    store, connection = newest_store
+    legacy_jobs = [(f"legacy-{index:03d}", {"reported_posted_at": "2026-10-06"}) for index in range(101)]
+    _insert_newest_jobs(connection, [*legacy_jobs, ("normalized", {"reported_posted_at": "2026-10-06T00:00:00Z"})])
+    job_id = "legacy-100"
+    connection.execute(insert(m.profiles).values(id="fixture", name="Fixture", email="", version="v1"))
+    connection.execute(insert(m.profile_versions).values(
+        id=identity("fixture", "v1"), profile_id="fixture", version="v1", contact={}, answers={},
+    ))
+    connection.execute(insert(m.matches).values(
+        id="match-fixture", profile_id="fixture", profile_version="v1", job_id=job_id,
+        score=75, components={"synthetic-skill": 10}, missing=["synthetic-qualification"],
+    ))
+    connection.execute(insert(m.applications).values(
+        id="application-fixture", job_id=job_id, route_id=f"route-{job_id}",
+        profile_id="fixture", profile_version="v1", state="REVIEW_REQUIRED",
+        target="FIXTURE", fact_ids=[], trace={}, created_at="2026-10-06T00:00:00Z",
+    ))
+    scratch = sqlite3.connect(":memory:")
+    spill = Mock(wraps=scratch)
+    spilled = []
+
+    def capture_insert(query, parameters):
+        rows = list(parameters)
+        spilled.extend(rows)
+        return scratch.executemany(query, rows)
+
+    spill.executemany.side_effect = capture_insert
+    monkeypatch.setattr(sqlite3, "connect", lambda *_: spill)
+
+    def visible(rows):
+        for row in rows:
+            if row["id"] == "legacy-099":
+                # A fresh payload SELECT would see this later write, either as
+                # a new statement snapshot or as the transaction's own write.
+                connection.execute(update(m.matches).where(m.matches.c.job_id == job_id)
+                                   .values(components={"later-write": 20}))
+            if row["id"] != "legacy-000":
+                yield row
+
+    # The last legacy row needs a second hydration batch. The normalized tail
+    # must resume from the original cursor position after that batch.
+    page = store.jobs(profile_id="fixture", sort="newest", limit=2, offset=99, connection=connection,
+                      row_filter=visible)
+
+    assert [row["id"] for row in page] == [job_id, "normalized"]
+    assert page[0]["match_components"] == {"synthetic-skill": 10}
+    assert page[0]["missing"] == ["synthetic-qualification"]
+    assert page[0]["application_id"] == "application-fixture"
+    assert page[0]["application_state"] == "REVIEW_REQUIRED"
+    assert len(spilled) == len(legacy_jobs)
+    assert all(isinstance(timestamp, int) and key == expected
+               for (timestamp, key), (expected, _) in zip(spilled, legacy_jobs))
+
+
+@pytest.mark.parametrize("newest_store", ["postgresql-autocommit"], indirect=True)
+def test_postgres_newest_lists_with_autocommit_connection(newest_store):
+    store, connection = newest_store
+    _insert_newest_jobs(connection, [
+        ("older", {"reported_posted_at": "2026-10-05"}),
+        ("newer", {"reported_posted_at": "2026-10-06T00:00:00Z"}),
+    ])
+
+    page = store.jobs(sort="newest", limit=1, offset=1, connection=connection)
+
+    assert [row["id"] for row in page] == ["older"]
 
 
 class JobSortingApiTests(unittest.TestCase):
@@ -266,10 +437,58 @@ class JobSortingApiTests(unittest.TestCase):
             ).mappings()]
         self.assertEqual(after_matches, before_matches)
 
-    def test_newest_uses_first_seen_for_unparseable_posted_time_and_places_unknown_last(self):
+    def test_newest_deep_page_stops_visibility_after_requested_ordered_prefix(self):
+        old_id, new_id = self.job_ids
+        self._set_attributes({
+            old_id: {"reported_posted_at": "2026-10-01T00:00:00Z"},
+            new_id: {"reported_posted_at": "2026-10-07T00:00:00Z"},
+        })
+        checked = []
+
+        def visible(rows):
+            for row in rows:
+                checked.append(row["id"])
+                yield row
+
+        page = self.store.jobs(sort="newest", limit=1, offset=1, row_filter=visible)
+        self.assertEqual([row["id"] for row in page], [old_id])
+        self.assertEqual(checked, [new_id, old_id])
+
+    def test_newest_large_corpus_does_not_drain_visibility_batches(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id="newest-scale-company", name="Newest scale", domain="",
+                parent_company_id=None, relationship_type=None,
+            ))
+            connection.execute(insert(m.jobs), [{
+                "id": f"newest-scale-{index:04d}", "company_id": "newest-scale-company",
+                "requisition": f"newest-scale-{index:04d}", "title": "Scale fixture",
+                "description": "Synthetic pagination scale row", "skills": [], "location": "Remote",
+                "remote_type": "REMOTE",
+                "attributes": {"reported_posted_at": f"2026-10-{(index % 28) + 1:02d}T00:00:00Z"},
+            } for index in range(205)])
+            connection.execute(insert(m.routes), [{
+                "id": f"newest-scale-route-{index:04d}", "job_id": f"newest-scale-{index:04d}",
+                "company_id": "newest-scale-company", "provider": "fixture", "tenant": "scale",
+                "requisition": f"newest-scale-{index:04d}", "url": "https://example.invalid/apply",
+            } for index in range(205)])
+        checked = []
+
+        def visible(rows):
+            for row in rows:
+                checked.append(row["id"])
+                yield row
+
+        page = self.store.jobs(sort="newest", limit=40, row_filter=visible)
+        self.assertEqual(len(page), 40)
+        self.assertEqual(len(checked), 40)
+        self.assertEqual(checked, [row["id"] for row in page])
+
+    def test_newest_uses_first_seen_when_no_posted_time_claim_was_supplied(self):
         fallback_id, unknown_id = self.job_ids
         self._set_attributes({
-            fallback_id: {"reported_posted_at": "not-a-date", "first_seen_at": "2026-10-05T12:00:00Z"},
+            fallback_id: {"reported_posted_at": None, "reported_posted_at_raw": None,
+                          "first_seen_at": "2026-10-05T12:00:00Z"},
             unknown_id: {"reported_posted_at": "also-not-a-date", "first_seen_at": "not-a-date"},
         })
         with TestClient(self.app) as client:
