@@ -909,9 +909,9 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         result = structured_text(
             "<div style='display:grid; width:0; grid-template-columns:0px'>"
             "<span style='width:50%; overflow:hidden; order:1; order:bogus'>"
-            "Visible uncertain order</span></div>"
+            "Clipped uncertain order</span></div>"
         )
-        self.assertIn("Visible uncertain order", result)
+        self.assertEqual(result, "")
 
         for order in ("order:calc(1)", "--rank:1; order:var(--rank)"):
             with self.subTest(order=order):
@@ -992,7 +992,7 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         )
         self.assertEqual(result, "")
 
-    def test_structured_text_keeps_grid_label_for_unresolved_inline_alignment(self):
+    def test_structured_text_resolves_inline_alignment_from_own_variables(self):
         for declaration in (
             "--a:start; justify-self:var(--a)",
             "--a:start; place-self:var(--a)",
@@ -1001,6 +1001,29 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                 result = structured_text(
                     "<div style='display:grid; grid-template-columns:0px'>"
                     f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+                )
+                self.assertEqual(result, "First")
+
+    def test_structured_text_clips_when_inline_alignment_resolves_to_stretch(self):
+        for declaration in (
+            "--a:stretch; justify-self:var(--a)",
+            "--a:stretch; place-self:var(--a)",
+            "justify-self:var(--a, stretch)",
+        ):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+                )
+                self.assertEqual(result, "")
+
+    def test_structured_text_preserves_non_css_whitespace_in_alignment_values(self):
+        for declaration in ("place-self:auto\u00a0", "place-self:\u00a0auto"):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; justify-self:start; {declaration}'>"
+                    "First</span></div>"
                 )
                 self.assertEqual(result, "First")
 
@@ -1014,6 +1037,21 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                     "<span>Second</span></div>"
                 )
                 self.assertEqual(result, "FirstSecond")
+
+        for order in ("calc(pi)", "calc(e)", "calc(infinity)"):
+            with self.subTest(single_zero_order=order):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; order:{order}'>First</span></div>"
+                )
+                self.assertEqual(result, "")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px 0px'>"
+            "<span style='overflow:hidden; order:calc(pi)'>First</span>"
+            "<span style='overflow:hidden'>Second</span></div>"
+        )
+        self.assertEqual(result, "")
 
         result = structured_text(
             "<div style='display:grid; width:0; grid-template-columns:0px'>"
@@ -1033,6 +1071,40 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                     f"<span style='overflow:hidden; {declaration}'>First</span></div>"
                 )
                 self.assertEqual(result, "First")
+
+    def test_structured_text_resolves_minimum_width_from_own_inline_variables(self):
+        for declaration in (
+            "--m:0px; min-width:var(--m)",
+            "min-width:var(--m)",
+            "min-width:var(--m, 0px)",
+        ):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+                )
+                self.assertEqual(result, "")
+
+    def test_structured_text_bounds_deeply_nested_inline_variables(self):
+        nested = "var(--a," * 500 + "0px" + ")" * 500
+        for declaration in (
+            f"min-width:{nested}",
+            f"justify-self:{nested}",
+            f"place-self:{nested}",
+            f"min-width:fit-content({nested})",
+        ):
+            with self.subTest(declaration=declaration[:16]):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>Visible description</span></div>"
+                )
+                self.assertEqual(result, "Visible description")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px'>"
+            f"<span style='overflow:hidden; order:{nested}'>Visible description</span></div>"
+        )
+        self.assertEqual(result, "")
 
     def test_structured_text_uses_zero_track_as_minimum_width_percentage_basis(self):
         for minimum in (

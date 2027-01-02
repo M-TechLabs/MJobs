@@ -13,7 +13,7 @@ _HIDDEN_STYLE = re.compile(
     r"\s*(?:!\s*important\s*)?(?:;|$)",
     re.I,
 )
-_CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
+_CSS_IMPORTANT = re.compile(r"![ \t\n\r\f]*important[ \t\n\r\f]*$", re.I)
 _SOURCE_WHITESPACE = re.compile(r"\s+")
 _PREFORMATTED_TAGS = {"pre", "textarea"}
 _CSS_WIDE_KEYWORDS = {"inherit", "initial", "unset", "revert", "revert-layer"}
@@ -82,6 +82,8 @@ _CSS_MATH_CONSTANTS = {
 }
 _CSS_WHITESPACE = " \t\n\r\f"
 _CSS_WHITESPACE_SPLIT = re.compile(r"[ \t\n\r\f]+")
+_MAX_CSS_VAR_DEPTH = 8
+_CSS_UNRESOLVED = "\x00css-unresolved"
 _CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
@@ -205,13 +207,15 @@ def _style_entries(style):
         property_name, separator, value = part.partition(":")
         if not separator:
             continue
-        property_name = _decode_css_escapes(property_name.strip()).casefold()
+        property_name = _decode_css_escapes(
+            property_name.strip(_CSS_WHITESPACE)
+        ).casefold()
         if not property_name:
             continue
-        value = _decode_css_escapes(value.strip()).strip()
+        value = _decode_css_escapes(value.strip(_CSS_WHITESPACE)).strip(_CSS_WHITESPACE)
         important = bool(_CSS_IMPORTANT.search(value))
         if important:
-            value = _CSS_IMPORTANT.sub("", value).strip()
+            value = _CSS_IMPORTANT.sub("", value).strip(_CSS_WHITESPACE)
         entries.append((property_name, value.casefold(), important))
     return entries
 
@@ -310,131 +314,233 @@ def _skip_css_escape(value, index):
     return index + 1
 
 
-def _parse_css_var_function(value, index):
+def _css_var_function_start(value, index):
+    return (
+        value[index:index + 3].casefold() == "var"
+        and index + 3 < len(value)
+        and value[index + 3] == "("
+        and (
+            index == 0
+            or not (
+                _is_css_ident_char(value[index - 1])
+                or value[index - 1] == "\\"
+            )
+        )
+    )
+
+
+def _valid_custom_property_name(name):
+    if not name.startswith("--") or len(name) == 2:
+        return False
+    index = 2
+    length = len(name)
+    while index < length:
+        character = name[index]
+        if character == "\\":
+            index = _skip_css_escape(name, index)
+            if index is None:
+                return False
+            continue
+        if not _is_css_ident_char(character):
+            return False
+        index += 1
+    return True
+
+
+def _valid_css_value_syntax(value):
+    stack = []
+    closing = {")": "(", "]": "[", "}": "{"}
+    index = 0
     length = len(value)
-    position = _skip_css_whitespace(value, index + 4)
+    while index < length:
+        character = value[index]
+        if character in {"'", '"'}:
+            index = _skip_css_string(value, index)
+            if index is None:
+                return False
+            continue
+        if character == "\\":
+            index = _skip_css_escape(value, index)
+            if index is None:
+                return False
+            continue
+        if _css_var_function_start(value, index):
+            position = _skip_css_whitespace(value, index + 4)
+            if not value.startswith("--", position):
+                return False
+            position += 2
+            name_characters = 0
+            while position < length:
+                character = value[position]
+                if character == "\\":
+                    position = _skip_css_escape(value, position)
+                    if position is None:
+                        return False
+                    name_characters += 1
+                    continue
+                if _is_css_ident_char(character):
+                    position += 1
+                    name_characters += 1
+                    continue
+                break
+            if not name_characters:
+                return False
+            position = _skip_css_whitespace(value, position)
+            if position >= length or value[position] not in ",)":
+                return False
+            stack.append("(")
+            index = position
+            continue
+        if character in "([{":
+            stack.append(character)
+        elif character in ")]}":
+            if not stack or stack[-1] != closing[character]:
+                return False
+            stack.pop()
+        index += 1
+    return not stack
+
+
+def _parse_css_var_reference(value, start):
+    length = len(value)
+    position = _skip_css_whitespace(value, start + 4)
     if not value.startswith("--", position):
         return None
+    name_start = position
     position += 2
-    name_characters = 0
     while position < length:
         character = value[position]
         if character == "\\":
-            next_position = _skip_css_escape(value, position)
-            if next_position is None:
+            position = _skip_css_escape(value, position)
+            if position is None:
                 return None
-            position = next_position
-            name_characters += 1
             continue
         if _is_css_ident_char(character):
             position += 1
-            name_characters += 1
             continue
         break
-    if not name_characters:
-        return None
+    name = value[name_start:position].casefold()
     position = _skip_css_whitespace(value, position)
     if position >= length:
         return None
     if value[position] == ")":
-        return position + 1
+        return start, position + 1, name, None
     if value[position] != ",":
         return None
-    position += 1
-    fallback_start = position
+    fallback_start = position + 1
     depth = 1
+    position = fallback_start
     while position < length:
         character = value[position]
         if character in {"'", '"'}:
-            next_position = _skip_css_string(value, position)
-            if next_position is None:
+            position = _skip_css_string(value, position)
+            if position is None:
                 return None
-            position = next_position
             continue
         if character == "\\":
-            next_position = _skip_css_escape(value, position)
-            if next_position is None:
+            position = _skip_css_escape(value, position)
+            if position is None:
                 return None
-            position = next_position
             continue
         if character == "(":
             depth += 1
         elif character == ")":
             depth -= 1
             if depth == 0:
-                fallback = value[fallback_start:position]
-                if _css_var_spans(fallback) is None:
-                    return None
-                return position + 1
+                fallback = value[fallback_start:position].strip(_CSS_WHITESPACE)
+                return start, position + 1, name, fallback
         position += 1
     return None
 
 
-def _css_var_spans(value):
-    """Return valid top-level var() spans, [] when none, or None if malformed."""
-    spans = []
-    stack = []
-    index = 0
+def _find_next_css_var(value, start):
+    index = start
     length = len(value)
-    closing = {")": "(", "]": "[", "}": "{"}
     while index < length:
         character = value[index]
         if character in {"'", '"'}:
-            next_index = _skip_css_string(value, index)
-            if next_index is None:
+            index = _skip_css_string(value, index)
+            if index is None:
                 return None
-            index = next_index
             continue
         if character == "\\":
-            next_index = _skip_css_escape(value, index)
-            if next_index is None:
+            index = _skip_css_escape(value, index)
+            if index is None:
                 return None
-            index = next_index
             continue
-        if (
-            value[index:index + 3].casefold() == "var"
-            and index + 3 < length
-            and value[index + 3] == "("
-            and (
-                index == 0
-                or not (
-                    _is_css_ident_char(value[index - 1])
-                    or value[index - 1] == "\\"
-                )
-            )
-        ):
-            next_index = _parse_css_var_function(value, index)
-            if next_index is None:
-                return None
-            spans.append((index, next_index))
-            index = next_index
-            continue
-        if character in "([{":
-            stack.append(character)
-        elif character in ")]}":
-            if not stack or stack[-1] != closing[character]:
-                return None
-            stack.pop()
+        if _css_var_function_start(value, index):
+            return _parse_css_var_reference(value, index)
         index += 1
-    if stack:
-        return None
-    return spans
+    return None
 
 
-def _substitute_css_vars(value, placeholder):
-    spans = _css_var_spans(value)
-    if spans is None:
-        return "invalid", value
-    if not spans:
-        return "none", value
-    pieces = []
-    last = 0
-    for start, end in spans:
-        pieces.append(value[last:start])
-        pieces.append(placeholder)
-        last = end
-    pieces.append(value[last:])
-    return "valid", "".join(pieces)
+def _resolve_css_vars(value, custom_properties):
+    """Resolve inline var() references iteratively within a fixed depth bound."""
+    if "var(" not in value.casefold():
+        return "resolved", value
+    if not _valid_css_value_syntax(value):
+        return "invalid", None
+    # Frame: [text, next index, depth, output pieces, fallback on failure].
+    stack = [[value, 0, 0, [], None]]
+    while stack:
+        frame = stack[-1]
+        text, index, depth = frame[0], frame[1], frame[2]
+        reference = _find_next_css_var(text, index)
+        if reference is None:
+            result = "".join(frame[3]) + text[index:]
+            stack.pop()
+            if not stack:
+                return "resolved", result
+            stack[-1][3].append(result)
+            continue
+        start, end, name, fallback = reference
+        if start > index:
+            frame[3].append(text[index:start])
+        frame[1] = end
+        if depth >= _MAX_CSS_VAR_DEPTH:
+            return "unknown", None
+        property_value = custom_properties.get(name)
+        if property_value == "initial":
+            property_value = None
+        elif property_value in _CSS_WIDE_KEYWORDS:
+            return "unknown", None
+        if property_value is not None:
+            if "var(" not in property_value.casefold():
+                frame[3].append(property_value)
+                continue
+            stack.append([property_value, 0, depth + 1, [], fallback])
+            continue
+        if fallback is not None:
+            if "var(" not in fallback.casefold():
+                frame[3].append(fallback)
+                continue
+            stack.append([fallback, 0, depth + 1, [], None])
+            continue
+        while stack:
+            failed = stack.pop()
+            if failed[4] is not None:
+                stack.append([failed[4], 0, failed[2], [], None])
+                break
+        else:
+            return "unset", None
+    return "unset", None
+
+
+def _inline_custom_properties(entries):
+    properties = {}
+    important_flags = {}
+    for property_name, value, important in entries:
+        if not property_name.startswith("--"):
+            continue
+        if not _valid_custom_property_name(property_name):
+            continue
+        if important_flags.get(property_name) and not important:
+            continue
+        if not _valid_css_value_syntax(value):
+            continue
+        properties[property_name] = value
+        important_flags[property_name] = important
+    return properties
 
 
 def _valid_alignment(value, *, inline_axis, self_alignment):
@@ -476,34 +582,19 @@ def _place_inline_alignment(value, *, self_alignment):
     return None
 
 
-def _grid_order_kind(value):
+def _grid_order(value):
+    if value in _CSS_WIDE_KEYWORDS:
+        return value
     if re.fullmatch(r"[+-]?[0-9]+", value):
-        return "zero" if not value.lstrip("+-0") else "nonzero"
+        return "0" if not value.lstrip("+-0") else value
     if value.startswith(_CSS_MATH_FUNCTIONS):
         if _evaluate_css_math(value, type_only=True) != 0:
             return None
         size = _evaluate_css_math(value)
         if size is None or size[1] != "":
-            return "uncertain"
+            return value
         if -0.5 <= size[0] < 0.5:
-            return "zero"
-        return "nonzero"
-    return None
-
-
-def _grid_order(value):
-    if value in _CSS_WIDE_KEYWORDS:
-        return value
-    status, substituted = _substitute_css_vars(value, "1")
-    if status == "invalid":
-        return None
-    if status == "valid":
-        # Substitution can change placement, so retain the tokens conservatively.
-        return value if _grid_order_kind(substituted) is not None else None
-    kind = _grid_order_kind(value)
-    if kind == "zero":
-        return "0"
-    if kind in {"nonzero", "uncertain"}:
+            return "0"
         return value
     return None
 
@@ -753,6 +844,8 @@ def _grid_track_bounds(token):
 
 def _cascade_states(style, *, entries=None):
     states = {name: None for name in _STYLE_INITIAL}
+    entries = _style_entries(style) if entries is None else entries
+    custom_properties = _inline_custom_properties(entries)
 
     def assign(property_name, value, important, order):
         current = states.get(property_name)
@@ -760,11 +853,26 @@ def _cascade_states(style, *, entries=None):
             return
         states[property_name] = (important, order, value)
 
-    for order, (property_name, value, important) in enumerate(
-        _style_entries(style) if entries is None else entries
-    ):
+    for order, (property_name, value, important) in enumerate(entries):
+        if property_name.startswith("--"):
+            continue
         if property_name == "-webkit-clip-path":
             property_name = "clip-path"
+        if "var(" in value.casefold():
+            var_status, resolved_value = _resolve_css_vars(value, custom_properties)
+            if var_status == "invalid":
+                continue
+            if var_status == "unknown":
+                if property_name == "overflow":
+                    assign("overflow-x", _CSS_UNRESOLVED, important, order)
+                    assign("overflow-y", _CSS_UNRESOLVED, important, order)
+                elif property_name in {"place-items", "place-self"}:
+                    target = "justify-self" if property_name == "place-self" else "justify-items"
+                    assign(target, _CSS_UNRESOLVED, important, order)
+                elif property_name in _STYLE_INITIAL:
+                    assign(property_name, _CSS_UNRESOLVED, important, order)
+                continue
+            value = "unset" if var_status == "unset" else resolved_value
         if property_name == "all":
             if value not in _CSS_WIDE_KEYWORDS:
                 continue
@@ -788,14 +896,6 @@ def _cascade_states(style, *, entries=None):
         elif property_name in {"place-items", "place-self"}:
             self_alignment = property_name == "place-self"
             target = "justify-self" if self_alignment else "justify-items"
-            status, substituted = _substitute_css_vars(value, "center")
-            if status == "invalid":
-                continue
-            if status == "valid":
-                if _place_inline_alignment(substituted, self_alignment=self_alignment) is None:
-                    continue
-                assign(target, _normalize_css_whitespace(value), important, order)
-                continue
             inline = _place_inline_alignment(value, self_alignment=self_alignment)
             if inline is not None:
                 assign(target, inline, important, order)
@@ -819,12 +919,8 @@ def _cascade_states(style, *, entries=None):
                 continue
             if property_name in {"justify-items", "justify-self"} and value not in _CSS_WIDE_KEYWORDS:
                 value = _normalize_css_whitespace(value)
-                status, substituted = _substitute_css_vars(value, "center")
-                if status == "invalid":
-                    continue
-                candidate = substituted if status == "valid" else value
                 if not _valid_alignment(
-                    candidate,
+                    value,
                     inline_axis=True,
                     self_alignment=property_name == "justify-self",
                 ):
@@ -946,15 +1042,11 @@ _GRID_ITEM_PLACEMENT = {
 }
 
 
-def _minimum_width_allows_zero(styles, percentage_basis=None):
+def _minimum_width_allows_zero(styles):
     minimum = styles.get("min-width", "auto")
     if minimum in {"auto", "initial", "unset", "revert", "revert-layer"}:
         return True
-    math_value = (
-        _evaluate_css_math(minimum, percentage_basis=percentage_basis)
-        if minimum.startswith(_CSS_MATH_FUNCTIONS)
-        else None
-    )
+    math_value = _evaluate_css_math(minimum) if minimum.startswith(_CSS_MATH_FUNCTIONS) else None
     if math_value is not None:
         return math.isfinite(math_value[0]) and max(0.0, math_value[0]) == 0
     size = _css_length(minimum)
@@ -966,22 +1058,12 @@ def _valid_min_width(value):
         "auto", "min-content", "max-content", "fit-content", "stretch",
     }:
         return True
-    status, substituted = _substitute_css_vars(value, "0px")
-    if status == "invalid":
-        return False
-    if status == "valid":
-        value = substituted
     if value.startswith("fit-content(") and value.endswith(")"):
         return _valid_length_percentage(value[len("fit-content("):-1].strip())
     return _valid_length_percentage(value)
 
 
 def _valid_length_percentage(value):
-    status, substituted = _substitute_css_vars(value, "0px")
-    if status == "invalid":
-        return False
-    if status == "valid":
-        value = substituted
     if value.startswith(_CSS_MATH_FUNCTIONS):
         return _evaluate_css_math(value, type_only=True) == 1
     if not _CSS_NUMBER_TOKEN.fullmatch(value):
@@ -1037,6 +1119,7 @@ def _record_grid_item_tracks(element, styles, item_tracks):
     if properties.intersection(_GRID_CONTAINER_PLACEMENT):
         return
     placed = []
+    order_uncertain = False
     # Record placement while clipped and visually hidden items still occupy their tracks.
     for child in element.children:
         if isinstance(child, NavigableString) and not isinstance(child, Comment):
@@ -1062,7 +1145,7 @@ def _record_grid_item_tracks(element, styles, item_tracks):
         if computed_order == "inherit":
             computed_order = styles["order"]
         if computed_order != "0" and computed_order not in _CSS_WIDE_KEYWORDS:
-            return
+            order_uncertain = True
         placed.append((id(child), _grid_item_minimum_is_zero(declared, child_properties)))
     if not placed:
         return
@@ -1072,13 +1155,21 @@ def _record_grid_item_tracks(element, styles, item_tracks):
     bounds = [_grid_track_bounds(token) for token in tracks]
     if any(bound is None for bound in bounds):
         return  # An invalid or unsupported token leaves the whole declaration uncertain.
+    grid_width_zero = _width_is_zero(styles) and not properties.intersection(
+        {"inline-size", "min-inline-size"},
+    )
+    if order_uncertain and len(tracks) > 1:
+        definitely_zero = all(
+            _grid_track_is_zero(minimum, maximum, grid_width_zero, True) is True
+            and _grid_track_is_zero(minimum, maximum, grid_width_zero, False) is True
+            for minimum, maximum in bounds
+        )
+        if not definitely_zero:
+            return
     minimums_zero = [True] * len(tracks)
     for index, (_, minimum_zero) in enumerate(placed):
         if not minimum_zero:
             minimums_zero[index % len(tracks)] = False
-    grid_width_zero = _width_is_zero(styles) and not properties.intersection(
-        {"inline-size", "min-inline-size"},
-    )
     zero_tracks = [
         _grid_track_is_zero(minimum, maximum, grid_width_zero, item_minimums_zero)
         for (minimum, maximum), item_minimums_zero in zip(bounds, minimums_zero)
