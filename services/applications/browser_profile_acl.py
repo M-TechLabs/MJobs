@@ -33,8 +33,9 @@ otherwise, and then nothing is changed. Recovery never rewrites an ACL.
 Scope rules:
 
 - Objects: the ``Default\\Network`` directory and its immediate regular files.
-  Nothing is recursed into. Subdirectories such as ``blob_storage`` are never
-  opened. A recursive walk was refused: the probe recorded access-denied there.
+  On Windows, also the Default Cache and Shared Dictionary roots after
+  validating their closed descendant layouts. Only these roots are added
+  to the baseline and rewrite set. Windows propagates inherited changes.
 - Trustees: ACCESS_ALLOWED ACEs whose SID string starts with ``S-1-15-3-``.
   Chromium hashes the capability name into the SID, so an exact-SID list would
   cover only one build. The prefix is the trustee class it adds. Only ACEs that
@@ -65,6 +66,8 @@ import secrets
 import stat
 import sys
 from typing import Callable, Iterator, Protocol, Sequence
+
+from services.applications.browser_profile_inventory import attribution_objects
 
 
 CAPABILITY_SID_PREFIX = "S-1-15-3-"
@@ -135,7 +138,8 @@ def _refuse_reparse_chain(profile_root: Path, profile: Path) -> None:
             metadata = os.lstat(component)
         except FileNotFoundError:
             continue
-        if _is_reparse(component) or not stat.S_ISDIR(metadata.st_mode):
+        if (_is_reparse(component) or not stat.S_ISDIR(metadata.st_mode)
+                or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
             raise BrowserProfileACLError()
 
 
@@ -170,6 +174,15 @@ def cookie_store_objects(profile: Path) -> tuple[Path, ...]:
             if entry.is_file(follow_symlinks=False):
                 objects.append(Path(entry.path))
     return tuple(objects)
+
+
+def _owned_objects(profile: Path) -> tuple[Path, ...]:
+    # Windows propagates changes on these two directory handles to children.
+    # Refuse unknown layouts or links before any write, including to Network.
+    if os.name == "nt":
+        _refuse_reparse_chain(profile, profile)
+        return attribution_objects(profile)
+    return cookie_store_objects(profile)
 
 
 def _named(profile_root: Path, name: str) -> Path:
@@ -338,7 +351,7 @@ class OwnedBrowserSession:
             return False
         try:
             _refuse_reparse_chain(self._profile_root, self._profile)
-            for path in cookie_store_objects(self._profile):
+            for path in _owned_objects(self._profile):
                 baseline = self._baseline.get(_relative(self._profile_root, path), frozenset())
                 self._store.rewrite(
                     path, lambda entries, base=baseline: select_removals(
@@ -402,7 +415,7 @@ def begin_session(profile_root: Path, profile: Path, *, store: DaclStore | None 
             raise BrowserProfileACLError()
         baseline = {}
         identities = set()
-        for path in cookie_store_objects(profile):
+        for path in _owned_objects(profile):
             capability = [entry for entry in store.read(path)
                           if entry.ace_type == _ACCESS_ALLOWED_ACE_TYPE
                           and entry.sid.startswith(CAPABILITY_SID_PREFIX)]
@@ -452,7 +465,7 @@ def recover_pending_restore(profile_root: Path, *, store: DaclStore | None = Non
         profile = profile_root / name if name else profile_root
         _check_containment(profile_root, profile)
         _refuse_reparse_chain(profile_root, profile)
-        for path in cookie_store_objects(profile):
+        for path in _owned_objects(profile):
             recorded = baseline.get(_relative(profile_root, path), frozenset())
             for entry in store.read(path):
                 if (entry.ace_type == _ACCESS_ALLOWED_ACE_TYPE

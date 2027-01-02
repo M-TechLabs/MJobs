@@ -367,14 +367,14 @@ def test_permissive_metadata_is_preserved_without_permission_repair(scope):
 @contextlib.contextmanager
 def gate_refuses_while_live(events):
     """Stand in for the Windows capability ACE a live Chromium adds, on any OS."""
-    original = browser_profiles._check_cookie_database_acls
+    original = browser_profiles._check_profile_inventory
 
-    def check(path):
+    def check(path, selected):
         if "owner" in events and "context_close" not in events:
             raise browser_profiles.BrowserProfileUnsafe()
-        original(path)
+        original(path, selected)
 
-    with patch.object(browser_profiles, "_check_cookie_database_acls", side_effect=check):
+    with patch.object(browser_profiles, "_check_profile_inventory", side_effect=check):
         yield
 
 
@@ -403,7 +403,7 @@ def test_manual_auth_records_use_once_the_live_browser_no_longer_blocks_the_gate
 def test_manual_auth_records_nothing_unless_the_owned_session_ends_cleanly(scope, failure):
     events = []
     close_error = RuntimeError("PRIVATE_CLOSE_FAILURE") if failure == "close_unconfirmed" else None
-    original = browser_profile_acl.cookie_store_objects
+    original = browser_profile_acl._owned_objects
 
     def objects(profile):
         # The pre-launch baseline succeeds; only the post-close restore fails.
@@ -411,7 +411,7 @@ def test_manual_auth_records_nothing_unless_the_owned_session_ends_cleanly(scope
             raise OSError("PRIVATE_RESTORE_FAILURE")
         return original(profile)
 
-    with patch.object(browser_profile_acl, "cookie_store_objects", side_effect=objects), \
+    with patch.object(browser_profile_acl, "_owned_objects", side_effect=objects), \
             patch.object(metadata, "record_browser_profile_use") as observed:
         manual_window(scope, events, on_process=lambda identity: events.append("owner"),
                       close_error=close_error)
@@ -423,7 +423,9 @@ def test_manual_auth_records_nothing_unless_the_owned_session_ends_cleanly(scope
 def test_metadata_launch_never_reads_cookies_or_logs_their_values(scope, caplog, capsys):
     sentinel = "PRIVATE_SESSION_COOKIE_VALUE_126"
     cookie_file = scope[1] / "Default" / "Network" / "Cookies"
-    cookie_file.parent.mkdir(parents=True, exist_ok=True)
+    cookie_file.parent.parent.mkdir(mode=0o700, exist_ok=True)
+    cookie_file.parent.mkdir(mode=0o700, exist_ok=True)
+    cookie_file.touch(mode=0o600)
     cookie_file.write_bytes(sentinel.encode("ascii"))
     events = []
     with caplog.at_level(logging.DEBUG):

@@ -171,19 +171,14 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                 self.assertEqual(browser_profile_path(root), profile)
 
     def test_chromium_subprofile_names_use_a_closed_pattern(self):
-        from services.applications.browser_profiles import _chromium_profile_names
+        from services.applications.browser_profile_inventory import _classify
 
-        root = self.application("subprofile-names")
-        profile = root / "browser-profile"
-        profile.mkdir()
-        for name in ("Default", "Profile 1", "profile 12", "Guest Profile",
-                     "System Profile", "Profile 0", "Profile 01", "Profile X",
-                     "Profile 1 copy", "Extensions", "Local State"):
-            (profile / name).mkdir()
-        self.assertEqual(
-            _chromium_profile_names(profile),
-            ("Default", "Guest Profile", "Profile 1", "profile 12", "System Profile"))
-        self.assertEqual(_chromium_profile_names(root / "missing"), ("Default",))
+        for name in ("Default", "Profile 1", "profile 12", "Guest Profile", "System Profile"):
+            self.assertEqual(_classify("root", name), "profile")
+        for name in ("Profile 0", "Profile 01", "Profile X", "Profile 1 copy",
+                     "Extensions", "Local State", "\u017fystem Profile"):
+            with self.assertRaises(OSError):
+                _classify("root", name)
 
     @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
     def test_windows_existing_chromium_subprofiles_are_admitted_when_private(self):
@@ -196,9 +191,10 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
             create_private_directory(profile / name / "Network")
             (profile / name / "Network" / "Cookies").write_bytes(b"")
             (profile / name / "Cookies-journal").write_bytes(b"")
-        # An unrelated sibling that is not a Chromium profile name is not opened.
-        (profile / "Unrelated").mkdir()
         self.assertEqual(browser_profile_path(root), profile)
+        (profile / "Unrelated").mkdir()
+        with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+            browser_profile_path(root)
 
     @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
     def test_windows_broad_chromium_subprofile_directories_are_refused_without_repair(self):
@@ -338,7 +334,9 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
         root = self.application()
         profile = root / "browser-profile"
         create_private_directory(profile)
-        cookie = profile / "Cookies"
+        create_private_directory(profile / "Default")
+        cookie = profile / "Default/Cookies"
+        cookie.touch(mode=0o600)
         cookie.write_bytes(b"synthetic-session-fixture")
         with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "another"}):
             self.assertEqual(browser_profile_path(root, initialize=True), profile)

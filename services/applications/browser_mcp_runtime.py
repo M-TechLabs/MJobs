@@ -233,7 +233,7 @@ class PlaywrightFixtureSession:
     def _launch(self) -> None:
         if self._application_root is not None:
             from services.applications.browser_profiles import (
-                begin_owned_browser_session, browser_profile_path,
+                HEADLESS_PROFILE_ARGS, begin_owned_browser_session, browser_profile_path,
             )
             try:
                 profile = browser_profile_path(self._application_root, initialize=True)
@@ -251,7 +251,7 @@ class PlaywrightFixtureSession:
             try:
                 self._context = self._playwright.chromium.launch_persistent_context(
                     str(self._persistent_profile), headless=True,
-                    args=["--disable-gpu"], service_workers="block",
+                    args=HEADLESS_PROFILE_ARGS, service_workers="block",
                     timeout=self._timeout_ms,
                 )
             except BaseException:

@@ -47,14 +47,14 @@ class ManualAuthWorkerResumeTests(MockRunBrowserHarness):
 import sys
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from services.applications.browser_profiles import begin_owned_browser_session
+from services.applications.browser_profiles import HEADLESS_PROFILE_ARGS, begin_owned_browser_session
 profile=Path(sys.argv[1])
 with sync_playwright() as p:
     owned_session=begin_owned_browser_session(profile)
     context=None
     succeeded=False
     try:
-        context=p.chromium.launch_persistent_context(str(profile),headless=True,args=["--disable-gpu"])
+        context=p.chromium.launch_persistent_context(str(profile),headless=True,args=HEADLESS_PROFILE_ARGS)
         allowed=urlsplit(sys.argv[2]).netloc
         context.route("**/*",lambda route:route.continue_() if urlsplit(route.request.url).netloc==allowed else route.abort())
         page=context.pages[0] if context.pages else context.new_page()

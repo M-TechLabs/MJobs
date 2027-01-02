@@ -279,7 +279,7 @@ def test_persistent_session_uses_owned_profile_and_records_metadata_after_end(tm
         assert chromium.launch_calls == [(
             str(profile_path),
             {
-                "headless": True, "args": ["--disable-gpu"],
+                "headless": True, "args": browser_profiles.HEADLESS_PROFILE_ARGS,
                 "service_workers": "block", "timeout": 5000,
             },
         )]
