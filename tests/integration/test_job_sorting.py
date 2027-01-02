@@ -1,7 +1,9 @@
 """Connected API acceptance for the persisted Newest job sort."""
 from pathlib import Path
+import heapq
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, select, update
@@ -265,6 +267,18 @@ class JobSortingApiTests(unittest.TestCase):
                 select(m.matches).where(m.matches.c.profile_id == "fixture").order_by(m.matches.c.job_id)
             ).mappings()]
         self.assertEqual(after_matches, before_matches)
+
+    def test_newest_deep_page_keeps_only_the_requested_prefix_while_sorting(self):
+        old_id, new_id = self.job_ids
+        self._set_attributes({
+            old_id: {"reported_posted_at": "2026-10-01T00:00:00Z"},
+            new_id: {"reported_posted_at": "2026-10-07T00:00:00Z"},
+        })
+        with patch("packages.persistence.store.heapq.nsmallest",
+                   wraps=heapq.nsmallest) as bounded_selection:
+            page = self.store.jobs(sort="newest", limit=1, offset=1)
+        self.assertEqual([row["id"] for row in page], [old_id])
+        self.assertEqual(bounded_selection.call_args.args[0], 2)
 
     def test_newest_uses_first_seen_for_unparseable_posted_time_and_places_unknown_last(self):
         fallback_id, unknown_id = self.job_ids

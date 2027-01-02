@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
+import heapq
 import hashlib
 import json
 import sys
@@ -1523,21 +1524,24 @@ class Store:
                     case((company_name == "", 1), else_=0), func.lower(company_name), m.jobs.c.id
                 )
             elif sort == "newest":
-                rows = [canonical_job_view(dict(row)) for row in connection.execute(statement).mappings()]
-                dated = [(effective_job_timestamp(row), row) for row in rows]
-                dated_rows = [(timestamp, row) for timestamp, row in dated if timestamp is not None]
-                unknown_rows = sorted((row for timestamp, row in dated if timestamp is None),
-                                      key=lambda row: row["id"])
-                dated_rows.sort(key=lambda item: item[1]["id"])
-                dated_rows.sort(key=lambda item: item[0], reverse=True)
-                ordered_rows = [row for _, row in dated_rows] + unknown_rows
-                if application_capability is not None or search_criteria is not None or row_filter is not None:
-                    selected_limit = None if limit is None else offset + limit
-                    ordered_rows = self._select_job_rows(
-                        connection, ordered_rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
-                        search_at=search_at, application_registry=application_registry,
-                    )
+                def newest_key(row):
+                    timestamp = effective_job_timestamp(row)
+                    if timestamp is None:
+                        return (1, 0, row["id"])
+                    timestamp_us = (timestamp.toordinal() * 86_400_000_000
+                                    + timestamp.hour * 3_600_000_000
+                                    + timestamp.minute * 60_000_000
+                                    + timestamp.second * 1_000_000 + timestamp.microsecond)
+                    return (0, -timestamp_us, row["id"])
+
+                rows = (canonical_job_view(dict(row)) for row in
+                        connection.execute(statement.execution_options(yield_per=100)).mappings())
+                ordered_rows = self._select_job_rows(
+                    connection, rows, application_capability,
+                    None if limit is None else offset + limit, search_criteria, row_filter,
+                    scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                    search_at=search_at, application_registry=application_registry, order_key=newest_key,
+                )
                 page = ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
                 self._attach_posting_counts(connection, page)
                 return page
@@ -1626,7 +1630,7 @@ class Store:
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,
                          *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None,
-                         application_registry=None):
+                         application_registry=None, order_key=None):
         """Apply semantic, capability and caller visibility filters before LIMIT."""
         if limit is not None and limit <= 0:
             return []
@@ -1656,6 +1660,9 @@ class Store:
                 yield result
 
         eligible = row_filter(candidates()) if row_filter is not None else candidates()
+        if order_key is not None:
+            return (sorted(eligible, key=order_key) if limit is None else
+                    heapq.nsmallest(limit, eligible, key=order_key))
         selected = []
         for result in eligible:
             selected.append(result)
