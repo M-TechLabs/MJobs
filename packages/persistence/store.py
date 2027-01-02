@@ -53,6 +53,26 @@ def identity(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def lock_profile_advisory(connection, profile_id):
+    """Fence profile mutations on PostgreSQL with one transaction-scoped key.
+
+    SQLite already serializes writers through its write transaction, so the
+    helper is a no-op there. This is an advisory lock only; it takes no row
+    lock and cannot invert with application/profile row lock orders.
+    """
+    if connection.dialect.name == "postgresql":
+        digest = hashlib.sha256(
+            f"mjobs-profile-advisory-v1\0{profile_id}".encode("utf-8")
+        ).digest()[:8]
+        key = int.from_bytes(digest, "big", signed=True)
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(:profile_lock_key)"),
+            {"profile_lock_key": key},
+        )
+    elif connection.dialect.name != "sqlite":
+        raise ValueError("Unsupported persistence backend")
+
+
 _UTC_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _NEWEST_BATCH_SIZE = 100
 
@@ -562,6 +582,7 @@ class Store:
             version = current
         same_match_inputs = bool(current) and self._match_input_projection(previous) == self._match_input_projection(profile)
         with self.engine.begin() as connection:
+            lock_profile_advisory(connection, profile["id"])
             if current is not None:
                 # Atomic compare-and-lock prevents an overlapping full-profile
                 # save from committing a snapshot based on an older approval.
@@ -642,7 +663,24 @@ class Store:
                     self._audit(connection, profile["id"], "MATCHES_SNAPSHOT_REBOUND",
                                 {"from_profile_version": previous["version"], "to_profile_version": version,
                                  "count": len(prior_matches)})
-            self._audit(connection, profile["id"], "PROFILE_SAVED", {"version": version})
+            # The profile row lock serializes writers, so a monotonic save
+            # sequence provides durable ordering even when the wall clock moves
+            # backward. Legacy receipts without a sequence remain unordered.
+            prior_saves = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == profile["id"],
+                m.audit.c.action == "PROFILE_SAVED",
+            )).scalars()
+            save_sequence = 1 + max(
+                (payload.get("save_sequence", 0)
+                 for payload in prior_saves
+                 if isinstance(payload, dict)
+                 and type(payload.get("save_sequence")) is int
+                 and payload["save_sequence"] > 0),
+                default=0,
+            )
+            self._audit(connection, profile["id"], "PROFILE_SAVED", {
+                "version": version, "save_sequence": save_sequence,
+            })
             if preferences_changed:
                 self._audit(connection, profile["id"], "SETTING_CHANGED", {})
         return version

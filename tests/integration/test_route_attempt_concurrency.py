@@ -12,14 +12,21 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
-from sqlalchemy import select, update
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select, text, update
+from sqlalchemy.engine import make_url
 
+from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import attempt_history as history
+from services.applications.rehearsal_store import RehearsalStoreError
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -79,6 +86,7 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
                                         profile_id, self.root))
             record_mock_slot_reviews(self.store, self.app_ids[-1], self.origin)
         self.assertEqual(*(self.store.application(i)['route_id'] for i in self.app_ids))
+
 
     def reserve(self, index, request, store=None):
         store = store or self.store
@@ -318,6 +326,167 @@ execute_operation(sys.argv[1])
         self.assertFalse(self.reserve(1, 'after-verified-recovery')['replayed'])
         self.assertEqual(history.read_attempt_history(self.store, app['profile_id'], app['id']), before)
         self.assertEqual(httpx.get(self.origin+'/_test/request-counts', trust_env=False).json()['submit'], 1)
+
+
+class PostgresQueueReservationLockOrderTests(unittest.TestCase):
+    """Exercise queue, attempt and controls admission on PostgreSQL."""
+
+    def setUp(self):
+        url = os.environ.get('MJOBS_SHARED_ADMISSION_POSTGRES_URL')
+        if not url:
+            self.skipTest('MJOBS_SHARED_ADMISSION_POSTGRES_URL is not configured')
+        self.temp = tempfile.TemporaryDirectory(prefix='mjobs-pg-lock-order-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.schema = 'mjobs_lock_order_' + uuid4().hex
+        admin_url = make_url(url)
+        self.admin = create_engine(admin_url, connect_args={'connect_timeout': 5})
+        self.addCleanup(self.admin.dispose)
+        with self.admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{self.schema}"'))
+        self.addCleanup(self._drop_schema)
+        scoped = admin_url.update_query_dict({
+            'options': f'-csearch_path={self.schema} -clock_timeout=5000 -cstatement_timeout=30000',
+        })
+        self.url = scoped.render_as_string(hide_password=False)
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url}):
+            command.upgrade(Config(str(Path(__file__).resolve().parents[2] / 'alembic.ini')), 'head')
+        self.profile_id = 'lock-' + uuid4().hex
+        self.store = Store(self.url)
+        self.addCleanup(self.store.engine.dispose)
+        self.store.bind_workspace_mode('FIXTURE')
+        profile = deepcopy(PROFILE)
+        profile['id'] = self.profile_id
+        self.store.save_profile(profile)
+        server = fixture_server()
+        self.origin = server.__enter__()
+        self.addCleanup(server.__exit__, None, None, None)
+        discover(self.store, self.origin, self.profile_id)
+        verify_discovered_jobs(self.store)
+        job = next(row for row in self.store.jobs(self.profile_id)
+                   if row['requisition'] == 'B')
+        self.app_id = prepare(self.store, job['id'], self.profile_id, self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
+
+    def _drop_schema(self):
+        with self.admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{self.schema}" CASCADE'))
+
+    def _reservation(self, store, request_id):
+        app = self.store.application(self.app_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == app['route_id'])).mappings().one())
+            docs = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.app_id,
+                m.documents.c.version == app['document_version'],
+            )).mappings())
+        return history.start_attempt(store, app, route, docs, request_id=request_id)
+
+    def test_queue_and_reservation_overlap_completes_without_deadlock(self):
+        barrier = threading.Barrier(2)
+
+        def queue():
+            owned = Store(self.url)
+            try:
+                barrier.wait(timeout=5)
+                try:
+                    return queue_mock_run(
+                        owned, self.profile_id, self.app_id, submit=False,
+                        request_id='lock-order-overlap',
+                    )
+                except history.AttemptConflict as error:
+                    return error.code
+            finally:
+                owned.engine.dispose()
+
+        def reserve():
+            owned = Store(self.url)
+            try:
+                barrier.wait(timeout=5)
+                try:
+                    return self._reservation(owned, 'lock-order-overlap')
+                except history.AttemptConflict as error:
+                    return error.code
+            finally:
+                owned.engine.dispose()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            queued = pool.submit(queue)
+            attempted = pool.submit(reserve)
+            results = (queued.result(timeout=15), attempted.result(timeout=15))
+        self.assertEqual(sum(isinstance(result, dict) for result in results), 1)
+        self.assertEqual(sum(isinstance(result, str) for result in results), 1)
+        self.assertIn(
+            next(result for result in results if isinstance(result, str)),
+            {'APPLICATION_ATTEMPT_IN_PROGRESS', 'APPLICATION_RUN_IN_PROGRESS'},
+        )
+
+    def _overlap_with_public_lock(self, public_request, competing_request):
+        competing_store = Store(self.url)
+        self.addCleanup(competing_store.engine.dispose)
+        public_holds_application = threading.Event()
+        competitor_reached_application = threading.Event()
+
+        def application_lock(statement):
+            return 'FROM applications' in statement and 'FOR UPDATE' in statement
+
+        @event.listens_for(self.store.engine, 'after_cursor_execute')
+        def hold_public_application(connection, cursor, statement, *args):
+            if application_lock(statement) and not public_holds_application.is_set():
+                public_holds_application.set()
+                if not competitor_reached_application.wait(timeout=5):
+                    raise AssertionError('Competing request did not reach the application lock')
+
+        @event.listens_for(competing_store.engine, 'before_cursor_execute')
+        def signal_competing_application(connection, cursor, statement, *args):
+            if application_lock(statement):
+                competitor_reached_application.set()
+
+        def compete():
+            if not public_holds_application.wait(timeout=5):
+                raise AssertionError('Public request did not acquire the application lock')
+            try:
+                return competing_request(competing_store)
+            except (history.AttemptConflict, RehearsalStoreError) as error:
+                return error.code
+
+        endpoint = f'/profiles/{self.profile_id}/applications/{self.app_id}'
+        app = create_app(self.store, self.origin, self.root, operation_mode='FIXTURE')
+        try:
+            with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+                competitor = pool.submit(compete)
+                response = public_request(client, endpoint)
+                result = competitor.result(timeout=15)
+        finally:
+            event.remove(self.store.engine, 'after_cursor_execute', hold_public_application)
+        return response, result
+
+    def test_public_mock_run_pause_check_overlaps_reservation(self):
+        response, reservation = self._overlap_with_public_lock(
+            lambda client, endpoint: client.post(endpoint + '/mock-run', json={
+                'submit': False, 'request_id': 'public-run-overlap',
+            }),
+            lambda store: self._reservation(store, 'public-reservation-overlap'),
+        )
+        if isinstance(reservation, dict):
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()['detail']['code'], 'APPLICATION_ATTEMPT_IN_PROGRESS')
+        else:
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(reservation, 'APPLICATION_RUN_IN_PROGRESS')
+
+    def test_public_controls_writer_overlaps_queue(self):
+        response, queue = self._overlap_with_public_lock(
+            lambda client, endpoint: client.put(endpoint + '/controlled-dry-run/controls', json={
+                'paused': True, 'daily_limit': 1, 'request_id': 'public-pause-overlap',
+            }),
+            lambda store: queue_mock_run(store, self.profile_id, self.app_id,
+                                         request_id='controls-queue-overlap'),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['controls']['paused'])
+        self.assertEqual(queue, 'APPLICATION_AUTOMATION_PAUSED')
 
 
 class TransientControlReadRetryTests(unittest.TestCase):
