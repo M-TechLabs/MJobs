@@ -857,7 +857,11 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
     def test_structured_text_resolves_grid_alignment_shorthands_and_cascade(self):
         for declaration in (
             "place-items:start",
+            "place-items:safe start",
             "place-self:start",
+            "place-self:auto start",
+            "place-items:unsafe center safe start",
+            "justify-items:start; place-items:left stretch",
             "justify-items:inherit",
         ):
             with self.subTest(declaration=declaration):
@@ -868,8 +872,8 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                         "style='overflow:hidden'>Visible inherited alignment</span></div></div>"
                     )
                 else:
-                    target = "place-items:start" if declaration == "place-items:start" else ""
-                    item = "place-self:start" if declaration == "place-self:start" else ""
+                    target = "" if declaration.startswith("place-self:") else declaration
+                    item = declaration if declaration.startswith("place-self:") else ""
                     html = (
                         "<div style='display:grid; width:0; grid-template-columns:minmax(0px, 1fr) 120px; "
                         f"{target}'><span style='overflow:hidden; {item}'>"
@@ -878,15 +882,21 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                 self.assertEqual(structured_text(html), "Visible inherited alignment" if declaration == "justify-items:inherit" else "Visible non-stretched alignment")
 
         for override in (
-            "justify-self:stretch", "justify-self:normal", "justify-self:bogus",
+            "justify-self:stretch", "justify-self:normal", "place-self:auto stretch",
             "justify-self:stretch; justify-self:safe bogus",
         ):
             with self.subTest(override=override):
                 result = structured_text(
                     "<div style='display:grid; width:0; grid-template-columns:0px; justify-items:start'>"
-                    f"<span style='width:50%; overflow:hidden; {override}'>Clipped explicit zero</span></div>"
+                    f"<span style='overflow:hidden; {override}'>Clipped explicit zero</span></div>"
                 )
                 self.assertNotIn("Clipped explicit zero", result)
+
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:0px; justify-items:start'>"
+            "<span style='overflow:hidden; justify-self:bogus'>Visible parent alignment</span></div>"
+        )
+        self.assertEqual(result, "Visible parent alignment")
 
     def test_structured_text_uses_cascaded_grid_order(self):
         result = structured_text(
@@ -903,6 +913,24 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         )
         self.assertIn("Visible uncertain order", result)
 
+        for order in ("order:calc(1)", "--rank:1; order:var(--rank)"):
+            with self.subTest(order=order):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:minmax(0px, 1fr) 120px'>"
+                    f"<span style='width:50%; overflow:hidden; {order}'>FirstLabel</span>"
+                    "<span style='width:50%; overflow:hidden'>SecondLabel</span></div>"
+                )
+                # When order changes, the extractor conservatively retains both labels.
+                self.assertEqual(result, "FirstLabelSecondLabel")
+
+        for order in ("00", "-000", "+00", "0; order:bogus", "calc(0)"):
+            with self.subTest(order=order):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='width:50%; overflow:hidden; order:{order}'>Clipped zero order</span></div>"
+                )
+                self.assertEqual(result, "")
+
     def test_structured_text_preserves_valid_unresolved_minimum_constraints(self):
         result = structured_text(
             "<div style='display:grid; width:0; grid-template-columns:0px'>"
@@ -915,6 +943,28 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
             "Visible unresolved minimum</span></div>"
         )
         self.assertEqual(result, "Visible fit content\nVisible unresolved minimum")
+
+    def test_structured_text_retains_valid_grid_item_fit_content_minimum(self):
+        for limit in ("120px", "calc(10px + 10%)"):
+            with self.subTest(limit=limit):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; min-width:fit-content({limit})'>"
+                    "Visible item minimum</span></div>"
+                )
+                self.assertEqual(result, "Visible item minimum")
+
+    def test_structured_text_rejects_invalid_math_in_minimum_width_cascade(self):
+        for minimum in (
+            "calc(bogus 10px)", "calc(10)", "calc(0 + 10px)", "calc(10px+10%)",
+            "calc(10px * 10px)", "clamp(0px, 10%)", "fit-content(-120px)",
+        ):
+            with self.subTest(minimum=minimum):
+                result = structured_text(
+                    "<div style='width:0; overflow:hidden; min-width:0; "
+                    f"min-width:{minimum}'>Clipped after invalid minimum</div>"
+                )
+                self.assertEqual(result, "")
 
     def test_structured_text_keeps_default_order_grid_placement_snapshot(self):
         result = structured_text(

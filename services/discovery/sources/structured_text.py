@@ -71,8 +71,10 @@ _ZERO_LENGTH = re.compile(
     r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?(?:[a-z%]+)?$", re.I,
 )
 _CSS_NUMBER_TOKEN = re.compile(
-    r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?([a-z%]*)", re.I,
+    r"[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?([a-z%]*)", re.I | re.ASCII,
 )
+_CSS_MATH_FUNCTIONS = ("calc(", "min(", "max(", "clamp(")
+_CSS_VAR_REFERENCE = re.compile(r"(?<![\w-])var\(\s*--[^\s(),]+\s*[,)]")
 _CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
@@ -223,15 +225,55 @@ def _expand_white_space(value):
     return None
 
 
-def _valid_justify_alignment(value):
-    if value in {"normal", "stretch", "start", "end", "center", "left", "right",
-                 "self-start", "self-end", "flex-start", "flex-end", "baseline"}:
+def _valid_alignment(value, *, inline_axis, self_alignment):
+    if value in {"normal", "stretch", "baseline", "first baseline", "last baseline"}:
         return True
-    parts = value.split()
-    return len(parts) == 2 and parts[0] in {"safe", "unsafe"} and parts[1] in {
-        "start", "end", "center", "left", "right", "self-start", "self-end",
-        "flex-start", "flex-end",
-    }
+    if self_alignment and value == "auto":
+        return True
+    if inline_axis and not self_alignment:
+        parts = value.split()
+        if value == "legacy" or (
+            len(parts) == 2 and "legacy" in parts and bool({"left", "right", "center"}.intersection(parts))
+        ):
+            return True
+    modifier, _, position = value.rpartition(" ")
+    if modifier not in {"", "safe", "unsafe"}:
+        return False
+    if position in {"start", "end", "center", "self-start", "self-end", "flex-start", "flex-end"}:
+        return True
+    return (inline_axis and position in {"left", "right"}) or (
+        self_alignment and position == "normal"
+    )
+
+
+def _place_inline_alignment(value, *, self_alignment):
+    tokens = value.split()
+    if value in _CSS_WIDE_KEYWORDS:
+        return value
+    # Each axis accepts one or two tokens, such as "start" or "safe start".
+    for length in (2, 1):
+        block = " ".join(tokens[:length])
+        if not _valid_alignment(block, inline_axis=False, self_alignment=self_alignment):
+            continue
+        inline = " ".join(tokens[length:]) or block
+        if _valid_alignment(inline, inline_axis=True, self_alignment=self_alignment):
+            return inline
+    return None
+
+
+def _grid_order(value):
+    if value in _CSS_WIDE_KEYWORDS:
+        return value
+    if re.fullmatch(r"[+-]?[0-9]+", value):
+        return value if value.lstrip("+-0") else "0"
+    if _CSS_VAR_REFERENCE.search(value) and _split_css_arguments(value) is not None:
+        return value  # Substitution can change placement, so leave it uncertain.
+    if value.startswith(_CSS_MATH_FUNCTIONS) and _evaluate_css_math(value, type_only=True) == 0:
+        size = _evaluate_css_math(value)
+        if size is not None and size[1] == "" and -0.5 <= size[0] < 0.5:
+            return "0"
+        return value
+    return None
 
 
 def _parse_flex_number(value):
@@ -444,7 +486,7 @@ def _grid_track_breadth(value, allow_flex=False):
         return value
     if not value.isascii():
         return None
-    is_math = value.startswith(("calc(", "min(", "max(", "clamp("))
+    is_math = value.startswith(_CSS_MATH_FUNCTIONS)
     size = _evaluate_css_math(value) if is_math else _css_length(value)
     if size is None or not math.isfinite(size[0]):
         return None
@@ -468,10 +510,9 @@ def _grid_track_bounds(token):
         maximum = _grid_track_breadth(args[1], allow_flex=True)
         return (minimum, maximum) if minimum is not None and maximum is not None else None
     if value.startswith("fit-content(") and value.endswith(")"):
-        limit_value = value[len("fit-content("):-1].strip()
-        limit = _grid_track_breadth(limit_value)
+        limit = value[len("fit-content("):-1].strip()
         # The content minimum can exceed the limit, even when the limit is zero.
-        return ("min-content", "max-content") if isinstance(limit, tuple) or _valid_length_percentage(limit_value) else None
+        return ("min-content", "max-content") if _valid_length_percentage(limit) else None
     breadth = _grid_track_breadth(value, allow_flex=True)
     if isinstance(breadth, tuple) and breadth[1] == "fr":
         return "auto", breadth
@@ -513,25 +554,10 @@ def _cascade_states(style, *, entries=None):
             if value in _WHITE_SPACE_COLLAPSE_VALUES or value in _CSS_WIDE_KEYWORDS:
                 assign(property_name, value, important, order)
         elif property_name in {"place-items", "place-self"}:
-            tokens = value.split()
-            if value in _CSS_WIDE_KEYWORDS and len(tokens) == 1:
-                first = second = value
-            elif len(tokens) == 1:
-                first = second = tokens[0]
-            elif len(tokens) == 2:
-                first, second = tokens
-            else:
-                continue
-            first_property, second_property = (
-                ("align-items", "justify-items") if property_name == "place-items"
-                else ("align-self", "justify-self")
-            )
-            if not _valid_justify_alignment(first) and first not in _CSS_WIDE_KEYWORDS:
-                continue
-            if not _valid_justify_alignment(second) and second not in _CSS_WIDE_KEYWORDS:
-                continue
-            if second_property in states:
-                assign(second_property, second, important, order)
+            self_alignment = property_name == "place-self"
+            inline = _place_inline_alignment(value, self_alignment=self_alignment)
+            if inline is not None:
+                assign("justify-self" if self_alignment else "justify-items", inline, important, order)
         elif property_name == "overflow":
             tokens = value.split()
             if len(tokens) == 1 and (
@@ -550,18 +576,15 @@ def _cascade_states(style, *, entries=None):
         }:
             if property_name == "min-width" and not _valid_min_width(value):
                 continue
-            if property_name == "justify-items" and not (
-                value in _CSS_WIDE_KEYWORDS or _valid_justify_alignment(value)
-            ):
-                continue
-            if property_name == "justify-self" and not (
-                value in _CSS_WIDE_KEYWORDS or value == "auto" or _valid_justify_alignment(value)
-            ):
-                continue
+            if property_name in {"justify-items", "justify-self"} and value not in _CSS_WIDE_KEYWORDS:
+                value = " ".join(value.split())
+                if not _valid_alignment(value, inline_axis=True, self_alignment=property_name == "justify-self"):
+                    continue
             assign(property_name, value, important, order)
         elif property_name == "order":
-            if value in _CSS_WIDE_KEYWORDS or re.fullmatch(r"[+-]?[0-9]+", value):
-                assign(property_name, value, important, order)
+            computed = _grid_order(value)
+            if computed is not None:
+                assign(property_name, computed, important, order)
         elif property_name == "flex":
             expanded = _expand_flex(value)
             if expanded is not None:
@@ -625,14 +648,8 @@ def _resolved_style(declared, parent_styles, block_level=False, grid_column_zero
                     resolves_to_zero = _is_zero_size(parent_styles.get("height"))
                 if resolves_to_zero:
                     value = "0"
-        elif name == "justify-items":
-            value = parent_value if raw == "inherit" else (
-                initial if raw in {"initial", "unset", "revert", "revert-layer"} or raw is None else raw
-            )
-        elif name == "justify-self":
-            value = parent_value if raw == "inherit" else (initial if raw in {"initial", "unset", "revert", "revert-layer"} or raw is None else raw)
-        elif name == "order":
-            value = initial if raw in {"initial", "unset", "revert", "revert-layer"} or raw is None else raw
+        elif name == "justify-items" and (raw is None or raw == "legacy" or raw in _CSS_WIDE_KEYWORDS - {"inherit"}):
+            value = parent_value if "legacy" in parent_value.split() else initial
         elif name in _INHERITED_STYLE_PROPERTIES:
             if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
                 value = parent_value
@@ -671,9 +688,7 @@ def _minimum_width_allows_zero(styles):
     minimum = styles.get("min-width", "auto")
     if minimum in {"auto", "initial", "unset", "revert", "revert-layer"}:
         return True
-    math_value = _evaluate_css_math(minimum) if minimum.startswith(
-        ("calc(", "min(", "max(", "clamp(")
-    ) else None
+    math_value = _evaluate_css_math(minimum) if minimum.startswith(_CSS_MATH_FUNCTIONS) else None
     if math_value is not None:
         return math.isfinite(math_value[0]) and max(0.0, math_value[0]) == 0
     size = _css_length(minimum)
@@ -687,22 +702,16 @@ def _valid_min_width(value):
         return True
     if value.startswith("fit-content(") and value.endswith(")"):
         return _valid_length_percentage(value[len("fit-content("):-1].strip())
-    if value.startswith(("calc(", "min(", "max(", "clamp(")):
-        size = _evaluate_css_math(value)
-        return (size is not None and math.isfinite(size[0]) and size[1] in _GRID_LENGTH_UNITS) or _valid_length_percentage(value)
-    size = _css_length(value)
-    return size is not None and (size[1] in _GRID_LENGTH_UNITS or (size[1] == "" and size[0] == 0)) and size[0] >= 0
+    return _valid_length_percentage(value)
 
 
 def _valid_length_percentage(value):
-    """Accept bounded length-percentage math even when this parser cannot resolve it."""
-    if len(value) > 400 or not value.startswith(("calc(", "min(", "max(", "clamp(")) or not value.endswith(")"):
+    if value.startswith(_CSS_MATH_FUNCTIONS):
+        return _evaluate_css_math(value, type_only=True) == 1
+    if not _CSS_NUMBER_TOKEN.fullmatch(value):
         return False
-    inner = value[value.find("(") + 1:-1]
-    if not inner or re.search(r"[^0-9a-zA-Z%.,+*/()\s-]", inner):
-        return False
-    units = re.findall(r"(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?([a-zA-Z%]*)", inner)
-    return bool(units) and all(not unit or unit.casefold() in _GRID_LENGTH_UNITS for unit in units)
+    number, unit = _css_length(value)
+    return (unit in _GRID_LENGTH_UNITS and number >= 0) or (unit == "" and number == 0)
 
 
 def _width_is_zero(styles):
@@ -774,7 +783,9 @@ def _record_grid_item_tracks(element, styles, item_tracks):
         ):
             return
         computed_order = declared.get("order", "0")
-        if computed_order not in {"0", "+0", "-0", "initial", "unset", "revert", "revert-layer"}:
+        if computed_order == "inherit":
+            computed_order = styles["order"]
+        if computed_order != "0" and computed_order not in _CSS_WIDE_KEYWORDS:
             return
         placed.append((id(child), _grid_item_minimum_is_zero(declared, child_properties)))
     if not placed:
@@ -804,11 +815,10 @@ def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):
     if not parent_styles:
         return
     display = str(parent_styles.get("display", "")).strip().casefold()
-    justify_self = declarations.get("justify-self", "auto")
-    justify_items = parent_styles.get("justify-items", "normal")
-    stretches = justify_self in {"auto", "normal", "stretch"} and justify_items in {
-        "normal", "stretch",
-    }
+    alignment = declarations.get("justify-self", "auto")
+    if alignment == "auto":
+        alignment = parent_styles.get("justify-items", "normal")
+    stretches = alignment in {"normal", "safe normal", "unsafe normal", "stretch"}
     if display in {"grid", "inline-grid"} and grid_column_zero and stretches:
         width = declarations.get("width", "auto")
         if isinstance(width, str) and (
@@ -905,7 +915,7 @@ def _is_zero_size(value, parent_value=None):
         return True
     if value.endswith("%"):
         return parent_value is not None and _is_zero_size(parent_value)
-    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+    if value.startswith(_CSS_MATH_FUNCTIONS):
         result = _evaluate_css_math(value)
         return result is not None and result[0] == 0
     return False
@@ -967,7 +977,8 @@ def _math_function(name, args):
     return None
 
 
-def _evaluate_css_math(value):
+def _evaluate_css_math(value, *, type_only=False):
+    """Evaluate supported math, or return its length exponent without resolving units."""
     if len(value) > 400:
         return None
     position = 0
@@ -994,7 +1005,10 @@ def _evaluate_css_math(value):
             right, index = parse_term(after)
             if right is None:
                 return None, index
-            left = _math_add(left, right, subtract=operator == "-")
+            if type_only:
+                left = left if left == right else None
+            else:
+                left = _math_add(left, right, subtract=operator == "-")
             if left is None:
                 return None, index
 
@@ -1010,7 +1024,10 @@ def _evaluate_css_math(value):
             right, index = parse_factor(next_index + 1)
             if right is None:
                 return None, index
-            left = _math_multiply(left, right, divide=operator == "/")
+            if type_only:
+                left = left - right if operator == "/" else left + right
+            else:
+                left = _math_multiply(left, right, divide=operator == "/")
             if left is None:
                 return None, index
 
@@ -1019,16 +1036,6 @@ def _evaluate_css_math(value):
         if index >= length:
             return None, index
         character = value[index]
-        if character in "+-":
-            next_character = value[index + 1] if index + 1 < length else ""
-            if not (next_character.isdigit() or next_character == "."):
-                return None, index
-            factor, index = parse_factor(index + 1)
-            if factor is None:
-                return None, index
-            if character == "-":
-                factor = (-factor[0], factor[1])
-            return factor, index
         if character == "(":
             result, index = parse_expression(index + 1)
             if result is None:
@@ -1040,6 +1047,11 @@ def _evaluate_css_math(value):
         match = _CSS_NUMBER_TOKEN.match(value, index)
         if match:
             unit = match.group(1).casefold()
+            if type_only:
+                if not unit:
+                    return 0, match.end()
+                # In a length-percentage context, percentages have length type.
+                return (1 if unit in _GRID_LENGTH_UNITS else None), match.end()
             number = float(match.group(0)[:len(match.group(0)) - len(match.group(1))])
             return (number, unit), match.end()
         if character.isalpha():
@@ -1047,7 +1059,6 @@ def _evaluate_css_math(value):
             while index < length and (value[index].isalpha() or value[index] == "-"):
                 index += 1
             name = value[start:index].casefold()
-            index = skip_space(index)
             if index >= length or value[index] != "(":
                 return None, index
             index += 1
@@ -1065,10 +1076,16 @@ def _evaluate_css_math(value):
                     index += 1
                     break
                 return None, index
+            if type_only:
+                if name == "calc" and len(args) == 1:
+                    return args[0], index
+                if (name in {"min", "max"} or (name == "clamp" and len(args) == 3)) and len(set(args)) == 1:
+                    return args[0], index
+                return None, index
             return _math_function(name, args), index
         return None, index
 
-    result, position = parse_expression(0)
+    result, position = parse_factor(0) if type_only else parse_expression(0)
     if result is None or skip_space(position) != length:
         return None
     return result
