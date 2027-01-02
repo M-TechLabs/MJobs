@@ -621,6 +621,543 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_preserves_visible_labels_around_zero_grid_track_child(self):
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:0px "
+            "minmax(0px, 100%); width:200px'>"
+            "<span style='overflow:hidden'>Hidden zero grid child</span>"
+            "<span style='overflow:hidden'>Visible percentage grid label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%) 0px; "
+            "width:200px'>"
+            "<span style='width:0; overflow:hidden'>Hidden explicit zero child</span>"
+            "<span style='overflow:hidden'>Hidden zero track label</span>"
+            "<span>Visible wrapped label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%) 0px "
+            "minmax(0px, 100%); width:200px'>"
+            "<span>Visible first label</span>"
+            "<span style='width:0; overflow:hidden'>Hidden middle zero child</span>"
+            "<span style='overflow:hidden'>Visible last label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%) 0px; "
+            "width:200px'><span style='display:none'>Hidden no box child</span>"
+            "<span style='overflow:hidden'>Visible label after no box child</span>"
+            "<span>Visible wraps label</span></div>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible percentage grid label\n"
+            "Visible wrapped label\n"
+            "Visible first labelVisible last label\n"
+            "Visible label after no box childVisible wraps label",
+        )
+        for sentinel in (
+            "Hidden zero grid child",
+            "Hidden explicit zero child",
+            "Hidden zero track label",
+            "Hidden middle zero child",
+            "Hidden no box child",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_distinguishes_grid_track_minimum_and_clip_visibility(self):
+        hidden_child = "Hidden fr percentage child"
+        visible_label = "Visible fr neighbor label"
+        controls = (
+            # (name, html, child retained)
+            (
+                "bare fr with visible sibling",
+                "<div style='display:grid; grid-template-columns:1fr; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                True,
+            ),
+            (
+                "minmax zero fr track",
+                "<div style='display:grid; grid-template-columns:minmax(0px, 1fr); width:calc(0px)'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                False,
+            ),
+            (
+                "bare fr without sibling",
+                "<div style='display:grid; grid-template-columns:1fr; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span></div>",
+                False,
+            ),
+            (
+                "196px grid track",
+                "<div style='display:grid; grid-template-columns:1fr; width:196px'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                True,
+            ),
+            (
+                "zero px track",
+                "<div style='display:grid; grid-template-columns:0px; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                False,
+            ),
+            (
+                "adjacent fr tracks with visible sibling",
+                "<div style='display:grid; grid-template-columns:1fr 1fr; width:0'>"
+                f"<span style='width:50%; overflow:hidden'>{hidden_child}</span>"
+                f"<span>{visible_label}</span></div>",
+                False,
+            ),
+            (
+                "overflow clip keeps non-scrolling child in nonzero track",
+                "<div style='display:grid; grid-template-columns:1fr; width:0'>"
+                f"<span style='width:50%; overflow:clip'>{hidden_child}</span></div>",
+                True,
+            ),
+        )
+        for name, html, retained in controls:
+            with self.subTest(control=name):
+                result = structured_text(html)
+                if retained:
+                    self.assertIn(hidden_child, result)
+                else:
+                    self.assertNotIn(hidden_child, result)
+
+    def test_structured_text_resolves_percentage_grid_track_minimum_constraints(self):
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%); "
+            "width:calc(0px)'><span style='overflow:hidden'>"
+            "Hidden percentage track child</span>"
+            "<span>Visible percentage neighbor label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(10px, 100%); "
+            "width:calc(0px)'><span style='width:0; overflow:hidden'>"
+            "Hidden explicit zero child</span>"
+            "<span style='width:100%; overflow:hidden'>"
+            "Visible minimum track label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(0px, 100%); "
+            "width:200px'><span style='width:0; overflow:hidden'>"
+            "Hidden percentage container zero child</span>"
+            "<span style='width:100%; overflow:hidden'>"
+            "Visible percentage container label</span></div>"
+            "<div style='display:grid; grid-template-columns:minmax(10%, 100%); "
+            "width:calc(0px)'><span style='overflow:hidden'>"
+            "Hidden percentage min zero child</span>"
+            "<span>Visible percentage min neighbor</span></div>"
+            "<div style='display:grid; grid-template-columns:"
+            "minmax(calc(0px+0px), 100%); width:200px'>"
+            "<span style='overflow:hidden'>Visible invalid calc track label</span> "
+            "<span>Visible invalid calc neighbor</span></div>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible percentage neighbor label\n"
+            "Visible minimum track label\n"
+            "Visible percentage container label\n"
+            "Visible percentage min neighbor\n"
+            "Visible invalid calc track label Visible invalid calc neighbor",
+        )
+        for sentinel in (
+            "Hidden percentage track child",
+            "Hidden explicit zero child",
+            "Hidden percentage container zero child",
+            "Hidden percentage min zero child",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_ignores_invalid_repeat_counts_in_empty_grids(self):
+        for count in ("\N{SUPERSCRIPT TWO}", "\N{ARABIC-INDIC DIGIT ONE}", "9" * 5000):
+            with self.subTest(count_length=len(count), first_character=count[0]):
+                result = structured_text(
+                    f"<div style='display:grid; grid-template-columns:repeat({count}, 0px)'>"
+                    "</div><p>Visible description</p>"
+                )
+                self.assertEqual(result, "Visible description")
+
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:repeat(02, 0px 120px)'>"
+            "<span style='overflow:hidden'>Clipped label</span> "
+            "<span style='overflow:hidden'>Visible label</span></div>"
+        )
+        self.assertEqual(result, "Visible label")
+
+    def test_structured_text_keeps_grid_labels_when_placement_is_uncertain(self):
+        for prefix, placement in (
+            ("", "grid-column:2;"),
+            ("", "grid-column-start:2;"),
+            ("Anonymous grid item ", ""),
+            ("<span style='grid-row:2; grid-column:1'>Later item</span>", "grid-column:2;"),
+        ):
+            with self.subTest(prefix=prefix, placement=placement):
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    "grid-template-columns:minmax(0px, 1fr) 120px'>"
+                    f"{prefix}<span style='{placement} overflow:hidden'>Visible label</span>"
+                    "</div>"
+                )
+                self.assertIn("Visible label", result)
+
+    def test_structured_text_honors_grid_container_minimum_width(self):
+        result = structured_text(
+            "<div style='display:grid; width:0; min-width:240px; grid-template-columns:50%'>"
+            "<span style='width:100%; overflow:hidden'>Visible percentage label</span></div>"
+        )
+        self.assertEqual(result, "Visible percentage label")
+
+    def test_structured_text_honors_scrolling_grid_item_minimum_contribution(self):
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:1fr'>"
+            "<span style='min-width:120px; overflow:hidden'>Visible minimum label</span> "
+            "<span style='width:100%; overflow:hidden'>Visible next row label</span></div>"
+        )
+        self.assertEqual(result, "Visible minimum label Visible next row label")
+
+    def test_structured_text_clips_percentage_children_with_no_grid_free_space(self):
+        for track in ("minmax(0px, 120px)", "minmax(10%, 1fr)"):
+            with self.subTest(track=track):
+                result = structured_text(
+                    f"<div style='display:grid; width:0; grid-template-columns:{track}'>"
+                    "<span style='width:50%; overflow:hidden'>Clipped percentage label</span> "
+                    "<span>Visible next row label</span></div>"
+                )
+                self.assertEqual(result, "Visible next row label")
+
+    def test_structured_text_ignores_invalid_flexible_grid_maximum(self):
+        for maximum in ("-1fr", "bogusfr", "1.fr"):
+            with self.subTest(maximum=maximum):
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    f"grid-template-columns:minmax(0px, {maximum})'>"
+                    "<span style='width:50%; overflow:hidden'>Visible percentage label</span> "
+                    "<span>Visible implicit track label</span></div>"
+                )
+                self.assertEqual(result, "Visible percentage label Visible implicit track label")
+
+    def test_structured_text_keeps_fit_content_labels_for_non_stretch_grid_items(self):
+        for alignment in ("justify-items:start", "justify-self:start"):
+            with self.subTest(alignment=alignment):
+                container_alignment = alignment if alignment.startswith("justify-items") else ""
+                item_alignment = alignment if alignment.startswith("justify-self") else ""
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    "grid-template-columns:minmax(0px, 1fr) 120px; "
+                    f"{container_alignment}'>"
+                    f"<span style='overflow:hidden; {item_alignment}'>"
+                    "Visible unbreakable label</span>"
+                    "</div>"
+                )
+                self.assertEqual(result, "Visible unbreakable label")
+
+    def test_structured_text_clips_auto_minimum_in_zero_flex_track_with_free_space(self):
+        result = structured_text(
+            "<div style='display:grid; width:200px; "
+            "grid-template-columns:0fr 120px'>"
+            "<span style='overflow:hidden'>Hidden zero flex label</span>"
+            "<span>Visible fixed track label</span></div>"
+        )
+        self.assertEqual(result, "Visible fixed track label")
+
+    def test_structured_text_resolves_grid_alignment_shorthands_and_cascade(self):
+        for declaration in (
+            "place-items:start",
+            "place-items:safe start",
+            "place-self:start",
+            "place-self:auto start",
+            "place-items:unsafe center safe start",
+            "justify-items:start; place-items:left stretch",
+            "justify-items:inherit",
+        ):
+            with self.subTest(declaration=declaration):
+                if declaration == "justify-items:inherit":
+                    html = (
+                        "<div style='justify-items:start'><div style='display:grid; width:0; "
+                        "grid-template-columns:minmax(0px, 1fr) 120px; justify-items:inherit'><span "
+                        "style='overflow:hidden'>Visible inherited alignment</span></div></div>"
+                    )
+                else:
+                    target = "" if declaration.startswith("place-self:") else declaration
+                    item = declaration if declaration.startswith("place-self:") else ""
+                    html = (
+                        "<div style='display:grid; width:0; grid-template-columns:minmax(0px, 1fr) 120px; "
+                        f"{target}'><span style='overflow:hidden; {item}'>"
+                        "Visible non-stretched alignment</span></div>"
+                    )
+                self.assertEqual(structured_text(html), "Visible inherited alignment" if declaration == "justify-items:inherit" else "Visible non-stretched alignment")
+
+        for override in (
+            "justify-self:stretch", "justify-self:normal", "place-self:auto stretch",
+            "justify-self:stretch; justify-self:safe bogus",
+        ):
+            with self.subTest(override=override):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px; justify-items:start'>"
+                    f"<span style='overflow:hidden; {override}'>Clipped explicit zero</span></div>"
+                )
+                self.assertNotIn("Clipped explicit zero", result)
+
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:0px; justify-items:start'>"
+            "<span style='overflow:hidden; justify-self:bogus'>Visible parent alignment</span></div>"
+        )
+        self.assertEqual(result, "Visible parent alignment")
+
+    def test_structured_text_uses_cascaded_grid_order(self):
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:minmax(0px, 1fr) 120px'>"
+            "<span style='width:50%; overflow:hidden; order:1 !important; order:0'>FirstLabel</span>"
+            "<span style='width:50%; overflow:hidden'>SecondLabel</span></div>"
+        )
+        self.assertEqual(result, "FirstLabelSecondLabel")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px'>"
+            "<span style='width:50%; overflow:hidden; order:1; order:bogus'>"
+            "Clipped uncertain order</span></div>"
+        )
+        self.assertEqual(result, "")
+
+        for order in ("order:calc(1)",):
+            with self.subTest(order=order):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:minmax(0px, 1fr) 120px'>"
+                    f"<span style='width:50%; overflow:hidden; {order}'>FirstLabel</span>"
+                    "<span style='width:50%; overflow:hidden'>SecondLabel</span></div>"
+                )
+                # When order changes, the extractor conservatively retains both labels.
+                self.assertEqual(result, "FirstLabelSecondLabel")
+
+        for order in ("00", "-000", "+00", "0; order:bogus", "calc(0)"):
+            with self.subTest(order=order):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='width:50%; overflow:hidden; order:{order}'>Clipped zero order</span></div>"
+                )
+                self.assertEqual(result, "")
+
+    def test_structured_text_preserves_valid_unresolved_minimum_constraints(self):
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px'>"
+            "<span style='width:0; overflow:hidden; min-width:120px; min-width:0'>"
+            "Clipped unitless zero</span></div>"
+            "<div style='display:grid; width:0; grid-template-columns:fit-content(120px)'>"
+            "<span style='width:100%; overflow:hidden'>Visible fit content</span></div>"
+            "<div style='display:grid; width:0; grid-template-columns:0px'>"
+            "<span style='width:100%; overflow:hidden; min-width:calc(10px + 10%)'>"
+            "Visible unresolved minimum</span></div>"
+        )
+        self.assertEqual(result, "Visible fit content\nVisible unresolved minimum")
+
+    def test_structured_text_retains_valid_grid_item_fit_content_minimum(self):
+        for limit in ("120px", "calc(10px + 10%)"):
+            with self.subTest(limit=limit):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; min-width:fit-content({limit})'>"
+                    "Visible item minimum</span></div>"
+                )
+                self.assertEqual(result, "Visible item minimum")
+
+    def test_structured_text_rejects_invalid_math_in_minimum_width_cascade(self):
+        for minimum in (
+            "calc(bogus 10px)", "calc(10)", "calc(0 + 10px)", "calc(10px+10%)",
+            "calc(10px * 10px)", "clamp(0px, 10%)", "fit-content(-120px)",
+        ):
+            with self.subTest(minimum=minimum):
+                result = structured_text(
+                    "<div style='width:0; overflow:hidden; min-width:0; "
+                    f"min-width:{minimum}'>Clipped after invalid minimum</div>"
+                )
+                self.assertEqual(result, "")
+
+    def test_structured_text_keeps_default_order_grid_placement_snapshot(self):
+        result = structured_text(
+            "<div style='display:grid; width:120px; "
+            "grid-template-columns:120px 0px'>"
+            "<span style='order:0'>Visible first cell label</span>"
+            "<span style='overflow:hidden'>Hidden clipped second child</span></div>"
+        )
+        self.assertEqual(result, "Visible first cell label")
+
+    def test_structured_text_ignores_invalid_min_width_and_clamps_negative_math(self):
+        for minimum in ("bogus", "calc(-1px)"):
+            with self.subTest(minimum=minimum):
+                result = structured_text(
+                    "<div style='width:0; overflow:hidden; "
+                    f"min-width:{minimum}'>Visible clipped block label</div>"
+                )
+                self.assertEqual(result, "")
+
+    def test_structured_text_tokenizes_grid_alignment_with_css_whitespace(self):
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:0px'>"
+            "<span style='overflow:hidden; justify-self:stretch; "
+            "place-self:auto\u00a0start'>First</span></div>"
+        )
+        self.assertEqual(result, "")
+
+    def test_structured_text_preserves_non_css_whitespace_in_alignment_values(self):
+        for declaration in ("place-self:auto\u00a0", "place-self:\u00a0auto"):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; justify-self:start; {declaration}'>"
+                    "First</span></div>"
+                )
+                self.assertEqual(result, "First")
+
+    def test_structured_text_skips_grid_placement_for_non_literal_order(self):
+        for order in ("order:calc(pi)",):
+            with self.subTest(order=order):
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    "grid-template-columns:minmax(0px, 1fr) 120px'>"
+                    f"<span style='overflow:hidden; {order}'>First</span>"
+                    "<span>Second</span></div>"
+                )
+                self.assertEqual(result, "FirstSecond")
+
+        for order in ("calc(pi)", "calc(e)", "calc(infinity)"):
+            with self.subTest(single_zero_order=order):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; order:{order}'>First</span></div>"
+                )
+                self.assertEqual(result, "")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px 0px'>"
+            "<span style='overflow:hidden; order:calc(pi)'>First</span>"
+            "<span style='overflow:hidden'>Second</span></div>"
+        )
+        self.assertEqual(result, "")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px 120px'>"
+            "<span style='overflow:hidden; order:calc(pi)'>First</span></div>"
+        )
+        self.assertEqual(result, "")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px 120px'>"
+            "<span style='overflow:hidden; order:calc(pi)'>First</span>"
+            "<span>Second</span></div>"
+        )
+        self.assertEqual(result, "FirstSecond")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px'>"
+            "<span style='overflow:hidden; order:0; "
+            "order:var(--this+is-not-a-property)'>First</span></div>"
+        )
+        self.assertEqual(result, "")
+
+    def test_structured_text_retains_label_for_valid_literal_minimum_width(self):
+        for declaration in ("min-width:calc(pi * 20px)",):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+                )
+                self.assertEqual(result, "First")
+
+    def test_structured_text_matches_main_behavior_for_var_declarations(self):
+        def zero_track(declaration):
+            return (
+                "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+            )
+
+        nested = "var(--a," * 9 + "stretch" + ")" * 9
+        cases = (
+            (
+                "case-sensitive visibility",
+                "<p style='--a:visible; --A:hidden; visibility:var(--a)'>Visible text</p>",
+                "Visible text",
+            ),
+            (
+                "case-sensitive width",
+                "<p style='--x:200px; --X:0px; width:var(--x)'>Visible text</p>",
+                "Visible text",
+            ),
+            (
+                "case-sensitive alignment",
+                zero_track("--a:stretch; --A:start; justify-self:var(--a)"),
+                "",
+            ),
+            ("inline alignment variable", zero_track("--a:start; justify-self:var(--a)"), ""),
+            ("place-self variable", zero_track("--a:stretch; place-self:var(--a)"), ""),
+            ("alignment variable fallback", zero_track("justify-self:var(--a, stretch)"), ""),
+            (
+                "inherited width variable",
+                "<div style='--x:200px; display:grid; width:0; grid-template-columns:0px'>"
+                "<span style='overflow:hidden; width:var(--x)'>First</span></div>",
+                "First",
+            ),
+            (
+                "inherited alignment variable",
+                "<div style='--a:stretch; justify-items:start; display:grid; width:0; "
+                "grid-template-columns:0px'>"
+                "<span style='overflow:hidden; justify-self:var(--a)'>First</span></div>",
+                "",
+            ),
+            (
+                "inherited case-sensitive alignment variable",
+                "<div style='--a:stretch; --A:start; justify-items:start; display:grid; "
+                "width:0; grid-template-columns:0px'>"
+                "<span style='overflow:hidden; justify-self:var(--a)'>First</span></div>",
+                "",
+            ),
+            ("unset custom property alignment", zero_track("--a:unset; justify-self:var(--a)"), ""),
+            ("inherit custom property alignment", zero_track("--a:inherit; justify-self:var(--a)"), ""),
+            ("deep alignment variable fallback", zero_track(f"justify-self:{nested}"), ""),
+            ("minimum width variable zero", zero_track("--m:0px; min-width:var(--m)"), ""),
+            ("undefined minimum width variable", zero_track("min-width:var(--m)"), ""),
+            ("minimum width variable fallback", zero_track("min-width:var(--m, 0px)"), ""),
+            ("minimum width variable positive", zero_track("--m:20px; min-width:var(--m)"), ""),
+            ("order variable", zero_track("--rank:1; order:var(--rank)"), ""),
+            (
+                "grid track variable",
+                "<div style='display:grid; width:0; grid-template-columns:0px var(--x)'>"
+                "<span style='overflow:hidden'>First</span><span>Second</span></div>",
+                "Second",
+            ),
+        )
+        for label, html, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(structured_text(html), expected)
+
+    def test_structured_text_handles_deeply_nested_var_declarations(self):
+        nested = "var(--a," * 500 + "0px" + ")" * 500
+        result = structured_text(
+            f"<p style='min-width:{nested}'>Visible description</p>"
+        )
+        self.assertEqual(result, "Visible description")
+
+        for declaration in (
+            f"min-width:{nested}",
+            f"justify-self:{nested}",
+            f"place-self:{nested}",
+            f"min-width:fit-content({nested})",
+            f"order:{nested}",
+        ):
+            with self.subTest(declaration=declaration[:16]):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>Visible description</span></div>"
+                )
+                self.assertEqual(result, "")
+
+    def test_structured_text_uses_zero_track_as_minimum_width_percentage_basis(self):
+        for minimum in (
+            "min(50%, 20px)",
+            "clamp(0px, 50%, 20px)",
+            "max(0px, -10%)",
+            "calc(50% - 10px)",
+        ):
+            with self.subTest(minimum=minimum):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; min-width:{minimum}'>First</span></div>"
+                )
+                self.assertEqual(result, "")
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

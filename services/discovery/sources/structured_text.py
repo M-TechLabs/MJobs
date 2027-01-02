@@ -1,5 +1,6 @@
 """Bounded HTML-to-text conversion that keeps posting block boundaries."""
 from html import unescape
+import math
 import re
 
 from bs4 import BeautifulSoup
@@ -12,7 +13,7 @@ _HIDDEN_STYLE = re.compile(
     r"\s*(?:!\s*important\s*)?(?:;|$)",
     re.I,
 )
-_CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
+_CSS_IMPORTANT = re.compile(r"![ \t\n\r\f]*important[ \t\n\r\f]*$", re.I)
 _SOURCE_WHITESPACE = re.compile(r"\s+")
 _PREFORMATTED_TAGS = {"pre", "textarea"}
 _CSS_WIDE_KEYWORDS = {"inherit", "initial", "unset", "revert", "revert-layer"}
@@ -48,6 +49,10 @@ _STYLE_INITIAL = {
     "height": "auto",
     "max-width": "none",
     "max-height": "none",
+    "min-width": "auto",
+    "justify-items": "normal",
+    "justify-self": "auto",
+    "order": "0",
     "flex-grow": "0",
     "flex-shrink": "1",
     "flex-basis": "auto",
@@ -66,8 +71,17 @@ _ZERO_LENGTH = re.compile(
     r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?(?:[a-z%]+)?$", re.I,
 )
 _CSS_NUMBER_TOKEN = re.compile(
-    r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?([a-z%]*)", re.I,
+    r"[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?([a-z%]*)", re.I | re.ASCII,
 )
+_CSS_MATH_FUNCTIONS = ("calc(", "min(", "max(", "clamp(")
+_CSS_MATH_CONSTANTS = {
+    "e": math.e,
+    "pi": math.pi,
+    "infinity": math.inf,
+    "nan": math.nan,
+}
+_CSS_WHITESPACE = " \t\n\r\f"
+_CSS_WHITESPACE_SPLIT = re.compile(r"[ \t\n\r\f]+")
 _CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
@@ -85,6 +99,16 @@ _INLINE_DISPLAY_VALUES = {
     "table", "table-cell", "table-row", "table-caption", "contents", "none",
 }
 _MAX_ENTITY_DECODE_PASSES = 8
+_MAX_GRID_TRACKS = 1024
+_GRID_FLEX_BREADTH = re.compile(
+    r"[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?fr"
+)
+_GRID_LENGTH_UNITS = frozenset(
+    "px cm mm q in pc pt em rem ex rex cap rcap ch rch ic ric lh rlh "
+    "vw vh vi vb vmin vmax svw svh svi svb svmin svmax "
+    "lvw lvh lvi lvb lvmin lvmax dvw dvh dvi dvb dvmin dvmax "
+    "cqw cqh cqi cqb cqmin cqmax %".split()
+)
 
 
 def _decode_css_escapes(value):
@@ -181,13 +205,17 @@ def _style_entries(style):
         property_name, separator, value = part.partition(":")
         if not separator:
             continue
-        property_name = _decode_css_escapes(property_name.strip()).casefold()
+        property_name = _decode_css_escapes(
+            property_name.strip(_CSS_WHITESPACE)
+        )
         if not property_name:
             continue
-        value = _decode_css_escapes(value.strip()).strip()
+        if not property_name.startswith("--"):
+            property_name = property_name.casefold()
+        value = _decode_css_escapes(value.strip(_CSS_WHITESPACE)).strip(_CSS_WHITESPACE)
         important = bool(_CSS_IMPORTANT.search(value))
         if important:
-            value = _CSS_IMPORTANT.sub("", value).strip()
+            value = _CSS_IMPORTANT.sub("", value).strip(_CSS_WHITESPACE)
         entries.append((property_name, value.casefold(), important))
     return entries
 
@@ -205,6 +233,73 @@ def _expand_white_space(value):
             return second, first
         if second in _WHITE_SPACE_WRAP_VALUES and first in _WHITE_SPACE_COLLAPSE_VALUES:
             return first, second
+    return None
+
+
+def _css_whitespace_tokens(value):
+    stripped = value.strip(_CSS_WHITESPACE)
+    if not stripped:
+        return []
+    return _CSS_WHITESPACE_SPLIT.split(stripped)
+
+
+def _normalize_css_whitespace(value):
+    return " ".join(_css_whitespace_tokens(value))
+
+
+def _valid_alignment(value, *, inline_axis, self_alignment):
+    if value in {"normal", "stretch", "baseline", "first baseline", "last baseline"}:
+        return True
+    if self_alignment and value == "auto":
+        return True
+    if inline_axis and not self_alignment:
+        parts = _css_whitespace_tokens(value)
+        if value == "legacy" or (
+            len(parts) == 2 and "legacy" in parts and bool({"left", "right", "center"}.intersection(parts))
+        ):
+            return True
+    modifier, _, position = value.rpartition(" ")
+    if modifier not in {"", "safe", "unsafe"}:
+        return False
+    if position in {"start", "end", "center", "self-start", "self-end", "flex-start", "flex-end"}:
+        return True
+    return (inline_axis and position in {"left", "right"}) or (
+        self_alignment and position == "normal"
+    )
+
+
+def _place_inline_alignment(value, *, self_alignment):
+    value = _normalize_css_whitespace(value)
+    if value in _CSS_WIDE_KEYWORDS:
+        return value
+    tokens = _css_whitespace_tokens(value)
+    if not tokens:
+        return None
+    # Each axis accepts one or two tokens, such as "start" or "safe start".
+    for length in (2, 1):
+        block = " ".join(tokens[:length])
+        if not _valid_alignment(block, inline_axis=False, self_alignment=self_alignment):
+            continue
+        inline = " ".join(tokens[length:]) or block
+        if _valid_alignment(inline, inline_axis=True, self_alignment=self_alignment):
+            return inline
+    return None
+
+
+def _grid_order(value):
+    if value in _CSS_WIDE_KEYWORDS:
+        return value
+    if re.fullmatch(r"[+-]?[0-9]+", value):
+        return "0" if not value.lstrip("+-0") else value
+    if value.startswith(_CSS_MATH_FUNCTIONS):
+        if _evaluate_css_math(value, type_only=True) != 0:
+            return None
+        size = _evaluate_css_math(value)
+        if size is None or size[1] != "":
+            return value
+        if -0.5 <= size[0] < 0.5:
+            return "0"
+        return value
     return None
 
 
@@ -342,8 +437,8 @@ def _split_css_arguments(value):
     return args
 
 
-def _grid_column_tracks(value, depth=0):
-    if not isinstance(value, str) or depth > 3:
+def _grid_column_tracks(value, allow_repeat=True):
+    if not isinstance(value, str):
         return None
     text = value.strip()
     if not text or text.casefold() in _CSS_WIDE_KEYWORDS or text.casefold() == "none":
@@ -391,57 +486,69 @@ def _grid_column_tracks(value, depth=0):
     expanded = []
     for token in tokens:
         if token.casefold().startswith("repeat(") and token.endswith(")"):
+            if not allow_repeat:
+                return None
             args = _split_css_arguments(token[len("repeat("):-1])
-            if args is None or len(args) != 2 or not args[0].isdigit():
+            if args is None or len(args) != 2 or re.fullmatch(r"[0-9]+", args[0]) is None:
                 return None
-            count = int(args[0])
-            if count < 1 or count > 64:
+            digits = args[0].lstrip("0")
+            if not 1 <= len(digits) <= 2:
                 return None
-            inner = _grid_column_tracks(args[1], depth + 1)
-            if inner is None:
+            count = int(digits)
+            if count > 64:
+                return None
+            inner = _grid_column_tracks(args[1], allow_repeat=False)
+            if inner is None or len(expanded) + len(inner) * count > _MAX_GRID_TRACKS:
                 return None
             expanded.extend(inner * count)
         else:
             expanded.append(token)
+            if len(expanded) > _MAX_GRID_TRACKS:
+                return None
     return expanded or None
 
 
-def _grid_track_argument_is_zero(value):
-    if not isinstance(value, str):
-        return False
-    value = value.strip().casefold()
-    if not value or value in {"auto", "min-content", "max-content", "content"}:
-        return False
-    return _is_zero_size(value)
+def _grid_track_breadth(value, allow_flex=False):
+    if value in {"auto", "min-content", "max-content"}:
+        return value
+    if not value.isascii():
+        return None
+    is_math = value.startswith(_CSS_MATH_FUNCTIONS)
+    size = _evaluate_css_math(value) if is_math else _css_length(value)
+    if size is None or not math.isfinite(size[0]):
+        return None
+    number, unit = size
+    if unit == "fr":
+        return size if allow_flex and number >= 0 and _GRID_FLEX_BREADTH.fullmatch(value) else None
+    if (unit in _GRID_LENGTH_UNITS and (is_math or number >= 0)) or (
+        not is_math and unit == "" and number == 0
+    ):
+        return max(0, number), unit
+    return None
 
 
-def _grid_track_is_zero(token):
-    if not isinstance(token, str):
-        return False
-    value = token.strip()
-    lowered = value.casefold()
-    if not value:
-        return False
-    if lowered.startswith("minmax(") and value.endswith(")"):
+def _grid_track_bounds(token):
+    value = token.casefold()
+    if value.startswith("minmax(") and value.endswith(")"):
         args = _split_css_arguments(value[len("minmax("):-1])
         if args is None or len(args) != 2:
-            return False
-        minimum, maximum = (arg.strip().casefold() for arg in args)
-        if minimum == "auto" or maximum == "auto":
-            return False
-        return (
-            _grid_track_argument_is_zero(minimum)
-            and _grid_track_argument_is_zero(maximum)
-        )
-    if lowered.startswith("fit-content(") and value.endswith(")"):
-        return _grid_track_argument_is_zero(value[len("fit-content("):-1])
-    if lowered in {"auto", "min-content", "max-content", "content"}:
-        return False
-    return _grid_track_argument_is_zero(lowered)
+            return None
+        minimum = _grid_track_breadth(args[0])
+        maximum = _grid_track_breadth(args[1], allow_flex=True)
+        return (minimum, maximum) if minimum is not None and maximum is not None else None
+    if value.startswith("fit-content(") and value.endswith(")"):
+        limit = value[len("fit-content("):-1].strip()
+        # The content minimum can exceed the limit, even when the limit is zero.
+        return ("min-content", "max-content") if _valid_length_percentage(limit) else None
+    breadth = _grid_track_breadth(value, allow_flex=True)
+    if isinstance(breadth, tuple) and breadth[1] == "fr":
+        return "auto", breadth
+    return (breadth, breadth) if breadth is not None else None
 
 
-def _cascade_states(style):
+def _cascade_states(style, *, entries=None):
     states = {name: None for name in _STYLE_INITIAL}
+    entries = _style_entries(style) if entries is None else entries
 
     def assign(property_name, value, important, order):
         current = states.get(property_name)
@@ -449,9 +556,23 @@ def _cascade_states(style):
             return
         states[property_name] = (important, order, value)
 
-    for order, (property_name, value, important) in enumerate(_style_entries(style)):
+    var_defaults = {
+        "min-width": ("min-width", "auto"),
+        "justify-self": ("justify-self", "normal"),
+        "justify-items": ("justify-items", "normal"),
+        "place-self": ("justify-self", "normal"),
+        "place-items": ("justify-items", "normal"),
+        "order": ("order", "0"),
+    }
+    for order, (property_name, value, important) in enumerate(entries):
+        if property_name.startswith("--"):
+            continue
         if property_name == "-webkit-clip-path":
             property_name = "clip-path"
+        if "var(" in value and property_name in var_defaults:
+            target, default = var_defaults[property_name]
+            assign(target, default, important, order)
+            continue
         if property_name == "all":
             if value not in _CSS_WIDE_KEYWORDS:
                 continue
@@ -472,6 +593,12 @@ def _cascade_states(style):
         elif property_name == "white-space-collapse":
             if value in _WHITE_SPACE_COLLAPSE_VALUES or value in _CSS_WIDE_KEYWORDS:
                 assign(property_name, value, important, order)
+        elif property_name in {"place-items", "place-self"}:
+            self_alignment = property_name == "place-self"
+            target = "justify-self" if self_alignment else "justify-items"
+            inline = _place_inline_alignment(value, self_alignment=self_alignment)
+            if inline is not None:
+                assign(target, inline, important, order)
         elif property_name == "overflow":
             tokens = value.split()
             if len(tokens) == 1 and (
@@ -485,9 +612,24 @@ def _cascade_states(style):
         elif property_name in {
             "overflow-x", "overflow-y", "display", "content-visibility",
             "clip", "clip-path", "visibility",
-            "width", "height", "max-width", "max-height",
+            "width", "height", "max-width", "max-height", "min-width",
+            "justify-items", "justify-self",
         }:
+            if property_name == "min-width" and not _valid_min_width(value):
+                continue
+            if property_name in {"justify-items", "justify-self"} and value not in _CSS_WIDE_KEYWORDS:
+                value = _normalize_css_whitespace(value)
+                if not _valid_alignment(
+                    value,
+                    inline_axis=True,
+                    self_alignment=property_name == "justify-self",
+                ):
+                    continue
             assign(property_name, value, important, order)
+        elif property_name == "order":
+            computed = _grid_order(value)
+            if computed is not None:
+                assign(property_name, computed, important, order)
         elif property_name == "flex":
             expanded = _expand_flex(value)
             if expanded is not None:
@@ -512,7 +654,7 @@ def _cascade_states(style):
     }
 
 
-def _resolved_style(declared, parent_styles, block_level=False):
+def _resolved_style(declared, parent_styles, block_level=False, grid_column_zero=None):
     """Resolve inline styles with parent values for inherited CSS-wide keywords."""
     resolved = {}
     for name, initial in _STYLE_INITIAL.items():
@@ -532,7 +674,7 @@ def _resolved_style(declared, parent_styles, block_level=False):
                 value = parent_value
             else:
                 value = initial
-        elif name in {"width", "height", "max-width", "max-height"}:
+        elif name in {"width", "height", "max-width", "max-height", "min-width"}:
             if raw == "inherit":
                 value = parent_value
             elif raw is None or raw in _CSS_WIDE_KEYWORDS:
@@ -540,12 +682,32 @@ def _resolved_style(declared, parent_styles, block_level=False):
             else:
                 value = raw
             if isinstance(value, str) and value.endswith("%") and parent_styles:
-                if name in {"width", "max-width"}:
-                    containing = parent_styles.get("width")
+                if name in {"width", "max-width", "min-width"}:
+                    if grid_column_zero is None:
+                        resolves_to_zero = parent_styles.get("display") not in {
+                            "grid", "inline-grid",
+                        } and _width_is_zero(parent_styles)
+                    else:
+                        resolves_to_zero = grid_column_zero
                 else:
-                    containing = parent_styles.get("height")
-                if _is_zero_size(containing):
+                    resolves_to_zero = _is_zero_size(parent_styles.get("height"))
+                if resolves_to_zero:
                     value = "0"
+            if (
+                name == "min-width"
+                and grid_column_zero is True
+                and isinstance(value, str)
+                and value.startswith(_CSS_MATH_FUNCTIONS)
+            ):
+                resolved_minimum = _evaluate_css_math(value, percentage_basis=0.0)
+                if resolved_minimum is not None and math.isfinite(resolved_minimum[0]):
+                    number, unit = resolved_minimum
+                    if number <= 0:
+                        value = "0"
+                    elif unit and unit != "%":
+                        value = f"{number}{unit}"
+        elif name == "justify-items" and (raw is None or raw == "legacy" or raw in _CSS_WIDE_KEYWORDS - {"inherit"}):
+            value = parent_value if "legacy" in _css_whitespace_tokens(parent_value) else initial
         elif name in _INHERITED_STYLE_PROPERTIES:
             if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
                 value = parent_value
@@ -566,39 +728,210 @@ def _resolved_style(declared, parent_styles, block_level=False):
     if block_level and parent_styles and resolved.get("width") == "auto":
         parent_display = str(parent_styles.get("display", "")).strip().casefold()
         if parent_display not in {"flex", "inline-flex", "grid", "inline-grid"} and (
-            _is_zero_size(parent_styles.get("width"))
+            _width_is_zero(parent_styles)
         ):
             resolved["width"] = "0"
     return resolved
 
 
-def _grid_item_track_is_zero(element, parent_styles):
-    if not parent_styles:
+_SCROLL_MIN_OVERFLOW = {"hidden", "scroll", "auto"}
+_GRID_CONTAINER_PLACEMENT = {"grid", "grid-template", "grid-auto-flow", "writing-mode"}
+_GRID_ITEM_PLACEMENT = {
+    "grid-area", "grid-column", "grid-column-start", "grid-column-end",
+    "grid-row", "grid-row-start", "grid-row-end", "position",
+}
+
+
+def _minimum_width_allows_zero(styles):
+    minimum = styles.get("min-width", "auto")
+    if minimum in {"auto", "initial", "unset", "revert", "revert-layer"}:
+        return True
+    math_value = _evaluate_css_math(minimum) if minimum.startswith(_CSS_MATH_FUNCTIONS) else None
+    if math_value is not None:
+        return math.isfinite(math_value[0]) and max(0.0, math_value[0]) == 0
+    size = _css_length(minimum)
+    return size is not None and (size[1] in _GRID_LENGTH_UNITS or size[1] == "") and size[0] == 0
+
+
+def _valid_min_width(value):
+    if value in _CSS_WIDE_KEYWORDS or value in {
+        "auto", "min-content", "max-content", "fit-content", "stretch",
+    }:
+        return True
+    if value.startswith("fit-content(") and value.endswith(")"):
+        return _valid_length_percentage(value[len("fit-content("):-1].strip())
+    return _valid_length_percentage(value)
+
+
+def _valid_length_percentage(value):
+    if value.startswith(_CSS_MATH_FUNCTIONS):
+        return _evaluate_css_math(value, type_only=True) == 1
+    if not _CSS_NUMBER_TOKEN.fullmatch(value):
         return False
-    display = str(parent_styles.get("display", "")).strip().casefold()
-    if display not in {"grid", "inline-grid"}:
+    number, unit = _css_length(value)
+    return (unit in _GRID_LENGTH_UNITS and number >= 0) or (unit == "" and number == 0)
+
+
+def _width_is_zero(styles):
+    return _is_zero_size(styles.get("width")) and _minimum_width_allows_zero(styles)
+
+
+def _grid_track_is_zero(minimum, maximum, grid_width_zero, item_minimums_zero):
+    """Return True for a zero track, False for a positive minimum, or None if unknown."""
+    if isinstance(minimum, tuple):
+        size, unit = minimum
+        if size == 0 or (unit == "%" and grid_width_zero):
+            # A fixed or flexible growth limit receives no free space at zero width.
+            if isinstance(maximum, tuple) and (grid_width_zero or maximum[0] == 0):
+                return True
+        elif unit in {"px", "cm", "mm", "q", "in", "pc", "pt"}:
+            return False
+    if minimum == "auto" and item_minimums_zero and (
+        grid_width_zero or (isinstance(maximum, tuple) and maximum[1] == "fr" and maximum[0] == 0)
+    ):
+        return True
+    return None
+
+
+def _grid_item_minimum_is_zero(declared, properties):
+    # Scrollable overflow removes the automatic minimum. Explicit sizes and outer
+    # box contributions can still give this item a positive minimum contribution.
+    if (
+        declared.get("overflow-x") not in _SCROLL_MIN_OVERFLOW
+        or not _minimum_width_allows_zero(declared)
+        or any(name.startswith(("padding", "margin", "border")) for name in properties)
+        or properties.intersection({"inline-size", "min-inline-size", "aspect-ratio"})
+    ):
         return False
-    tracks = _grid_column_tracks(parent_styles.get("grid-template-columns", ""))
+    width = declared.get("width", "auto")
+    size = _grid_track_breadth(width)
+    return width == "auto" or (
+        isinstance(size, tuple) and (size[0] == 0 or size[1] == "%")
+    )
+
+
+def _main_grid_track_argument_is_zero(value):
+    value = value.strip().casefold()
+    if not value or value in {"auto", "min-content", "max-content", "content"}:
+        return False
+    return _is_zero_size(value)
+
+
+def _main_grid_track_is_zero(token):
+    """origin/main zero-track predicate, used for declarations containing var()."""
+    if not isinstance(token, str):
+        return False
+    value = token.strip()
+    lowered = value.casefold()
+    if not value:
+        return False
+    if lowered.startswith("minmax(") and value.endswith(")"):
+        args = _split_css_arguments(value[len("minmax("):-1])
+        if args is None or len(args) != 2:
+            return False
+        minimum, maximum = (arg.strip().casefold() for arg in args)
+        if minimum == "auto" or maximum == "auto":
+            return False
+        return (
+            _main_grid_track_argument_is_zero(minimum)
+            and _main_grid_track_argument_is_zero(maximum)
+        )
+    if lowered.startswith("fit-content(") and value.endswith(")"):
+        return _main_grid_track_argument_is_zero(value[len("fit-content("):-1])
+    if lowered in {"auto", "min-content", "max-content", "content"}:
+        return False
+    return _main_grid_track_argument_is_zero(lowered)
+
+
+def _record_grid_item_tracks(element, styles, item_tracks):
+    if styles["display"] not in {"grid", "inline-grid"}:
+        return
+    style = element.get("style")
+    entries = _style_entries(style) if isinstance(style, str) else []
+    properties = {name for name, _, _ in entries}
+    if properties.intersection(_GRID_CONTAINER_PLACEMENT):
+        return
+    tracks = _grid_column_tracks(styles["grid-template-columns"])
     if not tracks:
-        return False
-    parent = element.parent
-    if parent is None:
-        return False
-    index = 0
-    for child in parent.children:
+        return
+    if any("var(" in token.casefold() for token in tracks):
+        zero_tracks = [_main_grid_track_is_zero(token) for token in tracks]
+        index = 0
+        for child in element.children:
+            if not isinstance(child, Tag):
+                continue
+            item_tracks[id(child)] = zero_tracks[index % len(tracks)]
+            index += 1
+        return
+    placed = []
+    order_uncertain = False
+    # Record placement while clipped and visually hidden items still occupy their tracks.
+    for child in element.children:
+        if isinstance(child, NavigableString) and not isinstance(child, Comment):
+            if child.strip(" \t\r\n\f"):
+                return  # Anonymous grid items can shift later auto-placed columns.
         if not isinstance(child, Tag):
             continue
-        if child is element:
-            return _grid_track_is_zero(tracks[index % len(tracks)])
-        index += 1
-    return False
+        style = child.get("style")
+        entries = _style_entries(style) if isinstance(style, str) else []
+        declared = _cascade_states(style, entries=entries)
+        if (
+            child.has_attr("hidden")
+            or declared.get("display") == "none"
+            or (child.name == "dialog" and not child.has_attr("open"))
+        ):
+            continue
+        child_properties = {name for name, _, _ in entries}
+        if declared.get("display") == "contents" or child_properties.intersection(
+            _GRID_ITEM_PLACEMENT
+        ):
+            return
+        computed_order = declared.get("order", "0")
+        if computed_order == "inherit":
+            computed_order = styles["order"]
+        if computed_order != "0" and computed_order not in _CSS_WIDE_KEYWORDS:
+            order_uncertain = True
+        placed.append((id(child), _grid_item_minimum_is_zero(declared, child_properties)))
+    if not placed:
+        return
+    bounds = [_grid_track_bounds(token) for token in tracks]
+    if any(bound is None for bound in bounds):
+        return  # An invalid or unsupported token leaves the whole declaration uncertain.
+    grid_width_zero = _width_is_zero(styles) and not properties.intersection(
+        {"inline-size", "min-inline-size"},
+    )
+    if order_uncertain and len(placed) > 1:
+        reachable = min(len(placed), len(tracks))
+        has_visible = any(
+            not (
+                _grid_track_is_zero(minimum, maximum, grid_width_zero, True) is True
+                and _grid_track_is_zero(minimum, maximum, grid_width_zero, False) is True
+            )
+            for minimum, maximum in bounds[:reachable]
+        )
+        if has_visible:
+            return
+    minimums_zero = [True] * len(tracks)
+    for index, (_, minimum_zero) in enumerate(placed):
+        if not minimum_zero:
+            minimums_zero[index % len(tracks)] = False
+    zero_tracks = [
+        _grid_track_is_zero(minimum, maximum, grid_width_zero, item_minimums_zero)
+        for (minimum, maximum), item_minimums_zero in zip(bounds, minimums_zero)
+    ]
+    for index, (child_id, _) in enumerate(placed):
+        item_tracks[child_id] = zero_tracks[index % len(tracks)]
 
 
 def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):
     if not parent_styles:
         return
     display = str(parent_styles.get("display", "")).strip().casefold()
-    if display in {"grid", "inline-grid"} and grid_column_zero:
+    alignment = declarations.get("justify-self", "auto")
+    if alignment == "auto":
+        alignment = parent_styles.get("justify-items", "normal")
+    stretches = alignment in {"normal", "safe normal", "unsafe normal", "stretch"}
+    if display in {"grid", "inline-grid"} and grid_column_zero and stretches:
         width = declarations.get("width", "auto")
         if isinstance(width, str) and (
             width.strip().casefold() == "auto" or width.strip().endswith("%")
@@ -658,10 +991,10 @@ def _is_block_level(element, declared):
     return element.name in _BLOCK_FILL_TAGS
 
 
-def _style_effects(style, parent_styles=None, element=None, grid_column_zero=False):
+def _style_effects(style, parent_styles=None, element=None, grid_column_zero=None):
     declared = _cascade_states(style) if isinstance(style, str) else {}
     block_level = _is_block_level(element, declared) if element is not None else False
-    declarations = _resolved_style(declared, parent_styles or {}, block_level)
+    declarations = _resolved_style(declared, parent_styles or {}, block_level, grid_column_zero)
     _apply_layout_sizing(declarations, parent_styles or {}, grid_column_zero)
     if declarations.get("display") == "none":
         return True, None, declarations
@@ -694,7 +1027,7 @@ def _is_zero_size(value, parent_value=None):
         return True
     if value.endswith("%"):
         return parent_value is not None and _is_zero_size(parent_value)
-    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+    if value.startswith(_CSS_MATH_FUNCTIONS):
         result = _evaluate_css_math(value)
         return result is not None and result[0] == 0
     return False
@@ -756,7 +1089,8 @@ def _math_function(name, args):
     return None
 
 
-def _evaluate_css_math(value):
+def _evaluate_css_math(value, *, type_only=False, percentage_basis=None):
+    """Evaluate supported math, or return its length exponent without resolving units."""
     if len(value) > 400:
         return None
     position = 0
@@ -783,7 +1117,10 @@ def _evaluate_css_math(value):
             right, index = parse_term(after)
             if right is None:
                 return None, index
-            left = _math_add(left, right, subtract=operator == "-")
+            if type_only:
+                left = left if left == right else None
+            else:
+                left = _math_add(left, right, subtract=operator == "-")
             if left is None:
                 return None, index
 
@@ -799,7 +1136,10 @@ def _evaluate_css_math(value):
             right, index = parse_factor(next_index + 1)
             if right is None:
                 return None, index
-            left = _math_multiply(left, right, divide=operator == "/")
+            if type_only:
+                left = left - right if operator == "/" else left + right
+            else:
+                left = _math_multiply(left, right, divide=operator == "/")
             if left is None:
                 return None, index
 
@@ -808,16 +1148,6 @@ def _evaluate_css_math(value):
         if index >= length:
             return None, index
         character = value[index]
-        if character in "+-":
-            next_character = value[index + 1] if index + 1 < length else ""
-            if not (next_character.isdigit() or next_character == "."):
-                return None, index
-            factor, index = parse_factor(index + 1)
-            if factor is None:
-                return None, index
-            if character == "-":
-                factor = (-factor[0], factor[1])
-            return factor, index
         if character == "(":
             result, index = parse_expression(index + 1)
             if result is None:
@@ -829,15 +1159,25 @@ def _evaluate_css_math(value):
         match = _CSS_NUMBER_TOKEN.match(value, index)
         if match:
             unit = match.group(1).casefold()
+            if type_only:
+                if not unit:
+                    return 0, match.end()
+                # In a length-percentage context, percentages have length type.
+                return (1 if unit in _GRID_LENGTH_UNITS else None), match.end()
             number = float(match.group(0)[:len(match.group(0)) - len(match.group(1))])
+            if unit == "%" and percentage_basis is not None:
+                return (percentage_basis * number / 100.0, "px"), match.end()
             return (number, unit), match.end()
         if character.isalpha():
             start = index
             while index < length and (value[index].isalpha() or value[index] == "-"):
                 index += 1
             name = value[start:index].casefold()
-            index = skip_space(index)
             if index >= length or value[index] != "(":
+                if name in _CSS_MATH_CONSTANTS:
+                    if type_only:
+                        return 0, index
+                    return (_CSS_MATH_CONSTANTS[name], ""), index
                 return None, index
             index += 1
             args = []
@@ -854,10 +1194,16 @@ def _evaluate_css_math(value):
                     index += 1
                     break
                 return None, index
+            if type_only:
+                if name == "calc" and len(args) == 1:
+                    return args[0], index
+                if (name in {"min", "max"} or (name == "clamp" and len(args) == 3)) and len(set(args)) == 1:
+                    return args[0], index
+                return None, index
             return _math_function(name, args), index
         return None, index
 
-    result, position = parse_expression(0)
+    result, position = parse_factor(0) if type_only else parse_expression(0)
     if result is None or skip_space(position) != length:
         return None
     return result
@@ -959,9 +1305,9 @@ def _overflow_clip_is_hidden(declarations):
     hidden_y = declarations.get("overflow-y", "visible") in {"hidden", "clip"}
     if not hidden_x and not hidden_y:
         return False
-    width_zero = any(
-        _is_zero_size(declarations.get(name, ""))
-        for name in ("width", "max-width")
+    width_zero = _width_is_zero(declarations) or (
+        _is_zero_size(declarations.get("max-width"))
+        and _minimum_width_allows_zero(declarations)
     )
     height_zero = any(
         _is_zero_size(declarations.get(name, ""))
@@ -1069,12 +1415,13 @@ def structured_text(value):
             element.decompose()
     computed_styles = {}
     visibility_overrides = {}
+    grid_item_tracks = {}
     for element in list(parsed.find_all(True)):
         if element.parent is None:
             continue
         aria_hidden = element.get("aria-hidden")
         parent_styles = computed_styles.get(id(element.parent), {})
-        grid_column_zero = _grid_item_track_is_zero(element, parent_styles)
+        grid_column_zero = grid_item_tracks.pop(id(element), None)
         style_hidden, visibility, computed = _style_effects(
             element.get("style"), parent_styles, element, grid_column_zero,
         )
@@ -1098,6 +1445,7 @@ def structured_text(value):
                     child.extract()
                 else:
                     child.decompose()
+        _record_grid_item_tracks(element, computed, grid_item_tracks)
 
     def prune_hidden_visibility(root, inherited_visible):
         results = {}
