@@ -17,6 +17,16 @@ from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
 from services.answers.legal_question_patterns import SENSITIVE_TERMS
 from services.answers.question_sensitivity import is_sensitive_question
+from services.documents.answer_confidence import (
+    DEFAULT_TIER_THRESHOLDS,
+    EXACT_APPROVED_SCORE,
+    NORMALIZED_APPROVED_SCORE,
+    STRONG_SEMANTIC_SCORE,
+    confidence_allowed,
+    saved_match_confidence,
+    unknown_confidence,
+    validate_tier_thresholds,
+)
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -63,15 +73,22 @@ _APPLICATION_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}\Z")
 _EXPORT_FILE = re.compile(r"[0-9a-f]{64}-[0-9a-f]{64}\.txt\Z")
 _PATH_ERROR = "ANSWER_EXPORT_PATH_INVALID"
 
-DEFAULT_ANSWER_CONFIDENCE_POLICY = {
-    "minimum_saved_answer_confidence": 80,
-    "minimum_question_match_confidence": 0.75,
-}
+def _default_answer_confidence_policy():
+    return {
+        "minimum_saved_answer_confidence": 80,
+        "minimum_question_match_confidence": 0.75,
+        "tier_thresholds": dict(DEFAULT_TIER_THRESHOLDS),
+    }
+
+
+DEFAULT_ANSWER_CONFIDENCE_POLICY = _default_answer_confidence_policy()
 
 
 def validate_answer_confidence_policy(value):
-    fields = set(DEFAULT_ANSWER_CONFIDENCE_POLICY)
-    if not isinstance(value, dict) or set(value) != fields:
+    required = {"minimum_saved_answer_confidence", "minimum_question_match_confidence"}
+    allowed = required | {"tier_thresholds"}
+    if (not isinstance(value, dict) or not required <= set(value)
+            or not set(value) <= allowed):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
     answer_confidence = value["minimum_saved_answer_confidence"]
     match_confidence = value["minimum_question_match_confidence"]
@@ -80,9 +97,11 @@ def validate_answer_confidence_policy(value):
             or not isinstance(match_confidence, (int, float))
             or not 0.75 <= match_confidence <= 1):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
+    tier_thresholds = validate_tier_thresholds(value.get("tier_thresholds"))
     return {
         "minimum_saved_answer_confidence": answer_confidence,
         "minimum_question_match_confidence": float(match_confidence),
+        "tier_thresholds": tier_thresholds,
     }
 
 
@@ -95,11 +114,15 @@ def get_answer_confidence_policy(store, profile_id, connection=None):
     row = connection.execute(select(m.answer_confidence_policies).where(
         m.answer_confidence_policies.c.profile_id == profile_id)).mappings().one_or_none()
     if row is None:
-        return dict(DEFAULT_ANSWER_CONFIDENCE_POLICY)
-    return {
+        return _default_answer_confidence_policy()
+    value = {
         "minimum_saved_answer_confidence": row["minimum_saved_answer_confidence"],
         "minimum_question_match_confidence": row["minimum_question_match_confidence"],
     }
+    tier_thresholds = row.get("tier_thresholds")
+    if tier_thresholds is not None:
+        value["tier_thresholds"] = tier_thresholds
+    return validate_answer_confidence_policy(value)
 
 
 def save_answer_confidence_policy(store, profile_id, value):
@@ -113,7 +136,10 @@ def save_answer_confidence_policy(store, profile_id, value):
         current = ({
             "minimum_saved_answer_confidence": existing["minimum_saved_answer_confidence"],
             "minimum_question_match_confidence": existing["minimum_question_match_confidence"],
-        } if existing else dict(DEFAULT_ANSWER_CONFIDENCE_POLICY))
+            **({"tier_thresholds": existing["tier_thresholds"]}
+               if existing.get("tier_thresholds") is not None else {}),
+        } if existing else _default_answer_confidence_policy())
+        current = validate_answer_confidence_policy(current)
         upsert(connection, m.answer_confidence_policies, {
             "id": identity(profile_id, "answer-confidence-policy"),
             "profile_id": profile_id,
@@ -343,10 +369,12 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
     if bool(_ABILITY_NEGATION.search(question)) != bool(_ABILITY_NEGATION.search(saved_question)):
         return None
     if normalized == saved_normalized:
-        score = 1.0
+        score = (EXACT_APPROVED_SCORE
+                 if question.strip() == saved_question.strip()
+                 else NORMALIZED_APPROVED_SCORE)
         return {"method": "EXACT_NORMALIZATION", "score": score} if score >= minimum_confidence else None
     if _semantic_question_key(question) == _semantic_question_key(saved_question):
-        score = 0.95
+        score = STRONG_SEMANTIC_SCORE
         return {"method": "CURATED_SEMANTIC", "score": score} if score >= minimum_confidence else None
 
     left = normalized.split(" ")
@@ -472,6 +500,9 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                         minimum_confidence=policy["minimum_question_match_confidence"])
                     if match is None:
                         raise ValueError("Reusable answer question did not meet a supported match threshold")
+                    tier = saved_match_confidence(match)
+                    if not confidence_allowed(tier, policy):
+                        raise ValueError("Reusable answer question did not meet a supported match threshold")
                     if (not reusable["verified"] or not reusable["user_approved"]
                             or reusable["confidence"] < policy["minimum_saved_answer_confidence"]):
                         raise ValueError("Reusable answer needs deliberate verification and approval first")
@@ -481,6 +512,7 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                     confidence = reusable["confidence"]
                     saved_question = reusable["question"]
                 else:
+                    tier = unknown_confidence("NO_SAVED_ANSWER_EVIDENCE")
                     source = "Entered and reviewed for this application"
                     confidence = None
                 validate_avoid_list(answer, profile.get('preferences'),
@@ -493,7 +525,10 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                                  "answer_mode": "REVIEWED_REUSE" if answer_id else "USER_ENTERED",
                                  "saved_question": saved_question,
                                  "match_method": match["method"] if match else None,
-                                 "match_score": match["score"] if match else None})
+                                 "match_score": match["score"] if match else None,
+                                 "confidence_tier": tier["tier"],
+                                 "confidence_tier_score": tier["score"],
+                                 "confidence_reason": tier["reason"]})
 
             provenance = capture_document('screening_answers', 'reviewed-application-answers-v1',
                                           'manual-reviewed-answers-v1')

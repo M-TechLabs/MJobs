@@ -57,6 +57,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(defaults.json()['policy'], {
             'minimum_saved_answer_confidence': 80,
             'minimum_question_match_confidence': 0.75,
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
         })
 
         saved = self.client.put(endpoint, json={
@@ -67,6 +72,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.get(other_endpoint).json()['policy'], {
             'minimum_saved_answer_confidence': 80,
             'minimum_question_match_confidence': 0.75,
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
         })
         self.assertEqual(self.client.get(
             '/profiles/missing/application-answer-confidence-thresholds').status_code, 404)
@@ -79,6 +89,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.get(endpoint).json()['policy'], {
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.9,
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
         })
 
     def test_invalid_answer_confidence_thresholds_are_rejected(self):
@@ -267,7 +282,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                          'How many years of experience?')
         self.assertEqual(row['generation_context']['items'][0]['match_method'],
                          'EXACT_NORMALIZATION')
-        self.assertEqual(row['generation_context']['items'][0]['match_score'], 1.0)
+        self.assertEqual(row['generation_context']['items'][0]['match_score'], 0.99)
         self.assertEqual(row['profile_version'], self.client.get('/profiles/fixture').json()['version'])
         before = [e for e in self.client.get('/profiles/fixture/audit-history').json()['events']
                   if e['type'] == 'APPLICATION_ANSWERS_EXPORTED']

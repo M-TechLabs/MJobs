@@ -1,6 +1,12 @@
 import React from 'react';
 import { isSensitiveSavedAnswerQuestion } from './saved-answer-question-policy';
 import {
+  answerConfidenceAllowed,
+  savedAnswerConfidence,
+  type AnswerConfidenceTier,
+  type AnswerTierThresholds,
+} from './answer-matching';
+import {
   selectApplicationAnswerSuggestion,
   type ApplicationAnswerAiDraft,
   type ApplicationAnswerMatchCandidate,
@@ -17,8 +23,10 @@ export type ApplicationAnswerMatchingProps = {
   response: ApplicationAnswerMatchResponse | null;
   minimumConfidence?: number;
   minimumMatchScore?: number;
+  tierThresholds?: Partial<AnswerTierThresholds>;
   onFindMatches: () => void;
   onSelectDraft: (draft: ApplicationAnswerSuggestionDraft) => void;
+  onUseGeneratedFactual?: (text: string) => void;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -33,6 +41,15 @@ const methods: Record<ApplicationAnswerMatchCandidate['method'], string> = {
   EXACT_NORMALIZATION: 'Exact normalized match',
   FUZZY: 'Fuzzy match',
   CURATED_SEMANTIC: 'Curated semantic match',
+};
+
+const tierLabels: Record<AnswerConfidenceTier, string> = {
+  EXACT_APPROVED: 'Exact approved',
+  NORMALIZED_APPROVED: 'Normalized approved',
+  STRONG_SEMANTIC: 'Strong semantic',
+  FUZZY_APPROVED: 'Fuzzy approved',
+  GENERATED_FACTUAL: 'Generated factual',
+  UNKNOWN: 'Unknown',
 };
 
 const responseScopeMatches = (
@@ -53,8 +70,10 @@ export function ApplicationAnswerMatching({
   response,
   minimumConfidence,
   minimumMatchScore,
+  tierThresholds,
   onFindMatches,
   onSelectDraft,
+  onUseGeneratedFactual,
   loading = false,
   error = null,
   onRetry,
@@ -65,7 +84,7 @@ export function ApplicationAnswerMatching({
   onUseAiDraft,
 }: ApplicationAnswerMatchingProps) {
   const activeScope = { profileId, applicationId, question };
-  const selectionThresholds: ApplicationAnswerSelectionThresholds = { minimumConfidence, minimumMatchScore };
+  const selectionThresholds: ApplicationAnswerSelectionThresholds = { minimumConfidence, minimumMatchScore, tierThresholds };
   const scopeMatches = response !== null && responseScopeMatches(response, activeScope);
   const candidates = scopeMatches
     ? response.candidates.filter(isSelectableCandidate)
@@ -82,7 +101,8 @@ export function ApplicationAnswerMatching({
   const selectionThresholdsValid = Number.isFinite(confidenceThreshold) && confidenceThreshold <= 100 &&
     Number.isFinite(matchThreshold) && matchThreshold <= 1;
   const candidateMeetsThresholds = (candidate: ApplicationAnswerMatchCandidate) =>
-    selectionThresholdsValid && candidate.confidence >= confidenceThreshold && candidate.score >= matchThreshold;
+    selectionThresholdsValid && candidate.confidence >= confidenceThreshold && candidate.score >= matchThreshold &&
+    answerConfidenceAllowed(savedAnswerConfidence({ method: candidate.method, score: candidate.score }), { tier_thresholds: tierThresholds });
 
   return <section aria-labelledby="application-answer-matching-heading">
     <h3 id="application-answer-matching-heading">Saved answer matches</h3>
@@ -141,10 +161,12 @@ export function ApplicationAnswerMatching({
               ? <ol aria-label="Saved answer match candidates">
                 {candidates.map((candidate, index) => {
                   const meetsThresholds = candidateMeetsThresholds(candidate);
+                  const tier = savedAnswerConfidence({ method: candidate.method, score: candidate.score });
                   const thresholdNoteId = `answer-match-threshold-note-${index + 1}`;
                   return <li key={`${candidate.answer_id}-${index}`} aria-label={`Answer match ${index + 1}`}>
                   <h4>Rank {index + 1}</h4>
                   <p><strong>{methods[candidate.method]}</strong> · match score {Math.round(candidate.score * 100)}%</p>
+                  <p><strong>Confidence tier:</strong> {tierLabels[candidate.confidence_tier ?? tier.tier]} · {Math.round((candidate.confidence_tier_score ?? tier.score) * 100)}% · {candidate.confidence_reason ?? tier.reason}</p>
                   <h5>Why it matched</h5>
                   <p>{candidate.explanation}</p>
                   <p>Matched against saved question: <q>{candidate.question}</q></p>
@@ -166,5 +188,20 @@ export function ApplicationAnswerMatching({
                 })}
               </ol>
               : <p className="muted">Run a lookup to review matching saved answers for this question.</p>}
+    {scopeMatches && response?.generated_factual?.generated && response.generated_factual.text &&
+      <section aria-label="Generated factual suggestion">
+        <h4>Generated factual suggestion</h4>
+        <p className="muted">
+          Built only from cited approved profile facts. This is a suggestion: it is not saved, approved, or filled until you review it for this application.
+        </p>
+        <p><strong>Suggested answer:</strong> {response.generated_factual.text}</p>
+        <p><strong>Cited approved facts:</strong> {response.generated_factual.fact_ids.join(', ')}</p>
+        <p><strong>Confidence tier:</strong> {tierLabels[response.generated_factual.answer_confidence.tier]} · {Math.round(response.generated_factual.answer_confidence.score * 100)}% · {response.generated_factual.answer_confidence.reason}</p>
+        <button type="button" aria-label="Use generated factual suggestion (review required)"
+          disabled={!onUseGeneratedFactual}
+          onClick={() => response.generated_factual?.text && onUseGeneratedFactual?.(response.generated_factual.text)}>
+          Use generated factual suggestion (review required)
+        </button>
+      </section>}
   </section>;
 }

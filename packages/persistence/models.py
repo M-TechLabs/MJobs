@@ -158,6 +158,7 @@ answer_confidence_policies = table(
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
     Column("minimum_saved_answer_confidence", Integer, nullable=False),
     Column("minimum_question_match_confidence", Float, nullable=False),
+    Column("tier_thresholds", JSON, nullable=True),
     Column("updated_at", String(64), nullable=False),
     constraints=(UniqueConstraint("profile_id", name="uq_profile_answer_confidence_policy_profile"),
                  CheckConstraint(

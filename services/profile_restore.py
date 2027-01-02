@@ -20,6 +20,7 @@ from services.tracking.applications import (
     PIPELINE_STATUSES,
     TRACKING_ATTRIBUTIONS,
 )
+from services.documents.answer_confidence import validate_tier_thresholds
 
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
@@ -601,9 +602,20 @@ def _safe_settings(payload):
     confidence = _list(settings.get("answer_confidence_policy", []), name="answer_confidence_policy")
     if len(costs) > 1 or len(confidence) > 1:
         _fail("RESTORE_LINKAGE_INVALID")
+    confidence_rows = []
+    for row in confidence:
+        normalized = dict(row)
+        if normalized.get("tier_thresholds") is not None:
+            try:
+                normalized["tier_thresholds"] = validate_tier_thresholds(
+                    normalized["tier_thresholds"],
+                )
+            except ValueError:
+                _fail("RESTORE_INPUT_INVALID")
+        confidence_rows.append(normalized)
     return {"ai_task_settings": task_rows,
             "ai_cost_policy": [dict(row) for row in costs],
-            "answer_confidence_policy": [dict(row) for row in confidence]}
+            "answer_confidence_policy": confidence_rows}
 
 
 _HISTORY_FIELDS = {

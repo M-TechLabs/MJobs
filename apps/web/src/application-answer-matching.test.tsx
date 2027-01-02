@@ -90,6 +90,36 @@ describe('application answer matching picker', () => {
     expect(baseProps.onSelectDraft).not.toHaveBeenCalled();
   });
 
+  it('shows a generated factual answer as a review-only suggestion', () => {
+    const onUseGeneratedFactual = vi.fn<(text: string) => void>();
+    const generated = {
+      ...response,
+      answer_confidence:{tier:'STRONG_SEMANTIC' as const,score:0.95,reason:'CURATED_PARAPHRASE'},
+      generated_factual:{
+        text:'I use Terraform for deployments.',
+        fact_ids:['fact-terraform'],
+        source:'Generated from approved profile facts',
+        review_required:true as const,
+        approved:false as const,
+        generated:true,
+        answer_confidence:{tier:'GENERATED_FACTUAL' as const,score:0.85,reason:'VERBATIM_APPROVED_FACTS'},
+      },
+    };
+    const props = { ...baseProps, response: generated, onUseGeneratedFactual };
+    const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
+
+    expect(markup).toContain('aria-label="Generated factual suggestion"');
+    expect(markup).toContain('I use Terraform for deployments.');
+    expect(markup).toContain('fact-terraform');
+    expect(markup).toContain('Generated factual');
+    expect(markup).toContain('85%');
+    expect(markup).toContain('not saved, approved, or filled');
+    findButtons(ApplicationAnswerMatching(props))
+      .find(button => button.props['aria-label'] === 'Use generated factual suggestion (review required)')
+      ?.props.onClick?.();
+    expect(onUseGeneratedFactual).toHaveBeenCalledExactlyOnceWith('I use Terraform for deployments.');
+  });
+
   it('creates a fresh unreviewed draft only after explicit selection', () => {
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
     const props = { ...baseProps, response, onSelectDraft };
