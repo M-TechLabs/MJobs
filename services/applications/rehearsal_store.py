@@ -347,6 +347,8 @@ def _receipt_view(payload: dict, timestamp: str, *, replayed: bool | None = None
 
 def _latest_review(store, profile_id: str, application_id: str,
                    preview: dict) -> dict | None:
+    if _supporting_selection_unavailable(preview):
+        return None
     with store.engine.connect() as connection:
         rows = connection.execute(select(
             m.audit.c.payload, m.audit.c.timestamp,
@@ -378,6 +380,11 @@ def _latest_review(store, profile_id: str, application_id: str,
                 continue
             return _receipt_view(payload, row["timestamp"])
     return None
+
+
+def _supporting_selection_unavailable(preview: dict) -> bool:
+    blockers = preview.get("blockers")
+    return isinstance(blockers, list) and "SUPPORTING_DOCUMENT_UNAVAILABLE" in blockers
 
 
 def get_application_rehearsal(store, profile_id: str, application_id: str, *,
@@ -430,6 +437,8 @@ def acknowledge_application_rehearsal(store, profile_id: str, application_id: st
             raise RehearsalStoreError("APPLICATION_NOT_FOUND")
 
         preview = (preview_builder or build_rehearsal)(store, profile_id, application_id)
+        if _supporting_selection_unavailable(preview):
+            raise RehearsalStoreError("APPLICATION_REHEARSAL_STALE")
         if (preview.get("profile_version") != locked_profile
                 or preview.get("route_id") != locked_route):
             raise RehearsalStoreError("APPLICATION_REHEARSAL_STALE")
