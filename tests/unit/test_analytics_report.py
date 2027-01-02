@@ -11,7 +11,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.applications.user_confirmation import record_user_confirmation
 from services.tracking.applications import set_application_pipeline_status
-from services.analytics.report import _measured_match_scores
+from services.analytics.report import (
+    _legacy_tracking_status_present,
+    _measured_match_scores,
+)
 from apps.api.analytics import create_analytics_router
 from apps.api.main import create_app
 
@@ -718,6 +721,56 @@ class AnalyticsReportTests(unittest.TestCase):
         self.assertEqual(report["rejection_rate"], {
             "value": 33.3, "numerator": 1, "denominator": 3,
         })
+
+    def test_legacy_status_probe_scopes_audit_by_application_identity(self):
+        timestamp = (self.now - timedelta(days=1)).isoformat()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert(), [
+                {
+                    "id": f"modern-tracking-{index}",
+                    "entity_id": (
+                        identity("application-tracking", "profile-a", "application-1")
+                        if index == 0 else identity("modern-tracking", index)
+                    ),
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": {
+                        "status": "SAVED",
+                        "application_context": {
+                            "profile_id": "profile-a",
+                            "application_id": (
+                                "application-1" if index == 0
+                                else f"application-{index}"
+                            ),
+                            "target": "MOCK",
+                        },
+                    },
+                    "timestamp": timestamp,
+                }
+                for index in range(1_000)
+            ])
+
+        statements = []
+
+        def capture(_connection, _cursor, statement, _parameters, _context, _many):
+            statements.append(statement.lower())
+
+        with self.store.engine.begin() as connection:
+            event.listen(connection, "before_cursor_execute", capture)
+            try:
+                present = _legacy_tracking_status_present(
+                    connection,
+                    "profile-a",
+                    m.applications.c.profile_id == "profile-a",
+                )
+            finally:
+                event.remove(connection, "before_cursor_execute", capture)
+
+        self.assertFalse(present)
+        audit_queries = [statement for statement in statements if "audit_events" in statement]
+        self.assertEqual(len(audit_queries), 1, statements)
+        self.assertIn("entity_id", audit_queries[0])
+        self.assertIn(" in ", audit_queries[0])
+        self.assertIn("json_extract", audit_queries[0])
 
     def test_report_counts_only_latest_tracking_status_outcomes(self):
         set_application_pipeline_status(
