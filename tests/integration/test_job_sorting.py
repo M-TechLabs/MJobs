@@ -1,9 +1,12 @@
 """Connected API acceptance for the persisted Newest job sort."""
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy import insert, select, update
 
 from apps.api.main import create_app
@@ -11,7 +14,79 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.integration.test_database_indexes_sustain_165 import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def newest_store(request):
+    url = "sqlite://"
+    if request.param == "postgresql":
+        postgres_url = os.environ.get("MJOBS_TEST_POSTGRES_URL")
+        if not postgres_url:
+            pytest.skip("Requires isolated disposable PostgreSQL")
+        url = _disposable_postgres_url(postgres_url)
+    store = Store(url)
+    try:
+        with store.engine.connect() as connection, connection.begin() as transaction:
+            if request.param == "postgresql":
+                schema = "newest_" + uuid4().hex
+                connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                connection.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+            m.metadata.create_all(connection)
+            yield store, connection
+            transaction.rollback()
+    finally:
+        store.engine.dispose()
+
+
+@pytest.mark.parametrize(("first", "second", "newest"), [
+    pytest.param({"reported_posted_at": None, "reported_posted_at_raw": "invalid",
+                  "first_seen_at": "2026-10-08T00:00:00Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00Z"}, "b", id="invalid-raw"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2 days ago", "reported_posted_at_reference_at": "2026-10-08",
+                  "first_seen_at": "2026-10-01"}, "b", id="relative"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2026-10-06"}, "b", id="date-only"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00.123456Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00.123457Z"}, "b", id="microseconds"),
+    pytest.param({"reported_posted_at": "2026-10-08T24:00:00Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00Z"}, "b", id="invalid-midnight"),
+    pytest.param({"reported_posted_at": "2026-10-05T07:00:00-05:00"},
+                 {"reported_posted_at": "2026-10-05T12:00:00Z"}, "a", id="equal-utc-instant"),
+    pytest.param({"reported_posted_at": "invalid", "first_seen_at": "2026-10-08T00:00:00Z"},
+                 {"first_seen_at": "2026-10-05"}, "b", id="first-seen-without-claim"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00.1234569Z"},
+                 {"reported_posted_at": "2026-10-05T00:00:00.123456Z"}, "a", id="fraction-truncates"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "Tue, 06 Oct 2026 00:00:00 GMT"}, "b", id="rss"),
+    pytest.param({"reported_posted_at": "2026-10-05T00:00:00Z"},
+                 {"reported_posted_at": "2 days ago", "first_seen_at": "2026-10-08"},
+                 "b", id="relative-first-seen-reference"),
+    pytest.param({"reported_posted_at": "invalid"},
+                 {"reported_posted_at_raw": "invalid"}, "a", id="unknown-tie"),
+])
+def test_newest_pages_preserve_effective_timestamp(newest_store, first, second, newest):
+    store, connection = newest_store
+    connection.execute(insert(m.companies).values(id="newest-co", name="Newest", domain=""))
+    for job_id, attributes in [("b", second), ("a", first)]:
+        connection.execute(insert(m.jobs).values(
+            id=job_id, company_id="newest-co", requisition=job_id, title="Newest fixture",
+            description="Synthetic timestamp ordering row", skills=[], location="Remote",
+            remote_type="REMOTE", attributes=attributes,
+        ))
+        connection.execute(insert(m.routes).values(
+            id=f"route-{job_id}", job_id=job_id, company_id="newest-co", provider="fixture",
+            tenant="newest", requisition=job_id, url="https://example.invalid/apply",
+        ))
+    oldest = "a" if newest == "b" else "b"
+    for offset, expected in enumerate([newest, oldest]):
+        page = store.jobs(sort="newest", limit=1, offset=offset, connection=connection)
+        assert [job["id"] for job in page] == [expected]
+    filtered = store.jobs(sort="newest", limit=1, connection=connection,
+                          row_filter=lambda rows: (row for row in rows if row["id"] != newest))
+    assert [job["id"] for job in filtered] == [oldest]
 
 
 class JobSortingApiTests(unittest.TestCase):
@@ -313,10 +388,11 @@ class JobSortingApiTests(unittest.TestCase):
         self.assertEqual(len(checked), 40)
         self.assertEqual(checked, [row["id"] for row in page])
 
-    def test_newest_uses_first_seen_for_unparseable_posted_time_and_places_unknown_last(self):
+    def test_newest_uses_first_seen_when_no_posted_time_claim_was_supplied(self):
         fallback_id, unknown_id = self.job_ids
         self._set_attributes({
-            fallback_id: {"reported_posted_at": "not-a-date", "first_seen_at": "2026-10-05T12:00:00Z"},
+            fallback_id: {"reported_posted_at": None, "reported_posted_at_raw": None,
+                          "first_seen_at": "2026-10-05T12:00:00Z"},
             unknown_id: {"reported_posted_at": "also-not-a-date", "first_seen_at": "not-a-date"},
         })
         with TestClient(self.app) as client:

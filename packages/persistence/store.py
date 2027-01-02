@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
+from heapq import merge
+from itertools import groupby
 import json
+import sqlite3
 import sys
 from uuid import uuid4
 
 from sqlalchemy import (
-    JSON, DateTime, Numeric, String, Text, and_, case, cast, create_engine, event, func, literal, literal_column, or_,
-    select, text, update,
+    JSON, BigInteger, DateTime, Numeric, String, Text, and_, case, cast, create_engine, event, extract, func, literal,
+    literal_column, or_, select, text, update,
 )
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -46,6 +49,79 @@ def now():
 
 def identity(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _effective_job_microseconds(attributes):
+    timestamp = effective_job_timestamp({"attributes": attributes})
+    if timestamp is None:
+        return None
+    elapsed = timestamp - _UTC_EPOCH
+    return (elapsed.days * 86400 + elapsed.seconds) * 1_000_000 + elapsed.microseconds
+
+
+def _sqlite_job_microseconds(attributes_json):
+    return _effective_job_microseconds(json.loads(attributes_json) if attributes_json is not None else None)
+
+
+def _postgres_newest_statement(statement):
+    attributes = m.jobs.c.attributes
+    reported = func.nullif(attributes["reported_posted_at"].as_string(), "")
+    raw = func.nullif(attributes["reported_posted_at_raw"].as_string(), "")
+    first_seen = func.nullif(attributes["first_seen_at"].as_string(), "")
+    claim = case((reported.is_not(None), reported), (raw.is_(None), first_seen))
+    # Only the UTC subset that both parsers interpret identically is safe to
+    # rank in SQL. In particular PostgreSQL normalizes 24:00 and rounds excess
+    # fractional digits, whereas the effective timestamp parser does neither.
+    normalized = claim.op("~")(
+        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+        r"(\.[0-9]{1,6})?(Z|\+00:00)$"
+    ) & func.pg_input_is_valid(claim, "timestamp with time zone")
+    legacy = (claim.is_not(None) & ~func.coalesce(normalized, False)).label("newest_legacy")
+    microseconds = case((normalized, cast(
+        extract("epoch", cast(claim, DateTime(timezone=True))) * 1_000_000, BigInteger,
+    ))).label("newest_microseconds")
+    return statement.add_columns(legacy, microseconds).order_by(
+        legacy.desc(), microseconds.desc().nulls_last(), m.jobs.c.id.collate("C"),
+    )
+
+
+def _postgres_newest_rows(mappings):
+    def normalized_rows(rows):
+        for mapping in rows:
+            row = dict(mapping)
+            row.pop("newest_legacy")
+            yield row.pop("newest_microseconds"), row
+
+    groups = groupby(mappings, key=lambda row: row["newest_legacy"])
+    first = next(groups, None)
+    if first is None:
+        return
+    is_legacy, rows = first
+    if not is_legacy:
+        yield from (row for _, row in normalized_rows(rows))
+        return
+
+    # Older values need the same parser as search. Spill only those rows into
+    # an automatically removed SQLite temporary database. The PostgreSQL cursor
+    # supplies both groups from one snapshot and streams the normalized tail.
+    with closing(sqlite3.connect("")) as ranked:
+        ranked.execute("PRAGMA temp_store=FILE")
+        ranked.execute("CREATE TABLE legacy (microseconds INTEGER, job_id TEXT, payload TEXT)")
+        ranked.executemany("INSERT INTO legacy VALUES (?, ?, ?)", (
+            (_effective_job_microseconds(row["attributes"]), row["id"], json.dumps(row))
+            for _, row in normalized_rows(rows)
+        ))
+        legacy_rows = ((timestamp, json.loads(payload)) for timestamp, payload in ranked.execute(
+            "SELECT microseconds, payload FROM legacy ORDER BY microseconds DESC, job_id"
+        ))
+        _, remaining = next(groups, (False, ()))
+        for _, row in merge(legacy_rows, normalized_rows(remaining), key=lambda item: (
+            item[0] is None, -(item[0] or 0), item[1]["id"],
+        )):
+            yield row
 
 
 def _finite_salary_amount(attributes, key, is_number, dialect):
@@ -94,8 +170,10 @@ class Store:
         self.database_bounds = install_database_bounds(self.engine)
         if sqlite:
             @event.listens_for(self.engine, "connect")
-            def foreign_keys(dbapi_connection, _):
+            def configure_sqlite(dbapi_connection, _):
                 dbapi_connection.execute("PRAGMA foreign_keys=ON")
+                dbapi_connection.create_function("effective_job_microseconds", 1, _sqlite_job_microseconds,
+                                                 deterministic=True)
 
     @contextmanager
     def read_snapshot(self):
@@ -1523,42 +1601,11 @@ class Store:
                     case((company_name == "", 1), else_=0), func.lower(company_name), m.jobs.c.id
                 )
             elif sort == "newest":
-                attributes = m.jobs.c.attributes
-                reported = attributes["reported_posted_at"].as_string()
-                first_seen = attributes["first_seen_at"].as_string()
                 if self.engine.dialect.name == "postgresql":
-                    iso = reported.op("~")(
-                        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$")
-                    valid = and_(iso, func.pg_input_is_valid(reported, "timestamp with time zone"))
-                    reported_time = case((valid, cast(reported, DateTime(timezone=True))), else_=None)
-                    seen_iso = first_seen.op("~")(
-                        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$")
-                    seen_valid = and_(seen_iso, func.pg_input_is_valid(first_seen, "timestamp with time zone"))
-                    seen_time = case((seen_valid, cast(first_seen, DateTime(timezone=True))), else_=None)
+                    statement = _postgres_newest_statement(statement)
                 else:
-                    reported_time = func.datetime(reported, "+0 days")
-                    first_time = func.datetime(first_seen, "+0 days")
-                    reported_iso = reported.op("GLOB")(
-                        "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*")
-                    seen_iso = first_seen.op("GLOB")(
-                        "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*")
-                    reported_time = case((and_(reported_iso, reported_time.is_not(None)), reported_time), else_=None)
-                    seen_time = case((and_(seen_iso, first_time.is_not(None)), first_time), else_=None)
-                effective_time = case(
-                    (and_(reported.is_not(None), reported != ""), reported_time), else_=seen_time)
-                statement = statement.order_by(effective_time.is_(None), effective_time.desc(), m.jobs.c.id)
-
-                rows = (canonical_job_view(dict(row)) for row in
-                        connection.execute(statement.execution_options(yield_per=100)).mappings())
-                ordered_rows = self._select_job_rows(
-                    connection, rows, application_capability,
-                    None if limit is None else offset + limit, search_criteria, row_filter,
-                    scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
-                    search_at=search_at, application_registry=application_registry,
-                )
-                page = ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
-                self._attach_posting_counts(connection, page)
-                return page
+                    effective_time = func.effective_job_microseconds(m.jobs.c.attributes)
+                    statement = statement.order_by(effective_time.desc().nulls_last(), m.jobs.c.id)
             elif sort in {"salary_high", "salary_low"}:
                 attributes = m.jobs.c.attributes
                 currency_is_usd = attributes["salary_currency"].as_string() == "USD"
@@ -1601,18 +1648,23 @@ class Store:
                     sortable_salary.desc().nulls_last() if sort == "salary_high" else sortable_salary.asc().nulls_last(),
                     id_tie_breaker,
                 )
-            if application_capability is not None or search_criteria is not None or row_filter is not None:
+            postgres_newest = sort == "newest" and self.engine.dialect.name == "postgresql"
+            if (postgres_newest or application_capability is not None
+                    or search_criteria is not None or row_filter is not None):
                 # The filter can stop before exhausting the SQL iterator. Close
                 # its cursor deterministically rather than retaining a read
                 # transaction/file handle until generator garbage collection.
                 selected_limit = None if limit is None else offset + limit
                 with connection.execute(statement.execution_options(yield_per=100)) as result:
-                    rows = (canonical_job_view(dict(row)) for row in result.mappings())
-                    selected = self._select_job_rows(
-                        connection, rows, application_capability, selected_limit, search_criteria, row_filter,
-                        scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
-                        search_at=search_at, application_registry=application_registry,
-                    )
+                    mappings = result.mappings()
+                    ordered = closing(_postgres_newest_rows(mappings)) if postgres_newest else nullcontext(mappings)
+                    with ordered as ordered_rows:
+                        rows = (canonical_job_view(dict(row)) for row in ordered_rows)
+                        selected = self._select_job_rows(
+                            connection, rows, application_capability, selected_limit, search_criteria, row_filter,
+                            scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
+                            search_at=search_at, application_registry=application_registry,
+                        )
                 page = selected[offset:] if limit is None else selected[offset:offset + limit]
                 self._attach_posting_counts(connection, page)
                 return page
