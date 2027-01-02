@@ -109,26 +109,16 @@ class _DeclareNewestCursor(Executable, ClauseElement):
 @compiles(_DeclareNewestCursor, "postgresql")
 def _compile_newest_cursor(command, compiler, **kwargs):
     query = compiler.process(command.statement, **kwargs)
-    return f"DECLARE {command.name} SCROLL CURSOR FOR {query}"
+    return f"DECLARE {command.name} SCROLL CURSOR WITH HOLD FOR {query}"
 
 
 @contextmanager
 def _postgres_newest_source(connection, payload_statement):
     ranked_statement = _postgres_newest_statement(payload_statement)
-    if connection.get_isolation_level() in {"REPEATABLE READ", "SERIALIZABLE"}:
-        def load_legacy(keys):
-            job_ids = [job_id for _, job_id, _ in keys]
-            with connection.execute(payload_statement.where(m.jobs.c.id.in_(job_ids))) as result:
-                return {row["id"]: row for row in result.mappings()}
-
-        with connection.execute(ranked_statement.execution_options(yield_per=_NEWEST_BATCH_SIZE)) as result:
-            with closing(_postgres_newest_rows(result.mappings(), load_legacy)) as rows:
-                yield rows
-        return
-
-    # A caller may already be in a READ COMMITTED transaction, including with
-    # uncommitted writes. Refetch from its original portal's snapshot in that
-    # case. SQLite rowids are the positions in the portal's leading legacy group.
+    # PostgreSQL cursors are insensitive, so hydration from this portal keeps
+    # rows at their ranked version even after a caller's same-transaction write
+    # under any isolation level. WITH HOLD also keeps the cursor valid across
+    # autocommit statements, where DECLARE would otherwise lack a transaction.
     name = f"newest_{uuid4().hex}"
     connection.execute(_DeclareNewestCursor(name, ranked_statement))
     position = 0
@@ -145,6 +135,7 @@ def _postgres_newest_source(connection, payload_statement):
 
     def load_legacy(keys):
         rows = {}
+        # SQLite rowids are positions in the portal's leading legacy group.
         for _, job_id, row_position in keys:
             with connection.exec_driver_sql(f"FETCH ABSOLUTE {row_position} FROM {name}") as result:
                 rows[job_id] = result.mappings().one()

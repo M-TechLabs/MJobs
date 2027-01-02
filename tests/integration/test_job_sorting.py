@@ -24,6 +24,7 @@ from tests.integration.test_spine import PROFILE
 def newest_store(request):
     url = "sqlite://"
     postgres = request.param != "sqlite"
+    autocommit = request.param == "postgresql-autocommit"
     if postgres:
         postgres_url = os.environ.get("MJOBS_TEST_POSTGRES_URL")
         if not postgres_url:
@@ -32,8 +33,20 @@ def newest_store(request):
     store = Store(url)
     try:
         with store.engine.connect() as connection:
-            if request.param == "postgresql-repeatable-read":
-                connection.execution_options(isolation_level="REPEATABLE READ")
+            if autocommit:
+                connection = connection.execution_options(isolation_level="AUTOCOMMIT")
+            elif request.param == "postgresql-repeatable-read":
+                connection = connection.execution_options(isolation_level="REPEATABLE READ")
+            if autocommit:
+                schema = "newest_" + uuid4().hex
+                connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                connection.exec_driver_sql(f'SET search_path TO "{schema}"')
+                m.metadata.create_all(connection)
+                try:
+                    yield store, connection
+                finally:
+                    connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+                return
             with connection.begin() as transaction:
                 if postgres:
                     schema = "newest_" + uuid4().hex
@@ -102,7 +115,8 @@ def _insert_newest_jobs(connection, jobs):
         ))
 
 
-@pytest.mark.parametrize("newest_store", ["postgresql", "postgresql-repeatable-read"], indirect=True)
+@pytest.mark.parametrize("newest_store", ["postgresql", "postgresql-repeatable-read", "postgresql-autocommit"],
+                         indirect=True)
 def test_postgres_newest_spills_only_sort_keys_and_reloads_applicant_fields(newest_store, monkeypatch):
     store, connection = newest_store
     legacy_jobs = [(f"legacy-{index:03d}", {"reported_posted_at": "2026-10-06"}) for index in range(101)]
@@ -132,12 +146,12 @@ def test_postgres_newest_spills_only_sort_keys_and_reloads_applicant_fields(newe
 
     spill.executemany.side_effect = capture_insert
     monkeypatch.setattr(sqlite3, "connect", lambda *_: spill)
-    read_committed = connection.get_isolation_level() == "READ COMMITTED"
 
     def visible(rows):
         for row in rows:
-            if read_committed and row["id"] == "legacy-099":
-                # A new READ COMMITTED statement would see this later write.
+            if row["id"] == "legacy-099":
+                # A fresh payload SELECT would see this later write, either as
+                # a new statement snapshot or as the transaction's own write.
                 connection.execute(update(m.matches).where(m.matches.c.job_id == job_id)
                                    .values(components={"later-write": 20}))
             if row["id"] != "legacy-000":
@@ -156,6 +170,19 @@ def test_postgres_newest_spills_only_sort_keys_and_reloads_applicant_fields(newe
     assert len(spilled) == len(legacy_jobs)
     assert all(isinstance(timestamp, int) and key == expected
                for (timestamp, key), (expected, _) in zip(spilled, legacy_jobs))
+
+
+@pytest.mark.parametrize("newest_store", ["postgresql-autocommit"], indirect=True)
+def test_postgres_newest_lists_with_autocommit_connection(newest_store):
+    store, connection = newest_store
+    _insert_newest_jobs(connection, [
+        ("older", {"reported_posted_at": "2026-10-05"}),
+        ("newer", {"reported_posted_at": "2026-10-06T00:00:00Z"}),
+    ])
+
+    page = store.jobs(sort="newest", limit=1, offset=1, connection=connection)
+
+    assert [row["id"] for row in page] == ["older"]
 
 
 class JobSortingApiTests(unittest.TestCase):
