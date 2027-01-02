@@ -74,7 +74,14 @@ _CSS_NUMBER_TOKEN = re.compile(
     r"[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:e[+-]?[0-9]+)?([a-z%]*)", re.I | re.ASCII,
 )
 _CSS_MATH_FUNCTIONS = ("calc(", "min(", "max(", "clamp(")
-_CSS_VAR_REFERENCE = re.compile(r"(?<![\w-])var\(\s*--[^\s(),]+\s*[,)]")
+_CSS_MATH_CONSTANTS = {
+    "e": math.e,
+    "pi": math.pi,
+    "infinity": math.inf,
+    "nan": math.nan,
+}
+_CSS_WHITESPACE = " \t\n\r\f"
+_CSS_WHITESPACE_SPLIT = re.compile(r"[ \t\n\r\f]+")
 _CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
@@ -225,13 +232,218 @@ def _expand_white_space(value):
     return None
 
 
+def _css_whitespace_tokens(value):
+    stripped = value.strip(_CSS_WHITESPACE)
+    if not stripped:
+        return []
+    return _CSS_WHITESPACE_SPLIT.split(stripped)
+
+
+def _normalize_css_whitespace(value):
+    return " ".join(_css_whitespace_tokens(value))
+
+
+def _is_css_ident_char(character):
+    return (
+        "a" <= character <= "z"
+        or "A" <= character <= "Z"
+        or "0" <= character <= "9"
+        or character in "_-"
+        or ord(character) >= 0x80
+    )
+
+
+def _skip_css_whitespace(value, index):
+    length = len(value)
+    while index < length and value[index] in _CSS_WHITESPACE:
+        index += 1
+    return index
+
+
+def _skip_css_string(value, index):
+    quote = value[index]
+    index += 1
+    length = len(value)
+    while index < length:
+        character = value[index]
+        if character == "\\":
+            index += 1
+            if index >= length:
+                return None
+            if (
+                value[index] == "\r"
+                and index + 1 < length
+                and value[index + 1] == "\n"
+            ):
+                index += 2
+            else:
+                index += 1
+            continue
+        if character == quote:
+            return index + 1
+        if character in "\n\r\f":
+            return None
+        index += 1
+    return None
+
+
+def _skip_css_escape(value, index):
+    index += 1
+    length = len(value)
+    if index >= length:
+        return None
+    character = value[index]
+    if character in "\n\r\f":
+        if character == "\r" and index + 1 < length and value[index + 1] == "\n":
+            return index + 2
+        return index + 1
+    if character in _CSS_HEX_DIGITS:
+        count = 0
+        while index < length and count < 6 and value[index] in _CSS_HEX_DIGITS:
+            index += 1
+            count += 1
+        if index < length and value[index] in _CSS_WHITESPACE:
+            if value[index] == "\r" and index + 1 < length and value[index + 1] == "\n":
+                return index + 2
+            return index + 1
+        return index
+    return index + 1
+
+
+def _parse_css_var_function(value, index):
+    length = len(value)
+    position = _skip_css_whitespace(value, index + 4)
+    if not value.startswith("--", position):
+        return None
+    position += 2
+    name_characters = 0
+    while position < length:
+        character = value[position]
+        if character == "\\":
+            next_position = _skip_css_escape(value, position)
+            if next_position is None:
+                return None
+            position = next_position
+            name_characters += 1
+            continue
+        if _is_css_ident_char(character):
+            position += 1
+            name_characters += 1
+            continue
+        break
+    if not name_characters:
+        return None
+    position = _skip_css_whitespace(value, position)
+    if position >= length:
+        return None
+    if value[position] == ")":
+        return position + 1
+    if value[position] != ",":
+        return None
+    position += 1
+    fallback_start = position
+    depth = 1
+    while position < length:
+        character = value[position]
+        if character in {"'", '"'}:
+            next_position = _skip_css_string(value, position)
+            if next_position is None:
+                return None
+            position = next_position
+            continue
+        if character == "\\":
+            next_position = _skip_css_escape(value, position)
+            if next_position is None:
+                return None
+            position = next_position
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                fallback = value[fallback_start:position]
+                if _css_var_spans(fallback) is None:
+                    return None
+                return position + 1
+        position += 1
+    return None
+
+
+def _css_var_spans(value):
+    """Return valid top-level var() spans, [] when none, or None if malformed."""
+    spans = []
+    stack = []
+    index = 0
+    length = len(value)
+    closing = {")": "(", "]": "[", "}": "{"}
+    while index < length:
+        character = value[index]
+        if character in {"'", '"'}:
+            next_index = _skip_css_string(value, index)
+            if next_index is None:
+                return None
+            index = next_index
+            continue
+        if character == "\\":
+            next_index = _skip_css_escape(value, index)
+            if next_index is None:
+                return None
+            index = next_index
+            continue
+        if (
+            value[index:index + 3].casefold() == "var"
+            and index + 3 < length
+            and value[index + 3] == "("
+            and (
+                index == 0
+                or not (
+                    _is_css_ident_char(value[index - 1])
+                    or value[index - 1] == "\\"
+                )
+            )
+        ):
+            next_index = _parse_css_var_function(value, index)
+            if next_index is None:
+                return None
+            spans.append((index, next_index))
+            index = next_index
+            continue
+        if character in "([{":
+            stack.append(character)
+        elif character in ")]}":
+            if not stack or stack[-1] != closing[character]:
+                return None
+            stack.pop()
+        index += 1
+    if stack:
+        return None
+    return spans
+
+
+def _substitute_css_vars(value, placeholder):
+    spans = _css_var_spans(value)
+    if spans is None:
+        return "invalid", value
+    if not spans:
+        return "none", value
+    pieces = []
+    last = 0
+    for start, end in spans:
+        pieces.append(value[last:start])
+        pieces.append(placeholder)
+        last = end
+    pieces.append(value[last:])
+    return "valid", "".join(pieces)
+
+
 def _valid_alignment(value, *, inline_axis, self_alignment):
     if value in {"normal", "stretch", "baseline", "first baseline", "last baseline"}:
         return True
     if self_alignment and value == "auto":
         return True
     if inline_axis and not self_alignment:
-        parts = value.split()
+        parts = _css_whitespace_tokens(value)
         if value == "legacy" or (
             len(parts) == 2 and "legacy" in parts and bool({"left", "right", "center"}.intersection(parts))
         ):
@@ -247,9 +459,12 @@ def _valid_alignment(value, *, inline_axis, self_alignment):
 
 
 def _place_inline_alignment(value, *, self_alignment):
-    tokens = value.split()
+    value = _normalize_css_whitespace(value)
     if value in _CSS_WIDE_KEYWORDS:
         return value
+    tokens = _css_whitespace_tokens(value)
+    if not tokens:
+        return None
     # Each axis accepts one or two tokens, such as "start" or "safe start".
     for length in (2, 1):
         block = " ".join(tokens[:length])
@@ -261,17 +476,34 @@ def _place_inline_alignment(value, *, self_alignment):
     return None
 
 
+def _grid_order_kind(value):
+    if re.fullmatch(r"[+-]?[0-9]+", value):
+        return "zero" if not value.lstrip("+-0") else "nonzero"
+    if value.startswith(_CSS_MATH_FUNCTIONS):
+        if _evaluate_css_math(value, type_only=True) != 0:
+            return None
+        size = _evaluate_css_math(value)
+        if size is None or size[1] != "":
+            return "uncertain"
+        if -0.5 <= size[0] < 0.5:
+            return "zero"
+        return "nonzero"
+    return None
+
+
 def _grid_order(value):
     if value in _CSS_WIDE_KEYWORDS:
         return value
-    if re.fullmatch(r"[+-]?[0-9]+", value):
-        return value if value.lstrip("+-0") else "0"
-    if _CSS_VAR_REFERENCE.search(value) and _split_css_arguments(value) is not None:
-        return value  # Substitution can change placement, so leave it uncertain.
-    if value.startswith(_CSS_MATH_FUNCTIONS) and _evaluate_css_math(value, type_only=True) == 0:
-        size = _evaluate_css_math(value)
-        if size is not None and size[1] == "" and -0.5 <= size[0] < 0.5:
-            return "0"
+    status, substituted = _substitute_css_vars(value, "1")
+    if status == "invalid":
+        return None
+    if status == "valid":
+        # Substitution can change placement, so retain the tokens conservatively.
+        return value if _grid_order_kind(substituted) is not None else None
+    kind = _grid_order_kind(value)
+    if kind == "zero":
+        return "0"
+    if kind in {"nonzero", "uncertain"}:
         return value
     return None
 
@@ -555,9 +787,18 @@ def _cascade_states(style, *, entries=None):
                 assign(property_name, value, important, order)
         elif property_name in {"place-items", "place-self"}:
             self_alignment = property_name == "place-self"
+            target = "justify-self" if self_alignment else "justify-items"
+            status, substituted = _substitute_css_vars(value, "center")
+            if status == "invalid":
+                continue
+            if status == "valid":
+                if _place_inline_alignment(substituted, self_alignment=self_alignment) is None:
+                    continue
+                assign(target, _normalize_css_whitespace(value), important, order)
+                continue
             inline = _place_inline_alignment(value, self_alignment=self_alignment)
             if inline is not None:
-                assign("justify-self" if self_alignment else "justify-items", inline, important, order)
+                assign(target, inline, important, order)
         elif property_name == "overflow":
             tokens = value.split()
             if len(tokens) == 1 and (
@@ -577,8 +818,16 @@ def _cascade_states(style, *, entries=None):
             if property_name == "min-width" and not _valid_min_width(value):
                 continue
             if property_name in {"justify-items", "justify-self"} and value not in _CSS_WIDE_KEYWORDS:
-                value = " ".join(value.split())
-                if not _valid_alignment(value, inline_axis=True, self_alignment=property_name == "justify-self"):
+                value = _normalize_css_whitespace(value)
+                status, substituted = _substitute_css_vars(value, "center")
+                if status == "invalid":
+                    continue
+                candidate = substituted if status == "valid" else value
+                if not _valid_alignment(
+                    candidate,
+                    inline_axis=True,
+                    self_alignment=property_name == "justify-self",
+                ):
                     continue
             assign(property_name, value, important, order)
         elif property_name == "order":
@@ -648,8 +897,21 @@ def _resolved_style(declared, parent_styles, block_level=False, grid_column_zero
                     resolves_to_zero = _is_zero_size(parent_styles.get("height"))
                 if resolves_to_zero:
                     value = "0"
+            if (
+                name == "min-width"
+                and grid_column_zero is True
+                and isinstance(value, str)
+                and value.startswith(_CSS_MATH_FUNCTIONS)
+            ):
+                resolved_minimum = _evaluate_css_math(value, percentage_basis=0.0)
+                if resolved_minimum is not None and math.isfinite(resolved_minimum[0]):
+                    number, unit = resolved_minimum
+                    if number <= 0:
+                        value = "0"
+                    elif unit and unit != "%":
+                        value = f"{number}{unit}"
         elif name == "justify-items" and (raw is None or raw == "legacy" or raw in _CSS_WIDE_KEYWORDS - {"inherit"}):
-            value = parent_value if "legacy" in parent_value.split() else initial
+            value = parent_value if "legacy" in _css_whitespace_tokens(parent_value) else initial
         elif name in _INHERITED_STYLE_PROPERTIES:
             if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
                 value = parent_value
@@ -684,11 +946,15 @@ _GRID_ITEM_PLACEMENT = {
 }
 
 
-def _minimum_width_allows_zero(styles):
+def _minimum_width_allows_zero(styles, percentage_basis=None):
     minimum = styles.get("min-width", "auto")
     if minimum in {"auto", "initial", "unset", "revert", "revert-layer"}:
         return True
-    math_value = _evaluate_css_math(minimum) if minimum.startswith(_CSS_MATH_FUNCTIONS) else None
+    math_value = (
+        _evaluate_css_math(minimum, percentage_basis=percentage_basis)
+        if minimum.startswith(_CSS_MATH_FUNCTIONS)
+        else None
+    )
     if math_value is not None:
         return math.isfinite(math_value[0]) and max(0.0, math_value[0]) == 0
     size = _css_length(minimum)
@@ -700,12 +966,22 @@ def _valid_min_width(value):
         "auto", "min-content", "max-content", "fit-content", "stretch",
     }:
         return True
+    status, substituted = _substitute_css_vars(value, "0px")
+    if status == "invalid":
+        return False
+    if status == "valid":
+        value = substituted
     if value.startswith("fit-content(") and value.endswith(")"):
         return _valid_length_percentage(value[len("fit-content("):-1].strip())
     return _valid_length_percentage(value)
 
 
 def _valid_length_percentage(value):
+    status, substituted = _substitute_css_vars(value, "0px")
+    if status == "invalid":
+        return False
+    if status == "valid":
+        value = substituted
     if value.startswith(_CSS_MATH_FUNCTIONS):
         return _evaluate_css_math(value, type_only=True) == 1
     if not _CSS_NUMBER_TOKEN.fullmatch(value):
@@ -977,7 +1253,7 @@ def _math_function(name, args):
     return None
 
 
-def _evaluate_css_math(value, *, type_only=False):
+def _evaluate_css_math(value, *, type_only=False, percentage_basis=None):
     """Evaluate supported math, or return its length exponent without resolving units."""
     if len(value) > 400:
         return None
@@ -1053,6 +1329,8 @@ def _evaluate_css_math(value, *, type_only=False):
                 # In a length-percentage context, percentages have length type.
                 return (1 if unit in _GRID_LENGTH_UNITS else None), match.end()
             number = float(match.group(0)[:len(match.group(0)) - len(match.group(1))])
+            if unit == "%" and percentage_basis is not None:
+                return (percentage_basis * number / 100.0, "px"), match.end()
             return (number, unit), match.end()
         if character.isalpha():
             start = index
@@ -1060,6 +1338,10 @@ def _evaluate_css_math(value, *, type_only=False):
                 index += 1
             name = value[start:index].casefold()
             if index >= length or value[index] != "(":
+                if name in _CSS_MATH_CONSTANTS:
+                    if type_only:
+                        return 0, index
+                    return (_CSS_MATH_CONSTANTS[name], ""), index
                 return None, index
             index += 1
             args = []

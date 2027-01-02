@@ -984,6 +984,70 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                 )
                 self.assertEqual(result, "")
 
+    def test_structured_text_tokenizes_grid_alignment_with_css_whitespace(self):
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:0px'>"
+            "<span style='overflow:hidden; justify-self:stretch; "
+            "place-self:auto\u00a0start'>First</span></div>"
+        )
+        self.assertEqual(result, "")
+
+    def test_structured_text_keeps_grid_label_for_unresolved_inline_alignment(self):
+        for declaration in (
+            "--a:start; justify-self:var(--a)",
+            "--a:start; place-self:var(--a)",
+        ):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+                )
+                self.assertEqual(result, "First")
+
+    def test_structured_text_skips_grid_placement_for_unresolved_valid_order(self):
+        for order in ("order:calc(pi)", '--rank:1; order:var(--rank, ")")'):
+            with self.subTest(order=order):
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    "grid-template-columns:minmax(0px, 1fr) 120px'>"
+                    f"<span style='overflow:hidden; {order}'>First</span>"
+                    "<span>Second</span></div>"
+                )
+                self.assertEqual(result, "FirstSecond")
+
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:0px'>"
+            "<span style='overflow:hidden; order:0; "
+            "order:var(--this+is-not-a-property)'>First</span></div>"
+        )
+        self.assertEqual(result, "")
+
+    def test_structured_text_retains_label_for_valid_unresolved_minimum_width(self):
+        for declaration in (
+            "min-width:calc(pi * 20px)",
+            "--m:20px; min-width:var(--m)",
+        ):
+            with self.subTest(declaration=declaration):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; {declaration}'>First</span></div>"
+                )
+                self.assertEqual(result, "First")
+
+    def test_structured_text_uses_zero_track_as_minimum_width_percentage_basis(self):
+        for minimum in (
+            "min(50%, 20px)",
+            "clamp(0px, 50%, 20px)",
+            "max(0px, -10%)",
+            "calc(50% - 10px)",
+        ):
+            with self.subTest(minimum=minimum):
+                result = structured_text(
+                    "<div style='display:grid; width:0; grid-template-columns:0px'>"
+                    f"<span style='overflow:hidden; min-width:{minimum}'>First</span></div>"
+                )
+                self.assertEqual(result, "")
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
