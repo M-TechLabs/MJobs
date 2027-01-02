@@ -37,9 +37,10 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
 
     def execute(self, operation_id):
         from workers.tasks import execute_operation
+        database_url = f"sqlite:///{(self.root / 'supporting-docs.db').as_posix()}"
         with patch.dict("os.environ", {
             "MJOBS_OPERATION_MODE": "FIXTURE",
-            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_DATABASE_URL": database_url,
             "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
             "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
             "MJOBS_OUTPUT_DIR": str(self.root),
