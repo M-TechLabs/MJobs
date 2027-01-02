@@ -11,6 +11,7 @@ from docx import Document
 import httpx
 from pypdf import PdfReader
 
+from cli.synthetic_approvals import review_synthetic_application
 from tests.integration.test_spine import PROFILE
 
 DOCUMENT_KINDS = ("cover-letter", "resume")
@@ -100,19 +101,20 @@ def run(api_url, evidence_path=None):
             response.raise_for_status()
             return response.json()
 
-        def wait_terminal(operation_id, *, expected_states=("COMPLETED",)):
+        def settle(operation_id):
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
                 operation = call("GET", "/operations/" + operation_id)
                 if operation["state"] in ("COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED"):
-                    if operation["state"] not in expected_states:
-                        raise RuntimeError("Operation failed: " + str(operation["error"]))
                     return operation
                 time.sleep(0.5)
             raise TimeoutError("Mock operation exceeded bounded completion window")
 
         def wait(operation_id):
-            return wait_terminal(operation_id, expected_states=("COMPLETED",))
+            operation = settle(operation_id)
+            if operation["state"] != "COMPLETED":
+                raise RuntimeError("Operation failed: " + str(operation["error"]))
+            return operation
 
         health = call("GET", "/health")
         if health.get("external_submission_enabled") is not False or health.get("mode") not in ("MOCK", "LOCAL_FIRST"):
@@ -157,29 +159,15 @@ def run(api_url, evidence_path=None):
             "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run",
             json={"submit": False, "request_id": "review-preflight-" + uuid4().hex[:8]},
         )
-        wait_terminal(preflight_run["operation_id"], expected_states=("BLOCKED",))
+        settle(preflight_run["operation_id"])
         blocked = call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])
         preflight = blocked.get("question_preflight") or {}
         if (blocked.get("state") != "REVIEW_REQUIRED"
                 or preflight.get("reason") != "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED"
                 or not preflight.get("metadata_fingerprint")):
             raise RuntimeError("Expected unreviewed saved answers to require per-application review")
-        form_fingerprint = preflight["metadata_fingerprint"]
-        for question_id, label in (
-            ("country", "Country"),
-            ("remote", "Remote role"),
-            ("fixture_question", "Approved fixture answer"),
-        ):
-            call(
-                "POST",
-                "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/answers/review",
-                json={
-                    "question_id": question_id,
-                    "question": label,
-                    "answer_id": question_id,
-                    "form_fingerprint": form_fingerprint,
-                },
-            )
+        reviewed_questions = review_synthetic_application(
+            call, settle, profile["id"], application["id"])
         request = call("POST", "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run", json={"submit": True})
         wait(request["operation_id"])
         confirmed = call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])
@@ -199,7 +187,7 @@ def run(api_url, evidence_path=None):
             "preparation_operation": {
                 key: preparation_operation.get(key)
                 for key in ("id", "kind", "state", "attempt_count", "started_at", "completed_at")},
-            "documents": document_summaries,
+            "documents": document_summaries, "reviewed_questions": reviewed_questions,
             "confirmation": confirmed["confirmation"], "trace": confirmed["trace"], "external_submission_enabled": False}
         if evidence_path:
             target = Path(evidence_path)

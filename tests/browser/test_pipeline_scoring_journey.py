@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness
@@ -156,6 +157,8 @@ class PipelineScoringJourneyTests(MockRunBrowserHarness):
             self.assertTrue(download.ok)
             saved_document = next(doc for doc in docs if doc["id"] == document["id"])
             self.assertIn(hashlib.sha256(download.body()).hexdigest(), saved_document["sha256"].values())
+        # The user reviews the saved answers for this new application.
+        record_approvals(self.store, "fixture", self.app_id)
         # The dry-run is allowed only after exact mock ATS answers have an
         # application-scoped review, matching the test's reviewed claim.
         record_mock_slot_reviews(self.store, self.app_id, self.fixture)

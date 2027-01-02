@@ -41,7 +41,7 @@ const savedCandidate = (question: string): ApplicationAnswerMatchCandidate => ({
   source: 'Synthetic approved professional answer',
   confidence: 98,
   verified: true,
-  user_approved: true,
+  user_approved: true,approved:true,
   method: 'FUZZY',
   score: 0.9,
   explanation: 'Synthetic high-confidence saved-question match.',
@@ -140,7 +140,7 @@ const privateQuestions = [
 ];
 
 describe('saved answer prompt boundaries', () => {
-  it.each(professionalQuestions)('preserves a professional saved question across all three gates: %s', async question => {
+  it.each(professionalQuestions)('keeps a safe professional saved question as a review-required suggestion: %s', async question => {
     const scope = { ...ordinaryScope, question: question.replace(/medical software/gi, 'clinical software') };
     const candidate = savedCandidate(question);
     const response = responseFor(scope, [candidate]);
@@ -149,7 +149,9 @@ describe('saved answer prompt boundaries', () => {
     const result = await matchApplicationAnswers(scope, () => scope, fetcher);
     expect(result.candidates).toEqual([candidate]);
     expect(selectApplicationAnswerSuggestion(candidate, response.scope, scope))
-      .toMatchObject({ ok: true, draft: { saved_question: question, text: candidate.text, reviewed: false } });
+      .toMatchObject({ ok: true, draft: {
+        saved_question: question, text: candidate.text, reviewed: false, review_required: true,
+      } });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ question: scope.question }) });
 
@@ -163,6 +165,7 @@ describe('saved answer prompt boundaries', () => {
       .filter(button => button.props['aria-label']?.startsWith('Select answer as draft:'));
     expect(markup).toContain(question);
     expect(markup).toContain(candidate.text);
+    expect(markup).toContain('Review required for this application');
     expect(buttons).toHaveLength(1);
     expect(buttons[0].props.disabled).toBe(false);
     expect(onSelectDraft).not.toHaveBeenCalled();
@@ -205,7 +208,7 @@ describe('saved answer prompt boundaries', () => {
     expect(onSelectDraft).not.toHaveBeenCalled();
     buttons[0].props.onClick?.();
     expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      answer_id: safe.answer_id, saved_question: safe.question, reviewed: false,
+      answer_id: safe.answer_id, saved_question: safe.question, reviewed: false, review_required: true,
     }));
   });
 

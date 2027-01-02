@@ -27,6 +27,8 @@ from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
+from tests.answer_approval_fixtures import record_approvals
+
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
@@ -71,6 +73,10 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
             profile['id'] = profile_id
             self.store.save_profile(profile)
             discover(self.store, self.origin, profile_id)
+            prepared_id = prepare(self.store, self.store.jobs(profile_id)[0]['id'],
+                                  profile_id, self.root)
+            record_approvals(self.store, profile["id"], prepared_id)
+            self.app_ids.append(prepared_id)
         # Verify once after all discovery: verification rewrites posting sources,
         # which a later discovery of the same fixture would reject.
         verify_discovered_jobs(self.store)

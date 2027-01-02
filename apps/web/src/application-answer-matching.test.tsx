@@ -43,7 +43,7 @@ const candidate: ApplicationAnswerMatchCandidate = {
   source: 'Reviewed profile answer',
   confidence: 94,
   verified: true,
-  user_approved: true,
+  user_approved: true,approved:true,
   method: 'CURATED_SEMANTIC',
   score: 0.95,
   explanation: 'Question wording matches the curated weekend availability paraphrase.',
@@ -83,7 +83,8 @@ describe('application answer matching picker', () => {
     expect(markup).toContain('<strong>Suggested answer:</strong>');
     expect(markup).toContain('<strong>Confidence:</strong> 94%');
     expect(markup).toContain(candidate.source);
-    expect(markup).toContain('Verified and approved for reuse');
+    expect(markup).toContain('Review required for this application');
+    expect(markup).not.toContain('You approved this exact answer for this question');
     expect(markup).toContain('Confidence:</strong> 94% (saved Answer Bank confidence)');
     expect(markup).toContain('Unreviewed draft');
     expect(markup).not.toContain('Export');
@@ -115,6 +116,7 @@ describe('application answer matching picker', () => {
       verified: true,
       user_approved: true,
       explanation: candidate.explanation,
+      review_required: true,
     });
   });
 
@@ -133,7 +135,7 @@ describe('application answer matching picker', () => {
       selectButton?.props.onClick?.();
       expect(onSelectDraft).not.toHaveBeenCalled();
     }
-    expect(candidate).toMatchObject({ verified: true, user_approved: true });
+    expect(candidate).toMatchObject({ verified: true, user_approved: true,approved:true });
     expect('reviewed' in candidate).toBe(false);
   });
 
@@ -247,6 +249,8 @@ describe('application answer matching picker', () => {
     'Which clinical software have you used at work?',
     'Which programming languages have you used?',
     'Which color palettes have you used for interface design?',
+    'Which tools do you use?',
+    'What is your preferred name?',
   ])('keeps an ordinary professional saved prompt visible and selectable: %s', question => {
     const ordinaryCandidate = { ...candidate, question };
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
@@ -268,4 +272,30 @@ describe('application answer matching picker', () => {
     }));
   });
 
+});
+
+describe('application answer review gate', () => {
+  it('keeps every candidate review-required and selectable as an unreviewed draft', () => {
+    const scope = {profileId: 'p', applicationId: 'a', question: 'Which tools do you use?'};
+    const onSelectDraft = vi.fn();
+    const props = {
+      ...scope,
+      response: {scope, profile_id: 'p', application_id: 'a', question: scope.question, candidates: [{
+        answer_id: 'saved', question: scope.question, text: 'Terraform', source: 'Synthetic',
+        confidence: 95, verified: true, user_approved: true, approved: false,
+        method: 'EXACT_NORMALIZATION' as const, score: 1, explanation: 'Identical.',
+      }]},
+      onFindMatches: () => {}, onSelectDraft,
+    };
+    const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
+    expect(markup).toContain('Review required for this application');
+    expect(markup).not.toContain('Approve this exact answer for this question');
+    const selectButton = findButtons(ApplicationAnswerMatching(props))
+      .find(button => button.props['aria-label'] === 'Select answer as draft: Terraform');
+    expect(selectButton?.props.disabled).toBe(false);
+    selectButton?.props.onClick?.();
+    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      reviewed: false, review_required: true,
+    }));
+  });
 });

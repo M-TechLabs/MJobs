@@ -20,6 +20,7 @@ from services.applications.preflight import (
     persist_preflight,
     questionnaire_fingerprint,
 )
+from tests.answer_approval_fixtures import approved_preflight
 from tests.answer_review_fixtures import build_preflight_reviews
 
 

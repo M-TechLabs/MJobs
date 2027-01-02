@@ -15,6 +15,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration.test_spine import PROFILE
 
 
@@ -89,6 +90,9 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
             first_application = prepare(store, first_job["id"], "fixture", root)
             second_application = prepare(store, second_job["id"], "fixture", root)
             other_application = prepare(store, first_job["id"], "other", root)
+            review_saved_answer(
+                store, "fixture", first_application,
+                "How many years of professional experience have you had?", "exact-experience")
             initial_fixture = store.profile("fixture")
             initial_other = store.profile("other")
             initial_documents = store.count("documents")

@@ -13,6 +13,7 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
@@ -37,6 +38,10 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+        app_id = prepare(self.store, job["id"], "fixture", self.root)
+        # The user reviews every reviewable saved answer on this exact form.
+        record_approvals(self.store, "fixture", app_id)
+        return app_id
         application_id = prepare(self.store, job["id"], "fixture", self.root)
         record_mock_slot_reviews(self.store, application_id, origin)
         return application_id
@@ -182,6 +187,8 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
             with patch.object(MockClient, "get", add_optional_sensitive_question), \
                     patch("services.applications.mock_adapter.sync_playwright") as browser:
+                # The user reviews the form that is served, including this question.
+                record_approvals(self.store, "fixture", app_id)
                 record_mock_slot_reviews(self.store, app_id, origin)
                 result = apply_mock(self.store, app_id, origin, self.root)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()

@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from packages.persistence.store import Store
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration import test_application_answer_matching_api as answer_fixture
 
 
@@ -12,6 +13,8 @@ def test_matching_profile_edit_and_reopen_rejects_previous_review():
     try:
         url = fixture._url()
         question = "Which IT service management tools have you used?"
+        review_saved_answer(fixture.store, "fixture", fixture.application_id,
+                            question, "semantic-itsm")
         before = fixture.client.post(url, json={"question": question})
         assert before.status_code == 200, before.text
         pending = before.json()["review_gate"]

@@ -15,6 +15,12 @@ from tests.integration import test_manual_auth_session as sessions
 from tests.integration.test_named_browser_profile import _close_manual_auth_fixture
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @contextmanager
 def controlled_manual_window(events, *, sign_in=False, profiles=None):
     """Substitute display/human actions, retaining real production browser IO."""

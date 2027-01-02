@@ -11,6 +11,7 @@ from apps.api.application_answer_matching import (
 )
 from services.answers.review import assess_answer_review
 from services.documents.tailor import target_fingerprint
+from tests.answer_approval_fixtures import reviews_for
 
 
 POLICY = {
@@ -97,7 +98,23 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
             "/profiles/profile-synthetic/applications/application-synthetic/"
             "answers/match"
         )
+        # Questions whose saved answers the user reviewed for this application.
+        self.reviewed_questions = ()
         self.patches = (
+            # The in-memory store has no database for approvals or reviews.
+            patch(
+                "apps.api.application_answer_matching.active_answer_approvals",
+                return_value=[],
+            ),
+            patch(
+                "apps.api.application_answer_matching.observed_form_answer_reviews",
+                side_effect=lambda store, profile, application: [
+                    review for question in self.reviewed_questions
+                    for review in reviews_for(
+                        profile["answers"], question,
+                        profile_id=profile["id"], application_id=application["id"])
+                ],
+            ),
             patch(
                 "apps.api.application_answer_matching.answer_service."
                 "get_answer_confidence_policy",
@@ -137,6 +154,7 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
                     "CURATED_SEMANTIC": self.answers[3],
                 }[expected_method]
                 self.store.answers = [deepcopy(selected)]
+                self.reviewed_questions = (question,)
                 response = self.client.post(self.url, json={"question": question})
                 self.assertEqual(response.status_code, 200, response.text)
                 body = response.json()
@@ -181,6 +199,7 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
         self.assertEqual(duplicate_review["matches"], [])
 
         self.store.answers = [approved_answer("stable", question)]
+        self.reviewed_questions = (question,)
         initial = self.client.post(self.url, json={"question": question})
         self.assertEqual(initial.status_code, 200, initial.text)
         fingerprint = initial.json()["review_gate"]["fingerprint"]

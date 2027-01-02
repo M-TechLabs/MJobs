@@ -31,13 +31,17 @@ from services.discovery.search_profiles import get_search_profile, save_search_p
 from services.documents.generate import prepare
 from services.discovery.matching import recalculate
 from tests.integration.test_spine import PROFILE
-
-
 KEYS = ("MJOBS_SUBMISSION_HOURLY_LIMIT", "MJOBS_SUBMISSION_DAILY_LIMIT",
         "MJOBS_SUBMISSION_COMPANY_LIMIT")
 SCORE_KEY = "MJOBS_SUBMISSION_MINIMUM_MATCH_SCORE"
 ROUTE_LIMIT_KEY = "MJOBS_SUBMISSION_MAX_APPLICATION_ROUTES_PER_CANONICAL_JOB"
 from tests.integration.verified_company_fixture import verify_discovered_jobs
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ConfiguredSubmissionLimitTests(unittest.TestCase):

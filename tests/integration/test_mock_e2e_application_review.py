@@ -67,24 +67,31 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
             for operation_id in queued:
                 execute_operation(operation_id)
 
+    def test_every_saved_answer_is_reviewed_for_this_application_before_submit(self):
+        evidence = mock_e2e.run(self.origin)
+        self.assertEqual(evidence["result"], "PASS")
+        self.assertEqual(evidence["reviewed_questions"], ["country", "fixture_question", "remote"])
+        self.assertEqual(evidence["confirmation"]["submission_count"], 1)
+        reviews = self.reviews()
+        self.assertEqual({row["application_id"] for row in reviews}, {evidence["application_id"]})
+        self.assertEqual({row["question_id"] for row in reviews},
+                         {"country", "fixture_question", "remote"})
+
+    def test_submit_without_a_review_stays_blocked(self):
+        with patch.object(mock_e2e, "review_synthetic_application", return_value=[]), \
+                self.assertRaisesRegex(RuntimeError, "Operation failed: REVIEW_REQUIRED"):
+            mock_e2e.run(self.origin)
+
     def reviews(self):
         with self.store.engine.connect() as connection:
             return connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.action == ACTION)).scalars().all()
 
-    def test_saved_answers_are_reviewed_for_this_application_before_submit(self):
-        evidence = mock_e2e.run(self.origin)
-        self.assertEqual(evidence["result"], "PASS")
-        reviews = self.reviews()
-        self.assertEqual({row["question_id"] for row in reviews},
-                         {"country", "fixture_question", "remote"})
-        self.assertEqual(len({row["application_id"] for row in reviews}), 1)
-
     def test_submit_without_a_recorded_review_stays_blocked(self):
         # The review endpoint answers normally but saves nothing.
-        with patch("services.applications.answer_review_gate.record_application_answer_review",
+        with patch("services.applications.answer_resume.record_application_answer_review",
                    return_value={}), \
-                self.assertRaisesRegex(RuntimeError, "Operation failed: REVIEW_REQUIRED"):
+                self.assertRaisesRegex(RuntimeError, "APPLICATION_ANSWER_REVIEW_REQUIRED"):
             mock_e2e.run(self.origin)
         self.assertEqual(self.reviews(), [])
         with self.store.engine.connect() as connection:

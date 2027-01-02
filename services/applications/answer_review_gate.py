@@ -455,3 +455,22 @@ def list_application_answer_reviews(store, profile_id, application_id, *,
         return load(connection)
     with store.engine.connect() as active:
         return load(active)
+
+
+def observed_form_answer_reviews(store, profile, application) -> list[dict]:
+    """Return current reviews bound to the latest observed form for this application."""
+    if not isinstance(profile, dict) or not isinstance(application, dict):
+        return []
+    from services.applications.preflight import latest_preflight
+
+    preflight = latest_preflight(store, application.get("id")) or {}
+    fingerprint = preflight.get("metadata_fingerprint")
+    if not isinstance(fingerprint, str):
+        return []
+    with store.engine.connect() as connection:
+        route = _current_route(connection, application)
+    return active_application_answer_reviews(
+        store, profile.get("id"), application.get("id"),
+        profile=profile, application=application, route=route,
+        form_fingerprint=fingerprint,
+    )

@@ -35,6 +35,9 @@ from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.operations import recover_expired
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import record_approvals
+
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
@@ -118,6 +121,7 @@ class ApplicationWorkerCrashTests(unittest.TestCase):
         verify_discovered_jobs(self.store)
         job = self.store.jobs(self.profile_id)[0]
         self.application_id = prepare(self.store, job["id"], self.profile_id, self.root)
+        record_approvals(self.store, self.profile_id, self.application_id)
         record_mock_slot_reviews(self.store, self.application_id, self.origin)
         self.worker_env = {
             key: os.environ[key]

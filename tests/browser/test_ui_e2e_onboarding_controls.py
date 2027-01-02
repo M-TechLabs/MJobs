@@ -138,7 +138,7 @@ class OnboardingBrowserControlTests(unittest.TestCase):
                 page.set_content("""
                   <fieldset role="group" aria-label="Question 1">
                     <div class="provenance" aria-label="Answer Bank confirmation for question 1">
-                      <label><input type="checkbox" aria-label="I confirm this answer is accurate and may be reused"></label>
+                      <label><input type="checkbox" aria-label="I confirm this answer is accurate and may be suggested for review"></label>
                     </div>
                   </fieldset>
                 """)

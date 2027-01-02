@@ -14,14 +14,34 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_dynamic_review
+from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.applications.preflight import build_preflight_result, persist_preflight
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.mock_dynamic_review import (
-    _fields, _normalize_shape_choice, _shape_authority, _shape_choice_details,
-    _shape_observations,
+    _fields as fields_with_reviews, _normalize_shape_choice, _shape_authority,
+    _shape_choice_details as details_with_reviews, _shape_observations,
 )
+from tests.answer_approval_fixtures import approvals_for, reviews_for
+
+
+def _reviews(profile, preflight):
+    """The user reviewed each seeded answer for every question on this form."""
+    mappings = preflight.get("mappings", []) if isinstance(preflight, dict) else []
+    questions = [*MOCK_ANSWER_SLOTS.items(), *(
+        (row.get("question_id"), row.get("question"))
+        for row in mappings if isinstance(row, dict))]
+    return [review for question_id, question in questions
+            for review in reviews_for(profile["answers"], question, question_id=question_id)]
+
+
+def _fields(profile, preflight, controls):
+    return fields_with_reviews(profile, preflight, controls, _reviews(profile, preflight))
+
+
+def _shape_choice_details(profile, preflight, controls):
+    return details_with_reviews(profile, preflight, controls, _reviews(profile, preflight))
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):
@@ -155,6 +175,31 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                   "options": [answers["role-one"]["text"]]}
         self.assertIsNone(_shape_choice_details(profile,
             {"mappings": [optional, repeat_one, reused]}, controls))
+
+    def test_optional_mapped_field_with_greatest_weakness_is_not_selectable(self):
+        profile = copy.deepcopy(PROFILE)
+        profile["answers"].append({
+            "id": "weakness", "question": "What is your greatest weakness?",
+            "text": "Oklahoma", "source": "fictional-test-profile",
+            "verified": True, "user_approved": True, "confidence": 100,
+        })
+        row = {**self.row, "question_id": "region", "question": "What is your greatest weakness?",
+               "answer_ids": ["weakness"], "options": ["Oklahoma"],
+               "optional": True, "optional_sections": ["details"]}
+        control = {**self.control, "question_id": "region", "label": "What is your greatest weakness?",
+                   "required": False, "optional": True, "optional_section_id": "details",
+                   "visible": True, "conditional": True,
+                   "options": [{"label": "Oklahoma", "value": "OK"}]}
+        # Neither the profile flags nor a profile-level approval is a review.
+        self.assertIsNone(details_with_reviews(profile, {"mappings": [row]}, [control]))
+        self.assertIsNone(details_with_reviews(
+            profile, {"mappings": [row]}, [control],
+            approvals_for(profile["answers"], row["question"])))
+        self.assertIsNotNone(_shape_choice_details(profile, {"mappings": [row]}, [control]))
+
+    def test_unreviewed_answers_never_fill_or_offer_a_choice(self):
+        self.assertIsNone(fields_with_reviews(PROFILE, {"mappings": [self.row]}, [self.control]))
+        self.assertIsNone(fields_with_reviews(PROFILE, {"mappings": [self.row]}, [self.control], []))
 
     def test_thread_error_stage_and_subclass_classifiers_are_bounded_without_messages(self):
         from tests.browser.test_mock_dynamic_review import (

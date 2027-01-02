@@ -17,6 +17,9 @@ from services.documents.answers import save_answer_confidence_policy
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
@@ -127,7 +130,8 @@ def test_policy_failure_or_change_blocks_browser_admission(worker_workspace, fai
     browser.assert_not_called()
     stored = latest_preflight(store, application_id)
     expected = {"unavailable": "ANSWER_POLICY_UNAVAILABLE",
-                "answer_changed_before_browser": "CHANGED_ANSWER"}.get(failure, "STALE_ANSWER_POLICY")
+                "answer_changed_before_browser": "CHANGED_ANSWER"}.get(
+                    failure, "STALE_ANSWER_POLICY")
     assert stored["reason"] == expected
     assert stored["result"] == "UNKNOWN"
     assert "SYNTHETIC_PRIVATE_ERROR" not in str(stored)

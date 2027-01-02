@@ -20,6 +20,10 @@ from services.applications.run_requests import application_retry_blocker
 from tests.integration import test_application_run_requests as run_flow
 from tests.integration import test_controlled_application_dry_run as controlled_flow
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 MANUAL = "APPLICATION_AUTOMATION_MODE_MANUAL"
 ASSISTED = "APPLICATION_AUTOMATION_MODE_ASSISTED_NO_SUBMIT"

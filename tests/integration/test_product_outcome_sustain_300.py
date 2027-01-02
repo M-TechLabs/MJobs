@@ -24,6 +24,10 @@ from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def _json(response, status=200):

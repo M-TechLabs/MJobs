@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224",
+  "recorded_at_utc": "2026-12-25T07:43:47Z",
+  "status": "HISTORICAL_SUPERSEDED_FOR_REUSE_BEHAVIOR",
+  "result": "PARTIAL",
+  "issue": 106,
+  "requirement_id": "MJ-REQ-105",
+  "tested_revision": "Working tree of PR #2019 on merge commit 9a77a98d1 (origin/main 2e58956b5 merged into prior head 270387954); the exact committed head is reported on PR #2019.",
+  "supersedes": "Earlier revisions of this file described a default-deny safe-topic allowlist and automatic reuse of answered questions. That automatic-reuse behavior is retired by the owner decision for MJ-REQ-105.",
+  "current_policy": {
+    "owner_rule": "Always ask the user to review per application; no automatic reuse.",
+    "verified_profile_answers": "Never auto-fill an application or rehearsal. They may be suggested only after explicit review for the specific application.",
+    "profile_level_approvals": "Do not authorize mock fill, owned reviewed_fields fill, or rehearsal prefill.",
+    "per_application_review": "APPLICATION_ANSWER_REVIEWED is value-free audit evidence bound to application, route, form fingerprint, question text, and exact answer digest. Once valid, that reviewed answer proceeds through the normal fill path.",
+    "confidence_tiers": "Retained for classification, ranking, and threshold-based suggestion filtering; they never approve fill by themselves.",
+    "sensitive_and_legal_questions": "Stay application-only and require manual review; never promoted to reusable fill automatically."
+  },
+  "retained_capabilities": [
+    "Per-tier answer confidence thresholds remain configurable on the profile and fail closed to UNKNOWN when raised.",
+    "Exact/normalized/strong-semantic/fuzzy/generated-factual/unknown confidence scoring and sensitive-question classification remain covered by targeted unit tests.",
+    "The browser matcher, Python classifier, and shared question-classifier corpus remain aligned for classification and suggestion ordering.",
+    "Generated factual proposals remain review-only and are never automatically filled or submitted."
+  ],
+  "checks": [
+    {
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_answer_confidence_tiers.py tests/unit/test_answer_matching.py tests/unit/test_answer_matching_acceptance.py tests/unit/test_answer_matching_sustain_220.py tests/unit/test_answer_reuse_sensitive_boundary.py tests/unit/test_fleet_t13_answer_review.py tests/unit/test_fleet_t13_review.py tests/unit/test_mock_answer_bindings.py tests/unit/test_mock_dynamic_review.py",
+      "result": "PASS",
+      "observed": "Each file passed in its own run on the working tree."
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "observed": "TypeScript and Vite production build passed on the working tree."
+    },
+    {
+      "command": "python -m alembic heads",
+      "result": "PASS",
+      "observed": "Single head 20261225am01 combining 20261224aa01 and 20261224jd01."
+    }
+  ],
+  "limitations": [
+    "Full unit, integration, and browser suites were not run locally; only targeted changed and affected modules were executed.",
+    "PostgreSQL migration and PostgreSQL-only results are recorded in the answer-approval evidence.",
+    "The 12 debug-capture failures on this host also occur on clean origin/main (Playwright 1.66.1 installed, 1.63.0 pinned).",
+    "Hosted CI / required and independent non-author review are NOT_RUN for the final head.",
+    "No canonical acceptance status is promoted by this historical evidence file."
+  ],
+  "external_application_submission": "OFF"
+}

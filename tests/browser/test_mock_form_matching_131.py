@@ -20,6 +20,7 @@ from services.applications.form_matching_wiring import (
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
@@ -42,6 +43,9 @@ class MockFormMatchingTests(unittest.TestCase):
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+        app_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_approvals(self.store, "fixture", app_id)
+        return app_id
         application_id = prepare(self.store, job["id"], "fixture", self.root)
         record_mock_slot_reviews(self.store, application_id, origin)
         return application_id

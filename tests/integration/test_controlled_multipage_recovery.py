@@ -12,6 +12,10 @@ from sqlalchemy import select, update
 from packages.persistence import models as m
 from tests.integration import test_controlled_application_dry_run as contract
 from workers.operations import OperationTimedOut, recover_expired
+import pytest
+from tests.answer_approval_fixtures import record_approvals, seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ControlledDryRunMultipageRecoveryTests(unittest.TestCase):
@@ -63,6 +67,7 @@ def crash_before_documents(self, *args, **kwargs):
 Locator.click = crash_before_documents
 tasks.execute_operation(sys.argv[1])
 '''
+        record_approvals(self.store, 'fixture')
         result = subprocess.run(
             [sys.executable, "-c", crash, queued["operation_id"]],
             env=self._worker_environment(), capture_output=True, text=True, timeout=60,

@@ -13,6 +13,10 @@ from packages.persistence.store import identity, now
 from services.applications import controlled_dry_run as service
 from workers.operations import OperationCancelled
 from tests.integration import test_controlled_application_dry_run as baseline
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class FixtureConsentTests(unittest.TestCase):

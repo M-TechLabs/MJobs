@@ -158,12 +158,24 @@ answer_confidence_policies = table(
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
     Column("minimum_saved_answer_confidence", Integer, nullable=False),
     Column("minimum_question_match_confidence", Float, nullable=False),
+    Column("tier_thresholds", JSON, nullable=True),
     Column("updated_at", String(64), nullable=False),
     constraints=(UniqueConstraint("profile_id", name="uq_profile_answer_confidence_policy_profile"),
                  CheckConstraint(
                      "minimum_saved_answer_confidence >= 80 AND minimum_saved_answer_confidence <= 100 AND "
                      "minimum_question_match_confidence >= 0.75 AND minimum_question_match_confidence <= 1.0",
                      name="ck_profile_answer_confidence_policy_bounds")),
+)
+answer_approvals = table(
+    "application_answer_approvals",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("question", Text, nullable=False),
+    Column("question_key", Text, nullable=False),
+    Column("answer_text", Text, nullable=False),
+    Column("fact_ids", JSON, nullable=False),
+    Column("facts_sha256", String(64), nullable=False),
+    Column("approved_at", String(64), nullable=False),
+    constraints=(Index("ix_application_answer_approvals_profile", "profile_id"),),
 )
 sheets_tracker_targets = table(
     "sheets_tracker_targets",

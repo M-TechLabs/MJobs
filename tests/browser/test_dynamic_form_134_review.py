@@ -92,6 +92,13 @@ _THREAD_ERROR_CLASS_ENUMS = {
 }
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight, record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 def _thread_error_enum(error):
     kind = type(error)
     return _THREAD_ERROR_CLASS_ENUMS.get((kind.__module__, kind.__qualname__), "OTHER")
@@ -436,7 +443,7 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             questions = httpx.get(origin + "/ats/questions/B").json()
             route = {"provider": "mock-ats", "tenant": "example",
                      "requisition": "B", "url": origin + "/ats/apply/B"}
-            result = build_preflight_result(
+            result = approved_preflight(
                 PROFILE, route, questions, {"resume", "cover-letter"},
                 application_id="synthetic-134",
             )
@@ -637,6 +644,8 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == application["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
         record_mock_slot_reviews(self.store, self.app_id, dynamic)
 
         fixture_html = httpx.get(
@@ -765,6 +774,8 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == app["route_id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
         record_mock_slot_reviews(self.store, self.app_id, dynamic)
         fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
 

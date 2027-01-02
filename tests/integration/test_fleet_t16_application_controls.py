@@ -15,6 +15,10 @@ from services.applications.rehearsal_store import RehearsalStoreError
 from tests.integration.test_spine import PROFILE
 from apps.api.controlled_application_dry_run import ControlsRequest
 from pydantic import ValidationError
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class T16ApplicationControlsTests(unittest.TestCase):

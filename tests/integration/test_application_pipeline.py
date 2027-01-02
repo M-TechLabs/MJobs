@@ -24,6 +24,12 @@ from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @contextmanager
 def owned_profile(profile):
     """Every launch of a saved profile is an owned session. The manual sign-in

@@ -12,6 +12,10 @@ from packages.persistence import models as m
 from packages.persistence.store import identity
 from services.applications.answer_review_gate import record_application_answer_review
 from services.applications.attempt_history import AttemptConflict
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews, record_application_answer_review,
+)
+from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
 
@@ -53,14 +57,22 @@ def _question(preflight, question_id):
     return next(iter(questions))
 
 
-def _answer(profile, answer_id, question):
+def _answer(profile, answer_id, question, approvals=(), field_type=None):
+    """Return the exact saved answer selected by an explicit per-application review."""
     matches = [row for row in profile.get("answers", [])
                if row.get("id") == answer_id]
     if len(matches) != 1:
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     answer = matches[0]
-    if (answer.get("user_approved") is not True or not answer.get("text", "").strip()
-            or _normalized(answer.get("question")) != _normalized(question)):
+    saved_question = answer.get("question")
+    legacy_slot_match = (
+        answer_id in MOCK_ANSWER_SLOTS and saved_question is None
+        and bool(_normalized(question))
+    )
+    if (answer.get("verified") is not True or answer.get("user_approved") is not True
+            or not isinstance(answer.get("text"), str) or not answer["text"].strip()
+            or not (_normalized(saved_question) == _normalized(question)
+                    or legacy_slot_match)):
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     return answer
 
@@ -116,7 +128,8 @@ def _binding(store, profile_id, application_id, value):
             )
             != value["question_fingerprint"]):
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
-    answer = _answer(profile, value["answer_id"], question)
+    answer = _answer(profile, value["answer_id"], question,
+                     field_type=value["question_id"])
     return {
         "profile_id": profile_id,
         "application_id": application_id,
@@ -163,6 +176,24 @@ def validate_resume_binding(store, operation):
     })
     if current != binding:
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+    profile = store.profile(binding["profile_id"])
+    application = store.application(binding["application_id"])
+    if application.get("profile_id") != binding["profile_id"]:
+        raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+    with store.engine.connect() as connection:
+        route_row = connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"],
+        )).mappings().one_or_none()
+    route = dict(route_row) if route_row is not None else None
+    reviews = active_application_answer_reviews(
+        store, binding["profile_id"], binding["application_id"],
+        profile=profile, application=application, route=route,
+        form_fingerprint=binding["form_fingerprint"],
+    )
+    if not any(row.get("question_id") == binding["question_id"]
+               and row.get("question") == binding["question"]
+               and row.get("answer_id") == binding["answer_id"] for row in reviews):
+        raise AttemptConflict("APPLICATION_ANSWER_REVIEW_REQUIRED")
 
 
 def complete_resume_result(store, connection, operation):
@@ -185,7 +216,8 @@ def complete_resume_result(store, connection, operation):
     if profile_head is None:
         raise NoResultFound("PROFILE_NOT_FOUND")
     profile = store.profile(binding["profile_id"], connection=connection)
-    answer = _answer(profile, binding["answer_id"], binding["question"])
+    answer = _answer(profile, binding["answer_id"], binding["question"],
+                     field_type=binding["question_id"])
     preflight_row = connection.execute(select(m.audit).where(
         m.audit.c.entity_id == binding["application_id"],
         m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",

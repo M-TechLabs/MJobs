@@ -3,7 +3,14 @@ import json
 
 import pytest
 
-from services.answers.review import assess_answer_review
+from services.answers.review import assess_answer_review as assess_with_reviews
+from tests.answer_approval_fixtures import reviews_for
+
+
+def assess_answer_review(question, rows, *args, **kwargs):
+    """Assess after the user reviewed each listed answer for this application."""
+    return assess_with_reviews(question, rows, *args,
+                               application_reviews=reviews_for(rows, question), **kwargs)
 
 
 def _saved(answer_id, question, text):
@@ -24,6 +31,12 @@ def _saved(answer_id, question, text):
         (
             "How many years of experience?",
             "HOW MANY YEARS OF EXPERIENCE!",
+            "EXACT_NORMALIZATION",
+            0.99,
+        ),
+        (
+            "How many years of experience?",
+            "How many years of experience?",
             "EXACT_NORMALIZATION",
             1.0,
         ),

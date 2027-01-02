@@ -81,6 +81,7 @@ def exercise(report, root, timeout):
         from services.ats_detection.detector import detect_ats
         from services.discovery.sources.registry import source_adapter
         from services.applications.mock_adapter import apply_mock
+        from cli.synthetic_approvals import record_synthetic_application_reviews
         from tests.integration.test_spine import PROFILE
         from tests.integration.verified_company_fixture import verify_job_company
         from workers.tasks import execute_operation
@@ -251,6 +252,10 @@ def exercise(report, root, timeout):
                     application = call("GET", app_path)
                     require(application["state"] == "PREPARED" and application["target"] == "MOCK",
                             "fixture document preparation failed")
+                    questionnaire = fixture.get(
+                        origin + "/ats/questions/" + job["requisition"]).json()
+                    record_synthetic_application_reviews(
+                        store, profile["id"], app_id, questionnaire)
                     with store.engine.connect() as connection:
                         documents = list(connection.execute(select(m.documents).where(
                             m.documents.c.application_id == app_id)).mappings())

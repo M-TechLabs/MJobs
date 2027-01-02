@@ -29,6 +29,7 @@ from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.answer_approval_fixtures import record_approvals
 from workers.tasks import execute_operation
 
 
@@ -169,6 +170,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                          "document_kinds": []},
                     ],
                 })
+            record_approvals(store, "fixture", application_ids["fixture"])
 
             # Begin from a real completed local dry run on the old pins. Keep its
             # attempt history, then restore the unresolved-answer review fixture
@@ -306,7 +308,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                         "button", name="Confirm and save to Answer Bank", exact=True)
                     expect(confirm_save).to_be_disabled()
                     confirmation.get_by_label(
-                        "I confirm this answer is accurate and may be reused", exact=True).check()
+                        "I confirm this answer is accurate and may be suggested for review", exact=True).check()
                     expect(confirm_save).to_be_enabled()
                     self.assertEqual(writes, [], "Confirmation is local until explicit save")
 
@@ -414,7 +416,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                         "button", name="Confirm and save to Answer Bank", exact=True)
                     expect(confirm_save).to_be_disabled()
                     confirmation.get_by_label(
-                        "I confirm this answer is accurate and may be reused", exact=True).check()
+                        "I confirm this answer is accurate and may be suggested for review", exact=True).check()
                     with page.expect_response(lambda response:
                             response.request.method == "PUT"
                             and urlsplit(response.url).path == "/profiles") as saved_response:
@@ -569,6 +571,8 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     expect(resume_validation).to_contain_text("fresh ATS question preflight")
                     self.assertFalse(latest_preflight(store, application_ids["fixture"])["is_current"])
                     self.assertFalse(any(path.endswith("/answer-review-resumes") for _, path in writes))
+                    # The user reviews the saved answers on the re-prepared application.
+                    record_approvals(store, "fixture", application_ids["fixture"])
                     record_mock_slot_reviews(store, application_ids["fixture"], fixture)
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         fresh_run = executor.submit(

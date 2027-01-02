@@ -18,6 +18,12 @@ from sqlalchemy import select, update
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class ApplicationSupportingDocumentTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-application-supporting-docs-")

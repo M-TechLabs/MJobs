@@ -11,6 +11,10 @@ from packages.persistence import models as m
 from tests.integration import test_controlled_application_dry_run as contract
 from services.applications import controlled_dry_run as service
 from workers.operations import recover_expired
+import pytest
+from tests.answer_approval_fixtures import record_approvals, seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ControlledDryRunRecoveryTests(unittest.TestCase):
@@ -105,6 +109,7 @@ def crash_after_receipt(*args,**kwargs):
 tasks.execute_controlled_dry_run=crash_after_receipt
 tasks.execute_operation(sys.argv[1])
 """
+        record_approvals(self.store, 'fixture')
         result=subprocess.run([sys.executable,'-c',crash,queued['operation_id']],env=environment,capture_output=True,text=True,timeout=60)
         self.assertEqual(result.returncode,23,result.stderr)
         path=self.path()+'/runs/'+body['request_id']

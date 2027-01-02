@@ -8,9 +8,9 @@ import {
 } from './application-answer-matching-client';
 
 const candidates:ApplicationAnswerMatchCandidate[]=[
-  {answer_id:'exact-1',question:'How many years of experience?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
-  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
-  {answer_id:'semantic-1',question:'Can you work weekends?',text:'Yes, with notice.',source:'Reviewed application answer',confidence:93,verified:true,user_approved:true,method:'CURATED_SEMANTIC',score:0.95,explanation:'Question wording matches the curated weekend availability paraphrase.'},
+  {answer_id:'exact-1',question:'How many years of experience?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
+  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
+  {answer_id:'semantic-1',question:'Can you work weekends?',text:'Yes, with notice.',source:'Reviewed application answer',confidence:93,verified:true,user_approved:true,approved:true,method:'CURATED_SEMANTIC',score:0.95,explanation:'Question wording matches the curated weekend availability paraphrase.'},
 ];
 
 const storyReferences=[
@@ -190,6 +190,7 @@ describe('application answer matching API client',()=>{
       question:scope.question,reviewed:false,method:'CURATED_SEMANTIC',score:0.95,
       saved_question:'Can you work weekends?',source:'Reviewed application answer',confidence:93,
       explanation:'Question wording matches the curated weekend availability paraphrase.',verified:true,user_approved:true,
+      review_required:true,
     }});
     expect(selectApplicationAnswerSuggestion(
       result.candidates[2],result.scope,{...scope,applicationId:'application-2'},
@@ -201,10 +202,28 @@ describe('application answer matching API client',()=>{
       {...result.candidates[2],verified:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(selectApplicationAnswerSuggestion(
+      {...result.candidates[2],approved:false},result.scope,scope,
+    )).toMatchObject({ok:true,draft:{reviewed:false,review_required:true}});
+    expect(selectApplicationAnswerSuggestion(
       {...result.candidates[2],user_approved:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/profiles/profile%2Fone/applications/application%20two/answers/match');
+  });
+
+  it('preserves the review gate and never auto-reuses an approved candidate',async()=>{
+    const reviewGate={review_required:true,reason:'REVIEW_REQUIRED',fingerprint:'a'.repeat(64)};
+    const approvedCandidate={...candidates[0],approved:true,review_required:true};
+    vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      ...apiResponse,candidates:[approvedCandidate],review_gate:reviewGate,
+    })));
+
+    const result=await matchApplicationAnswers(scope,()=>scope);
+
+    expect(result.review_gate).toEqual(reviewGate);
+    expect(result.candidates).toEqual([approvedCandidate]);
+    expect(selectApplicationAnswerSuggestion(result.candidates[0],result.scope,scope))
+      .toMatchObject({ok:true,draft:{reviewed:false,review_required:true}});
   });
 
   it.each([
@@ -245,6 +264,8 @@ describe('application answer matching API client',()=>{
     'Which clinical software have you used at work?',
     'Which programming languages have you used?',
     'Which color palettes have you used for interface design?',
+    'Which tools do you use?',
+    'What is your preferred name?',
   ])('retains an ordinary professional saved prompt and explicit draft selection: %s',async question=>{
     const ordinaryCandidate={...candidates[2],question};
     vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json({

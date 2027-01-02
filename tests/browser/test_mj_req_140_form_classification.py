@@ -23,6 +23,12 @@ from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class MJReq140FormClassificationBrowserTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

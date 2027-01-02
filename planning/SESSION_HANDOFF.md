@@ -1,3 +1,13 @@
+# PR #2019 answer-review gate repair (#106 / MJ-REQ-105) - 2026-12-25
+
+Draft PR #2019, branch `MulattoTech/r-106`, merged with `origin/main` `2e58956b5`. Owner rule: **always ask the user to review per application; no automatic reuse**. A saved answer fills only from a review matching this application, route, form fingerprint, question and answer, including in the practice-run preview. Weakened tests are back to main's assertions with an explicit review in setup.
+
+- Migrations: single head `20261225am01` (parents `20261224aa01`, `20261224jd01`), checked on PostgreSQL 17. If #1966 (`20261223ac01`) or #1924 (`20261225cn01`) merges first, add its revision to the merge parents and rerun the check.
+- Still open: `cli/ui_e2e.py` needs a per-application review step before its dry run, or the scheduled Connected acceptance workflow will stop there; the practice-run form has no screen or API for recording a review.
+- Next: hosted CI on the exact head, then independent review. Checks, host-only failures and limits: `docs/evidence/2026-12-24-mj-req-105-answer-approval.json`.
+
+---
+
 # PR #1833 light base refresh - 2026-12-22 20:55 UTC
 
 Local tested merge source 2ba02c915234b839e47c1f3d49d053aff7db393f includes main 76d927eb3d792ecc97b15ebdc501daddd99067ba (two disjoint test files); guard and all services unchanged. Focused guard plus policy suite: 56 passed/97 subtests. Planning regeneration unchanged, dashboard CURRENT, catalogue/progress/provenance/diff PASS. Broader 128/114 evidence below is from the prior exact source; no heavy local gates rerun.

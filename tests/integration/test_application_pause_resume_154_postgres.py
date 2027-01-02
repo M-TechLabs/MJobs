@@ -24,8 +24,6 @@ from packages.persistence.store import Store
 from tests.integration.test_controlled_application_dry_run import ControlledApplicationDryRunTests
 from tests.integration.test_application_pause_resume_154 import ApplicationPauseResume154Tests
 from apps.api.main import create_app
-
-
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 CONTROL_ACTION = "CONTROLLED_APPLICATION_CONTROLS_CHANGED"
 ADMISSION_ACTION = "CONTROLLED_APPLICATION_ADMITTED"
@@ -38,6 +36,12 @@ STATEMENT_TIMEOUT_MS = 20000
 # pre-admission wait must exceed that budget rather than undercut it.
 PAUSE_CONTROL_MARGIN_S = 5.0
 PAUSE_CONTROL_WAIT_S = LOCK_TIMEOUT_MS / 1000 + PAUSE_CONTROL_MARGIN_S
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def _write_pause_control(pause_case, application_id):

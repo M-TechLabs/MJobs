@@ -14,6 +14,7 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration.test_spine import PROFILE
 
 
@@ -59,6 +60,10 @@ PARAPHRASES = (
     "What salary are you looking for?",
     "current annual salary",
     "Which medical software have you used to track your own medical condition?",
+    "Are you over 18?",
+    "Are you 18+?",
+    "Do you certify that the information provided is true and complete?",
+    "Do you confirm that the information provided is true and complete?",
 )
 
 
@@ -126,6 +131,10 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                        expected_version=self.store.profile("fixture")["version"])
         result = self.client.put("/profiles", json=profile)
         self.assertEqual(result.status_code, 200, result.text)
+
+    def _review(self, question, answer_id):
+        """The user reviews this saved answer for this question and application."""
+        review_saved_answer(self.store, "fixture", self.application_id, question, answer_id)
 
     def _export(self, question, text, answer_id=None, *, reviewed=True, profile_id="fixture"):
         item = {"question": question, "text": text, "reviewed": reviewed}
@@ -213,6 +222,8 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
         self._save_answers([approved_answer(f"ordinary-{index}", question)
                             for index, question in enumerate(questions)])
         for index, question in enumerate(questions):
+            self._review(question, f"ordinary-{index}")
+        for index, question in enumerate(questions):
             answer_id = f"ordinary-{index}"
             with self.subTest(question=question, route="match"):
                 matched = self.client.post(self.base + "/answers/match", json={"question": question})
@@ -276,6 +287,7 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
         for index, (ordinary, personal) in enumerate(pairs):
             ordinary_id, personal_id = f"ordinary-{index}", f"personal-{index}"
             self._save_answers([approved_answer(ordinary_id, ordinary), approved_answer(personal_id, personal)])
+            self._review(ordinary, ordinary_id)
             before = self._snapshot()
 
             with self.subTest(route="match", question=ordinary):
@@ -332,6 +344,7 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
         self._save_answers([approved_answer("ordinary", ordinary)], {
             "VETERAN_STATUS": {"mode": "USE_CONFIGURED_RESPONSE", "response": "SYNTHETIC_CONFIGURED_CHOICE"},
         })
+        self._review(ordinary, "ordinary")
         before = self._snapshot()
         match = self.client.post(self.base + "/answers/match", json={"question": ordinary})
         self.assertEqual(match.status_code, 200, match.text)

@@ -21,6 +21,10 @@ from services.documents.generate import prepare
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from cli import ui_e2e
+import pytest
+from tests.answer_approval_fixtures import record_approvals, seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
@@ -109,6 +113,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
             "print(json.dumps({'pid': os.getpid(), **execute_operation(sys.argv[1])}), flush=True)"
         )
         project_root = Path(__file__).resolve().parents[2]
+        record_approvals(self.store, 'fixture')
         completed = subprocess.run(
             [sys.executable, "-c", script, operation_id],
             cwd=project_root,

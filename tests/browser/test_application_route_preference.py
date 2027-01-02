@@ -27,6 +27,9 @@ from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
 from cli.ui_navigation import navigate_to_tab
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGGER = logging.getLogger(__name__)

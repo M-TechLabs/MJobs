@@ -15,6 +15,7 @@ from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from sqlalchemy import select, update
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -34,6 +35,10 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.application_id = prepare(self.store, job['id'], 'fixture', self.root)
         self.export_url = f'/profiles/fixture/applications/{self.application_id}/answers/export'
         self.client = TestClient(create_app(self.store, 'http://127.0.0.1:1', self.root))
+
+    def review(self, question, answer_id):
+        """The user reviews this saved answer for this question and application."""
+        review_saved_answer(self.store, 'fixture', self.application_id, question, answer_id)
 
     def put_profile(self, profile):
         payload = dict(profile)
@@ -57,6 +62,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(defaults.json()['policy'], {
             'minimum_saved_answer_confidence': 80,
             'minimum_question_match_confidence': 0.75,
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
         })
 
         saved = self.client.put(endpoint, json={
@@ -67,6 +77,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.get(other_endpoint).json()['policy'], {
             'minimum_saved_answer_confidence': 80,
             'minimum_question_match_confidence': 0.75,
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
         })
         self.assertEqual(self.client.get(
             '/profiles/missing/application-answer-confidence-thresholds').status_code, 404)
@@ -79,6 +94,11 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.get(endpoint).json()['policy'], {
             'minimum_saved_answer_confidence': 90,
             'minimum_question_match_confidence': 0.9,
+            'tier_thresholds': {
+                'EXACT_APPROVED': 1.0, 'NORMALIZED_APPROVED': 0.99,
+                'STRONG_SEMANTIC': 0.95, 'FUZZY_APPROVED': 0.75,
+                'GENERATED_FACTUAL': 0.85, 'UNKNOWN': 0.3,
+            },
         })
 
     def test_invalid_answer_confidence_thresholds_are_rejected(self):
@@ -98,6 +118,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'user_approved': True, 'confidence': 85,
         }])
         self.assertEqual(self.put_profile(profile).status_code, 200)
+        self.review('How many years of experience?', 'years-experience')
         policy_url = '/profiles/fixture/application-answer-confidence-thresholds'
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 90,
@@ -130,6 +151,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'question': 'How many years of professional experience have you had?',
             'answer_id': 'years-experience', 'text': 'Five synthetic years', 'reviewed': True,
         }
+        self.review(item['question'], 'years-experience')
         self.assertEqual(self.client.put(policy_url, json={
             'minimum_saved_answer_confidence': 85,
             'minimum_question_match_confidence': 0.9,
@@ -244,8 +266,14 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.export_url, json={'profile_id':'fixture','items':[
             {'question':'What do you want?', 'text':'', 'reviewed':True}]}).status_code, 422)
 
-        response = self.client.post(self.export_url,
-                                     json={'profile_id':'fixture','items': [dict(base, question='HOW MANY YEARS OF EXPERIENCE?', reviewed=True)]})
+        reused = {'profile_id': 'fixture', 'items': [
+            dict(base, question='HOW MANY YEARS OF EXPERIENCE?', reviewed=True)]}
+        # A profile-approved answer is not reused until reviewed for this application.
+        unreviewed = self.client.post(self.export_url, json=reused)
+        self.assertEqual(unreviewed.status_code, 422, unreviewed.text)
+        self.assertIn('require review for this application', unreviewed.json()['detail'])
+        self.review('HOW MANY YEARS OF EXPERIENCE?', 'years-experience')
+        response = self.client.post(self.export_url, json=reused)
         self.assertEqual(response.status_code, 201, response.text)
         document_id = response.json()['document_id']
         exported = self.client.get(f'/profiles/fixture/documents/{document_id}/txt')
@@ -267,7 +295,8 @@ class ApplicationAnswerExportTests(unittest.TestCase):
                          'How many years of experience?')
         self.assertEqual(row['generation_context']['items'][0]['match_method'],
                          'EXACT_NORMALIZATION')
-        self.assertEqual(row['generation_context']['items'][0]['match_score'], 1.0)
+        # The asked wording differs from the saved question only by case.
+        self.assertEqual(row['generation_context']['items'][0]['match_score'], 0.99)
         self.assertEqual(row['profile_version'], self.client.get('/profiles/fixture').json()['version'])
         before = [e for e in self.client.get('/profiles/fixture/audit-history').json()['events']
                   if e['type'] == 'APPLICATION_ANSWERS_EXPORTED']
@@ -344,6 +373,13 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         ])
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
+        for question, answer_id in (
+            ('How many years of professional experience have you had?', 'experience-years'),
+            ('What coding languages have you worked with?', 'programming-languages'),
+            ('What cloud providers have you used?', 'cloud-platforms'),
+            ('Which ITSM tools have you used?', 'itsm-tools'),
+        ):
+            self.review(question, answer_id)
 
         response = self.client.post(self.export_url, json={
             'profile_id': 'fixture',
@@ -440,6 +476,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         }])
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
+        self.review('Are you available to work weekends?', 'synthetic-weekend-availability')
 
         response = self.client.post(self.export_url, json={
             'profile_id': 'fixture',
@@ -529,6 +566,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         }])
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200, saved.text)
+        self.review('How many years of experience?', 'years-experience')
         response = self.client.post(self.export_url, json={'profile_id': 'fixture', 'items': [{
             'question': 'How many years of experience?',
             'answer_id': 'years-experience',
@@ -548,6 +586,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
             'verified': True, 'user_approved': True, 'confidence': 95,
         }])
         self.assertEqual(self.put_profile(profile).status_code, 200)
+        self.review('How many years of experience?', 'years-experience')
         payload = {'profile_id': 'fixture', 'items': [{
             'question': 'How many years of experience?', 'answer_id': 'years-experience',
             'text': profile['answers'][0]['text'], 'reviewed': True,
@@ -659,6 +698,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         saved = self.put_profile(profile)
         self.assertEqual(saved.status_code, 200)
         prior_version = saved.json()['version']
+        self.review(question, 'years-experience')
         export_payload = {'profile_id': 'fixture', 'items': [{
             'question': question, 'answer_id': 'years-experience',
             'text': 'Five years', 'reviewed': True,
