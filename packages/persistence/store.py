@@ -16,7 +16,7 @@ from sqlalchemy import (
     JSON, BigInteger, DateTime, Numeric, String, Text, and_, case, cast, create_engine, event, extract, func, literal,
     literal_column, or_, select, text, update,
 )
-from sqlalchemy.exc import DBAPIError, NoResultFound
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import JSONB
@@ -212,7 +212,9 @@ def _postgres_newest_source(connection, payload_statement, *, owned_snapshot):
             yield rows
     except BaseException:
         # An aborted PostgreSQL transaction closes the portal on rollback.
-        with suppress(DBAPIError):
+        # Closing can itself fail (for example PendingRollbackError on an
+        # invalidated connection); never replace the original error.
+        with suppress(Exception):
             connection.execute(_CloseNewestCursor(name))
         raise
     else:
