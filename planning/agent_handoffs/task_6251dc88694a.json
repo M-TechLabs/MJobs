@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "task_id": "task_6251dc88694a",
+  "head_sha": "b78b892227a3a4719056ede7647696422e8963c3",
   "dispatch_id": "ctx_cf59cf04ddea",
   "run_id": "run_66a1ef591e1f",
   "issue": 108,

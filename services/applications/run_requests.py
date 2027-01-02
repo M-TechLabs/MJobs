@@ -142,6 +142,11 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        # Match attempt reservation: profile authority is locked before the
+        # application row on PostgreSQL, preventing a queue/reservation cycle.
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id,
+        ).with_for_update()).scalar_one()
         application = _application(connection, profile_id, application_id, lock=True)
         blocker = intervention_run_blocker(application, {
             "submit": submit, "run_contract_version": 1,
@@ -223,6 +228,25 @@ def _current_profile_version(connection, profile_id):
     )).scalar_one_or_none()
 
 
+def _profile_version_row(connection, profile_id, version):
+    if not isinstance(version, str) or not version:
+        return None, "invalid"
+    try:
+        row = connection.execute(select(
+            m.profile_versions.c.id, m.profile_versions.c.contact,
+        ).where(
+            m.profile_versions.c.profile_id == profile_id,
+            m.profile_versions.c.version == version,
+        )).mappings().one_or_none()
+        if row is None:
+            return None, "ok"
+        if row["id"] != identity(profile_id, version) or row["contact"] is None:
+            return None, "invalid"
+        return row["contact"], "ok"
+    except MultipleResultsFound:
+        return None, "ambiguous"
+
+
 def _legal_profile_changed(connection, application, *, allow_missing_pinned=False,
                            current_version=_UNSET):
     """Fail closed when a queued operation pins withdrawn legal input."""
@@ -231,19 +255,11 @@ def _legal_profile_changed(connection, application, *, allow_missing_pinned=Fals
     if current_version is _UNSET:
         current_version = _current_profile_version(connection, profile_id)
     def version_row(version):
-        if not isinstance(version, str) or not version:
-            return None, "invalid"
-        try:
-            return connection.execute(select(m.profile_versions.c.contact).where(
-                m.profile_versions.c.profile_id == profile_id,
-                m.profile_versions.c.version == version,
-            )).scalar_one_or_none(), "ok"
-        except MultipleResultsFound:
-            # Ambiguous persisted inputs must block, even when values agree.
-            return None, "ambiguous"
+        # Ambiguous or noncanonical snapshots block, even when values agree.
+        return _profile_version_row(connection, profile_id, version)
 
     pinned, pinned_state = version_row(pinned_version)
-    if pinned_state == "ambiguous":
+    if pinned_state in {"ambiguous", "invalid"}:
         return True
     if pinned is None:
         # Legacy outbox requests may predate stored profile-version snapshots.
@@ -370,21 +386,13 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         return True
 
     def approved(row):
-        text = row["text"]
-        source = row["source"]
-        verified = row["verified"]
-        user_approved = row["user_approved"]
-        confidence = row["confidence"]
-        if (verified is not True or user_approved is not True
-                or not isinstance(text, str) or not text.strip()
-                or not isinstance(source, str) or not source.strip()
-                or not isinstance(confidence, (int, float))
-                or isinstance(confidence, bool) or confidence < 80):
+        from services.documents.fact_eligibility import approved_fact_row
+        if approved_fact_row(row) is None:
             return None
         # Approval receipt metadata (source, confidence, verification flags)
         # may change while the explicit value remains approved. Only the
         # approved value itself must still be present.
-        return text
+        return row["kind"], row["text"]
 
     pinned_matches = [
         row for row in pinned
@@ -426,7 +434,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         if direct:
             if len(direct) != 1:
                 return True
-            if approved(direct[0]) != pinned_row["text"]:
+            if approved(direct[0]) != (pinned_row["kind"], pinned_row["text"]):
                 return True
             candidate_fact_ids = [row["fact_id"] for row in candidates]
             if len(set(candidate_fact_ids)) != len(candidate_fact_ids):
@@ -434,7 +442,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             if any(
                 row["id"] != direct[0]["id"]
                 and approved(row) is not None
-                and approved(row) != pinned_row["text"]
+                and approved(row) != (pinned_row["kind"], pinned_row["text"])
                 for row in candidates
             ):
                 return True
@@ -444,7 +452,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             continue
         if len(candidates) != 1:
             return True
-        if approved(candidates[0]) != pinned_row["text"]:
+        if approved(candidates[0]) != (pinned_row["kind"], pinned_row["text"]):
             return True
         ancestors = {pinned_row["id"]}
         ancestor = pinned_row
@@ -457,7 +465,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             ancestor = parent
         if any(
             approved(row) is not None
-            and approved(row) != pinned_row["text"]
+            and approved(row) != (pinned_row["kind"], pinned_row["text"])
             and row["id"] not in ancestors
             for row in linked
         ):
@@ -471,7 +479,8 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             return True
         if any(
             row["version"] == pinned_row["version"]
-            and approved(row) != pinned_row["text"]
+            and row["id"] not in ancestors
+            and approved(row) != (pinned_row["kind"], pinned_row["text"])
             for row in linked
         ):
             return True
@@ -486,13 +495,8 @@ def _profile_inputs_changed(connection, application, *, allow_missing_pinned=Fal
     def legacy_unbound():
         if not allow_missing_pinned or not isinstance(pinned_version, str) or not pinned_version:
             return False
-        try:
-            return connection.execute(select(m.profile_versions.c.id).where(
-                m.profile_versions.c.profile_id == profile_id,
-                m.profile_versions.c.version == pinned_version,
-            )).scalar_one_or_none() is None
-        except MultipleResultsFound:
-            return False
+        snapshot, state = _profile_version_row(connection, profile_id, pinned_version)
+        return snapshot is None and state == "ok"
 
     for _ in range(_PROFILE_READ_ATTEMPTS):
         version = _current_profile_version(connection, profile_id)

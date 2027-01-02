@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from sqlalchemy import select, update
@@ -79,6 +80,7 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
                                         profile_id, self.root))
             record_mock_slot_reviews(self.store, self.app_ids[-1], self.origin)
         self.assertEqual(*(self.store.application(i)['route_id'] for i in self.app_ids))
+
 
     def reserve(self, index, request, store=None):
         store = store or self.store
@@ -318,6 +320,77 @@ execute_operation(sys.argv[1])
         self.assertFalse(self.reserve(1, 'after-verified-recovery')['replayed'])
         self.assertEqual(history.read_attempt_history(self.store, app['profile_id'], app['id']), before)
         self.assertEqual(httpx.get(self.origin+'/_test/request-counts', trust_env=False).json()['submit'], 1)
+
+
+class PostgresQueueReservationLockOrderTests(unittest.TestCase):
+    """Exercise queue admission against attempt reservation on PostgreSQL."""
+
+    def setUp(self):
+        url = os.environ.get('MJOBS_SHARED_ADMISSION_POSTGRES_URL')
+        if not url:
+            self.skipTest('MJOBS_SHARED_ADMISSION_POSTGRES_URL is not configured')
+        self.temp = tempfile.TemporaryDirectory(prefix='mjobs-pg-lock-order-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.url = url
+        self.profile_id = 'lock-' + uuid4().hex
+        self.store = Store(url)
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode('FIXTURE')
+        profile = deepcopy(PROFILE)
+        profile['id'] = self.profile_id
+        self.store.save_profile(profile)
+        server = fixture_server()
+        self.origin = server.__enter__()
+        self.addCleanup(server.__exit__, None, None, None)
+        discover(self.store, self.origin, self.profile_id)
+        verify_discovered_jobs(self.store)
+        job = next(row for row in self.store.jobs(self.profile_id)
+                   if row['requisition'] == 'B')
+        self.app_id = prepare(self.store, job['id'], self.profile_id, self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
+
+    def test_queue_and_reservation_overlap_completes_without_deadlock(self):
+        app = self.store.application(self.app_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == app['route_id'])).mappings().one())
+            docs = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.app_id,
+                m.documents.c.version == app['document_version'],
+            )).mappings())
+        barrier = threading.Barrier(2)
+
+        def queue():
+            owned = Store(self.url)
+            try:
+                barrier.wait(timeout=5)
+                return queue_mock_run(
+                    owned, self.profile_id, self.app_id, submit=False,
+                    request_id='lock-order-overlap',
+                )
+            finally:
+                owned.engine.dispose()
+
+        def reserve():
+            owned = Store(self.url)
+            try:
+                barrier.wait(timeout=5)
+                try:
+                    return history.start_attempt(
+                        owned, app, route, docs, request_id='lock-order-overlap',
+                    )
+                except history.AttemptConflict as error:
+                    return error.code
+            finally:
+                owned.engine.dispose()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            queued = pool.submit(queue)
+            attempted = pool.submit(reserve)
+            queued.result(timeout=15)
+            attempted.result(timeout=15)
 
 
 class TransientControlReadRetryTests(unittest.TestCase):

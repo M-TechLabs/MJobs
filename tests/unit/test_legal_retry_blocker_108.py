@@ -7,14 +7,16 @@ its pinned legal declaration is changed, withdrawn or persisted unreadably.
 from sqlalchemy import create_engine
 
 from packages.persistence import models as m
+from packages.persistence.store import identity
 from services.applications.run_requests import application_retry_blocker
+from services.documents.fact_eligibility import approved_fact_row
 
 
 MARKER = "SYNTHETIC_RETRY_LEGAL_VALUE_DO_NOT_ECHO"
 
 
 def _legacy_operation_connection(*, pinned, current, operation_params=None,
-                                 insert_versions=True, fact_ids=None,
+                                 insert_versions=True, snapshot_id_overrides=None, fact_ids=None,
                                  fact_rows=()):
     """Return a connection with one synthetic legacy APPLY_MOCK queue row."""
     engine = create_engine("sqlite://")
@@ -33,7 +35,9 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
         rows = (pinned, current) if pinned["version"] != current["version"] else (current,)
         for row in rows:
             connection.execute(m.profile_versions.insert().values(
-                id=f"row-{row['version']}", profile_id="synthetic",
+                id=(snapshot_id_overrides or {}).get(
+                    row["version"], identity("synthetic", row["version"])),
+                profile_id="synthetic",
                 version=row["version"], contact=row["contact"], answers=[],
             ))
     connection.execute(m.routes.insert().values(
@@ -59,10 +63,11 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
 
 
 def _blocker(*, pinned, current, operation_params=None, insert_versions=True,
-             fact_ids=None, fact_rows=()):
+             snapshot_id_overrides=None, fact_ids=None, fact_rows=()):
     engine, connection, transaction = _legacy_operation_connection(
         pinned=pinned, current=current, operation_params=operation_params,
-        insert_versions=insert_versions, fact_ids=fact_ids,
+        insert_versions=insert_versions, snapshot_id_overrides=snapshot_id_overrides,
+        fact_ids=fact_ids,
         fact_rows=fact_rows,
     )
     try:
@@ -118,6 +123,25 @@ def test_nonlegal_profile_change_with_same_legal_value_allows_retry():
             "criminal_history_attestation", MARKER)},
     )
     assert blocker is None
+
+
+def test_legacy_null_pinned_snapshot_blocks_instead_of_being_treated_as_missing():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": None},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "legacy-null-snapshot"},
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_noncanonical_pinned_snapshot_blocks_even_when_version_matches():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "noncanonical-snapshot"},
+        snapshot_id_overrides={"v1": "wrong-snapshot-id"},
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
 
 
 def test_legacy_outbox_missing_version_snapshot_remains_retryable():
@@ -286,6 +310,44 @@ def test_same_version_duplicate_current_fact_identifier_blocks_retry():
         ),
     )
     assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_changed_fact_kind_blocks_retry_even_when_approved_text_is_same():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "changed-fact-kind"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-python", version="v2", fact_id="python",
+                kind="certification",
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_out_of_range_confidence_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "invalid-fact-confidence"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-python", version="v2", fact_id="python",
+                confidence=101,
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_nan_confidence_is_not_an_approved_fact():
+    assert approved_fact_row(_fact_row(confidence=float("nan"))) is None
 
 
 def test_intermediate_fork_resolved_to_one_current_source_allows_explicit_logical_retry():
@@ -506,27 +568,28 @@ def test_removed_logical_withdrawal_still_blocks_legacy_alias_continuation():
 
 
 def test_superseded_value_before_pinned_legacy_alias_does_not_block():
-    blocker = _blocker(
-        pinned={"version": "v2", "contact": {}},
-        current={"version": "v3", "contact": {}},
-        operation_params={"request_id": "pre-pin-superseded-value"},
-        fact_ids=["row-v1-python"],
-        fact_rows=(
-            _fact_row(
-                id="row-v1-python", version="v1", fact_id="python",
-                text="Earlier approved value",
+    for earlier_approved in (True, False):
+        blocker = _blocker(
+            pinned={"version": "v2", "contact": {}},
+            current={"version": "v3", "contact": {}},
+            operation_params={"request_id": f"pre-pin-superseded-{earlier_approved}"},
+            fact_ids=["row-v1-python"],
+            fact_rows=(
+                _fact_row(
+                    id="row-v1-python", version="v1", fact_id="python",
+                    text="Earlier approved value", user_approved=earlier_approved,
+                ),
+                _fact_row(
+                    id="row-v2-alias", version="v2", fact_id="row-v1-python",
+                    text="Pinned approved value",
+                ),
+                _fact_row(
+                    id="row-v3-alias", version="v3", fact_id="row-v2-alias",
+                    text="Pinned approved value",
+                ),
             ),
-            _fact_row(
-                id="row-v2-alias", version="v2", fact_id="row-v1-python",
-                text="Pinned approved value",
-            ),
-            _fact_row(
-                id="row-v3-alias", version="v3", fact_id="row-v2-alias",
-                text="Pinned approved value",
-            ),
-        ),
-    )
-    assert blocker is None
+        )
+        assert blocker is None
 
 
 def test_every_requested_fact_id_must_resolve_to_pinned_approval():
