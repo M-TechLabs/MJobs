@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import insert, select, update
+from sqlalchemy import event, insert, select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
@@ -183,6 +183,49 @@ def test_postgres_newest_lists_with_autocommit_connection(newest_store):
     page = store.jobs(sort="newest", limit=1, offset=1, connection=connection)
 
     assert [row["id"] for row in page] == ["older"]
+
+
+def test_postgres_newest_owned_snapshot_hydrates_legacy_rows_in_batches():
+    url = os.environ.get("MJOBS_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("Requires isolated disposable PostgreSQL")
+    store = Store(_disposable_postgres_url(url))
+    schema = "newest_" + uuid4().hex
+
+    @event.listens_for(store.engine, "connect")
+    def use_schema(dbapi_connection, _):
+        with dbapi_connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{schema}"')
+        dbapi_connection.commit()
+
+    statements = []
+    event.listen(store.engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    try:
+        with store.engine.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+            connection.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+            m.metadata.create_all(connection)
+            _insert_newest_jobs(connection, [(f"legacy-{index:03d}", {"reported_posted_at": "2026-10-06"})
+                                             for index in range(101)])
+        statements.clear()
+
+        def visible(rows):
+            for row in rows:
+                if row["id"] == "legacy-099":
+                    # Committed by another connection: our snapshot must not see it in the next batch.
+                    with store.engine.begin() as other:
+                        other.execute(update(m.jobs).where(m.jobs.c.id == "legacy-100").values(title="Later write"))
+                yield row
+
+        page = store.jobs(sort="newest", limit=2, offset=99, row_filter=visible)
+
+        assert [row["id"] for row in page] == ["legacy-099", "legacy-100"]
+        assert page[1]["title"] == "Newest fixture"
+        assert not [statement for statement in statements if statement.startswith("FETCH ABSOLUTE")]
+    finally:
+        with store.engine.begin() as connection:
+            connection.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        store.engine.dispose()
 
 
 class JobSortingApiTests(unittest.TestCase):
