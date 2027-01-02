@@ -23,7 +23,9 @@ def require_manual_review(case):
 
 def admission_lock_statement(statement):
     normalized = statement.strip().upper()
-    return normalized == "BEGIN IMMEDIATE" or "PG_ADVISORY_XACT_LOCK(" in normalized
+    # The per-profile advisory lock is not the admission owner lock: only reservation takes it.
+    return normalized == "BEGIN IMMEDIATE" or (
+        "PG_ADVISORY_XACT_LOCK(" in normalized and "PROFILE_LOCK_KEY" not in normalized)
 
 
 def test_running_physical_attempt_blocks_manual_admission_after_reopen(prepared):
