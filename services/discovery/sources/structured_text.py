@@ -50,6 +50,8 @@ _STYLE_INITIAL = {
     "max-width": "none",
     "max-height": "none",
     "min-width": "auto",
+    "justify-items": "normal",
+    "justify-self": "auto",
     "flex-grow": "0",
     "flex-shrink": "1",
     "flex-basis": "auto",
@@ -511,7 +513,20 @@ def _cascade_states(style, *, entries=None):
             "overflow-x", "overflow-y", "display", "content-visibility",
             "clip", "clip-path", "visibility",
             "width", "height", "max-width", "max-height", "min-width",
+            "justify-items", "justify-self",
         }:
+            if property_name == "min-width" and not _valid_min_width(value):
+                continue
+            if property_name == "justify-items" and value not in {
+                "normal", "stretch", "start", "end", "center", "left", "right",
+                "self-start", "self-end", "flex-start", "flex-end",
+            } and not value.startswith(("safe ", "unsafe ")):
+                continue
+            if property_name == "justify-self" and value not in {
+                "auto", "normal", "stretch", "start", "end", "center", "left", "right",
+                "self-start", "self-end", "flex-start", "flex-end",
+            } and not value.startswith(("safe ", "unsafe ")):
+                continue
             assign(property_name, value, important, order)
         elif property_name == "flex":
             expanded = _expand_flex(value)
@@ -606,15 +621,33 @@ _SCROLL_MIN_OVERFLOW = {"hidden", "scroll", "auto"}
 _GRID_CONTAINER_PLACEMENT = {"grid", "grid-template", "grid-auto-flow", "writing-mode"}
 _GRID_ITEM_PLACEMENT = {
     "grid-area", "grid-column", "grid-column-start", "grid-column-end",
-    "grid-row", "grid-row-start", "grid-row-end", "order", "position",
+    "grid-row", "grid-row-start", "grid-row-end", "position",
 }
 
 
 def _minimum_width_allows_zero(styles):
     minimum = styles.get("min-width", "auto")
-    return minimum in {"auto", "initial", "unset", "revert", "revert-layer"} or (
-        _is_zero_size(minimum)
-    )
+    if minimum in {"auto", "initial", "unset", "revert", "revert-layer"}:
+        return True
+    math_value = _evaluate_css_math(minimum) if minimum.startswith(
+        ("calc(", "min(", "max(", "clamp(")
+    ) else None
+    if math_value is not None:
+        return math.isfinite(math_value[0]) and max(0.0, math_value[0]) == 0
+    size = _css_length(minimum)
+    return size is not None and size[1] in _GRID_LENGTH_UNITS and size[0] == 0
+
+
+def _valid_min_width(value):
+    if value in _CSS_WIDE_KEYWORDS or value in {
+        "auto", "min-content", "max-content", "fit-content", "stretch",
+    }:
+        return True
+    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+        size = _evaluate_css_math(value)
+        return size is not None and math.isfinite(size[0]) and size[1] in _GRID_LENGTH_UNITS
+    size = _css_length(value)
+    return size is not None and size[1] in _GRID_LENGTH_UNITS and size[0] >= 0
 
 
 def _width_is_zero(styles):
@@ -631,7 +664,9 @@ def _grid_track_is_zero(minimum, maximum, grid_width_zero, item_minimums_zero):
                 return True
         elif unit in {"px", "cm", "mm", "q", "in", "pc", "pt"}:
             return False
-    if minimum == "auto" and grid_width_zero and item_minimums_zero:
+    if minimum == "auto" and item_minimums_zero and (
+        grid_width_zero or (isinstance(maximum, tuple) and maximum[1] == "fr" and maximum[0] == 0)
+    ):
         return True
     return None
 
@@ -683,6 +718,9 @@ def _record_grid_item_tracks(element, styles, item_tracks):
             _GRID_ITEM_PLACEMENT
         ):
             return
+        order_values = [value for name, value, _ in entries if name == "order"]
+        if order_values and order_values[-1] not in {"0", "+0", "-0"}:
+            return
         placed.append((id(child), _grid_item_minimum_is_zero(declared, child_properties)))
     if not placed:
         return
@@ -711,7 +749,12 @@ def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):
     if not parent_styles:
         return
     display = str(parent_styles.get("display", "")).strip().casefold()
-    if display in {"grid", "inline-grid"} and grid_column_zero:
+    justify_self = declarations.get("justify-self", "auto")
+    justify_items = parent_styles.get("justify-items", "normal")
+    stretches = justify_self in {"auto", "normal", "stretch"} and justify_items in {
+        "normal", "stretch",
+    }
+    if display in {"grid", "inline-grid"} and grid_column_zero and stretches:
         width = declarations.get("width", "auto")
         if isinstance(width, str) and (
             width.strip().casefold() == "auto" or width.strip().endswith("%")

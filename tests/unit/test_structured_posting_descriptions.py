@@ -830,6 +830,48 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                 )
                 self.assertEqual(result, "Visible percentage label Visible implicit track label")
 
+    def test_structured_text_keeps_fit_content_labels_for_non_stretch_grid_items(self):
+        for alignment in ("justify-items:start", "justify-self:start"):
+            with self.subTest(alignment=alignment):
+                container_alignment = alignment if alignment.startswith("justify-items") else ""
+                item_alignment = alignment if alignment.startswith("justify-self") else ""
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    "grid-template-columns:minmax(0px, 1fr) 120px; "
+                    f"{container_alignment}'>"
+                    f"<span style='overflow:hidden; {item_alignment}'>"
+                    "Visible unbreakable label</span>"
+                    "</div>"
+                )
+                self.assertEqual(result, "Visible unbreakable label")
+
+    def test_structured_text_clips_auto_minimum_in_zero_flex_track_with_free_space(self):
+        result = structured_text(
+            "<div style='display:grid; width:200px; "
+            "grid-template-columns:0fr 120px'>"
+            "<span style='overflow:hidden'>Hidden zero flex label</span>"
+            "<span>Visible fixed track label</span></div>"
+        )
+        self.assertEqual(result, "Visible fixed track label")
+
+    def test_structured_text_keeps_default_order_grid_placement_snapshot(self):
+        result = structured_text(
+            "<div style='display:grid; width:120px; "
+            "grid-template-columns:120px 0px'>"
+            "<span style='order:0'>Visible first cell label</span>"
+            "<span style='overflow:hidden'>Hidden clipped second child</span></div>"
+        )
+        self.assertEqual(result, "Visible first cell label")
+
+    def test_structured_text_ignores_invalid_min_width_and_clamps_negative_math(self):
+        for minimum in ("bogus", "calc(-1px)"):
+            with self.subTest(minimum=minimum):
+                result = structured_text(
+                    "<div style='width:0; overflow:hidden; "
+                    f"min-width:{minimum}'>Visible clipped block label</div>"
+                )
+                self.assertEqual(result, "")
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
