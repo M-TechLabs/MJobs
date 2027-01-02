@@ -762,6 +762,74 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_ignores_invalid_repeat_counts_in_empty_grids(self):
+        for count in ("\N{SUPERSCRIPT TWO}", "\N{ARABIC-INDIC DIGIT ONE}", "9" * 5000):
+            with self.subTest(count_length=len(count), first_character=count[0]):
+                result = structured_text(
+                    f"<div style='display:grid; grid-template-columns:repeat({count}, 0px)'>"
+                    "</div><p>Visible description</p>"
+                )
+                self.assertEqual(result, "Visible description")
+
+        result = structured_text(
+            "<div style='display:grid; grid-template-columns:repeat(02, 0px 120px)'>"
+            "<span style='overflow:hidden'>Clipped label</span> "
+            "<span style='overflow:hidden'>Visible label</span></div>"
+        )
+        self.assertEqual(result, "Visible label")
+
+    def test_structured_text_keeps_grid_labels_when_placement_is_uncertain(self):
+        for prefix, placement in (
+            ("", "grid-column:2;"),
+            ("", "grid-column-start:2;"),
+            ("Anonymous grid item ", ""),
+            ("<span style='grid-row:2; grid-column:1'>Later item</span>", "grid-column:2;"),
+        ):
+            with self.subTest(prefix=prefix, placement=placement):
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    "grid-template-columns:minmax(0px, 1fr) 120px'>"
+                    f"{prefix}<span style='{placement} overflow:hidden'>Visible label</span>"
+                    "</div>"
+                )
+                self.assertIn("Visible label", result)
+
+    def test_structured_text_honors_grid_container_minimum_width(self):
+        result = structured_text(
+            "<div style='display:grid; width:0; min-width:240px; grid-template-columns:50%'>"
+            "<span style='width:100%; overflow:hidden'>Visible percentage label</span></div>"
+        )
+        self.assertEqual(result, "Visible percentage label")
+
+    def test_structured_text_honors_scrolling_grid_item_minimum_contribution(self):
+        result = structured_text(
+            "<div style='display:grid; width:0; grid-template-columns:1fr'>"
+            "<span style='min-width:120px; overflow:hidden'>Visible minimum label</span> "
+            "<span style='width:100%; overflow:hidden'>Visible next row label</span></div>"
+        )
+        self.assertEqual(result, "Visible minimum label Visible next row label")
+
+    def test_structured_text_clips_percentage_children_with_no_grid_free_space(self):
+        for track in ("minmax(0px, 120px)", "minmax(10%, 1fr)"):
+            with self.subTest(track=track):
+                result = structured_text(
+                    f"<div style='display:grid; width:0; grid-template-columns:{track}'>"
+                    "<span style='width:50%; overflow:hidden'>Clipped percentage label</span> "
+                    "<span>Visible next row label</span></div>"
+                )
+                self.assertEqual(result, "Visible next row label")
+
+    def test_structured_text_ignores_invalid_flexible_grid_maximum(self):
+        for maximum in ("-1fr", "bogusfr", "1.fr"):
+            with self.subTest(maximum=maximum):
+                result = structured_text(
+                    "<div style='display:grid; width:0; "
+                    f"grid-template-columns:minmax(0px, {maximum})'>"
+                    "<span style='width:50%; overflow:hidden'>Visible percentage label</span> "
+                    "<span>Visible implicit track label</span></div>"
+                )
+                self.assertEqual(result, "Visible percentage label Visible implicit track label")
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
