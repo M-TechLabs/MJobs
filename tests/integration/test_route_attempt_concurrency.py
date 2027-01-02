@@ -485,7 +485,7 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
                                          request_id='controls-queue-overlap'),
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertTrue(response.json()['paused'])
+        self.assertTrue(response.json()['controls']['paused'])
         self.assertEqual(queue, 'APPLICATION_AUTOMATION_PAUSED')
 
 
