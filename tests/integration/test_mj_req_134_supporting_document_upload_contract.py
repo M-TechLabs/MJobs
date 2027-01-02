@@ -35,6 +35,17 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
 
     tearDown = supporting_tests.ApplicationSupportingDocumentTests.tearDown
 
+    def execute(self, operation_id):
+        from workers.tasks import execute_operation
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+        }):
+            return execute_operation(operation_id)
+
     def path(self):
         return f"/profiles/fixture/applications/{self.application_id}/controlled-dry-run"
 
