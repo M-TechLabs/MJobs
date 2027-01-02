@@ -112,6 +112,46 @@ def _compile_newest_cursor(command, compiler, **kwargs):
     return f"DECLARE {command.name} SCROLL CURSOR WITH HOLD FOR {query}"
 
 
+class _FetchNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name, position, *, absolute=False):
+        self.name = name
+        self.position = position
+        self.absolute = absolute
+
+
+@compiles(_FetchNewestCursor, "postgresql")
+def _compile_fetch_newest_cursor(command, compiler, **kwargs):
+    mode = "ABSOLUTE" if command.absolute else "FORWARD"
+    return f"FETCH {mode} {int(command.position)} FROM {command.name}"
+
+
+class _MoveNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name, position):
+        self.name = name
+        self.position = position
+
+
+@compiles(_MoveNewestCursor, "postgresql")
+def _compile_move_newest_cursor(command, compiler, **kwargs):
+    return f"MOVE ABSOLUTE {int(command.position)} IN {command.name}"
+
+
+class _CloseNewestCursor(Executable, ClauseElement):
+    inherit_cache = False
+
+    def __init__(self, name):
+        self.name = name
+
+
+@compiles(_CloseNewestCursor, "postgresql")
+def _compile_close_newest_cursor(command, compiler, **kwargs):
+    return f"CLOSE {command.name}"
+
+
 @contextmanager
 def _postgres_newest_source(connection, payload_statement):
     ranked_statement = _postgres_newest_statement(payload_statement)
@@ -126,7 +166,7 @@ def _postgres_newest_source(connection, payload_statement):
     def stream():
         nonlocal position
         while True:
-            with connection.exec_driver_sql(f"FETCH FORWARD {_NEWEST_BATCH_SIZE} FROM {name}") as result:
+            with connection.execute(_FetchNewestCursor(name, _NEWEST_BATCH_SIZE)) as result:
                 batch = result.mappings().all()
             position += len(batch)
             yield from batch
@@ -137,9 +177,9 @@ def _postgres_newest_source(connection, payload_statement):
         rows = {}
         # SQLite rowids are positions in the portal's leading legacy group.
         for _, job_id, row_position in keys:
-            with connection.exec_driver_sql(f"FETCH ABSOLUTE {row_position} FROM {name}") as result:
+            with connection.execute(_FetchNewestCursor(name, row_position, absolute=True)) as result:
                 rows[job_id] = result.mappings().one()
-        connection.exec_driver_sql(f"MOVE ABSOLUTE {position} IN {name}")
+        connection.execute(_MoveNewestCursor(name, position))
         return rows
 
     try:
@@ -148,10 +188,10 @@ def _postgres_newest_source(connection, payload_statement):
     except BaseException:
         # An aborted PostgreSQL transaction closes the portal on rollback.
         with suppress(DBAPIError):
-            connection.exec_driver_sql(f"CLOSE {name}")
+            connection.execute(_CloseNewestCursor(name))
         raise
     else:
-        connection.exec_driver_sql(f"CLOSE {name}")
+        connection.execute(_CloseNewestCursor(name))
 
 
 def _postgres_newest_rows(mappings, load_legacy):
