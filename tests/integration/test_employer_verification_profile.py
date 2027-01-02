@@ -218,8 +218,10 @@ class EmployerVerificationProfileTests(unittest.TestCase):
         backend_pids = set()
         backend_pids_lock = threading.Lock()
         def before_execute(connection, cursor, statement, parameters, context, executemany):
-            if (statement.startswith("UPDATE " + m.profiles.name + " SET version=")
-                    and not getattr(local, "entered", False)):
+            # PostgreSQL queues the second save on the per-profile advisory lock, so the saves meet just before it.
+            meet = ("pg_advisory_xact_lock" in statement if connection.dialect.name == "postgresql"
+                    else statement.startswith("UPDATE " + m.profiles.name + " SET version="))
+            if meet and not getattr(local, "entered", False):
                 local.entered = True
                 if connection.dialect.name == "postgresql":
                     backend_pid = connection.exec_driver_sql("SELECT pg_backend_pid()").scalar_one()
