@@ -15,7 +15,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
-from sqlalchemy import select, update
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, select, text, update
+from sqlalchemy.engine import make_url
 
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
@@ -332,11 +335,22 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='mjobs-pg-lock-order-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.url = url
+        self.schema = 'mjobs_lock_order_' + uuid4().hex
+        admin_url = make_url(url)
+        self.admin = create_engine(admin_url, connect_args={'connect_timeout': 5})
+        self.addCleanup(self.admin.dispose)
+        with self.admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{self.schema}"'))
+        self.addCleanup(self._drop_schema)
+        scoped = admin_url.update_query_dict({
+            'options': f'-csearch_path={self.schema} -clock_timeout=5000 -cstatement_timeout=30000',
+        })
+        self.url = scoped.render_as_string(hide_password=False)
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url}):
+            command.upgrade(Config(str(Path(__file__).resolve().parents[2] / 'alembic.ini')), 'head')
         self.profile_id = 'lock-' + uuid4().hex
-        self.store = Store(url)
+        self.store = Store(self.url)
         self.addCleanup(self.store.engine.dispose)
-        self.store.migrate()
         self.store.bind_workspace_mode('FIXTURE')
         profile = deepcopy(PROFILE)
         profile['id'] = self.profile_id
@@ -350,6 +364,10 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
                    if row['requisition'] == 'B')
         self.app_id = prepare(self.store, job['id'], self.profile_id, self.root)
         record_mock_slot_reviews(self.store, self.app_id, self.origin)
+
+    def _drop_schema(self):
+        with self.admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{self.schema}" CASCADE'))
 
     def test_queue_and_reservation_overlap_completes_without_deadlock(self):
         app = self.store.application(self.app_id)

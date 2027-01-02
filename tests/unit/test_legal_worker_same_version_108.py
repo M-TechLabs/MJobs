@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from packages.persistence import models as m
+from packages.persistence.store import identity
 from services.applications.run_requests import _legal_profile_changed
 
 
@@ -22,7 +23,8 @@ def test_same_version_unreadable_legal_inputs_are_refused(contact):
             id="synthetic", name="Synthetic", email="synthetic@example.invalid", version="v1"))
         if contact is not None:
             connection.execute(m.profile_versions.insert().values(
-                id="v1-row", profile_id="synthetic", version="v1", contact=contact, answers=[]))
+                id=identity("synthetic", "v1"), profile_id="synthetic",
+                version="v1", contact=contact, answers=[]))
         assert _legal_profile_changed(connection, {"profile_id": "synthetic", "profile_version": "v1"})
     engine.dispose()
 
@@ -36,6 +38,7 @@ def test_same_version_valid_or_legacy_inputs_remain_usable(contact):
         connection.execute(m.profiles.insert().values(
             id="synthetic", name="Synthetic", email="synthetic@example.invalid", version="v1"))
         connection.execute(m.profile_versions.insert().values(
-            id="v1-row", profile_id="synthetic", version="v1", contact=contact, answers=[]))
+            id=identity("synthetic", "v1"), profile_id="synthetic",
+            version="v1", contact=contact, answers=[]))
         assert not _legal_profile_changed(connection, {"profile_id": "synthetic", "profile_version": "v1"})
     engine.dispose()
