@@ -10,11 +10,12 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import event, insert, select, update
+from sqlalchemy.exc import PendingRollbackError
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity
+from packages.persistence.store import Store, _CloseNewestCursor, _postgres_newest_source, identity
 from services.discovery.pipeline import discover
 from tests.integration.test_database_indexes_sustain_165 import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
@@ -200,13 +201,13 @@ def test_postgres_newest_owned_snapshot_hydrates_legacy_rows_in_batches():
 
     statements = []
     event.listen(store.engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    legacy_jobs = [(f"legacy-{index:03d}", {"reported_posted_at": "2026-10-06"}) for index in range(101)]
     try:
         with store.engine.begin() as connection:
             connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
             connection.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
             m.metadata.create_all(connection)
-            _insert_newest_jobs(connection, [(f"legacy-{index:03d}", {"reported_posted_at": "2026-10-06"})
-                                             for index in range(101)])
+            _insert_newest_jobs(connection, legacy_jobs)
         statements.clear()
 
         def visible(rows):
@@ -221,11 +222,69 @@ def test_postgres_newest_owned_snapshot_hydrates_legacy_rows_in_batches():
 
         assert [row["id"] for row in page] == ["legacy-099", "legacy-100"]
         assert page[1]["title"] == "Newest fixture"
+        payload_selects = [statement for statement in statements
+                           if statement.startswith("SELECT") and "canonical_jobs" in statement]
+        assert len(payload_selects) == -(-len(legacy_jobs) // 100)
         assert not [statement for statement in statements if statement.startswith("FETCH ABSOLUTE")]
     finally:
         with store.engine.begin() as connection:
             connection.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         store.engine.dispose()
+
+
+@pytest.mark.parametrize("newest_store", ["postgresql", "postgresql-autocommit"], indirect=True)
+def test_postgres_newest_closes_cursor_on_every_exit_path(newest_store):
+    store, connection = newest_store
+    _insert_newest_jobs(connection, [
+        ("older", {"reported_posted_at": "2026-10-05T00:00:00Z"}),
+        ("newer", {"reported_posted_at": "2026-10-06T00:00:00Z"}),
+        ("newest", {"reported_posted_at": "2026-10-07T00:00:00Z"}),
+    ])
+
+    def cursor_names():
+        return [row[0] for row in connection.exec_driver_sql("SELECT name FROM pg_cursors")]
+
+    page = store.jobs(sort="newest", limit=10, connection=connection)
+    assert [row["id"] for row in page] == ["newest", "newer", "older"]
+    assert cursor_names() == []
+
+    early = store.jobs(sort="newest", limit=1, connection=connection)
+    assert [row["id"] for row in early] == ["newest"]
+    assert cursor_names() == []
+
+    def failing(rows):
+        raise RuntimeError("synthetic visibility failure")
+
+    with pytest.raises(RuntimeError, match="synthetic visibility failure"):
+        store.jobs(sort="newest", limit=10, row_filter=failing, connection=connection)
+    assert cursor_names() == []
+
+
+class _CloseFailingConnection:
+    def __init__(self, error):
+        self.error = error
+
+    def execute(self, statement):
+        if isinstance(statement, _CloseNewestCursor):
+            raise self.error
+
+
+def test_postgres_newest_cursor_close_error_preserves_original_error():
+    original = RuntimeError("original failure")
+    connection = _CloseFailingConnection(PendingRollbackError("connection invalidated"))
+    with pytest.raises(RuntimeError) as raised:
+        with _postgres_newest_source(connection, select(m.jobs.c.id), owned_snapshot=True):
+            raise original
+    assert raised.value is original
+
+
+def test_postgres_newest_cursor_close_error_surfaces_on_success():
+    close_error = PendingRollbackError("connection invalidated")
+    connection = _CloseFailingConnection(close_error)
+    with pytest.raises(PendingRollbackError) as raised:
+        with _postgres_newest_source(connection, select(m.jobs.c.id), owned_snapshot=True):
+            pass
+    assert raised.value is close_error
 
 
 class JobSortingApiTests(unittest.TestCase):
