@@ -427,7 +427,7 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
                             m.profiles.c.id == PROFILE_ID,
                         ).values(version=new_version))
                         connection.execute(m.profile_versions.insert().values(
-                            id="advanced-profile-version-row",
+                            id=identity(PROFILE_ID, new_version),
                             profile_id=PROFILE_ID,
                             version=new_version,
                             contact=contact,
