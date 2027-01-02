@@ -235,9 +235,11 @@ def _validate_inputs(connection, operation, application):
         m.routes.c.id == application["route_id"])).mappings().one()
     _reject_ashby_submit(route, params.get("submit", False))
     if "run_contract_version" not in params:
-        # Legacy requests remain readable and keep their original outbox
-        # identity, but file-upload admission still fails closed if a current
-        # supporting-document selection is archived, revoked or scope-drifted.
+        # A legacy operation in an ambiguous submission state can only use the
+        # adapter's receipt lookup path; it cannot start a new upload. Keep the
+        # current-selection gate for every other legacy execution.
+        if application["state"] in {"SUBMITTING", "SUBMISSION_UNCONFIRMED"}:
+            return
         current_supporting_eligibility(connection, application)
         return
     if type(params["run_contract_version"]) is not int or params["run_contract_version"] != 1:

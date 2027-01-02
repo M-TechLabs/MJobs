@@ -258,6 +258,44 @@ class OrdinaryUploadEligibilityReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(AttemptConflict, "APPLICATION_RUN_INPUT_CHANGED"):
             validate_run_operation(self.store, modern_operation)
 
+    def test_legacy_ambiguous_submission_recovery_ignores_archived_upload(self):
+        document = self._upload(
+            "eligibility-recovery.txt", b"Synthetic receipt-only recovery fixture.",
+        )
+        self._select(document["revision_id"], "eligibility-recovery-selection")
+        queued = self.client.post(self.mock_run_url, json={"submit": False})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        operation = self._operations()[0]
+
+        archived = self.client.post(
+            f"/profiles/fixture/document-library/{document['revision_id']}/archive",
+            headers={"Idempotency-Key": "eligibility-recovery-archive"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(state="SUBMISSION_UNCONFIRMED"))
+
+        validate_run_operation(self.store, operation)
+
+    def test_legacy_mock_run_replay_returns_saved_receipt_after_document_archive(self):
+        document = self._upload(
+            "eligibility-replay.txt", b"Synthetic deterministic replay fixture.",
+        )
+        self._select(document["revision_id"], "eligibility-replay-selection")
+        first = self.client.post(self.mock_run_url, json={"submit": False})
+        self.assertEqual(first.status_code, 202, first.text)
+
+        archived = self.client.post(
+            f"/profiles/fixture/document-library/{document['revision_id']}/archive",
+            headers={"Idempotency-Key": "eligibility-replay-archive"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        replay = self.client.post(self.mock_run_url, json={"submit": False})
+        self.assertEqual(replay.status_code, 202, replay.text)
+        self.assertEqual(replay.json(), first.json())
+
     def test_rehearsal_uses_highest_sequence_selection_and_its_availability(self):
         first = self._upload("eligibility-order-first.txt", b"Synthetic first ordering bytes.")
         second = self._upload("eligibility-order-second.txt", b"Synthetic second ordering bytes.")
