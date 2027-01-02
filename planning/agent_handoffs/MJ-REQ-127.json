@@ -2,9 +2,13 @@
   "schema_version": 1,
   "task_id": "MJ-REQ-127",
   "objective": "Close locally reachable MJ-REQ-127 credential-storage acceptance gaps",
-  "owner": "Claude claude-sonnet-5-6 task_04f942672ecd",
-  "branch": "MulattoTech/finish-128-acceptance-gaps",
-  "head_sha": "0b7322a30c57c50a5994f96e774c305c66b051c2",
+  "owner": "DeepSeek Harness worker task_0da8e54cbbe9",
+  "branch": "MulattoTech/dsh-1205-128-finish",
+  "pr_number": 2383,
+  "pr_url": "https://github.com/M-TechLabs/MJobs/pull/2383",
+  "base_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "head_sha": "662fb73ee66a16b51c2b710d7a4a9c34d6d60889",
+  "evidence_path": "docs/evidence/2026-12-28-mj-req-127-exact-head-completion.md",
   "routing_state": "PARTIALLY_BLOCKED",
   "next_action": "Independent exact-head audit, then hosted CI with heavy jobs on the final head. head_sha is the last product or test commit; later commits are docs or handoff only. Keep draft, Refs only, auto-merge OFF",
   "created_at": "2026-12-24T09:52:56.895262+00:00",
@@ -13,16 +17,16 @@
   ],
   "tests": [
     {
-      "command": "Commit 0b7322a30: Linux targeted 553 passed, PostgreSQL 46 passed, Windows focused 147 passed, validators",
+      "command": "Commit 662fb73ee: Windows unit 708 passed/25 skipped; Windows integration 80 passed/15 skipped; Linux container 623 passed/11 skipped; Chromium 11 passed/2 subtests; guarded PostgreSQL 63 passed/34 subtests; web lockfile build PASS; validators PASS",
       "result": "PASS"
     },
     {
-      "command": "Final-head hosted heavy jobs, full unit suite, frontend build, independent audit of the new head",
+      "command": "Final-head hosted CI / required and fresh independent non-author exact-head audit; deployed-provider/deployed-log checks",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "Windows DACL policy for token files and .env is an open owner decision; Windows named-profile metadata fix is in open draft PR #1951"
+    "Fresh independent non-author exact-head audit and integration-owner acceptance decision remain pending; hosted CI / required pending on final PR #2383 head; deployed-provider/deployed-log checks NOT_RUN; local Windows %TEMP% ancestor ACL blocks protected-config recovery integration test (SQLite path passed in Linux container)"
   ],
   "transfer_history": [
     {
@@ -36,6 +40,12 @@
       "to_owner": "Claude claude-sonnet-5-6 task_04f942672ecd",
       "reason": "Coordinator dispatched the finish task on PR #1915",
       "transferred_at": "2026-12-24T09:52:56.895262+00:00"
+    },
+    {
+      "from_owner": "Claude claude-sonnet-5-6 task_04f942672ecd",
+      "to_owner": "DeepSeek Harness worker task_0da8e54cbbe9",
+      "reason": "Fresh DeepSeek ownership on base fd49c00a; draft PR #2383 opened with exact-head evidence",
+      "transferred_at": "2026-12-28T18:35:00+00:00"
     }
   ]
 }
