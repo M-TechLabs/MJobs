@@ -238,7 +238,7 @@ def _validate_inputs(connection, operation, application):
         # A legacy operation in an ambiguous submission state can only use the
         # adapter's receipt lookup path; it cannot start a new upload. Keep the
         # current-selection gate for every other legacy execution.
-        if application["state"] in {"SUBMITTING", "SUBMISSION_UNCONFIRMED"}:
+        if application["state"] in {"CONFIRMED", "SUBMITTING", "SUBMISSION_UNCONFIRMED"}:
             return
         current_supporting_eligibility(connection, application)
         return

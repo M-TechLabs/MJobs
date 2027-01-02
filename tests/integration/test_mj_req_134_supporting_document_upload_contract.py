@@ -389,6 +389,56 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
         self.assertNotEqual(result.get("status"), "COMPLETED")
         self.assertNotEqual(second["revision_id"], first["revision_id"])
 
+    def test_selected_supporting_replacement_after_review_blocks_before_browser(self):
+        original_bytes = b"Synthetic reviewed supporting document bytes."
+        replacement_bytes = b"Synthetic intervening replacement document bytes."
+        original = self._upload(original_bytes).json()
+        replacement = self._upload(replacement_bytes, series=original["series_id"]).json()
+        selection_path = self.path() + "/supporting-documents"
+        selected = self.client.put(selection_path, json={
+            "revision_ids": [original["revision_id"]],
+            "request_id": "synthetic-mj134-race-initial-selection",
+        })
+        self.assertEqual(selected.status_code, 200, selected.text)
+        preview = self.client.get(self.path()).json()
+        reviewed = self.client.post(self.path() + "/reviews", json={
+            "request_id": "synthetic-mj134-race-review",
+            "fingerprint": preview["fingerprint"], "acknowledged": True,
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        queued = self.client.post(self.path() + "/runs", json={
+            "request_id": "synthetic-mj134-race-run",
+            "fingerprint": preview["fingerprint"],
+        })
+        self.assertEqual(queued.status_code, 202, queued.text)
+
+        real_read = fixture_flow.read_selected_files
+        changed = False
+
+        def replace_after_review(*args, **kwargs):
+            nonlocal changed
+            if not changed:
+                changed = True
+                response = self.client.put(selection_path, json={
+                    "revision_ids": [replacement["revision_id"]],
+                    "request_id": "synthetic-mj134-race-intervening-selection",
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+            return real_read(*args, **kwargs)
+
+        browser = patch("services.applications.controlled_dry_run.run_browser")
+        with browser as run_browser, patch.object(
+            fixture_flow, "read_selected_files", side_effect=replace_after_review,
+        ):
+            result = self.execute(queued.json()["operation_id"])
+
+        self.assertTrue(changed)
+        run_browser.assert_not_called()
+        self.assertEqual(result["status"], "BLOCKED", result)
+        saved = self.client.get(self.path() + "/runs/synthetic-mj134-race-run")
+        self.assertEqual(saved.json()["error_code"], "CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
+        self.assertIsNone(saved.json()["receipt"])
+
 
 if __name__ == "__main__":
     unittest.main()

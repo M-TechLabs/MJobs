@@ -296,6 +296,27 @@ class OrdinaryUploadEligibilityReceiptTests(unittest.TestCase):
         self.assertEqual(replay.status_code, 202, replay.text)
         self.assertEqual(replay.json(), first.json())
 
+    def test_confirmed_legacy_operation_ignores_archived_selection(self):
+        document = self._upload(
+            "eligibility-confirmed.txt", b"Synthetic durable confirmation fixture.",
+        )
+        self._select(document["revision_id"], "eligibility-confirmed-selection")
+        queued = self.client.post(self.mock_run_url, json={"submit": False})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        operation = self._operations()[0]
+
+        archived = self.client.post(
+            f"/profiles/fixture/document-library/{document['revision_id']}/archive",
+            headers={"Idempotency-Key": "eligibility-confirmed-archive"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(state="CONFIRMED"))
+
+        validate_run_operation(self.store, operation)
+
     def test_rehearsal_uses_highest_sequence_selection_and_its_availability(self):
         first = self._upload("eligibility-order-first.txt", b"Synthetic first ordering bytes.")
         second = self._upload("eligibility-order-second.txt", b"Synthetic second ordering bytes.")
