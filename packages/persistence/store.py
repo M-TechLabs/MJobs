@@ -153,7 +153,7 @@ def _compile_close_newest_cursor(command, compiler, **kwargs):
 
 
 @contextmanager
-def _postgres_newest_source(connection, payload_statement):
+def _postgres_newest_source(connection, payload_statement, *, owned_snapshot):
     ranked_statement = _postgres_newest_statement(payload_statement)
     # PostgreSQL cursors are insensitive, so hydration from this portal keeps
     # rows at their ranked version even after a caller's same-transaction write
@@ -174,6 +174,11 @@ def _postgres_newest_source(connection, payload_statement):
                 return
 
     def load_legacy(keys):
+        if owned_snapshot:
+            # Nothing can write in our own REPEATABLE READ snapshot, so one query per batch reads the ranked versions.
+            ids = [job_id for _, job_id, _ in keys]
+            with connection.execute(payload_statement.where(m.jobs.c.id.in_(ids))) as result:
+                return {row["id"]: row for row in result.mappings()}
         rows = {}
         # SQLite rowids are positions in the portal's leading legacy group.
         for _, job_id, row_position in keys:
@@ -1255,6 +1260,7 @@ class Store:
                 raise ValueError("application_capability must be a known application capability")
         postgres_newest = sort == "newest" and self.engine.dialect.name == "postgresql"
         connect = self.read_snapshot if postgres_newest else self.engine.connect
+        owned_snapshot = connection is None
         with connect() if connection is None else nullcontext(connection) as connection:
             profile = self.profile(profile_id, connection=connection) if profile_id else None
             display_routes = select(m.routes.c.job_id, func.min(m.routes.c.id).label("route_id")).group_by(m.routes.c.job_id).subquery()
@@ -1769,7 +1775,8 @@ class Store:
                 # its cursor deterministically rather than retaining a read
                 # transaction/file handle until generator garbage collection.
                 selected_limit = None if limit is None else offset + limit
-                source = (_postgres_newest_source(connection, statement) if postgres_newest else
+                source = (_postgres_newest_source(connection, statement, owned_snapshot=owned_snapshot)
+                          if postgres_newest else
                           closing(connection.execute(statement.execution_options(yield_per=100)).mappings()))
                 with source as ordered_rows:
                     rows = (canonical_job_view(dict(row)) for row in ordered_rows)
