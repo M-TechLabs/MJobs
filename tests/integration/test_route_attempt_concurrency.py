@@ -384,10 +384,13 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
             owned = Store(self.url)
             try:
                 barrier.wait(timeout=5)
-                return queue_mock_run(
-                    owned, self.profile_id, self.app_id, submit=False,
-                    request_id='lock-order-overlap',
-                )
+                try:
+                    return queue_mock_run(
+                        owned, self.profile_id, self.app_id, submit=False,
+                        request_id='lock-order-overlap',
+                    )
+                except history.AttemptConflict as error:
+                    return error.code
             finally:
                 owned.engine.dispose()
 
@@ -407,8 +410,13 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             queued = pool.submit(queue)
             attempted = pool.submit(reserve)
-            queued.result(timeout=15)
-            attempted.result(timeout=15)
+            results = (queued.result(timeout=15), attempted.result(timeout=15))
+        self.assertEqual(sum(isinstance(result, dict) for result in results), 1)
+        self.assertEqual(sum(isinstance(result, str) for result in results), 1)
+        self.assertIn(
+            next(result for result in results if isinstance(result, str)),
+            {'APPLICATION_ATTEMPT_IN_PROGRESS', 'APPLICATION_RUN_IN_PROGRESS'},
+        )
 
 
 class TransientControlReadRetryTests(unittest.TestCase):
