@@ -24,6 +24,7 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
     for table in (
         m.profiles, m.profile_versions, m.routes, m.applications, m.attempts,
         m.operations, m.application_automation_mode_changes, m.facts, m.audit,
+        m.uploaded_resumes, m.resume_revisions,
     ):
         table.create(engine)
     connection = engine.connect()

@@ -26,6 +26,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import attempt_history as history
+from services.applications.rehearsal_store import RehearsalStoreError
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -447,7 +448,7 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
                 raise AssertionError('Public request did not acquire the application lock')
             try:
                 return competing_request(competing_store)
-            except history.AttemptConflict as error:
+            except (history.AttemptConflict, RehearsalStoreError) as error:
                 return error.code
 
         endpoint = f'/profiles/{self.profile_id}/applications/{self.app_id}'
