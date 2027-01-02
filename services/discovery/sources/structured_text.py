@@ -52,6 +52,7 @@ _STYLE_INITIAL = {
     "min-width": "auto",
     "justify-items": "normal",
     "justify-self": "auto",
+    "order": "0",
     "flex-grow": "0",
     "flex-shrink": "1",
     "flex-basis": "auto",
@@ -220,6 +221,17 @@ def _expand_white_space(value):
         if second in _WHITE_SPACE_WRAP_VALUES and first in _WHITE_SPACE_COLLAPSE_VALUES:
             return first, second
     return None
+
+
+def _valid_justify_alignment(value):
+    if value in {"normal", "stretch", "start", "end", "center", "left", "right",
+                 "self-start", "self-end", "flex-start", "flex-end", "baseline"}:
+        return True
+    parts = value.split()
+    return len(parts) == 2 and parts[0] in {"safe", "unsafe"} and parts[1] in {
+        "start", "end", "center", "left", "right", "self-start", "self-end",
+        "flex-start", "flex-end",
+    }
 
 
 def _parse_flex_number(value):
@@ -456,9 +468,10 @@ def _grid_track_bounds(token):
         maximum = _grid_track_breadth(args[1], allow_flex=True)
         return (minimum, maximum) if minimum is not None and maximum is not None else None
     if value.startswith("fit-content(") and value.endswith(")"):
-        limit = _grid_track_breadth(value[len("fit-content("):-1].strip())
+        limit_value = value[len("fit-content("):-1].strip()
+        limit = _grid_track_breadth(limit_value)
         # The content minimum can exceed the limit, even when the limit is zero.
-        return ("min-content", "max-content") if isinstance(limit, tuple) else None
+        return ("min-content", "max-content") if isinstance(limit, tuple) or _valid_length_percentage(limit_value) else None
     breadth = _grid_track_breadth(value, allow_flex=True)
     if isinstance(breadth, tuple) and breadth[1] == "fr":
         return "auto", breadth
@@ -499,6 +512,26 @@ def _cascade_states(style, *, entries=None):
         elif property_name == "white-space-collapse":
             if value in _WHITE_SPACE_COLLAPSE_VALUES or value in _CSS_WIDE_KEYWORDS:
                 assign(property_name, value, important, order)
+        elif property_name in {"place-items", "place-self"}:
+            tokens = value.split()
+            if value in _CSS_WIDE_KEYWORDS and len(tokens) == 1:
+                first = second = value
+            elif len(tokens) == 1:
+                first = second = tokens[0]
+            elif len(tokens) == 2:
+                first, second = tokens
+            else:
+                continue
+            first_property, second_property = (
+                ("align-items", "justify-items") if property_name == "place-items"
+                else ("align-self", "justify-self")
+            )
+            if not _valid_justify_alignment(first) and first not in _CSS_WIDE_KEYWORDS:
+                continue
+            if not _valid_justify_alignment(second) and second not in _CSS_WIDE_KEYWORDS:
+                continue
+            if second_property in states:
+                assign(second_property, second, important, order)
         elif property_name == "overflow":
             tokens = value.split()
             if len(tokens) == 1 and (
@@ -517,17 +550,18 @@ def _cascade_states(style, *, entries=None):
         }:
             if property_name == "min-width" and not _valid_min_width(value):
                 continue
-            if property_name == "justify-items" and value not in {
-                "normal", "stretch", "start", "end", "center", "left", "right",
-                "self-start", "self-end", "flex-start", "flex-end",
-            } and not value.startswith(("safe ", "unsafe ")):
+            if property_name == "justify-items" and not (
+                value in _CSS_WIDE_KEYWORDS or _valid_justify_alignment(value)
+            ):
                 continue
-            if property_name == "justify-self" and value not in {
-                "auto", "normal", "stretch", "start", "end", "center", "left", "right",
-                "self-start", "self-end", "flex-start", "flex-end",
-            } and not value.startswith(("safe ", "unsafe ")):
+            if property_name == "justify-self" and not (
+                value in _CSS_WIDE_KEYWORDS or value == "auto" or _valid_justify_alignment(value)
+            ):
                 continue
             assign(property_name, value, important, order)
+        elif property_name == "order":
+            if value in _CSS_WIDE_KEYWORDS or re.fullmatch(r"[+-]?[0-9]+", value):
+                assign(property_name, value, important, order)
         elif property_name == "flex":
             expanded = _expand_flex(value)
             if expanded is not None:
@@ -591,6 +625,14 @@ def _resolved_style(declared, parent_styles, block_level=False, grid_column_zero
                     resolves_to_zero = _is_zero_size(parent_styles.get("height"))
                 if resolves_to_zero:
                     value = "0"
+        elif name == "justify-items":
+            value = parent_value if raw == "inherit" else (
+                initial if raw in {"initial", "unset", "revert", "revert-layer"} or raw is None else raw
+            )
+        elif name == "justify-self":
+            value = parent_value if raw == "inherit" else (initial if raw in {"initial", "unset", "revert", "revert-layer"} or raw is None else raw)
+        elif name == "order":
+            value = initial if raw in {"initial", "unset", "revert", "revert-layer"} or raw is None else raw
         elif name in _INHERITED_STYLE_PROPERTIES:
             if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
                 value = parent_value
@@ -635,7 +677,7 @@ def _minimum_width_allows_zero(styles):
     if math_value is not None:
         return math.isfinite(math_value[0]) and max(0.0, math_value[0]) == 0
     size = _css_length(minimum)
-    return size is not None and size[1] in _GRID_LENGTH_UNITS and size[0] == 0
+    return size is not None and (size[1] in _GRID_LENGTH_UNITS or size[1] == "") and size[0] == 0
 
 
 def _valid_min_width(value):
@@ -643,11 +685,24 @@ def _valid_min_width(value):
         "auto", "min-content", "max-content", "fit-content", "stretch",
     }:
         return True
+    if value.startswith("fit-content(") and value.endswith(")"):
+        return _valid_length_percentage(value[len("fit-content("):-1].strip())
     if value.startswith(("calc(", "min(", "max(", "clamp(")):
         size = _evaluate_css_math(value)
-        return size is not None and math.isfinite(size[0]) and size[1] in _GRID_LENGTH_UNITS
+        return (size is not None and math.isfinite(size[0]) and size[1] in _GRID_LENGTH_UNITS) or _valid_length_percentage(value)
     size = _css_length(value)
-    return size is not None and size[1] in _GRID_LENGTH_UNITS and size[0] >= 0
+    return size is not None and (size[1] in _GRID_LENGTH_UNITS or (size[1] == "" and size[0] == 0)) and size[0] >= 0
+
+
+def _valid_length_percentage(value):
+    """Accept bounded length-percentage math even when this parser cannot resolve it."""
+    if len(value) > 400 or not value.startswith(("calc(", "min(", "max(", "clamp(")) or not value.endswith(")"):
+        return False
+    inner = value[value.find("(") + 1:-1]
+    if not inner or re.search(r"[^0-9a-zA-Z%.,+*/()\s-]", inner):
+        return False
+    units = re.findall(r"(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?([a-zA-Z%]*)", inner)
+    return bool(units) and all(not unit or unit.casefold() in _GRID_LENGTH_UNITS for unit in units)
 
 
 def _width_is_zero(styles):
@@ -718,8 +773,8 @@ def _record_grid_item_tracks(element, styles, item_tracks):
             _GRID_ITEM_PLACEMENT
         ):
             return
-        order_values = [value for name, value, _ in entries if name == "order"]
-        if order_values and order_values[-1] not in {"0", "+0", "-0"}:
+        computed_order = declared.get("order", "0")
+        if computed_order not in {"0", "+0", "-0", "initial", "unset", "revert", "revert-layer"}:
             return
         placed.append((id(child), _grid_item_minimum_is_zero(declared, child_properties)))
     if not placed:
