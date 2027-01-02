@@ -106,7 +106,8 @@ def preview(store, profile_id, application_id):
     if not source_decision.allowed:
         result["ready"] = False
         result["blockers"].append(source_decision.reasons[0])
-    if selection["unavailable_revision_ids"]:
+    if (selection["unavailable_revision_ids"]
+            and "SUPPORTING_DOCUMENT_UNAVAILABLE" not in result["blockers"]):
         result["ready"] = False
         result["blockers"].append("SUPPORTING_DOCUMENT_UNAVAILABLE")
     return {**result, "context": CONTEXT, "provider": route["provider"],
@@ -464,6 +465,15 @@ def execute(store, output_dir, operation, *, check):
         if not source_decision.allowed:
             raise ControlledDryRunError(source_decision.reasons[0])
         prepared, supporting = _snapshots(store, output_dir, current)
+        reviewed_supporting = [
+            (item.get("revision_id"), item.get("sha256"))
+            for item in current.get("supporting_documents", [])
+        ]
+        selected_supporting = [
+            (item.document_id, item.sha256) for item in supporting
+        ]
+        if selected_supporting != reviewed_supporting:
+            raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
         execution_check()
         preflight_manifest = None
         if current["provider"] == "workday":
