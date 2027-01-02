@@ -1,9 +1,7 @@
 """Connected API acceptance for the persisted Newest job sort."""
 from pathlib import Path
-import heapq
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, select, update
@@ -268,17 +266,52 @@ class JobSortingApiTests(unittest.TestCase):
             ).mappings()]
         self.assertEqual(after_matches, before_matches)
 
-    def test_newest_deep_page_keeps_only_the_requested_prefix_while_sorting(self):
+    def test_newest_deep_page_stops_visibility_after_requested_ordered_prefix(self):
         old_id, new_id = self.job_ids
         self._set_attributes({
             old_id: {"reported_posted_at": "2026-10-01T00:00:00Z"},
             new_id: {"reported_posted_at": "2026-10-07T00:00:00Z"},
         })
-        with patch("packages.persistence.store.heapq.nsmallest",
-                   wraps=heapq.nsmallest) as bounded_selection:
-            page = self.store.jobs(sort="newest", limit=1, offset=1)
+        checked = []
+
+        def visible(rows):
+            for row in rows:
+                checked.append(row["id"])
+                yield row
+
+        page = self.store.jobs(sort="newest", limit=1, offset=1, row_filter=visible)
         self.assertEqual([row["id"] for row in page], [old_id])
-        self.assertEqual(bounded_selection.call_args.args[0], 2)
+        self.assertEqual(checked, [new_id, old_id])
+
+    def test_newest_large_corpus_does_not_drain_visibility_batches(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id="newest-scale-company", name="Newest scale", domain="",
+                parent_company_id=None, relationship_type=None,
+            ))
+            connection.execute(insert(m.jobs), [{
+                "id": f"newest-scale-{index:04d}", "company_id": "newest-scale-company",
+                "requisition": f"newest-scale-{index:04d}", "title": "Scale fixture",
+                "description": "Synthetic pagination scale row", "skills": [], "location": "Remote",
+                "remote_type": "REMOTE",
+                "attributes": {"reported_posted_at": f"2026-10-{(index % 28) + 1:02d}T00:00:00Z"},
+            } for index in range(205)])
+            connection.execute(insert(m.routes), [{
+                "id": f"newest-scale-route-{index:04d}", "job_id": f"newest-scale-{index:04d}",
+                "company_id": "newest-scale-company", "provider": "fixture", "tenant": "scale",
+                "requisition": f"newest-scale-{index:04d}", "url": "https://example.invalid/apply",
+            } for index in range(205)])
+        checked = []
+
+        def visible(rows):
+            for row in rows:
+                checked.append(row["id"])
+                yield row
+
+        page = self.store.jobs(sort="newest", limit=40, row_filter=visible)
+        self.assertEqual(len(page), 40)
+        self.assertEqual(len(checked), 40)
+        self.assertEqual(checked, [row["id"] for row in page])
 
     def test_newest_uses_first_seen_for_unparseable_posted_time_and_places_unknown_last(self):
         fallback_id, unknown_id = self.job_ids

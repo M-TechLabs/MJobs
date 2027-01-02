@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import asdict
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
-import heapq
 import hashlib
 import json
 import sys
@@ -1524,15 +1523,30 @@ class Store:
                     case((company_name == "", 1), else_=0), func.lower(company_name), m.jobs.c.id
                 )
             elif sort == "newest":
-                def newest_key(row):
-                    timestamp = effective_job_timestamp(row)
-                    if timestamp is None:
-                        return (1, 0, row["id"])
-                    timestamp_us = (timestamp.toordinal() * 86_400_000_000
-                                    + timestamp.hour * 3_600_000_000
-                                    + timestamp.minute * 60_000_000
-                                    + timestamp.second * 1_000_000 + timestamp.microsecond)
-                    return (0, -timestamp_us, row["id"])
+                attributes = m.jobs.c.attributes
+                reported = attributes["reported_posted_at"].as_string()
+                first_seen = attributes["first_seen_at"].as_string()
+                if self.engine.dialect.name == "postgresql":
+                    iso = reported.op("~")(
+                        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$")
+                    valid = and_(iso, func.pg_input_is_valid(reported, "timestamp with time zone"))
+                    reported_time = case((valid, cast(reported, DateTime(timezone=True))), else_=None)
+                    seen_iso = first_seen.op("~")(
+                        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$")
+                    seen_valid = and_(seen_iso, func.pg_input_is_valid(first_seen, "timestamp with time zone"))
+                    seen_time = case((seen_valid, cast(first_seen, DateTime(timezone=True))), else_=None)
+                else:
+                    reported_time = func.datetime(reported, "+0 days")
+                    first_time = func.datetime(first_seen, "+0 days")
+                    reported_iso = reported.op("GLOB")(
+                        "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*")
+                    seen_iso = first_seen.op("GLOB")(
+                        "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*")
+                    reported_time = case((and_(reported_iso, reported_time.is_not(None)), reported_time), else_=None)
+                    seen_time = case((and_(seen_iso, first_time.is_not(None)), first_time), else_=None)
+                effective_time = case(
+                    (and_(reported.is_not(None), reported != ""), reported_time), else_=seen_time)
+                statement = statement.order_by(effective_time.is_(None), effective_time.desc(), m.jobs.c.id)
 
                 rows = (canonical_job_view(dict(row)) for row in
                         connection.execute(statement.execution_options(yield_per=100)).mappings())
@@ -1540,7 +1554,7 @@ class Store:
                     connection, rows, application_capability,
                     None if limit is None else offset + limit, search_criteria, row_filter,
                     scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
-                    search_at=search_at, application_registry=application_registry, order_key=newest_key,
+                    search_at=search_at, application_registry=application_registry,
                 )
                 page = ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
                 self._attach_posting_counts(connection, page)
@@ -1630,7 +1644,7 @@ class Store:
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,
                          *, scoped_arrangement=None, arrangement_basis="STORED", search_at=None,
-                         application_registry=None, order_key=None):
+                         application_registry=None):
         """Apply semantic, capability and caller visibility filters before LIMIT."""
         if limit is not None and limit <= 0:
             return []
@@ -1660,9 +1674,6 @@ class Store:
                 yield result
 
         eligible = row_filter(candidates()) if row_filter is not None else candidates()
-        if order_key is not None:
-            return (sorted(eligible, key=order_key) if limit is None else
-                    heapq.nsmallest(limit, eligible, key=order_key))
         selected = []
         for result in eligible:
             selected.append(result)
