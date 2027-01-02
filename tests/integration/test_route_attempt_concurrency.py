@@ -425,27 +425,27 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
     def _overlap_with_public_lock(self, public_request, competing_request):
         competing_store = Store(self.url)
         self.addCleanup(competing_store.engine.dispose)
-        public_holds_application = threading.Event()
-        competitor_reached_application = threading.Event()
+        public_holds_profile = threading.Event()
+        competitor_reached_profile = threading.Event()
 
-        def application_lock(statement):
-            return 'FROM applications' in statement and 'FOR UPDATE' in statement
+        def profile_lock(statement):
+            return 'FROM career_profiles' in statement and 'FOR UPDATE' in statement
 
         @event.listens_for(self.store.engine, 'after_cursor_execute')
-        def hold_public_application(connection, cursor, statement, *args):
-            if application_lock(statement) and not public_holds_application.is_set():
-                public_holds_application.set()
-                if not competitor_reached_application.wait(timeout=5):
-                    raise AssertionError('Competing request did not reach the application lock')
+        def hold_public_profile(connection, cursor, statement, *args):
+            if profile_lock(statement) and not public_holds_profile.is_set():
+                public_holds_profile.set()
+                if not competitor_reached_profile.wait(timeout=5):
+                    raise AssertionError('Competing request did not reach the profile lock')
 
         @event.listens_for(competing_store.engine, 'before_cursor_execute')
-        def signal_competing_application(connection, cursor, statement, *args):
-            if application_lock(statement):
-                competitor_reached_application.set()
+        def signal_competing_profile(connection, cursor, statement, *args):
+            if profile_lock(statement):
+                competitor_reached_profile.set()
 
         def compete():
-            if not public_holds_application.wait(timeout=5):
-                raise AssertionError('Public request did not acquire the application lock')
+            if not public_holds_profile.wait(timeout=5):
+                raise AssertionError('Public request did not acquire the profile lock')
             try:
                 return competing_request(competing_store)
             except (history.AttemptConflict, RehearsalStoreError) as error:
@@ -459,7 +459,7 @@ class PostgresQueueReservationLockOrderTests(unittest.TestCase):
                 response = public_request(client, endpoint)
                 result = competitor.result(timeout=15)
         finally:
-            event.remove(self.store.engine, 'after_cursor_execute', hold_public_application)
+            event.remove(self.store.engine, 'after_cursor_execute', hold_public_profile)
         return response, result
 
     def test_public_mock_run_pause_check_overlaps_reservation(self):

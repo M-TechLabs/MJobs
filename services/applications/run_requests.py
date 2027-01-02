@@ -142,11 +142,20 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        # Match the pause check, controls writer and attempt reservation.
-        application = _application(connection, profile_id, application_id, lock=True)
+        # Read the owner without a lock, then take the shared profile -> application
+        # lock order used by every application/profile transaction.
+        owner = connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == profile_id,
+        )).scalar_one_or_none()
+        if owner is None:
+            raise NoResultFound("APPLICATION_NOT_FOUND")
         connection.execute(select(m.profiles.c.id).where(
-            m.profiles.c.id == profile_id,
+            m.profiles.c.id == owner,
         ).with_for_update()).scalar_one()
+        application = _application(connection, profile_id, application_id, lock=True)
+        if application["profile_id"] != owner:
+            raise NoResultFound("APPLICATION_NOT_FOUND")
         blocker = intervention_run_blocker(application, {
             "submit": submit, "run_contract_version": 1,
         })

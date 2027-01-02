@@ -21,7 +21,7 @@ def test_worker_takes_identity_locks_before_operation_lock():
         with service:
             handle_form_review(fixture.store, operation, fetch_html=lambda _: "<form/>", check=lambda: None)
         assert locked[:4] == [
-            "applications", "career_profiles", "application_routes", "worker_operations",
+            "career_profiles", "applications", "application_routes", "worker_operations",
         ]
     finally:
         event.remove(fixture.store.engine, "before_execute", record_locks)

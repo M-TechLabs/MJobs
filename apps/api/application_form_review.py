@@ -207,17 +207,23 @@ def create_application_form_review_router(store, *, registry=None) -> APIRouter:
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
-            # Match rehearsal review's application -> profile -> route lock order.
+            # Match admission's profile -> application -> route lock order.
             # Capture identity and reserve the request in this same transaction.
-            application = connection.execute(select(m.applications.c.route_id).where(
+            owner = connection.execute(select(m.applications.c.profile_id).where(
                 m.applications.c.id == application_id,
                 m.applications.c.profile_id == profile_id,
+            )).scalar_one_or_none()
+            if owner is None:
+                raise HTTPException(404, "Application not found for this profile")
+            version = connection.execute(select(m.profiles.c.version).where(
+                m.profiles.c.id == owner,
+            ).with_for_update()).scalar_one()
+            application = connection.execute(select(m.applications.c.route_id).where(
+                m.applications.c.id == application_id,
+                m.applications.c.profile_id == owner,
             ).with_for_update()).first()
             if application is None:
                 raise HTTPException(404, "Application not found for this profile")
-            version = connection.execute(select(m.profiles.c.version).where(
-                m.profiles.c.id == profile_id,
-            ).with_for_update()).scalar_one()
             connection.execute(select(m.routes.c.id).where(
                 m.routes.c.id == application.route_id,
             ).with_for_update()).first()

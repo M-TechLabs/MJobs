@@ -63,10 +63,9 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
     def test_receipt_recovery_and_ambiguous_owner(self):
         self.case.test_receipt_recovery_releases_only_proven_fenced_confirmed_owner()
 
-    def test_external_capture_and_reservation_overlap_without_deadlock(self):
+    def _capture_and_reservation_race(self, app, *, pause_reservation):
         case = self.case
         store = case.store
-        app = store.application(case.app_ids[0])
         with store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(
                 m.routes.c.id == app["route_id"])).mappings().one())
@@ -81,31 +80,92 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
             "source": "MANUAL", "applied_at": "2026-01-01T10:00:00Z",
             "application_url": route["url"], "job_description": None,
         }
-        reservation_holds_application = threading.Event()
-        capture_reached_application = threading.Event()
+        def profile_lock(statement):
+            return "FROM career_profiles" in statement and "FOR UPDATE" in statement
+
+        def capture_main_profile_lock(statement):
+            return (profile_lock(statement)
+                    and "career_profiles.name" in statement)
 
         def application_lock(statement):
             return "FROM applications" in statement and "FOR UPDATE" in statement
 
         reserve_store = Store(case.url)
         capture_store = Store(case.url)
-        self.addCleanup(reserve_store.engine.dispose)
-        self.addCleanup(capture_store.engine.dispose)
+        listeners = []
+        if pause_reservation:
+            reservation_holds_profile = threading.Event()
+            capture_ready = threading.Event()
+            capture_attempted_first_lock = threading.Event()
+            capture_first_lock_kind = []
+            capture_holds_application = threading.Event()
+            capture_main_started = [False]
 
-        @event.listens_for(reserve_store.engine, "after_cursor_execute")
-        def hold_reservation(connection, cursor, statement, *args):
-            if (application_lock(statement)
-                    and not reservation_holds_application.is_set()):
-                reservation_holds_application.set()
-                if not capture_reached_application.wait(timeout=10):
+            @event.listens_for(capture_store.engine, "before_cursor_execute")
+            def capture_main_first_lock(connection, cursor, statement, *args):
+                if capture_main_started[0]:
+                    return
+                if not (capture_main_profile_lock(statement)
+                        or application_lock(statement)):
+                    return
+                capture_main_started[0] = True
+                capture_ready.set()
+                if not reservation_holds_profile.wait(timeout=10):
                     raise AssertionError(
-                        "External capture did not reach the application lock")
+                        "Reservation did not acquire the profile lock")
+                capture_first_lock_kind.append(
+                    "application" if application_lock(statement) else "profile")
+                capture_attempted_first_lock.set()
+            listeners.append(
+                (capture_store.engine, "before_cursor_execute",
+                 capture_main_first_lock))
 
-        @event.listens_for(capture_store.engine, "before_cursor_execute")
-        def signal_capture(connection, cursor, statement, *args):
-            if (application_lock(statement)
-                    and not capture_reached_application.is_set()):
-                capture_reached_application.set()
+            @event.listens_for(capture_store.engine, "after_cursor_execute")
+            def capture_acquired_application(connection, cursor, statement, *args):
+                if application_lock(statement):
+                    capture_holds_application.set()
+            listeners.append(
+                (capture_store.engine, "after_cursor_execute",
+                 capture_acquired_application))
+
+            @event.listens_for(reserve_store.engine, "after_cursor_execute")
+            def hold_reservation(connection, cursor, statement, *args):
+                if profile_lock(statement) and not reservation_holds_profile.is_set():
+                    reservation_holds_profile.set()
+                    if not capture_ready.wait(timeout=10):
+                        raise AssertionError(
+                            "External capture did not reach its main transaction")
+                    if not capture_attempted_first_lock.wait(timeout=10):
+                        raise AssertionError(
+                            "External capture did not attempt its first lock")
+                    if capture_first_lock_kind[0] == "application":
+                        if not capture_holds_application.wait(timeout=10):
+                            raise AssertionError(
+                                "External capture did not acquire the application lock")
+            listeners.append(
+                (reserve_store.engine, "after_cursor_execute", hold_reservation))
+        else:
+            capture_holds_profile = threading.Event()
+            reservation_attempted_profile = threading.Event()
+
+            @event.listens_for(capture_store.engine, "after_cursor_execute")
+            def hold_capture(connection, cursor, statement, *args):
+                if (capture_main_profile_lock(statement)
+                        and not capture_holds_profile.is_set()):
+                    capture_holds_profile.set()
+                    if not reservation_attempted_profile.wait(timeout=10):
+                        raise AssertionError(
+                            "Reservation did not reach the profile lock")
+            listeners.append(
+                (capture_store.engine, "after_cursor_execute", hold_capture))
+
+            @event.listens_for(reserve_store.engine, "before_cursor_execute")
+            def signal_reservation_profile(connection, cursor, statement, *args):
+                if profile_lock(statement):
+                    reservation_attempted_profile.set()
+            listeners.append(
+                (reserve_store.engine, "before_cursor_execute",
+                 signal_reservation_profile))
 
         def reserve():
             current = reserve_store.application(app["id"])
@@ -118,7 +178,7 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
                 )).mappings())
             return attempt_history.start_attempt(
                 reserve_store, current, live_route, documents,
-                request_id="pg-external-capture-lock-order",
+                request_id="pg-lock-order-" + uuid4().hex,
             )
 
         def capture():
@@ -126,19 +186,38 @@ class RouteAttemptPostgreSQLTests(unittest.TestCase):
 
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                reserved = pool.submit(reserve)
-                self.assertTrue(
-                    reservation_holds_application.wait(timeout=10),
-                    "Reservation did not acquire the application lock",
-                )
-                captured = pool.submit(capture)
+                if pause_reservation:
+                    captured = pool.submit(capture)
+                    self.assertTrue(
+                        capture_ready.wait(timeout=10),
+                        "External capture did not reach its main transaction",
+                    )
+                    reserved = pool.submit(reserve)
+                else:
+                    captured = pool.submit(capture)
+                    self.assertTrue(
+                        capture_holds_profile.wait(timeout=10),
+                        "External capture did not acquire the profile lock",
+                    )
+                    reserved = pool.submit(reserve)
                 reservation_result = reserved.result(timeout=20)
                 capture_result = captured.result(timeout=20)
         finally:
-            event.remove(
-                reserve_store.engine, "after_cursor_execute", hold_reservation)
-            event.remove(
-                capture_store.engine, "before_cursor_execute", signal_capture)
+            for engine, name, listener in listeners:
+                event.remove(engine, name, listener)
+            reserve_store.engine.dispose()
+            capture_store.engine.dispose()
 
-        self.assertFalse(reservation_result["replayed"])
-        self.assertEqual(capture_result["application_id"], app["id"])
+        return reservation_result, capture_result
+
+    def test_external_capture_and_reservation_overlap_without_deadlock(self):
+        # Scenario 1 catches external capture taking application -> profile;
+        # scenario 2 catches reservation taking application -> profile.
+        for app_id, pause_reservation in (
+                (self.case.app_ids[0], True),
+                (self.case.app_ids[1], False)):
+            app = self.case.store.application(app_id)
+            reservation_result, capture_result = self._capture_and_reservation_race(
+                app, pause_reservation=pause_reservation)
+            self.assertFalse(reservation_result["replayed"])
+            self.assertEqual(capture_result["application_id"], app["id"])

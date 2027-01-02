@@ -33,18 +33,31 @@ class RehearsalStoreError(ValueError):
 
 
 def _control_scope(connection, profile_id: str, application_id: str, *, lock=False) -> None:
-    statement = select(m.applications.c.id).where(
+    if lock:
+        owner = connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == profile_id,
+        )).scalar_one_or_none()
+        if owner is None:
+            raise RehearsalStoreError("APPLICATION_NOT_FOUND")
+        if connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == owner,
+        ).with_for_update()).first() is None:
+            raise RehearsalStoreError("PROFILE_NOT_FOUND")
+        if connection.execute(select(m.applications.c.id).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == owner,
+        ).with_for_update()).first() is None:
+            raise RehearsalStoreError("APPLICATION_NOT_FOUND")
+        return
+    if connection.execute(select(m.applications.c.id).where(
         m.applications.c.id == application_id,
         m.applications.c.profile_id == profile_id,
-    )
-    if lock:
-        statement = statement.with_for_update()
-    if connection.execute(statement).first() is None:
+    )).first() is None:
         raise RehearsalStoreError("APPLICATION_NOT_FOUND")
-    profile_statement = select(m.profiles.c.id).where(m.profiles.c.id == profile_id)
-    if lock:
-        profile_statement = profile_statement.with_for_update()
-    if connection.execute(profile_statement).first() is None:
+    if connection.execute(select(m.profiles.c.id).where(
+        m.profiles.c.id == profile_id,
+    )).first() is None:
         raise RehearsalStoreError("PROFILE_NOT_FOUND")
 
 
@@ -405,22 +418,27 @@ def acknowledge_application_rehearsal(store, profile_id: str, application_id: st
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        owner = connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == profile_id,
+        )).scalar_one_or_none()
+        if owner is None:
+            raise RehearsalStoreError("APPLICATION_NOT_FOUND")
+        locked_profile = connection.execute(select(
+            m.profiles.c.version,
+        ).where(
+            m.profiles.c.id == owner,
+        ).with_for_update()).scalar_one_or_none()
+        if locked_profile is None:
+            raise RehearsalStoreError("PROFILE_NOT_FOUND")
         application = connection.execute(select(
             m.applications.c.id, m.applications.c.route_id,
         ).where(
             m.applications.c.id == application_id,
-            m.applications.c.profile_id == profile_id,
+            m.applications.c.profile_id == owner,
         ).with_for_update()).first()
         if application is None:
             raise RehearsalStoreError("APPLICATION_NOT_FOUND")
-
-        locked_profile = connection.execute(select(
-            m.profiles.c.version,
-        ).where(
-            m.profiles.c.id == profile_id,
-        ).with_for_update()).scalar_one_or_none()
-        if locked_profile is None:
-            raise RehearsalStoreError("PROFILE_NOT_FOUND")
         locked_route = connection.execute(select(
             m.routes.c.id,
         ).where(

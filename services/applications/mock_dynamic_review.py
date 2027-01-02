@@ -483,6 +483,13 @@ def observe(store, application_id, preflight, controls):
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        owner = connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == profile_id,
+        )).scalar_one_or_none()
+        current_profile_version = connection.execute(select(m.profiles.c.version).where(
+            m.profiles.c.id == profile_id,
+        ).with_for_update()).scalar_one_or_none()
         current_application = connection.execute(select(m.applications).where(
             m.applications.c.id == application_id,
             m.applications.c.profile_id == profile_id,
@@ -491,11 +498,9 @@ def observe(store, application_id, preflight, controls):
             m.audit.c.entity_id == application_id,
             m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
         ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
-        current_profile_version = connection.execute(select(m.profiles.c.version).where(
-            m.profiles.c.id == profile_id,
-        ).with_for_update()).scalar_one_or_none()
         fingerprint = preflight.get("metadata_fingerprint")
-        if (current_application is None or not isinstance(current_preflight, dict)
+        if (owner is None or current_application is None
+                or not isinstance(current_preflight, dict)
                 or not isinstance(fingerprint, str) or not _FINGERPRINT.fullmatch(fingerprint)
                 or current_preflight.get("metadata_fingerprint") != fingerprint
                 or current_preflight.get("profile_version") != current_application["profile_version"]
@@ -710,14 +715,20 @@ def acknowledge_shape(store, profile_id, application_id, request_id, fingerprint
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        owner = connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == profile_id,
+        )).scalar_one_or_none()
+        if owner is None:
+            raise RehearsalStoreError("APPLICATION_NOT_FOUND")
+        locked_profile = connection.execute(select(m.profiles.c.version).where(
+            m.profiles.c.id == owner).with_for_update()).scalar_one_or_none()
         application = connection.execute(select(
             m.applications.c.id, m.applications.c.route_id,
         ).where(m.applications.c.id == application_id,
-                m.applications.c.profile_id == profile_id).with_for_update()).first()
+                m.applications.c.profile_id == owner).with_for_update()).first()
         if application is None:
             raise RehearsalStoreError("APPLICATION_NOT_FOUND")
-        locked_profile = connection.execute(select(m.profiles.c.version).where(
-            m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
         locked_route = connection.execute(select(m.routes.c.id).where(
             m.routes.c.id == application.route_id).with_for_update()).scalar_one_or_none()
         if locked_profile is None or locked_route is None:
