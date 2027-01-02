@@ -189,7 +189,7 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                             route.abort()
                             return
                         if request.method == "GET" and parsed.path.endswith("/attempt-history"):
-                            history_reads.append((route, route.fetch()))
+                            history_reads.append(route)
                             return
                         if request.method == "GET" and parsed.path == "/source-candidates":
                             list_reads.append(parse_qs(parsed.query).get("profile_id", [None])[0])
@@ -297,7 +297,9 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                     expect(refresh_queue_button).to_be_enabled()
                     reason.fill("")
 
+                    page.locator(".source-candidate-filters-disclosure > summary").click()
                     state_filter = page.get_by_label("Filter by review state", exact=True)
+                    expect(state_filter).to_be_visible()
                     state_filter.select_option("BLOCKED")
                     expect(cards).to_have_count(1)
                     expect(cards.first).to_have_attribute(
@@ -372,9 +374,13 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                         lambda response: response.url.endswith("/rehearsal")
                         and response.request.method == "GET",
                     ) as rehearsal_read:
-                        target.get_by_role(
-                            "button", name="Open application: EXTERNALLY APPLIED",
-                        ).click()
+                        with page.expect_request(
+                            lambda request: request.method == "GET"
+                            and urlsplit(request.url).path.endswith("/attempt-history"),
+                        ):
+                            target.get_by_role(
+                                "button", name="Open application: EXTERNALLY APPLIED",
+                            ).click()
                     self.assertEqual(rehearsal_read.value.status, 409)
                     application_review = page.get_by_role("region", name="Application review")
                     expect(application_review).to_be_visible()
@@ -390,7 +396,8 @@ class SourceCandidateReviewPanelConnectedTests(unittest.TestCase):
                     history = page.get_by_role("region", name="Durable attempt history", exact=True)
                     expect(history.get_by_role("status")).to_be_visible()
                     self.assertEqual(len(history_reads), 1)
-                    history_route, history_response = history_reads[0]
+                    history_route = history_reads[0]
+                    history_response = history_route.fetch()
                     self.assertEqual(history_response.status, 200)
                     self.assertEqual(history_response.json()["profile_id"], "fixture")
                     self.assertEqual(history_response.json()["attempts"], [])

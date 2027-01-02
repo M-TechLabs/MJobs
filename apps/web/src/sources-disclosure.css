@@ -1,0 +1,63 @@
+/* Sources disclosure presentation (item 67).
+   Uses shared semantic tokens only; secondary filters and detailed evidence
+   open on demand while source status and safety indications stay visible. */
+
+.sources-health-summary {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sources-health-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+  font-size: var(--type-xs);
+  color: var(--color-text);
+}
+
+.sources-health-summary-row strong {
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.sources-health-details {
+  margin: 0;
+}
+
+.sources-health-details-body {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-4);
+  min-width: 0;
+}
+
+.sources-health-details .sources-health-methodology {
+  margin-top: 0;
+}
+
+.source-candidate-filters-disclosure {
+  margin: 0;
+}
+
+.source-candidate-filters-disclosure > .source-candidate-filters {
+  border-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sources-disclosure-chevron {
+    transition: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .sources-health-details-body {
+    padding: var(--space-3);
+  }
+}

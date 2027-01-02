@@ -1,0 +1,322 @@
+{
+  "desktop-1440-dark": {
+    "clientWidth": 1440,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 0,
+    "evidenceRects": [
+      {
+        "height": 101,
+        "width": 1056,
+        "x": 192,
+        "y": 288
+      },
+      {
+        "height": 66,
+        "width": 1056,
+        "x": 192,
+        "y": 512
+      },
+      {
+        "height": 66,
+        "width": 1056,
+        "x": 192,
+        "y": 699
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 3,
+    "externalRequests": [],
+    "fullPageHeight": 924,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      222,
+      187,
+      187
+    ],
+    "itemRects": [
+      {
+        "height": 222,
+        "width": 1080,
+        "x": 180,
+        "y": 183
+      },
+      {
+        "height": 187,
+        "width": 1080,
+        "x": 180,
+        "y": 406
+      },
+      {
+        "height": 187,
+        "width": 1080,
+        "x": 180,
+        "y": 594
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 824,
+    "scrollWidth": 1440,
+    "theme": "dark",
+    "toggleCount": 0,
+    "toggleStates": [],
+    "toggleVisibleCount": 0,
+    "viewport": {
+      "height": 900,
+      "width": 1440
+    }
+  },
+  "desktop-1440-light": {
+    "clientWidth": 1440,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 0,
+    "evidenceRects": [
+      {
+        "height": 101,
+        "width": 1056,
+        "x": 192,
+        "y": 288
+      },
+      {
+        "height": 66,
+        "width": 1056,
+        "x": 192,
+        "y": 512
+      },
+      {
+        "height": 66,
+        "width": 1056,
+        "x": 192,
+        "y": 699
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 3,
+    "externalRequests": [],
+    "fullPageHeight": 924,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      222,
+      187,
+      187
+    ],
+    "itemRects": [
+      {
+        "height": 222,
+        "width": 1080,
+        "x": 180,
+        "y": 183
+      },
+      {
+        "height": 187,
+        "width": 1080,
+        "x": 180,
+        "y": 406
+      },
+      {
+        "height": 187,
+        "width": 1080,
+        "x": 180,
+        "y": 594
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 824,
+    "scrollWidth": 1440,
+    "theme": "light",
+    "toggleCount": 0,
+    "toggleStates": [],
+    "toggleVisibleCount": 0,
+    "viewport": {
+      "height": 900,
+      "width": 1440
+    }
+  },
+  "mobile-390-dark": {
+    "clientWidth": 390,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 0,
+    "evidenceRects": [
+      {
+        "height": 216,
+        "width": 334,
+        "x": 28,
+        "y": 467
+      },
+      {
+        "height": 161,
+        "width": 334,
+        "x": 28,
+        "y": 861
+      },
+      {
+        "height": 161,
+        "width": 334,
+        "x": 28,
+        "y": 1200
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 3,
+    "externalRequests": [],
+    "fullPageHeight": 1513,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      393,
+      338,
+      338
+    ],
+    "itemRects": [
+      {
+        "height": 393,
+        "width": 358,
+        "x": 16,
+        "y": 306
+      },
+      {
+        "height": 338,
+        "width": 358,
+        "x": 16,
+        "y": 700
+      },
+      {
+        "height": 338,
+        "width": 358,
+        "x": 16,
+        "y": 1039
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 1429,
+    "scrollWidth": 390,
+    "theme": "dark",
+    "toggleCount": 0,
+    "toggleStates": [],
+    "toggleVisibleCount": 0,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  "mobile-390-light": {
+    "clientWidth": 390,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 0,
+    "evidenceRects": [
+      {
+        "height": 216,
+        "width": 334,
+        "x": 28,
+        "y": 467
+      },
+      {
+        "height": 161,
+        "width": 334,
+        "x": 28,
+        "y": 861
+      },
+      {
+        "height": 161,
+        "width": 334,
+        "x": 28,
+        "y": 1200
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 3,
+    "externalRequests": [],
+    "fullPageHeight": 1513,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      393,
+      338,
+      338
+    ],
+    "itemRects": [
+      {
+        "height": 393,
+        "width": 358,
+        "x": 16,
+        "y": 306
+      },
+      {
+        "height": 338,
+        "width": 358,
+        "x": 16,
+        "y": 700
+      },
+      {
+        "height": 338,
+        "width": 358,
+        "x": 16,
+        "y": 1039
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 1429,
+    "scrollWidth": 390,
+    "theme": "light",
+    "toggleCount": 0,
+    "toggleStates": [],
+    "toggleVisibleCount": 0,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  }
+}

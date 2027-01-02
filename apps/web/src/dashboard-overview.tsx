@@ -1,4 +1,5 @@
 import React from 'react';
+import './dashboard-overview.css';
 import { DashboardMetricsView } from './dashboard-metrics';
 import { useLocale } from './i18n/locale-context';
 import type { DashboardMetricsResponse } from './dashboard-metrics-client';
@@ -55,7 +56,7 @@ type DashboardOverviewProps = {
   profileName: string;
   jobs: DashboardJobItem[];
   applicationsCount: number;
-  reviewQueueCount: number;
+  reviewQueueCount: number | null;
   sources: DashboardSourceItem[];
   loadMetrics?: (profileId: string) => Promise<DashboardMetricsResponse>;
   onOpenJobs: () => void;
@@ -144,7 +145,7 @@ export function DashboardOverview({
   const copy = t.dashboard;
   const enabledSourcesCount = sources.filter(source => source.enabled).length;
 
-  const primaryAction = reviewQueueCount > 0
+  const primaryAction = (reviewQueueCount ?? 0) > 0
     ? { label: `${copy.reviewQueueAction} (${reviewQueueCount})`, onClick: onOpenReviewQueue }
     : !profileId
       ? { label: copy.setupProfile, onClick: onOpenProfile }
@@ -174,10 +175,12 @@ export function DashboardOverview({
   return <div className="dashboard-overview">
     <PageHeader
       headingLevel={2}
-      title={copy.title}
-      description={profileId
-        ? `${copy.descriptionWithProfilePrefix} ${profileName || copy.selectedProfileFallback}.`
-        : copy.descriptionNoProfile}
+      title={jobs.length ? copy.nextInSearch : copy.title}
+      description={jobs.length
+        ? (profileId ? copy.nextInSearchProfile : copy.nextInSearchWorkspace)
+        : profileId
+          ? `${copy.descriptionWithProfilePrefix} ${profileName || copy.selectedProfileFallback}.`
+          : copy.descriptionNoProfile}
       action={<Button variant="primary" onClick={primaryAction.onClick}>{primaryAction.label}</Button>}
     />
 
@@ -196,7 +199,11 @@ export function DashboardOverview({
       </div>
       <div>
         <dt>{copy.awaitingReview}</dt>
-        <dd className="num">{reviewQueueCount}</dd>
+        <dd className="num">{reviewQueueCount ?? (
+          <button className="quiet dashboard-review-link" type="button" onClick={onOpenReviewQueue}>
+            {copy.reviewQueueAction}
+          </button>
+        )}</dd>
       </div>
       <div>
         <dt>{copy.enabledSources}</dt>
@@ -204,57 +211,46 @@ export function DashboardOverview({
       </div>
     </dl>
 
-    <DashboardMetricsView
-      profileId={profileId}
-      loadMetrics={loadMetrics}
-    />
-
-    <LedgerSection
-      title={copy.nextInSearch}
-      description={profileId
-        ? copy.nextInSearchProfile
-        : copy.nextInSearchWorkspace}
-      action={jobs.length > 0 ? <Button variant="quiet" onClick={onOpenJobs}>{copy.openAllJobs}</Button> : undefined}
-    >
-      {nextJobs.length === 0
-        ? <EmptyState
-          title={copy.noJobsTitle}
-          reason={copy.noJobsReason}
-          action={<Button variant="secondary" onClick={onOpenJobs}>{copy.openJobs}</Button>}
-        />
-        : <RecordTable label={copy.nextRolesAria}>
-          <RecordHeader columns={[copy.colRoleAndCompany, copy.colMatch, copy.colPay, copy.colSource]} />
-          {nextJobs.map(job => {
-            const grade = gradeForScore(job.match_score);
-            const salary = formatJobSalarySummary(job);
-            return <RecordRow key={job.id}>
-              <RecordCell className="dashboard-cell-primary">
-                <button
-                  type="button"
-                  className="dashboard-record-action"
-                  onClick={() => onOpenJob(job.id)}
-                >
-                  <strong>{job.title}</strong>
-                  <span className="dashboard-record-meta">
-                    {job.company}, {workArrangementLabel(job.remote_type)}
-                  </span>
-                </button>
-              </RecordCell>
-              <RecordCell>
-                {grade
-                  ? <StatusChip variant="grade" gradeLevel={grade.level}>{grade.label}</StatusChip>
-                  : <StatusChip variant="attribute">{copy.notScored}</StatusChip>}
-              </RecordCell>
-              <RecordCell>
-                <span className="dashboard-cell-pay num">{salary || copy.payNotListed}</span>
-              </RecordCell>
-              <RecordCell>
-                <span className="dashboard-cell-source muted">{sourceSummaryLabel(job)}</span>
-              </RecordCell>
-            </RecordRow>;
-          })}
-        </RecordTable>}
-    </LedgerSection>
+    {nextJobs.length === 0
+      ? <EmptyState
+        title={copy.noJobsTitle}
+        reason={copy.noJobsReason}
+        action={<Button variant="secondary" onClick={onOpenJobs}>{copy.openJobs}</Button>}
+      />
+      : <RecordTable label={copy.nextRolesAria}>
+        <RecordHeader columns={[copy.colRoleAndCompany, copy.colMatch, copy.colPay, copy.colSource]} />
+        {nextJobs.map(job => {
+          const grade = gradeForScore(job.match_score);
+          const salary = formatJobSalarySummary(job);
+          return <RecordRow key={job.id}>
+            <RecordCell className="dashboard-cell-primary">
+              <button
+                type="button"
+                className="dashboard-record-action"
+                onClick={() => onOpenJob(job.id)}
+              >
+                <strong>{job.title}</strong>
+                <span className="dashboard-record-meta">
+                  {job.company}, {workArrangementLabel(job.remote_type)}
+                </span>
+              </button>
+            </RecordCell>
+            <RecordCell>
+              {grade
+                ? <StatusChip variant="grade" gradeLevel={grade.level}>{grade.label}</StatusChip>
+                : <StatusChip variant="attribute">{copy.notScored}</StatusChip>}
+            </RecordCell>
+            <RecordCell>
+              <span className="dashboard-cell-pay num">{salary || copy.payNotListed}</span>
+            </RecordCell>
+            <RecordCell>
+              <span className="dashboard-cell-source muted">{sourceSummaryLabel(job)}</span>
+            </RecordCell>
+          </RecordRow>;
+        })}
+      </RecordTable>}
+    {jobs.length > 0 && (!profileId || (reviewQueueCount ?? 0) > 0) &&
+      <div className="dashboard-all-jobs"><Button variant="quiet" onClick={onOpenJobs}>{copy.openAllJobs}</Button></div>}
 
     <LedgerSection
       title={copy.recentSourceActivity}
@@ -299,5 +295,10 @@ export function DashboardOverview({
           })}
         </RecordTable>}
     </LedgerSection>
+
+    <DashboardMetricsView
+      profileId={profileId}
+      loadMetrics={loadMetrics}
+    />
   </div>;
 }

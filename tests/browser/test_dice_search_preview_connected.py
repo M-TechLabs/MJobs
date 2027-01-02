@@ -14,6 +14,7 @@ from fixtures.browser_ports import bound_browser_socket
 from packages.persistence.store import Store
 from tests.integration.test_spine import PROFILE
 from cli.ui_navigation import navigate_to_tab
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 DICE_PATH = "/profiles/fixture/source-previews/dice"
@@ -108,6 +109,7 @@ class DiceSearchPreviewConnectedBrowserTests(unittest.TestCase):
                 page.set_default_timeout(10000)
                 page.goto(origin, wait_until="domcontentloaded")
                 expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                open_job_tools(page)
                 expect(page.locator(".layout")).to_contain_text("External submission OFF")
                 expect(page.get_by_role("region", name="Dice job preview", exact=True)).to_be_visible()
                 self.assertEqual(calls, [], "Mounting Jobs must not call Dice")
@@ -115,6 +117,7 @@ class DiceSearchPreviewConnectedBrowserTests(unittest.TestCase):
 
                 # Exercise the established navigation path and reassert no auto-search.
                 navigate_to_tab(page, "Jobs")
+                open_job_tools(page)
                 expect(page.get_by_role("region", name="Dice job preview", exact=True)).to_be_visible()
                 self.assertEqual(calls, [])
                 self.assertFalse(any(urlsplit(url).path == DICE_PATH for url in external_requests))
@@ -145,6 +148,7 @@ class DiceSearchPreviewConnectedBrowserTests(unittest.TestCase):
 
                 page.reload(wait_until="domcontentloaded")
                 expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                open_job_tools(page)
                 expect(page.get_by_role("region", name="Dice job preview", exact=True)).to_be_visible()
                 expect(page.get_by_role("link", name="Synthetic Platform Engineer", exact=True)).to_have_count(0)
                 self.assertEqual(calls, [("synthetic platform", "Remote")])

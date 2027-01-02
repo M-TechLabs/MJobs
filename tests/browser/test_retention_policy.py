@@ -107,6 +107,19 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                         panel = page.get_by_role("region", name="Retention settings")
                         preview = page.get_by_role("region", name="Transient data retention")
 
+                        def open_retention_settings(*, expect_closed=False):
+                            disclosure = page.locator("details.activity-settings-disclosure")
+                            expect(disclosure).to_have_count(1)
+                            expect(disclosure.locator("summary")).to_be_visible()
+                            if expect_closed:
+                                self.assertFalse(disclosure.evaluate("element => element.open"),
+                                                 "Retention settings are secondary and start on demand")
+                            if not disclosure.evaluate("element => element.open"):
+                                disclosure.locator("summary").click()
+                            self.assertTrue(disclosure.evaluate("element => element.open"))
+
+                        open_retention_settings(expect_closed=True)
+
                         def assert_privacy_disclosure():
                             disclosure = panel.get_by_role(
                                 "group", name="Data storage, external transfers, and secret handling")
@@ -203,6 +216,7 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                         self.assertTrue(reloaded_response.json()["enabled"])
                         self.assertEqual(reloaded_response.json()["rules"][0]["max_age_days"], 12)
                         panel = page.get_by_role("region", name="Retention settings")
+                        open_retention_settings()
                         assert_privacy_disclosure()
                         expect(panel.get_by_role("button", name="Show data-flow policy")).to_be_visible()
                         expect(panel.get_by_role("status", name="Verified data-flow policy")).to_have_count(0)

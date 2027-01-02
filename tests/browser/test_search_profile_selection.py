@@ -19,6 +19,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -99,6 +100,7 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
+                    open_job_tools(page)
 
                     # The onboarding guide exposes its own earlier saved-search selector.
                     search = page.get_by_label("Saved search profile", exact=True).last
@@ -197,6 +199,7 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     page.reload(wait_until="domcontentloaded")
                     search = page.get_by_label("Saved search profile", exact=True).last
                     expect(search).to_have_value("")
+                    open_job_tools(page)
                     expect_card_arrangement("HYBRID")
                     expect(python_card).not_to_contain_text("Remote eligibility confirmed")
                     with page.expect_response(lambda response:
@@ -225,6 +228,7 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     page.reload(wait_until="domcontentloaded")
                     expect(search).to_have_value(snapshot_id)
                     expect(work_location).to_have_value("HYBRID")
+                    open_job_tools(page)
                     expect_card_arrangement("HYBRID")
                     python_card.click()
                     expect(detail).to_contain_text("Remote, United States · HYBRID")
@@ -279,6 +283,7 @@ class SearchProfileSelectionBrowserTests(unittest.TestCase):
                     expect(fixture_search).to_have_value("")
 
                     page.goto(origin + "/?salary_min=25&salary_period=HOUR", wait_until="domcontentloaded")
+                    open_job_filters(page)
                     fixture_search = page.get_by_label("Saved search profile", exact=True).last
                     expect(fixture_search.locator("option", has_text="Python remote")).to_have_count(1)
                     expect(fixture_search).to_have_value("")

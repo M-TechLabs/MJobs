@@ -1,0 +1,618 @@
+/* Career Ledger Diagnostics presentation (item 67): component-local tokens only. */
+
+#diagnostics.diagnostics-view {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+#diagnostics .page-header {
+  margin: var(--space-2) 0 0;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+#diagnostics .page-header h2 {
+  margin: 0;
+  font-size: var(--type-detail-heading);
+  line-height: var(--line-heading);
+  letter-spacing: -0.015em;
+}
+
+#diagnostics .page-header p {
+  margin: var(--space-1) 0 0;
+  max-width: 70ch;
+  font-size: var(--type-sm);
+  line-height: var(--line-body);
+  color: var(--color-muted);
+}
+
+#diagnostics .page-header-action {
+  flex: 0 0 auto;
+}
+
+#diagnostics .diagnostics-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* Summary strip: urgent failure status and retry availability lead the ledger. */
+#diagnostics .diagnostics-scope-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-border);
+}
+
+#diagnostics .diagnostics-summary-stat {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+}
+
+#diagnostics .diagnostics-summary-stat.is-urgent {
+  background: var(--color-danger-bg);
+}
+
+#diagnostics .diagnostics-summary-stat dt {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+
+#diagnostics .diagnostics-summary-stat.is-urgent dt {
+  color: var(--color-danger);
+}
+
+#diagnostics .diagnostics-summary-value {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+#diagnostics .diagnostics-summary-stat.is-urgent .diagnostics-summary-value {
+  font-size: var(--type-detail-heading);
+  font-weight: var(--weight-title);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--color-danger);
+}
+
+#diagnostics .diagnostics-retention-note {
+  margin: var(--space-2) 0 0;
+  max-width: 78ch;
+  font-size: var(--type-xs);
+  line-height: var(--line-body);
+  color: var(--color-muted);
+}
+
+#diagnostics .diagnostics-callout {
+  margin: 0;
+}
+
+#diagnostics .diagnostics-loading {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+#diagnostics .diagnostics-loading p {
+  margin: 0;
+  font-size: var(--type-sm);
+}
+
+#diagnostics .diagnostics-status-note {
+  margin: 0;
+  font-size: var(--type-xs);
+}
+
+#diagnostics .diagnostics-note {
+  margin: 0;
+  font-size: var(--type-sm);
+}
+
+/* Needs attention: each failing workflow is one ruled surface group. */
+#diagnostics .ledger-section {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+#diagnostics .ledger-section-heading {
+  padding: 0 0 var(--space-3);
+}
+
+#diagnostics .ledger-section-heading h2 {
+  font-size: var(--type-section);
+  line-height: var(--line-heading);
+}
+
+#diagnostics .diagnostics-categories {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+#diagnostics .diagnostics-category {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+#diagnostics .diagnostics-category-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+#diagnostics .diagnostics-category-head > div {
+  min-width: 0;
+}
+
+#diagnostics .diagnostics-category-head h3 {
+  margin: 0;
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
+  line-height: var(--line-heading);
+  color: var(--color-text);
+}
+
+#diagnostics .diagnostics-category-head p {
+  margin: var(--space-1) 0 0;
+  max-width: 68ch;
+  font-size: var(--type-xs);
+  line-height: var(--line-body);
+  color: var(--color-muted);
+}
+
+#diagnostics .diagnostics-category-head .status-chip {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+#diagnostics .diagnostics-category .record-table {
+  border-top: 0;
+}
+
+#diagnostics .record-table .record-row {
+  gap: var(--space-3);
+  min-height: 0;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+
+#diagnostics .record-table .record-header {
+  min-height: 36px;
+  padding-block: var(--space-2);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+}
+
+#diagnostics .record-table .record-row:not(.record-header) {
+  padding-block: var(--space-3);
+  align-items: center;
+}
+
+#diagnostics .record-table .diagnostics-failure-row {
+  align-items: flex-start;
+}
+
+#diagnostics .record-table .record-row:last-child {
+  border-bottom: 0;
+}
+
+#diagnostics .diagnostics-operations-table .record-row > .record-cell:nth-child(1) {
+  flex: 1.25 1 0;
+}
+
+#diagnostics .diagnostics-operations-table .record-row > .record-cell:nth-child(2) {
+  flex: 1.3 1 0;
+}
+
+#diagnostics .diagnostics-operations-table .record-row > .record-cell:nth-child(3) {
+  flex: 1.05 1 0;
+}
+
+#diagnostics .diagnostics-operations-table .record-row > .record-cell:nth-child(4) {
+  flex: 1.35 1 0;
+}
+
+#diagnostics .diagnostics-sources-table .record-row > .record-cell:nth-child(1) {
+  flex: 1.2 1 0;
+}
+
+#diagnostics .diagnostics-sources-table .record-row > .record-cell:nth-child(2) {
+  flex: 0 0 128px;
+}
+
+#diagnostics .diagnostics-sources-table .record-row > .record-cell:nth-child(3) {
+  flex: 1.25 1 0;
+}
+
+#diagnostics .diagnostics-sources-table .record-row > .record-cell:nth-child(4) {
+  flex: 1.1 1 0;
+}
+
+#diagnostics .diagnostics-ats-table .record-row > .record-cell:nth-child(1) {
+  flex: 1.2 1 0;
+}
+
+#diagnostics .diagnostics-ats-table .record-row > .record-cell:nth-child(2) {
+  flex: 2 1 0;
+}
+
+#diagnostics .diagnostics-summary-table .record-row > .record-cell:nth-child(1) {
+  flex: 2 1 0;
+}
+
+#diagnostics .diagnostics-summary-table .record-row > .record-cell:nth-child(2) {
+  flex: 0 0 72px;
+  justify-content: flex-end;
+}
+
+#diagnostics .diagnostics-summary-table .record-row > .record-cell:nth-child(3) {
+  flex: 0 0 156px;
+}
+
+#diagnostics .diagnostics-summary-table .record-row > .record-cell:nth-child(4) {
+  flex: 1.6 1 0;
+}
+
+#diagnostics .diagnostics-summary-row .diagnostics-cell-notes,
+#diagnostics .diagnostics-failure-row .diagnostics-cell-code,
+#diagnostics .diagnostics-failure-row .diagnostics-cell-notes {
+  font-size: var(--type-sm);
+  overflow-wrap: anywhere;
+}
+
+#diagnostics .diagnostics-row-copy,
+#diagnostics .diagnostics-source-title,
+#diagnostics .diagnostics-code-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+#diagnostics .diagnostics-row-copy strong,
+#diagnostics .diagnostics-source-title strong {
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  color: var(--color-text);
+}
+
+#diagnostics .diagnostics-row-copy span,
+#diagnostics .diagnostics-source-title span,
+#diagnostics .diagnostics-code-meta > span {
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+}
+
+#diagnostics .diagnostics-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+#diagnostics .diagnostics-row-title strong {
+  min-width: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* Redacted codes are data, not decorative mono labels. */
+#diagnostics .diagnostics-code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--type-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#diagnostics .diagnostics-failure-row > .record-cell {
+  align-items: flex-start;
+}
+
+#diagnostics .diagnostics-details {
+  width: 100%;
+  min-width: 0;
+}
+
+#diagnostics .diagnostics-details > summary {
+  padding: 6px 2px;
+  min-height: 36px;
+  cursor: pointer;
+  border-radius: var(--radius-row);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  line-height: var(--line-row);
+  color: var(--color-link);
+}
+
+#diagnostics .diagnostics-details > summary:hover {
+  background: var(--color-hover);
+}
+
+#diagnostics .diagnostics-details > summary:focus-visible,
+#diagnostics .diagnostics-disclosure > summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+#diagnostics .diagnostics-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface-raised);
+  font-size: var(--type-xs);
+  line-height: var(--line-body);
+}
+
+#diagnostics .diagnostics-details dt {
+  color: var(--color-muted);
+  font-weight: var(--weight-label);
+}
+
+#diagnostics .diagnostics-details dd {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+#diagnostics .diagnostics-details dd code {
+  font-size: var(--type-xs);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#diagnostics .diagnostics-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+#diagnostics .diagnostics-muted-meta {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+/* Secondary notes and clear workflows stay on demand via native disclosures. */
+#diagnostics .diagnostics-disclosure {
+  min-width: 0;
+  margin: 0;
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+}
+
+#diagnostics .diagnostics-disclosure > summary {
+  min-height: 40px;
+  padding: 8px 2px;
+  cursor: pointer;
+  border-radius: var(--radius-row);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  transition: background-color 150ms ease-out;
+}
+
+#diagnostics .diagnostics-disclosure > summary:hover {
+  background: var(--color-hover);
+}
+
+#diagnostics .diagnostics-health-disclosure {
+  border-top: 0;
+  padding-top: 0;
+}
+
+#diagnostics .diagnostics-health-disclosure .diagnostics-summary-table {
+  margin-top: var(--space-3);
+}
+
+/* The embedded request component sits inside the category surface, not in a nested card. */
+#diagnostics .diagnostics-embedded-requests {
+  margin-top: var(--space-3);
+  min-width: 0;
+}
+
+#diagnostics .diagnostics-embedded-requests .panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+#diagnostics .diagnostics-embedded-requests .toolbar {
+  margin: 0 0 var(--space-3);
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+#diagnostics .diagnostics-embedded-requests .toolbar h2 {
+  margin: 0;
+  font-size: var(--type-detail);
+  line-height: var(--line-heading);
+}
+
+#diagnostics .diagnostics-embedded-requests .company-source-card {
+  padding: var(--space-4) 0;
+}
+
+#diagnostics .diagnostics-embedded-requests .company-source-card:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+#diagnostics .diagnostics-summary-row .diagnostics-cell-status .status-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 780px) {
+  /* The Diagnostics destination scrolls #diagnostics to block:start while the
+     shared mobile topbar is sticky. error-management.tsx measures the rendered
+     sticky topbar height into --diagnostics-topbar-offset so shells with extra
+     safety rows stay below the topbar; 223px is the standalone-shell fallback. */
+  #diagnostics {
+    scroll-margin-top: calc(var(--diagnostics-topbar-offset, 223px) + var(--space-4));
+  }
+
+  #diagnostics.diagnostics-view {
+    gap: var(--space-4);
+  }
+
+  #diagnostics .page-header {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  #diagnostics .page-header-action,
+  #diagnostics .diagnostics-header-actions {
+    width: 100%;
+  }
+
+  #diagnostics .diagnostics-header-actions .ui-button {
+    flex: 1 1 auto;
+    min-height: var(--height-control-touch);
+  }
+
+  #diagnostics .diagnostics-scope-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #diagnostics .diagnostics-summary-stat {
+    padding: var(--space-3);
+  }
+
+  #diagnostics .ledger-section {
+    padding-top: var(--space-3);
+  }
+
+  #diagnostics .diagnostics-category {
+    padding: var(--space-3);
+  }
+
+  #diagnostics .diagnostics-category-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  #diagnostics .diagnostics-category-head .status-chip {
+    align-self: flex-start;
+  }
+
+  #diagnostics .record-table .record-row {
+    gap: var(--space-2) var(--space-3);
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
+  }
+
+  #diagnostics .record-table .diagnostics-failure-row,
+  #diagnostics .record-table .diagnostics-summary-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: start;
+    padding-block: var(--space-3);
+  }
+
+  #diagnostics .diagnostics-failure-row > .record-cell,
+  #diagnostics .diagnostics-summary-row > .record-cell {
+    display: grid;
+    grid-template-columns: minmax(76px, 5.5rem) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-2) var(--space-3);
+    width: auto;
+    min-width: 0;
+    flex: none;
+    justify-content: flex-start;
+  }
+
+  #diagnostics .diagnostics-failure-row > .record-cell::before,
+  #diagnostics .diagnostics-summary-row > .record-cell::before {
+    content: attr(data-label);
+    padding-top: 2px;
+    font-size: var(--type-xs);
+    font-weight: var(--weight-label);
+    line-height: var(--line-row);
+    color: var(--color-muted);
+  }
+
+  #diagnostics .diagnostics-failure-row > .record-cell > *,
+  #diagnostics .diagnostics-summary-row > .record-cell > * {
+    min-width: 0;
+  }
+
+  #diagnostics .diagnostics-failure-row > .record-cell > .status-chip,
+  #diagnostics .diagnostics-summary-row > .record-cell > .status-chip {
+    justify-self: start;
+  }
+
+  #diagnostics .diagnostics-details > summary,
+  #diagnostics .diagnostics-disclosure > summary {
+    min-height: var(--height-control-touch);
+    padding-block: var(--space-2);
+  }
+
+  #diagnostics .diagnostics-row-actions .ui-button {
+    min-height: var(--height-control-touch);
+  }
+
+  #diagnostics .diagnostics-embedded-requests .toolbar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #diagnostics .diagnostics-disclosure > summary {
+    transition: none;
+  }
+}

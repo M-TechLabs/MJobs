@@ -31,6 +31,11 @@ export const WORKSPACE_TABS: Tab[] = [
   'Activity',
 ];
 
+// 'Settings' and 'AI Settings' are equivalent Settings destinations. Keep both
+// route names and the AI Settings destination id (aliases/bookmarks), but render
+// only the primary Settings destination in navigation chrome.
+export const VISIBLE_WORKSPACE_TABS: Tab[] = WORKSPACE_TABS.filter(tab => tab !== 'AI Settings');
+
 const NAVIGATION_SURFACES: Partial<Record<Tab, Tab>> = {
   'Saved Searches': 'Jobs',
   'Companies': 'Sources',
@@ -54,6 +59,30 @@ export function navigationSurface(tab: Tab): Tab {
 
 export function navigationAnchor(tab: Tab): string | undefined {
   return NAVIGATION_ANCHORS[tab];
+}
+
+function visibleDestinationTab(tab: Tab): Tab {
+  return tab === 'AI Settings' ? 'Settings' : tab;
+}
+
+function isCurrentDestination(tab: Tab, item: Tab): boolean {
+  return item === 'Settings' ? tab === 'Settings' || tab === 'AI Settings' : tab === item;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function focusMainContent(anchor?: string): void {
+  if (typeof document === 'undefined') return;
+  const main = document.getElementById('main-content');
+  if (!(main instanceof HTMLElement)) return;
+  if (!anchor && typeof main.scrollIntoView === 'function') {
+    main.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  }
+  main.focus({ preventScroll: true });
 }
 
 export function tabTitle(tab: Tab): string {
@@ -258,6 +287,7 @@ export function MainNavigation({
   const workspaceTools = React.useRef<HTMLDetailsElement>(null);
   const [moreOpen,setMoreOpen]=React.useState(false);
   const moreButton=React.useRef<HTMLButtonElement>(null);
+  const pendingFocus=React.useRef<{anchor:string|undefined}|null>(null);
   const [mobile,setMobile]=React.useState(()=>typeof window!=='undefined'&&window.innerWidth<=780);
   React.useEffect(()=>{const update=()=>setMobile(window.innerWidth<=780);window.addEventListener('resize',update);return()=>window.removeEventListener('resize',update);},[]);
   React.useEffect(() => {
@@ -265,6 +295,12 @@ export function MainNavigation({
     // on unrelated rerenders (including profile or count refreshes).
     if (WORKSPACE_TABS.includes(tab) && workspaceTools.current) workspaceTools.current.open = true;
   }, [tab]);
+  React.useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending || moreOpen) return;
+    pendingFocus.current = null;
+    focusMainContent(pending.anchor);
+  }, [moreOpen, tab]);
   const icons:Record<Tab,IconName>={'Dashboard':'dashboard','Jobs':'jobs','Saved Searches':'saved','Companies':'companies','Applications':'applications','Review Queue':'review','Documents':'documents','Automation':'automation','Sources':'sources','Analytics':'analytics','Settings':'settings','Diagnostics':'diagnostics','Pipeline':'pipeline','Profile':'profile','Career Stories':'stories','Contacts':'contacts','Learning':'learning','AI Settings':'ai','Activity':'activity'};
   const countFor=(item:Tab)=>item==='Jobs'?jobsCount:item==='Applications'?applicationsCount:item==='Review Queue'?reviewQueueCount:0;
   const labelFor=(item:Tab)=>nav.tabs[item] ?? item;
@@ -273,17 +309,23 @@ export function MainNavigation({
     type="button"
     data-navigation-destination={navigationSurface(item)}
     data-navigation-anchor={navigationAnchor(item)}
-    aria-current={tab===item?'page':undefined}
+    aria-current={isCurrentDestination(tab,item)?'page':undefined}
     aria-label={countFor(item)>0?`${labelFor(item)} ${countFor(item)}`:labelFor(item)}
-    onClick={()=>onNavigate(item, navigationAnchor(item))}
+    onClick={()=>{const anchor=navigationAnchor(item);onNavigate(item, anchor);focusMainContent(anchor);}}
   >
     <Icon name={icons[item]}/><span className="nav-label">{labelFor(item)}</span>
     {countFor(item)>0&&<span className="nav-badge count-badge" aria-hidden="true">{countFor(item)}</span>}
   </button>;
 
-  const currentInMore=!['Dashboard','Jobs','Applications','Review Queue'].includes(tab);
+  const currentLabelTab=visibleDestinationTab(tab);
+  const currentInMore=!['Dashboard','Jobs','Applications','Review Queue'].includes(currentLabelTab);
   const moreTabs:Tab[]=[...MAIN_TABS,...WORKSPACE_TABS].filter(item=>!['Dashboard','Jobs','Applications','Review Queue'].includes(item));
-  const selectDestination=(item:Tab)=>{setMoreOpen(false);onNavigate(item,navigationAnchor(item));};
+  const selectDestination=(item:Tab)=>{
+    const anchor=navigationAnchor(item);
+    pendingFocus.current={anchor};
+    setMoreOpen(false);
+    onNavigate(item,anchor);
+  };
   const serviceLabel = servicesStatus==='ready'
     ? common.localServicesReady
     : servicesStatus==='degraded'
@@ -300,7 +342,7 @@ export function MainNavigation({
       {MAIN_TABS.map(renderTab)}
     </nav>
     <details ref={workspaceTools} className="workspace-tools">
-      <summary>{nav.workspaceTools}</summary><nav aria-label={nav.workspaceTools}>{WORKSPACE_TABS.map(renderTab)}</nav>
+      <summary>{nav.workspaceTools}</summary><nav aria-label={nav.workspaceTools}>{VISIBLE_WORKSPACE_TABS.map(renderTab)}</nav>
     </details>
     <div className="side-note">
       <span className={`status ${servicesStatus==='ready'?'good':'warn'}`} role="status"><Icon name="service" size={14}/> {serviceLabel}</span>
@@ -309,10 +351,10 @@ export function MainNavigation({
   </aside>}
   {mobile&&<nav className="mobile-bottom-nav" aria-label={nav.dailyWork}>
     {(['Dashboard','Jobs','Applications','Review Queue'] as Tab[]).map(renderTab)}
-    <button ref={moreButton} type="button" aria-label={currentInMore?`${nav.more} · ${labelFor(tab)}`:nav.morePages} aria-expanded={moreOpen} aria-current={currentInMore?'page':undefined} onClick={()=>setMoreOpen(true)}><Icon name="more"/><span className="nav-label">{currentInMore?`${nav.more} · ${labelFor(tab)}`:nav.more}</span></button>
+    <button ref={moreButton} type="button" aria-label={currentInMore?`${nav.more} · ${labelFor(currentLabelTab)}`:nav.morePages} aria-expanded={moreOpen} aria-current={currentInMore?'page':undefined} onClick={()=>setMoreOpen(true)}><Icon name="more"/><span className="nav-label">{currentInMore?`${nav.more} · ${labelFor(currentLabelTab)}`:nav.more}</span></button>
   </nav>}
   {mobile&&<Dialog open={moreOpen} title={nav.morePages} onClose={()=>{setMoreOpen(false);moreButton.current?.focus();}}>
-    <div className="more-sheet-list">{[[nav.dailyWork,['Dashboard','Jobs','Saved Searches','Companies','Applications','Review Queue'] as Tab[]],[nav.workspace,['Documents','Automation','Sources','Analytics','Settings','Diagnostics','Pipeline','Profile','Career Stories','Contacts','Learning','AI Settings','Activity'] as Tab[]]].map(([group,items])=><section key={group as string}><h3>{group as string}</h3>{(items as Tab[]).map(item=><button type="button" key={item} className="more-sheet-item" data-navigation-destination={navigationSurface(item)} data-navigation-anchor={navigationAnchor(item)} aria-current={tab===item?'page':undefined} onClick={()=>selectDestination(item)}><Icon name={icons[item]}/><span><strong>{labelFor(item)}</strong><small>{nav.descriptions[item]}</small></span>{tab===item&&<span className="current-marker">{nav.currentPage}</span>}</button>)}</section>)}</div>
+    <div className="more-sheet-list">{[[nav.dailyWork,['Dashboard','Jobs','Saved Searches','Companies','Applications','Review Queue'] as Tab[]],[nav.workspace,['Documents','Automation','Sources','Analytics','Settings','Diagnostics','Pipeline','Profile','Career Stories','Contacts','Learning','Activity'] as Tab[]]].map(([group,items])=><section key={group as string}><h3>{group as string}</h3>{(items as Tab[]).map(item=><button type="button" key={item} className="more-sheet-item" data-navigation-destination={navigationSurface(item)} data-navigation-anchor={navigationAnchor(item)} aria-current={isCurrentDestination(tab,item)?'page':undefined} onClick={()=>selectDestination(item)}><Icon name={icons[item]}/><span><strong>{labelFor(item)}</strong><small>{nav.descriptions[item]}</small></span>{isCurrentDestination(tab,item)&&<span className="current-marker">{nav.currentPage}</span>}</button>)}</section>)}</div>
   </Dialog>}
   </>;
 }

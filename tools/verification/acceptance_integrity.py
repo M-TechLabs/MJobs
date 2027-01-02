@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+from typing import NamedTuple
 
 from tools.mjobs_reconcile_planning import validate_reference_classification_overrides
 from tools.verification.repository_provenance import GITHUB_PROVENANCE_ROOTS
@@ -171,7 +172,14 @@ def _walk(value):
             yield from _walk(child)
 
 
-def evidence_identity(document: dict, sources: dict[str, bytes]) -> dict:
+class _References(NamedTuple):
+    hashes: set[tuple[str, str]]
+    tests: set[str]
+    revisions: set[str]
+    urls: set[str]
+
+
+def _references(document: dict) -> _References:
     """Extract recorded identities without treating arbitrary prose as execution."""
     hashes, tests, revisions, urls = set(), set(), set(), set()
     for value in _walk(document):
@@ -191,6 +199,16 @@ def evidence_identity(document: dict, sources: dict[str, bytes]) -> dict:
             tests.update(m.group(0).replace(".", "/") + ".py"
                          for m in re.finditer(r"\btests\.(?:unit|integration|browser)\.test_\w+", value))
             urls.update(PUBLIC_URL.findall(value))
+    tests.update(path for path, _ in hashes if path.startswith("tests/"))
+    return _References(hashes, tests, revisions, urls)
+
+
+def evidence_identity(document: dict, sources: dict[str, bytes]) -> dict:
+    return _identity(_references(document), sources)
+
+
+def _identity(refs: _References, sources: dict[str, bytes]) -> dict:
+    hashes, tests, revisions, urls = refs
     counts = Counter({"matched": 0, "drifted": 0, "missing": 0})
     drifted = []
     for path, expected in sorted(hashes):
@@ -199,8 +217,6 @@ def evidence_identity(document: dict, sources: dict[str, bytes]) -> dict:
         counts[state] += 1
         if state != "matched":
             drifted.append(path)
-        if path.startswith("tests/"):
-            tests.add(path)
     return {
         "proof": "HISTORICAL_POINTERS_ONLY", "revisions": sorted(revisions),
         "source_hashes": dict(counts), "changed_or_missing_paths": sorted(set(drifted)),
@@ -313,8 +329,8 @@ def _run(args: list[str], root: Path | None = None, *, input_data: bytes | None 
                     stream.close()
 
 
-def git_sources(root: Path, revision: str) -> dict[str, bytes]:
-    """Read complete Git blob bytes, avoiding checkout newline conversions."""
+def git_sources(root: Path, revision: str, *, paths: set[str] | None = None) -> dict[str, bytes]:
+    """Validate the full tree, then read complete Git bytes for selected paths."""
     tree = _run(["git", "ls-tree", "-rz", revision], root)
     entries = {}
     try:
@@ -334,6 +350,12 @@ def git_sources(root: Path, revision: str) -> dict[str, bytes]:
     except (ValueError, UnicodeError):
         raise AuditCommandError("GIT_TREE_MALFORMED") from None
     oids = list(dict.fromkeys(entries.values()))
+    # Keep the original whole-inventory input bound even for a sparse request.
+    if sum(len(oid) + 1 for oid in oids) > MAX_COMMAND_INPUT_BYTES:
+        raise AuditCommandError("COMMAND_INPUT_LIMIT")
+    if paths is not None:
+        entries = {path: oid for path, oid in entries.items() if path in paths}
+        oids = list(dict.fromkeys(entries.values()))
     if not oids:
         return {}
     response = _run(["git", "cat-file", "--batch"], root,
@@ -393,9 +415,35 @@ def commit_lineage(root: Path, revision: str) -> dict[str, list[str]]:
     return result
 
 
+def _evidence_index(root: Path, revision: str, canonical: dict) -> dict:
+    # Use the same extracted references for selection and comparison. Any path,
+    # including a binary artifact, can be named by a recorded digest.
+    evidence, pending = {}, {}
+    paths = set()
+    for _, entry in sorted(canonical.items()):
+        for path in entry.get("evidence", []):
+            if path in evidence:
+                continue
+            try:
+                document = read_evidence(root, path)
+                digest = hashlib.sha256((root / path).read_bytes()).hexdigest()
+                refs = _references(document)
+            except (OSError, ValueError):
+                evidence[path] = {"proof": "MISSING_OR_INVALID_RECORD"}
+                continue
+            evidence[path] = {"record_sha256": digest}
+            pending[path] = refs
+            paths.update(name for name, _ in refs.hashes)
+            paths.update(test.split("::")[0] for test in refs.tests)
+
+    sources = git_sources(root, revision, paths=paths)
+    for path, refs in pending.items():
+        evidence[path].update(_identity(refs, sources))
+    return evidence
+
+
 def build_census(root: Path, snapshot: dict | None = None) -> dict:
     revision = _run(["git", "rev-parse", "HEAD"], root).decode().strip()
-    sources = git_sources(root, revision)
     commits = commit_lineage(root, revision)
     matrix = read_local_json(root, "planning/CAPABILITY_MATRIX.json")
     reference = read_local_json(root, "planning/REFERENCE_GAP_MATRIX.json")
@@ -427,7 +475,8 @@ def build_census(root: Path, snapshot: dict | None = None) -> dict:
     issues = {i["number"]: i for i in snapshot["issues"]} if snapshot else {}
     if snapshot and len(issues) != len(snapshot["issues"]):
         raise ValueError("Duplicate issue in snapshot")
-    evidence, rows = {}, []
+    evidence = _evidence_index(root, revision, canonical)
+    rows = []
     for rid, entry in sorted(canonical.items()):
         seed = seed_by_id.get(rid)
         feature = reference.get("commercial_features", {}).get(rid, {})
@@ -472,13 +521,6 @@ def build_census(root: Path, snapshot: dict | None = None) -> dict:
                                          if label["name"].startswith(("acceptance:", "priority:")))
         row["project"] = {key: project.get(key) for key in ("Status", "Acceptance", "Priority")} if project else None
         for path in row["evidence"]:
-            if path not in evidence:
-                try:
-                    document = read_evidence(root, path)
-                    evidence[path] = {"record_sha256": hashlib.sha256((root / path).read_bytes()).hexdigest(),
-                                      **evidence_identity(document, sources)}
-                except (OSError, ValueError):
-                    evidence[path] = {"proof": "MISSING_OR_INVALID_RECORD"}
             if evidence[path]["proof"] == "MISSING_OR_INVALID_RECORD":
                 flags.append("EVIDENCE_MISSING_OR_INVALID")
         if row["status"] == "PASS" and not row["evidence"]:

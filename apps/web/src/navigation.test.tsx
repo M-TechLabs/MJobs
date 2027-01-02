@@ -32,10 +32,11 @@ describe('primary navigation destinations', () => {
     expect(details().open).toBe(false);
     render(navigation.firstRunNavigationTarget('configure-ai')!.tab);
     expect(details().open).toBe(true);
-    expect(within(container).getByRole('button', {name: 'AI Settings'}).getAttribute('aria-current')).toBe('page');
+    expect(within(container).getByRole('button', {name: 'Settings'}).getAttribute('aria-current')).toBe('page');
+    expect(within(container).queryByRole('button', {name: 'AI Settings'})).toBeNull();
     render('Jobs');
     expect(details().open).toBe(true);
-    expect(within(container).getByRole('button', {name: 'AI Settings'})).toBeTruthy();
+    expect(within(container).getByRole('button', {name: 'Settings'})).toBeTruthy();
     render('Profile');
     expect(details().open).toBe(true);
     act(() => root.unmount());
@@ -79,18 +80,19 @@ describe('primary navigation destinations', () => {
     expect(destinations).toHaveLength(12);
     expect(destinations).toHaveLength(12);
     const desktopDestinations=buttons.filter(button=>button.closest('.sidebar')&&button.hasAttribute('data-navigation-destination'));
-    expect(desktopDestinations).toHaveLength(19);
+    expect(desktopDestinations).toHaveLength(18);
     const workspaceDestinations = desktopDestinations.slice(12).map(button=>button.querySelector('.nav-label')?.textContent||button.getAttribute('aria-label'));
-    expect(workspaceDestinations).toHaveLength(7);
+    expect(workspaceDestinations).toHaveLength(6);
     expect(workspaceDestinations).toEqual([
       'Pipeline',
       'Profile',
       'Career Stories',
       'Contacts',
       'Learning',
-      'AI Settings',
       'Activity',
     ]);
+    expect(buttons.filter(button=>button.querySelector('.nav-label')?.textContent==='Settings')).toHaveLength(1);
+    expect(buttons.some(button=>button.querySelector('.nav-label')?.textContent==='AI Settings')).toBe(false);
   });
 
   it('sends the selected destination and anchor to the app router', () => {

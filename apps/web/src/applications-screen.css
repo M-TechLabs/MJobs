@@ -1,0 +1,142 @@
+/* Applications progressive-disclosure shell (item 67). Shared tokens only. */
+.app-disclosure {
+  min-width: 0;
+  margin: 0;
+}
+
+.app-disclosure-heading {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.app-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--height-control);
+  margin: 0;
+  padding: var(--space-3) var(--space-1);
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--type-section);
+  font-weight: var(--weight-title);
+  line-height: var(--line-heading);
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-disclosure-trigger:hover {
+  background: var(--color-hover);
+}
+
+.app-disclosure-trigger:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-row);
+}
+
+.app-disclosure-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-disclosure-chevron {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  transition: transform 180ms ease;
+}
+
+.app-disclosure.is-open .app-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+.app-disclosure-hint {
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  max-width: 72ch;
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+}
+
+.app-disclosure-panel {
+  min-width: 0;
+  padding: var(--space-4) 0 var(--space-5);
+}
+
+.app-disclosure-panel[hidden] {
+  display: none;
+}
+
+.app-external-section .app-disclosure-trigger {
+  font-size: var(--type-section);
+}
+
+/* Advanced preparation controls previously rendered outside the screen container. */
+.app-route-sections {
+  min-width: 0;
+  max-width: 100%;
+  margin: var(--space-8) 0 0;
+  padding: var(--space-6) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.app-route-sections p,
+.app-route-sections li,
+.app-route-sections code,
+.app-route-sections dd,
+.app-route-sections h3,
+.app-route-sections h4 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-route-sections .panel {
+  min-width: 0;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-5) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-route-sections .app-disclosure + .panel,
+.app-route-sections .app-disclosure + .app-disclosure {
+  margin-top: var(--space-5);
+}
+
+/* Keep the selected detail status word in the role=status text beside the
+   severity icon instead of repeating it inside the first status chip. */
+.applications-screen .app-detail-status > .status-chip:first-child > span:last-child {
+  display: none;
+}
+
+.applications-screen .app-detail-status > .status-chip:first-child:not(:has(svg)) {
+  display: none;
+}
+
+.applications-screen .app-detail-status > .app-detail-state-code {
+  color: var(--color-text);
+  font-weight: var(--weight-label);
+}
+
+@media (max-width: 780px) {
+  .app-disclosure-trigger {
+    min-height: var(--height-control-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-disclosure-chevron {
+    transition: none;
+  }
+}

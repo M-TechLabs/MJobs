@@ -20,6 +20,7 @@ from packages.persistence.store import Store, upsert
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 SEARCH_A = "prefilter-profile-switch-a"
@@ -181,6 +182,7 @@ class CheapPrefilterProfileSwitchBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
+                    open_job_tools(page)
 
                     search = page.get_by_label("Saved search profile", exact=True)
                     expect(search.locator("option", has_text="Delayed systems search")).to_have_count(1)

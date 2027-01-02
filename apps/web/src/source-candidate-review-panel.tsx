@@ -7,6 +7,8 @@ import type {
 import { SourceCandidateReviewQueue } from './source-candidate-review';
 import type { SourceCandidateReviewClient } from './source-candidate-review-client';
 import { Button, Field, StatusChip } from './ui/components';
+import { Icon } from './icons';
+import './sources-disclosure.css';
 
 export type SourceCandidateReviewStateFilter = 'ALL' | SourceCandidateState;
 
@@ -209,40 +211,45 @@ export function SourceCandidateReviewPanel({
   const controlsDisabled = !stateMatchesSelection || state.loading;
   const filtersActive = state.stateFilter !== 'ALL' || state.sourceQuery.trim().length > 0;
   return <div className="source-candidate-review-panel">
-    {profileId && <section className="source-candidate-filters" aria-label="Source candidate queue filters">
-      <div className="source-candidate-filters-head">
-        <div>
-          <h3>Filter source candidates</h3>
+    {profileId && <details className="sources-disclosure source-candidate-filters-disclosure">
+      <summary className="sources-disclosure-summary">
+        <span className="sources-disclosure-label">
+          <Icon name="chevron" size={16} className="sources-disclosure-chevron" />
+          <span>Filter source candidates</span>
+        </span>
+        <StatusChip variant="attribute">Showing {filteredCandidates.length} of {profileCandidates.length}</StatusChip>
+      </summary>
+      <section className="source-candidate-filters" aria-label="Source candidate queue filters">
+        <div className="source-candidate-filters-head">
           <p className="muted">Changing filters hides unmatched rows; entered review notes and retry IDs remain with their candidates.</p>
         </div>
-        <StatusChip variant="attribute">Showing {filteredCandidates.length} of {profileCandidates.length}</StatusChip>
-      </div>
-      <div className="source-candidate-filters-grid">
-        <Field id="source-candidate-state-filter" label="Review state">
-          <select aria-label="Filter by review state" value={state.stateFilter} disabled={controlsDisabled}
-            onChange={event => controller.setFilters(event.currentTarget.value as SourceCandidateReviewStateFilter, state.sourceQuery)}>
-            <option value="ALL">All review states</option>
-            <option value="NEEDS_REVIEW">Needs review</option>
-            <option value="DISCOVERED">Discovered</option>
-            <option value="BLOCKED">Blocked</option>
-            <option value="INTEGRATION_QUEUED">Integration queued</option>
-            <option value="INTEGRATED">Integrated</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
-        </Field>
-        <Field id="source-candidate-query-filter" label="Source or domain">
-          <input aria-label="Filter by source name or domain" type="search" value={state.sourceQuery}
-            disabled={controlsDisabled} onChange={event => controller.setFilters(state.stateFilter, event.currentTarget.value)} />
-        </Field>
-        <div className="source-candidate-filters-action">
-          <Button type="button" variant="secondary" disabled={controlsDisabled || !filtersActive}
-            onClick={() => controller.setFilters('ALL', '')}>Clear filters</Button>
+        <div className="source-candidate-filters-grid">
+          <Field id="source-candidate-state-filter" label="Review state">
+            <select aria-label="Filter by review state" value={state.stateFilter} disabled={controlsDisabled}
+              onChange={event => controller.setFilters(event.currentTarget.value as SourceCandidateReviewStateFilter, state.sourceQuery)}>
+              <option value="ALL">All review states</option>
+              <option value="NEEDS_REVIEW">Needs review</option>
+              <option value="DISCOVERED">Discovered</option>
+              <option value="BLOCKED">Blocked</option>
+              <option value="INTEGRATION_QUEUED">Integration queued</option>
+              <option value="INTEGRATED">Integrated</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+          </Field>
+          <Field id="source-candidate-query-filter" label="Source or domain">
+            <input aria-label="Filter by source name or domain" type="search" value={state.sourceQuery}
+              disabled={controlsDisabled} onChange={event => controller.setFilters(state.stateFilter, event.currentTarget.value)} />
+          </Field>
+          <div className="source-candidate-filters-action">
+            <Button type="button" variant="secondary" disabled={controlsDisabled || !filtersActive}
+              onClick={() => controller.setFilters('ALL', '')}>Clear filters</Button>
+          </div>
         </div>
-      </div>
-      <p className="muted source-candidate-filters-note">Sorted by review priority, then source domain; candidate ID breaks ties.</p>
-      {profileCandidates.length > 0 && filteredCandidates.length === 0 &&
-        <p role="status">No candidates match these filters. Change or clear filters to see this profile’s source candidates.</p>}
-    </section>}
+        <p className="muted source-candidate-filters-note">Sorted by review priority, then source domain; candidate ID breaks ties.</p>
+        {profileCandidates.length > 0 && filteredCandidates.length === 0 &&
+          <p role="status">No candidates match these filters. Change or clear filters to see this profile’s source candidates.</p>}
+      </section>
+    </details>}
     <SourceCandidateReviewQueue
       profileId={profileId}
       candidates={filteredCandidates}

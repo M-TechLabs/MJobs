@@ -83,6 +83,8 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     page.get_by_role('button', name='Sources', exact=True).click()
                     card = page.locator(f'[data-source-id="{source["id"]}"]')
                     expect(card).to_be_visible()
+                    card.get_by_text('Source details and fields', exact=True).click()
+                    expect(card.locator('.company-source-facts')).to_be_visible()
                     required_fields = {
                         'Company': 'Browser Fixture Employer',
                         # These are the mounted labels for authored Official Domain and Careers URL.

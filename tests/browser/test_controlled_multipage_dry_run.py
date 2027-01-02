@@ -96,6 +96,7 @@ class ControlledMultipageDryRunBrowserTests(unittest.TestCase):
                         page.get_by_role("region", name="Application pipeline").get_by_role(
                             "button", name=job["title"], exact=False
                         ).click()
+                        page.get_by_role("button", name="Advanced preparation", exact=True).click()
                         return page.get_by_role(
                             "region", name="Controlled ATS preparation", exact=True
                         )

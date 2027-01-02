@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, getByRole, getByText, queryByText } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DailyReviewInbox, type DailyReviewBatch, type DailyReviewDecisionRequest } from './daily-review-inbox';
+
+const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'daily-review-inbox.css'), 'utf8');
 
 const batch: DailyReviewBatch = {
   profile_version: 'a'.repeat(64),
@@ -334,5 +339,104 @@ describe('Daily matched jobs inbox', () => {
     expect(getByRole(inbox(), 'status').textContent).toBe('Marked Systems Engineer as reviewed.');
     expect(document.activeElement).toBe(markBtn);
     expect(document.activeElement?.tagName).toBe('BUTTON');
+  });
+
+  it('keeps desktop supporting rationale visible without a disclosure control', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: false, media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    })));
+    await render(<DailyReviewInbox {...props()} />);
+    expect(queryByText(inbox(), 'Show supporting rationale')).toBeNull();
+    expect(queryByText(inbox(), 'Hide supporting rationale')).toBeNull();
+    const evidence = inbox().querySelector<HTMLElement>('.daily-inbox-evidence');
+    expect(evidence?.hidden).toBe(false);
+    expect(getByRole(inbox(), 'link', { name: 'Fixture board' })).toBeTruthy();
+    expect(getByText(inbox(), 'Python matches approved evidence')).toBeTruthy();
+  });
+
+  it('keeps mobile supporting rationale on demand with keyboard focus and retained evidence', async () => {
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    const listeners: Array<() => void> = [];
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query === '(max-width: 780px)', media: query, onchange: null,
+      addEventListener: vi.fn((_event: string, listener: () => void) => listeners.push(listener)),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    })));
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const evidence = inbox().querySelector<HTMLElement>('.daily-inbox-evidence');
+    const toggle = getByRole(inbox(), 'button', { name: 'Show supporting rationale' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBe(evidence?.id);
+    expect(evidence?.hidden).toBe(true);
+    expect(evidence?.textContent).toContain('Python matches approved evidence');
+    expect(evidence?.textContent).toContain('Fixture board');
+    expect(evidence?.textContent).toContain('posted 2026-12-14');
+    expect(evidence?.textContent).toContain('Salary not provided');
+    expect(evidence?.querySelector('a')?.getAttribute('href')).toBe('https://jobs.example.invalid/1');
+    expect(inbox().textContent).toContain('2026-12-14 · America/Chicago');
+    expect(inbox().textContent).toContain(batch.cutoff_start);
+    expect(inbox().textContent).toContain(batch.cutoff_end);
+    expect(inbox().textContent).toContain('Reviewing this inbox never submits an application.');
+
+    toggle.focus();
+    await click(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.textContent).toContain('Hide supporting rationale');
+    expect(evidence?.hidden).toBe(false);
+    expect(getByRole(inbox(), 'link', { name: 'Fixture board' })).toBeTruthy();
+    expect(onDecision).not.toHaveBeenCalled();
+
+    await click(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(evidence?.hidden).toBe(true);
+    expect(onDecision).not.toHaveBeenCalled();
+  });
+
+  it('preserves decision payload, busy state, and manual-only semantics on mobile', async () => {
+    const pending = deferred<void>();
+    const onDecision = vi.fn().mockReturnValueOnce(pending.promise);
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query === '(max-width: 780px)', media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    })));
+    await render(<DailyReviewInbox {...props({ onDecision })} />);
+    const snooze = getByRole(inbox(), 'button', { name: 'Snooze' });
+    snooze.focus();
+    await click(snooze);
+    expect(onDecision).toHaveBeenCalledWith('profile-a', 'job-1', {
+      status: 'SNOOZED', request_id: expect.any(String), expected_profile_version: batch.profile_version,
+      day: batch.day, timezone: batch.timezone, snooze_until: '2026-12-15T06:00:00+00:00',
+    });
+    expect(snooze.getAttribute('aria-busy')).toBe('true');
+    expect(snooze.hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(snooze);
+    expect(inbox().textContent).toContain('Reviewing this inbox never submits an application.');
+    await act(async () => pending.resolve());
+    expect(getByRole(inbox(), 'status').textContent)
+      .toBe('Snoozed Systems Engineer until the next local review day.');
+  });
+
+  it('uses scoped semantic-token CSS with no raw colors or shared overrides', () => {
+    const declarations = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(declarations).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
+    expect(declarations).not.toMatch(/\brgba?\s*\(/i);
+    expect(declarations).not.toMatch(/\bhsla?\s*\(/i);
+    expect(declarations).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
+    const selectors = declarations.split('\n').map(line => line.trim()).filter(line => line.startsWith('.'));
+    expect(selectors.length).toBeGreaterThan(10);
+    expect(selectors.every(line => line.startsWith('.daily-review-inbox'))).toBe(true);
+    expect(declarations).toContain('var(--color-surface)');
+    expect(declarations).toContain('var(--color-bg)');
+    expect(declarations).toContain('var(--color-focus)');
+    expect(declarations).toContain('var(--height-control-touch)');
+    expect(declarations).toContain('.daily-inbox-evidence[hidden]');
+    expect(declarations).toContain('@media (max-width: 780px)');
+    expect(declarations).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });

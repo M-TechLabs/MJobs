@@ -20,6 +20,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from tests.browser.visit_oracle import VisitOracle
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -167,6 +168,7 @@ class JobRiskSignalsBrowserTests(unittest.TestCase):
                     page.get_by_role("navigation", name="Main navigation").get_by_role(
                         "button", name=re.compile(r"^Jobs\s+\d+$"),
                     ).click()
+                    open_job_filters(page)
 
                     risky_card = page.get_by_role(
                         "button", name=re.compile(re.escape(target["title"])),

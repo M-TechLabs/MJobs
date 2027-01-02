@@ -1,0 +1,433 @@
+{
+  "source_dispatch": "ctx_5d1400bc7781",
+  "source_task": "task_3140d8dc36a9",
+  "source_preview_head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_preview_tree": "606457eca21748e836be9f72447443fbbc536a55",
+  "web_tree_at_candidate": "a27617b15f1330219aeba64ca3e73b7294ce3162",
+  "subject": "fix(web): keep Profile section nav above fixed nav at 320px (item 67)",
+  "source_evidence_root": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226",
+  "source_files": {
+    "README.md": {
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/README.md",
+      "bytes": 13701,
+      "sha256": "550423a571fb6ad673b72735e1dda8d5cfad76f12094d817a622d04a0ac1b62f"
+    },
+    "manifest.json": {
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/manifest.json",
+      "bytes": 551196,
+      "sha256": "6f8168245badd94ada0d9e11d60e82af4a295ae7aa55f09e93ca552255d7fb22"
+    }
+  },
+  "generated_at_utc": "2026-12-26T08:08:30.909243+00:00",
+  "build": {
+    "npm_ci": "npm --prefix apps/web ci --no-audit --no-fund",
+    "npm_build": "npm --prefix apps/web run build",
+    "dist_index_sha256": "fb8f0c6db7535045795ec9cb006e2b0027b8c89bf7349539f79ca0ca8232f990"
+  },
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "playwright": "1.66.1",
+    "node": "v27.0.0-alpha.0.0.0",
+    "npm": "12.2.3"
+  },
+  "fixture_summary": {
+    "profile": "fixture / Morgan Example / morgan@example.test",
+    "jobs": "six-job test_pipeline_layout_67._seed fixture plus one synthetic long-data job (job-long) for long-data scenarios",
+    "operation_mode": "FIXTURE",
+    "external_requests_allowed": 0,
+    "database": "temporary per-scenario SQLite in OS temp directory; disposed after scenario"
+  },
+  "protocol": {
+    "browser": "Playwright headless Chromium via installed pinned browser build",
+    "reduced_motion": "reduce",
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "viewports": [
+      "1440x900",
+      "390x844",
+      "320x800"
+    ],
+    "network": "loopback-only; non-loopback requests aborted and recorded; all non-GET requests recorded",
+    "writes": "explicit recent-view POST and read-only resume-alignment preview POST are recorded; all other writes/submissions must be zero"
+  },
+  "scenario_count_source": 24,
+  "screenshot_count_source": 84,
+  "write_audit": {
+    "all_scenarios_pass": true,
+    "selected_detail_and_long_data": "Exactly two local non-GET requests per scenario: POST /profiles/fixture/jobs/<job>/view -> 201 (only profile_job_views +1) and POST /profiles/fixture/jobs/<job>/resume-alignment-preview -> 200 (read-only, zero DB diff); no other non-GET, no manual POST, no submission, zero external/page errors.",
+    "filter_and_manual_error": "Zero non-GET requests, zero DB row diffs, no /jobs/manual POST, zero external/page errors.",
+    "expected_errors": "Filter-error GET /jobs?...min_match_score=150 -> 422; detail decision-brief GET -> 409 is fixture data limitation with built-in Try again (not product defect)."
+  },
+  "source_screenshot_hash_check": {
+    "verified": 84,
+    "total": 84,
+    "bad": []
+  },
+  "observed_findings_open": [
+    "Selected Jobs detail remains a very long stack: desktop sticky detail pane 808px tall with 14,759px internal content (page 1,970px); mobile detail pane 17,385px at 390x844 and 19,901px at 320x800 with 46 h2/h3 heading entries captured (42 unique labels; see heading_count_reconciliation); not claimed fixed.",
+    "Mobile selected-detail quick-nav jumps land under sticky topbar: Prepare & apply target top 16.2px vs topbar bottom 252px at 390x844 -> 235.77px hidden; target top 15.7px vs 282px at 320x800 -> 266.33px hidden; desktop target top 32.5px with 0px covered; long-data Source posting at 320x800 target top 218.0px vs header bottom 282px leaves Source evidence heading under header; target receives DOM focus, separate from existing keyboard-focus finding.",
+    "Mobile drill-in recovery verified: job selection sets jobs-workspace.has-detail.is-mobile-detail, hides list/controls, focuses 44px Back to jobs, preserves safety; activating Back restores list and returns focus to selected job-card data-job-id.",
+    "Long-data wrapping holds: long company/title/location fit card cells and detail pane with zero horizontal overflow; Job description pre wraps (white-space pre-wrap, overflow-wrap anywhere) with zero horizontal scroll, ink extends 2.89-3.27px past pre content edge into pane padding (inside border/viewport, recorded not hidden); Other user-entered source fields native disclosure opens with keyboard Enter, focus on SUMMARY, long JSON wraps, zero overflow.",
+    "Filter numeric validation: Minimum match score 150 leaves native number :invalid (no aria-invalid), GET returns 422, global Action needs attention banner appears; on mobile banner renders behind open Filters dialog (alert center hit-test resolves dialog controls, not visible inside sheet); closing sheet shows banner with 0 jobs and active Minimum match: 150% chip; removing chip restores 6 cards but stale 422 banner remains at all viewports (at/under sticky header at 320/390 recovery).",
+    "Manual-capture validation: Other source fields (JSON) [\"not-an-object\"] fails client-side with Other source fields must be a JSON object. zero network writes/DB diff; form/values preserved; alert above viewport after Save (top -329px at 1440, -791.5px at 390, -881.5px at 320), no visible error near Save; after correcting JSON and Cancel, form closes/list remains but stale error banner remains; no capture saved."
+  ],
+  "limits": [
+    "Local synthetic preview evidence only; no screen reader, physical device, 200% zoom, or complete WCAG audit.",
+    "The six-job synthetic fixture has no persisted posting/snapshot lineage, so the optional Decision brief read returns HTTP 409 and renders its built-in error with Try again. This is a fixture-data limitation, not counted as a UI defect.",
+    "Filter input-error uses the real Minimum match score control (browser type=number). Manual-capture input-error uses the real 'Other source fields (JSON)' field with a JSON array (valid JSON but not an object), which fails client-side before any /jobs/manual POST."
+  ],
+  "representative_captures": [
+    {
+      "file": "selected-detail-1440-light-top.png",
+      "role": "1440x900 light selected detail top; split detail pane shows 808px viewport height vs 14,759px internal content; page 1,970px",
+      "bytes": 134546,
+      "sha256": "3bcd119967d2c8c3b81a0871eff3479993e9eb21029ec54d48e31f4a7dcc4caa",
+      "source_sha256": "3bcd119967d2c8c3b81a0871eff3479993e9eb21029ec54d48e31f4a7dcc4caa",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/selected-detail/selected-detail-1440-light-top.png",
+      "source_manifest_path": "screenshots/selected-detail/selected-detail-1440-light-top.png",
+      "source_description": "Selected Jobs detail top at 1440x900 light: Platform Engineer / Cedar Labs; persistent safety visible.",
+      "scenario": "selected-detail-1440-light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light"
+    },
+    {
+      "file": "selected-detail-390-light-top.png",
+      "role": "390x844 light selected detail mobile drill-in top with Back to jobs; detail pane 17,385px, document 17,996px",
+      "bytes": 43495,
+      "sha256": "cff220c5da9e488fdaa6256b2efbaacc58d21528c72349584290bddd808b7794",
+      "source_sha256": "cff220c5da9e488fdaa6256b2efbaacc58d21528c72349584290bddd808b7794",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/selected-detail/selected-detail-390-light-top.png",
+      "source_manifest_path": "screenshots/selected-detail/selected-detail-390-light-top.png",
+      "source_description": "Selected Jobs detail top at 390x844 light: Platform Engineer / Cedar Labs; persistent safety visible.",
+      "scenario": "selected-detail-390-light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light"
+    },
+    {
+      "file": "selected-detail-390-light-apply.png",
+      "role": "390x844 light quick-nav to Prepare & apply; target top 16.2px under 252px sticky topbar bottom (235.77px hidden)",
+      "bytes": 43207,
+      "sha256": "65aa79067eb831b0a681e2daba578536b59afe679fcd71b767f98b485193d45b",
+      "source_sha256": "65aa79067eb831b0a681e2daba578536b59afe679fcd71b767f98b485193d45b",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/selected-detail/selected-detail-390-light-apply.png",
+      "source_manifest_path": "screenshots/selected-detail/selected-detail-390-light-apply.png",
+      "source_description": "Selected Jobs detail quick-nav jump to Prepare & apply at 390x844 light; manual review copy preserved.",
+      "scenario": "selected-detail-390-light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light"
+    },
+    {
+      "file": "selected-detail-320-dark-apply.png",
+      "role": "320x800 dark quick-nav to Prepare & apply; target top 15.7px under 282px sticky topbar bottom (266.33px hidden)",
+      "bytes": 39596,
+      "sha256": "c6dec5c3416b6875ce932e30aabe33a7f9d7b742b7755e6f11e03894e021d5f4",
+      "source_sha256": "c6dec5c3416b6875ce932e30aabe33a7f9d7b742b7755e6f11e03894e021d5f4",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/selected-detail/selected-detail-320-dark-apply.png",
+      "source_manifest_path": "screenshots/selected-detail/selected-detail-320-dark-apply.png",
+      "source_description": "Selected Jobs detail quick-nav jump to Prepare & apply at 320x800 dark; manual review copy preserved.",
+      "scenario": "selected-detail-320-dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "selected-detail-390-light-back.png",
+      "role": "390x844 light Back to jobs restores list and returns focus to selected job card",
+      "bytes": 46596,
+      "sha256": "d94d55c9cde4dad9eefc727b08b281fdfe87b470d2eac9bf3622efe2ac89ce11",
+      "source_sha256": "d94d55c9cde4dad9eefc727b08b281fdfe87b470d2eac9bf3622efe2ac89ce11",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/selected-detail/selected-detail-390-light-back.png",
+      "source_manifest_path": "screenshots/selected-detail/selected-detail-390-light-back.png",
+      "source_description": "Jobs list restored after Back to jobs at 390x844 light; row focus restoration recorded.",
+      "scenario": "selected-detail-390-light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light"
+    },
+    {
+      "file": "long-data-1440-light-list.png",
+      "role": "1440x900 light long-data list row wraps title/company/location with zero horizontal overflow",
+      "bytes": 126855,
+      "sha256": "c9076c9d41f556d86277b7168df0ae1c296b6317c2e74722464d740466d1cfcf",
+      "source_sha256": "c9076c9d41f556d86277b7168df0ae1c296b6317c2e74722464d740466d1cfcf",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/long-data/long-data-1440-light-list.png",
+      "source_manifest_path": "screenshots/long-data/long-data-1440-light-list.png",
+      "source_description": "Long synthetic job row in Jobs list at 1440x900 light; title/company/location wrapping and clipping measured.",
+      "scenario": "long-data-1440-light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light"
+    },
+    {
+      "file": "long-data-390-dark-list.png",
+      "role": "390x844 dark long-data list row wraps at mobile width with zero horizontal overflow",
+      "bytes": 55986,
+      "sha256": "cba4dc363cfea3d0ecef7116aad02bc0f36cb5bc668165fc3068233a25635435",
+      "source_sha256": "cba4dc363cfea3d0ecef7116aad02bc0f36cb5bc668165fc3068233a25635435",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/long-data/long-data-390-dark-list.png",
+      "source_manifest_path": "screenshots/long-data/long-data-390-dark-list.png",
+      "source_description": "Long synthetic job row in Jobs list at 390x844 dark; title/company/location wrapping and clipping measured.",
+      "scenario": "long-data-390-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "long-data-1440-light-detail-top.png",
+      "role": "1440x900 light long-data detail title/meta wraps inside detail pane",
+      "bytes": 159113,
+      "sha256": "782ff33fcd407f663bac255b4bf650154e6323fbf2597dce56c3e7d85b9fff28",
+      "source_sha256": "782ff33fcd407f663bac255b4bf650154e6323fbf2597dce56c3e7d85b9fff28",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/long-data/long-data-1440-light-detail-top.png",
+      "source_manifest_path": "screenshots/long-data/long-data-1440-light-detail-top.png",
+      "source_description": "Long-data selected detail top at 1440x900 light; long company/title/metadata and quick nav measured.",
+      "scenario": "long-data-1440-light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light"
+    },
+    {
+      "file": "long-data-320-dark-source.png",
+      "role": "320x800 dark long-data Source posting quick-nav leaves Source evidence heading under sticky header (target top 218.0px vs header bottom 282px)",
+      "bytes": 34140,
+      "sha256": "00a2a529880bc0d196c90e0802e518469bd7786596bba785de154887c9b9c04b",
+      "source_sha256": "00a2a529880bc0d196c90e0802e518469bd7786596bba785de154887c9b9c04b",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/long-data/long-data-320-dark-source.png",
+      "source_manifest_path": "screenshots/long-data/long-data-320-dark-source.png",
+      "source_description": "Long-data Source evidence after quick-nav keyboard/click jump at 320x800 dark.",
+      "scenario": "long-data-320-dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "filter-error-390-dark-sheet.png",
+      "role": "390x844 dark numeric Minimum match score 150 in open Filters sheet; native :invalid with no aria-invalid; global alert behind dialog not visible inside sheet",
+      "bytes": 43332,
+      "sha256": "664dc7c29bac736084572a64357382056ca551e000da3cc93560df71d23547c4",
+      "source_sha256": "664dc7c29bac736084572a64357382056ca551e000da3cc93560df71d23547c4",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/input-error/filter-error-390-dark-sheet.png",
+      "source_manifest_path": "screenshots/input-error/filter-error-390-dark-sheet.png",
+      "source_description": "Mobile Filters sheet with invalid Minimum match score 150 at 390x844 dark; alert placement/hiding measured.",
+      "scenario": "filter-error-390-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "filter-error-390-dark.png",
+      "role": "390x844 dark after Show results closes sheet; 422 Action needs attention banner visible, list shows 0 jobs, active Minimum match: 150% chip remains",
+      "bytes": 44311,
+      "sha256": "57693d9e401464997d75153bc87dba171ad77c850a082ef584f80b469e54f5fd",
+      "source_sha256": "57693d9e401464997d75153bc87dba171ad77c850a082ef584f80b469e54f5fd",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/input-error/filter-error-390-dark.png",
+      "source_manifest_path": "screenshots/input-error/filter-error-390-dark.png",
+      "source_description": "Jobs filter input-error state after invalid Minimum match score 150 at 390x844 dark; error banner, active filter chip and empty result list measured.",
+      "scenario": "filter-error-390-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "filter-error-390-dark-recovery.png",
+      "role": "390x844 dark after removing active filter chip; 6 job cards restored but stale 422 error banner remains (at/under sticky header on recovery)",
+      "bytes": 46978,
+      "sha256": "44a9f5bbbeba8525a796bf0691194dae0a32a18d8ae5168ed8661daebe3bfba0",
+      "source_sha256": "44a9f5bbbeba8525a796bf0691194dae0a32a18d8ae5168ed8661daebe3bfba0",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/input-error/filter-error-390-dark-recovery.png",
+      "source_manifest_path": "screenshots/input-error/filter-error-390-dark-recovery.png",
+      "source_description": "Jobs recovery after removing invalid Minimum match: 150% chip at 390x844 dark; restored list and any persistent banner recorded.",
+      "scenario": "filter-error-390-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "manual-error-390-dark-user-view.png",
+      "role": "390x844 dark manual-capture JSON array validation error user viewport after Save; alert is above viewport (top -791.5px at 390; -329px at 1440; -881.5px at 320) and no error is visible near Save",
+      "bytes": 42099,
+      "sha256": "92cde91de6898e7fe3694dfca28fc95a039499c94eb806b5d237f0a17305e02d",
+      "source_sha256": "92cde91de6898e7fe3694dfca28fc95a039499c94eb806b5d237f0a17305e02d",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/input-error/manual-error-390-dark-user-view.png",
+      "source_manifest_path": "screenshots/input-error/manual-error-390-dark-user-view.png",
+      "source_description": "Jobs manual-capture input error immediately after Save at 390x844 dark (viewport as the user sees it).",
+      "scenario": "manual-error-390-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark"
+    },
+    {
+      "file": "manual-error-390-dark.png",
+      "role": "390x844 dark manual-capture alert scrolled into view: Other source fields must be a JSON object.; form/values preserved, zero network writes and zero DB diff",
+      "bytes": 44999,
+      "sha256": "765752cddc0399ed992f93819c178c090034db85de6c073288350cb6afd6ce67",
+      "source_sha256": "765752cddc0399ed992f93819c178c090034db85de6c073288350cb6afd6ce67",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/screenshots/input-error/manual-error-390-dark.png",
+      "source_manifest_path": "screenshots/input-error/manual-error-390-dark.png",
+      "source_description": "Jobs manual-capture input-error alert scrolled into view at 390x844 dark; form values preserved and no POST sent.",
+      "scenario": "manual-error-390-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark"
+    }
+  ],
+  "copy_verification": {
+    "method": "SHA-256 comparison of each tracked copy against exact source file plus source manifest/README hash checks",
+    "representative_copied": 14,
+    "all_copies_match_source": true,
+    "source_screenshot_count": 84,
+    "source_screenshot_count_verified": 84,
+    "visual_inspection": "All 14 representative source captures were visually inspected and selected tracked copies were re-inspected byte-identically; all tracked copies match source SHA-256 and all 84 source captures were hash-verified."
+  },
+  "heading_count_reconciliation": {
+    "definition": "DOM heading entries matched by Playwright locator `.jobs-detail-pane h2, .jobs-detail-pane h3` via `.all_inner_texts()` in source harness capture_jobs_states.py:388 (no visibility filter, no unique/dedupe filter). Count is heading elements/entries; not unique labels.",
+    "source_harness_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/capture_jobs_states.py",
+    "source_harness_selector_line": 388,
+    "source_manifest_path": "H:/MJobs-Local/reports/ui67-job-detail-state-4657d5ec9-20261226/manifest.json",
+    "source_manifest_sha256": "6f8168245badd94ada0d9e11d60e82af4a295ae7aa55f09e93ca552255d7fb22",
+    "verified_count_entries": 46,
+    "unique_label_count": 42,
+    "duplicate_extra_entries": 4,
+    "duplicates": {
+      "Company preference": 2,
+      "Saved versions": 3,
+      "Story revisions for Platform Engineer": 2
+    },
+    "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be",
+    "scenarios_verified": [
+      {
+        "scenario": "selected-detail-1440-dark",
+        "entry_count": 46,
+        "unique_label_count": 42,
+        "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be"
+      },
+      {
+        "scenario": "selected-detail-1440-light",
+        "entry_count": 46,
+        "unique_label_count": 42,
+        "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be"
+      },
+      {
+        "scenario": "selected-detail-320-dark",
+        "entry_count": 46,
+        "unique_label_count": 42,
+        "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be"
+      },
+      {
+        "scenario": "selected-detail-320-light",
+        "entry_count": 46,
+        "unique_label_count": 42,
+        "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be"
+      },
+      {
+        "scenario": "selected-detail-390-dark",
+        "entry_count": 46,
+        "unique_label_count": 42,
+        "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be"
+      },
+      {
+        "scenario": "selected-detail-390-light",
+        "entry_count": 46,
+        "unique_label_count": 42,
+        "array_sha256_compact_json": "3efd9a4d40a15141a1593b74fbfe990d07806ecdef24ae723f5124ece31712be"
+      }
+    ],
+    "verified_entries_46": [
+      "Platform Engineer",
+      "Skills and requirements",
+      "Remote restrictions",
+      "Decision brief",
+      "Track this job",
+      "Company preference",
+      "Company save",
+      "Why this match?",
+      "Explainable Match Breakdown",
+      "Role lens for this job",
+      "Application priority",
+      "Match",
+      "Posting age",
+      "Source update age",
+      "Application route state",
+      "Salary",
+      "Company preference",
+      "Direct-employer availability",
+      "Application complexity",
+      "Source freshness",
+      "Expiration risk",
+      "Tasks and reminders",
+      "Potential Risk signals",
+      "Potential Risk",
+      "Unknown signals",
+      "Employer type classification",
+      "Match feedback",
+      "Resume workspace",
+      "Saved versions",
+      "Resume impact analysis",
+      "Resume keyword alignment",
+      "Fit a tailored resume to a PDF page target",
+      "Interview preparation",
+      "Selected job",
+      "Create a version",
+      "Saved versions",
+      "Networking outreach",
+      "Saved versions",
+      "Story revisions for Platform Engineer",
+      "Story revisions for Platform Engineer",
+      "Review a cover letter preview",
+      "Review captured job details",
+      "Prepare and apply",
+      "Job description",
+      "Source evidence",
+      "Applications and history"
+    ],
+    "prior_38_claim": "The earlier 38 h2/h3 figure was not supported by source manifest section_headings arrays (all six selected-detail scenarios have 46 entries / 42 unique labels) and is withdrawn. Do not claim 38 unless new evidence supports it."
+  }
+}

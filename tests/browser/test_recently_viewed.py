@@ -19,6 +19,7 @@ from packages.persistence.store import Store
 from services.discovery.manual_capture import capture_manual_job
 from services.tracking.recently_viewed import list_recent_job_views
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -86,6 +87,7 @@ class RecentlyViewedBrowserTests(unittest.TestCase):
                         page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         page.reload(wait_until="domcontentloaded")
                         expect(page.get_by_text("External submission OFF", exact=True)).to_be_visible()
+                        open_job_tools(page)
                         panel = page.get_by_role("region", name="Recently viewed jobs")
                         expect(panel).to_contain_text("No jobs viewed in this profile yet.")
                         self.assertEqual(list_recent_job_views(store, "fixture")["items"], [])
@@ -123,6 +125,7 @@ class RecentlyViewedBrowserTests(unittest.TestCase):
                         expect(panel.get_by_role("button", name="Network Engineer", exact=False)).to_have_count(0)
                         expect(panel.get_by_role("button", name="Systems Administrator", exact=False)).to_have_count(1)
                         page.reload(wait_until="domcontentloaded")
+                        open_job_tools(page)
                         expect(panel).to_contain_text("No longer open")
                         expect(panel.get_by_role("listitem")).to_have_count(2)
                         page.set_viewport_size({"width": 390, "height": 844})
@@ -159,6 +162,7 @@ class RecentlyViewedBrowserTests(unittest.TestCase):
                         expect(panel.get_by_role("listitem")).to_have_count(1)
                         page.get_by_label("Active profile", exact=True).select_option("fixture")
                         page.reload(wait_until="domcontentloaded")
+                        open_job_tools(page)
                         expect(panel).to_contain_text("No jobs viewed in this profile yet.")
                         with store.engine.connect() as connection:
                             self.assertEqual(connection.execute(select(func.count()).select_from(

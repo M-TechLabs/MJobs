@@ -31,6 +31,7 @@ from tests.browser.test_role_scoring_selected_search_explanation_flow import (
     _set_scoring_profile,
 )
 from tests.browser.visit_oracle import VisitOracle
+from tests.browser.jobs_ui import open_job_tools
 
 
 SEARCH_ID = "specialized-signal-search"
@@ -150,6 +151,7 @@ class RoleScoringSpecializedSignalBrowserTests(unittest.TestCase):
                     page.on("pageerror", lambda error: page_errors.append(str(error)))
                     page.goto(origin, wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_tools(page)
                     page.get_by_label("Saved search profile", exact=True).select_option(SEARCH_ID)
                     editor = page.locator("section").filter(has=page.get_by_role(
                         "heading", name="Role-specific scoring profile", exact=True))

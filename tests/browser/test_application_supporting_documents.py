@@ -103,6 +103,11 @@ class ApplicationSupportingDocumentsBrowserTests(unittest.TestCase):
                     checkbox = panel.get_by_role("checkbox", name="Synthetic supporting evidence")
                     checkbox.check()
                     if rerender_parent:
+                        page.get_by_role(
+                            "button",
+                            name="Log an application completed outside MJobs",
+                            exact=True,
+                        ).click()
                         page.get_by_label("External application company", exact=True).fill(
                             "Synthetic parent rerender")
                         expect(panel).to_have_count(1)

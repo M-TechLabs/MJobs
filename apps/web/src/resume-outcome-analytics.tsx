@@ -169,7 +169,12 @@ export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutco
             title="No resume outcomes recorded"
             reason="No user-reported resume versions or outcomes are available in this time window. Reports are added from the “Resume used and outcomes” panel in an application’s details, for applications that panel supports."
           />
-        : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+        : <div
+            className="analytics-table-scroll table-scroll"
+            role="region"
+            aria-label="Scrollable resume version table"
+            tabIndex={0}
+          >
             <table className="analytics-table analytics-table-wide">
               <thead><tr>
                 <th scope="col">Resume text</th>

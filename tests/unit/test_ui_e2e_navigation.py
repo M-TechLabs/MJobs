@@ -163,3 +163,67 @@ def test_navigate_to_tab_scopes_profile_destination_to_mobile_more_dialog():
     mobile_dialog.locator.assert_called_once_with(
         'button.more-sheet-item[data-navigation-destination="Profile"]')
     mobile_profile.click.assert_called_once_with()
+
+
+def test_navigate_to_tab_resolves_ai_settings_alias_through_main_destination():
+    page = Mock()
+    main_navigation = Mock()
+    named_button = Mock()
+    named_button.count.return_value = 0
+    alias_button = Mock()
+    alias_button.count.return_value = 1
+    main_navigation.get_by_role.return_value = named_button
+    main_navigation.locator.return_value = alias_button
+    page.get_by_role.return_value = main_navigation
+
+    navigate_to_tab(page, "AI Settings")
+
+    page.get_by_role.assert_called_once_with("navigation", name="Main navigation")
+    main_navigation.get_by_role.assert_called_once_with(
+        "button", name="AI Settings", exact=False)
+    main_navigation.locator.assert_called_once_with(
+        'button[data-navigation-destination="AI Settings"]')
+    alias_button.click.assert_called_once_with()
+    page.locator.assert_not_called()
+
+
+def test_navigate_to_tab_keeps_workspace_path_without_alias_locator_fallback():
+    page, main_navigation, workspace_navigation, workspace_button, disclosure, details = (
+        _page_for_workspace_tab(visible=False))
+
+    navigate_to_tab(page, "Profile")
+
+    main_navigation.locator.assert_not_called()
+    page.locator.assert_called_once_with("details.workspace-tools")
+    workspace_navigation.get_by_role.assert_called_once_with(
+        "button", name="Profile", exact=True)
+    workspace_button.click.assert_called_once_with()
+
+
+def test_navigate_to_tab_resolves_settings_alias_to_mobile_more_destination():
+    page = Mock()
+    page.viewport_size = {"width": 390, "height": 844}
+    main_navigation = Mock()
+    named_button = Mock()
+    named_button.count.return_value = 0
+    alias_button = Mock()
+    alias_button.count.return_value = 0
+    main_navigation.get_by_role.return_value = named_button
+    main_navigation.locator.return_value = alias_button
+    mobile_dialog = Mock()
+    mobile_settings = Mock()
+    mobile_dialog.locator.return_value = mobile_settings
+    page.get_by_role.side_effect = [main_navigation, mobile_dialog]
+    mobile_more = Mock()
+    mobile_more.count.return_value = 1
+    mobile_more.get_attribute.return_value = "true"
+    page.locator.return_value = mobile_more
+
+    navigate_to_tab(page, "Settings")
+
+    main_navigation.locator.assert_called_once_with(
+        'button[data-navigation-destination="AI Settings"]')
+    page.locator.assert_called_once_with("nav.mobile-bottom-nav button[aria-expanded]")
+    mobile_dialog.locator.assert_called_once_with(
+        'button.more-sheet-item[data-navigation-destination="AI Settings"]')
+    mobile_settings.click.assert_called_once_with()

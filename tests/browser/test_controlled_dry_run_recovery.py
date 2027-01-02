@@ -44,6 +44,7 @@ class ControlledDryRunRecoveryBrowserTests(unittest.TestCase):
                         page.goto(origin,wait_until='domcontentloaded')
                         page.get_by_role('navigation',name='Main navigation',exact=True).get_by_role('button',name='Applications',exact=False).click()
                         page.get_by_role('region',name='Application pipeline').get_by_role('button',name=job['title'],exact=False).click()
+                        page.get_by_role('button',name='Advanced preparation',exact=True).click()
                         return page.get_by_role('region',name='Controlled ATS preparation',exact=True)
                     panel=open_panel()
                     panel.get_by_role('checkbox',name='I reviewed these fixture values, selected documents, and the ordered page plan',exact=True).check()

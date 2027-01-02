@@ -1,0 +1,935 @@
+{
+  "source_dispatch": "ctx_0e2450d607e0",
+  "source_task": "task_b1b0135becbc",
+  "source_preview_head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_preview_tree": "606457eca21748e836be9f72447443fbbc536a55",
+  "web_tree_at_candidate": "a27617b15f1330219aeba64ca3e73b7294ce3162",
+  "generated_at": "2026-12-26T08:57:01.650984+00:00",
+  "source_evidence_root": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec",
+  "source_files": {
+    "EVIDENCE_SUMMARY.md": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/EVIDENCE_SUMMARY.md",
+      "bytes": 8694,
+      "sha256": "3a466f014c162f90b5d3ce30fac6426b45ed449200aa672b7ea0100a3dfc28fd"
+    },
+    "manifest.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/manifest.json",
+      "bytes": 33112,
+      "sha256": "ba782de9209c5fce4c5c6dfcd3f7a493bfe75c0f4df008dacb21c2c4c3bcafa8"
+    },
+    "provenance.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/provenance.json",
+      "bytes": 401121,
+      "sha256": "b3137fd4b9565ac66f51ba0c364d093a3fd6e874757fcaeed5fd0eaccca4de65"
+    },
+    "SHA256SUMS.txt": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/SHA256SUMS.txt",
+      "bytes": 3211,
+      "sha256": "1ed4988c3cddc23dc7ccaf8fa29b76693257d93a612bdd5aea9cdcfb20cca097"
+    },
+    "run_loading_stale_capture.py": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/run_loading_stale_capture.py",
+      "bytes": 49931,
+      "sha256": "ffac9fcfa4b5eb4c2be735afc122b64d42c947006f3ff20ac6297329adfb6b7b"
+    },
+    "npm-ci.log": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/npm-ci.log",
+      "bytes": 151,
+      "sha256": "ee73ee0f57b9bb819c293683d623afe152eb90fee380efa4c28f56ebedcd6f55"
+    },
+    "npm-build.log": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/npm-build.log",
+      "bytes": 890,
+      "sha256": "65738eb2fc8d1284ed84292248b4d33c7248f939c0099bca96ffaae050a39f93"
+    }
+  },
+  "runtime": {
+    "python": "3.12.10",
+    "playwright": "1.66.1",
+    "chromium_version": "161.0.8219.4",
+    "node": "v27.0.0-alpha.0.0.0",
+    "npm": "12.2.3",
+    "platform": "win32"
+  },
+  "build": {
+    "npm_ci_log": "npm-ci.log",
+    "npm_build_log": "npm-build.log",
+    "npm_ci_log_sha256": "ee73ee0f57b9bb819c293683d623afe152eb90fee380efa4c28f56ebedcd6f55",
+    "npm_build_log_sha256": "65738eb2fc8d1284ed84292248b4d33c7248f939c0099bca96ffaae050a39f93",
+    "dist_index_html": "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#172c36\"/><title>MJobs · Local workspace</title>  <script type=\"module\" crossorigin src=\"/assets/index-DGbi0Q2c.js\"></script>\n  <link rel=\"stylesheet\" crossorigin href=\"/assets/index-DZda8VuT.css\">\n</head><body><div id=\"root\"></div></body></html>\n",
+    "dist_files": [
+      {
+        "path": "apps/web/dist/assets/index-DGbi0Q2c.js",
+        "bytes": 1863918,
+        "sha256": "04128ebae69e0c9a463dc1d84d923b4663e3a51b3b40c343b3269196eaaaefad"
+      },
+      {
+        "path": "apps/web/dist/assets/index-DZda8VuT.css",
+        "bytes": 335107,
+        "sha256": "c31282b866f4f283949ff2bca0dab6083cd1b4e797e1ba5f8f51e7b892123378"
+      },
+      {
+        "path": "apps/web/dist/index.html",
+        "bytes": 411,
+        "sha256": "fb8f0c6db7535045795ec9cb006e2b0027b8c89bf7349539f79ca0ca8232f990"
+      }
+    ]
+  },
+  "combined_checks": {
+    "head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+    "tree": "606457eca21748e836be9f72447443fbbc536a55",
+    "status_before": "",
+    "status_after": "",
+    "aggregate": {
+      "exact_head_matches": true,
+      "exact_tree_matches": true,
+      "pinned_clone_clean_before": true,
+      "pinned_clone_clean_after": true,
+      "fixture_db_unchanged": true,
+      "fixture_db_counts_unchanged": true,
+      "all_captures_checked": true,
+      "all_screenshots_hashed": true,
+      "all_requests_same_origin": true,
+      "zero_external_requests": true,
+      "zero_non_read_requests": true,
+      "zero_page_errors": true
+    },
+    "issues": []
+  },
+  "provenance_exact_preview": {
+    "commit": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+    "tree": "606457eca21748e836be9f72447443fbbc536a55",
+    "expected_commit": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+    "expected_tree": "606457eca21748e836be9f72447443fbbc536a55",
+    "clone_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-ui67-loading-4657-33777aed",
+    "workspace_branch": "MulattoTech/ui67-loading-stale-source-evidence",
+    "workspace_commit": "f9827e91ce3630dee3cd6060690285ff0f8e4134"
+  },
+  "fixture_db": {
+    "db_sha256_before_browser": "c5f2405f075fc2eefc2bede5dd1a09e249b72d1b3eff09aab86fa8d05263544e",
+    "db_sha256_after_browser": "c5f2405f075fc2eefc2bede5dd1a09e249b72d1b3eff09aab86fa8d05263544e",
+    "db_unchanged": true
+  },
+  "source_hash_checks": {
+    "manifest_screenshot_count": 24,
+    "screenshots_verified": 24,
+    "bad_screenshots": [],
+    "sha256sums_entries": 29,
+    "sha256sums_bad": [],
+    "duplicate_hash_groups": {}
+  },
+  "state_definitions": {
+    "mounted-loading": {
+      "real": "mounted built app at 4657d5ec, isolated loopback fixture API/temp SQLite, real DOM/accessibility state",
+      "simulated": "bounded same-origin GET /jobs request held in the browser route (release recorded per capture, <= 5000 ms) to observe the mounted loading UI; not a provider delay",
+      "finding": "During the held initial /jobs request the current Jobs screen shows 'Showing 0 jobs on page 1' and the Jobs empty state 'No matching jobs yet.' with no Jobs list skeleton, no aria-busy and no Jobs-list loading role=status announcement; only the shell Local services role=status is present. Releasing the held request recovers to 2 job cards and 'Showing 2 jobs on page 1'."
+    },
+    "sources-stale-source": {
+      "real": "mounted built app at 4657d5ec, real read-only GET /sources response from isolated loopback FastAPI/temp SQLite holding a seeded synthetic STALE source row (health_status=STALE, last_error=SOURCE_STALE_RESPONSE, future backoff_until)",
+      "simulated": "the stale source row itself is fictional fixture data; it is not a real provider collection failure or real fetch",
+      "finding": "Sources route shows the public source row with Stale status chip, '1 review required' summary, and a visible role=status backoff alert 'Backoff until ...: SOURCE_STALE_RESPONSE'; periodic shell Services degraded is the fixture's real /readiness 503, incidental to this scope."
+    },
+    "simulated-stale-response-error": {
+      "real": "mounted built app at 4657d5ec, isolated loopback fixture API/temp SQLite",
+      "simulated": "browser route fulfills same-origin GET /sources with HTTP 409 detail code SOURCE_STALE and message 'Source response is stale. Refresh before collecting.'",
+      "finding": "The app renders a generic top-level role=alert banner 'Action needs attention / Error: Source response is stale. Refresh before collecting.' while the existing Job cards remain rendered; no dedicated stale-source error state is present on the Jobs screen."
+    }
+  },
+  "observed_findings_open": [
+    "Loading UI: while GET /jobs is held, Jobs renders Showing 0 jobs on page 1 and the full No matching jobs yet empty state with Manage sources/Capture a job actions; there is no Jobs-list skeleton, no aria-busy, and no visible Jobs-list loading role=status/aria-live announcement (only shell service status region on desktop). It appears as a temporary empty state rather than the mockup loading skeleton/Loading records state. After release all 6 captures recover to 2 job cards and Showing 2 jobs on page 1.",
+    "Stale-source fixture UI: Sources shows fictional synthetic STALE row Northstar Synthetic Board with Stale chip, Global sources 1 review required summary and visible role=status backoff alert Backoff until 12/31/2029, 6:00:00 PM: SOURCE_STALE_RESPONSE. The stale row is fixture metadata (health_status=STALE, last_error=SOURCE_STALE_RESPONSE, future backoff_until=2030-01-01T00:00:00Z), not a real provider failure.",
+    "Simulated stale 409 UI: app renders generic top-level role=alert Action needs attention/Error: Source response is stale. Refresh before collecting. while 2 existing Job cards remain; initial refresh failure leaves profile selector at Select a profile and setup at 3/10 Next: Create profile. No dedicated Jobs stale-source error component is present at 4657d5ec; dedicated stale-source health warning lives on Sources. Open UI issue retained."
+  ],
+  "real_vs_simulated": {
+    "mounted_loading": "Built app at 4657d5ec, mounted loopback FastAPI and temporary fictional SQLite fixture are real; delay is simulated at browser transport layer by holding same-origin GET /jobs 4578-4781ms observed across 6 captures (hard bound 10000ms), then releasing to prove recovery; not provider delay or server throttle.",
+    "sources_stale": "Mounted Sources UI and read-only GET /sources from isolated loopback FastAPI are real; stale row is seeded synthetic fixture metadata in temporary SQLite (Northstar Synthetic Board, health_status=STALE, last_error=SOURCE_STALE_RESPONSE, backoff_until=2030-01-01T00:00:00Z), not real provider failure/employer/fetch.",
+    "simulated_stale_response": "Same-origin GET /sources fulfills HTTP 409 with detail code SOURCE_STALE and message Source response is stale. Refresh before collecting. at browser route; no request reached provider and no server error occurred.",
+    "incidental_shell": "Services degraded in captures is fixture real /readiness 503 (unreachable Redis/workers/mock), incidental to this scope and not new degraded-state coverage."
+  },
+  "network_safety": {
+    "requests_total": 474,
+    "all_get": true,
+    "all_same_origin_loopback": true,
+    "external_requests": 0,
+    "non_read_write_requests": 0,
+    "page_errors": 0,
+    "console_resource_status_logs": 24,
+    "console_note": "24 console resource-status logs are expected fixture 503 /readiness and 6 injected 409 stale /sources responses, not app errors.",
+    "fixture_db_unchanged": true,
+    "safety_banner_disclosures": "Every capture has visible persistent Manual review only / External submission OFF, contextual safety banner (Jobs or Sources wording), >=5 visible disclosure elements, zero horizontal overflow, PNG dimensions match viewport."
+  },
+  "source_captures_verified": [
+    {
+      "file": "mounted-loading-1440-dark.png",
+      "scenario": "mounted-loading",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 97992,
+      "sha256": "30afc279e8d398e2d74b683791bdc4891df371b6ab195a3f831ef0d406f1c2c7"
+    },
+    {
+      "file": "mounted-loading-1440-light.png",
+      "scenario": "mounted-loading",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 96883,
+      "sha256": "7e12e3ea73ff533af010dd9b897b117bddb34fc5e93b1b8a1349c8351c1f8d5e"
+    },
+    {
+      "file": "mounted-loading-320-dark.png",
+      "scenario": "mounted-loading",
+      "theme": "dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 36344,
+      "sha256": "3e55183ec8e7d12e59a206888a140abe4ea6f5dd64ca043b660b4bb45d04baa3"
+    },
+    {
+      "file": "mounted-loading-320-light.png",
+      "scenario": "mounted-loading",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 35845,
+      "sha256": "40722f137c449195ab89c0f5bb9d9c81efb1ec902b826e01b3d80fe619a21d26"
+    },
+    {
+      "file": "mounted-loading-390-dark.png",
+      "scenario": "mounted-loading",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 42102,
+      "sha256": "7f10d4931f58208356cb3d4267bb24fb68a8ecda439ea062bc62fd072e74c2d6"
+    },
+    {
+      "file": "mounted-loading-390-light.png",
+      "scenario": "mounted-loading",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41519,
+      "sha256": "7a1d1d57a90592845ef1377c47dd738ea2b283ce837fdb970199c4c1bb3f8e85"
+    },
+    {
+      "file": "mounted-loading-recovered-1440-dark.png",
+      "scenario": "mounted-loading-recovered",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 112481,
+      "sha256": "2cfd0c08961f093163a9be2c119f7e26d5e379e770d5d79e60bf5fe5f3e1df9d"
+    },
+    {
+      "file": "mounted-loading-recovered-1440-light.png",
+      "scenario": "mounted-loading-recovered",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 111397,
+      "sha256": "227580edf769aa811f27d57351bf8c5fad502ac0368f57983884ebb76be73813"
+    },
+    {
+      "file": "mounted-loading-recovered-320-dark.png",
+      "scenario": "mounted-loading-recovered",
+      "theme": "dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 40323,
+      "sha256": "44f6e45e40e07cad74bed83d34657795e1a41009c59e6c04b01fddd83c02e50f"
+    },
+    {
+      "file": "mounted-loading-recovered-320-light.png",
+      "scenario": "mounted-loading-recovered",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 39553,
+      "sha256": "5560d3b8105fa1d0f618ccd6f5d121d2b5c19f759e673582a802b0160e846fb4"
+    },
+    {
+      "file": "mounted-loading-recovered-390-dark.png",
+      "scenario": "mounted-loading-recovered",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 47850,
+      "sha256": "23ccd90e74715bd8b1e2209362bccdef4aeffb0b1c45a670b38385159c1f4af2"
+    },
+    {
+      "file": "mounted-loading-recovered-390-light.png",
+      "scenario": "mounted-loading-recovered",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 46999,
+      "sha256": "e8963bcbc5eeae29846e3edb731c55ecd7f4abca566de348bc0e30cab276d484"
+    },
+    {
+      "file": "simulated-stale-response-error-1440-dark.png",
+      "scenario": "simulated-stale-response-error",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 107905,
+      "sha256": "3e395b9bcbb450aa9170ea022ef127138fa2d6aabe42432bafa21e50c7d86fef"
+    },
+    {
+      "file": "simulated-stale-response-error-1440-light.png",
+      "scenario": "simulated-stale-response-error",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 107174,
+      "sha256": "85dea3f254ce7ff84b896d9610be418c3caa7cdd4d68f4a1c2a5829ea79e9c3c"
+    },
+    {
+      "file": "simulated-stale-response-error-320-dark.png",
+      "scenario": "simulated-stale-response-error",
+      "theme": "dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 36830,
+      "sha256": "d02ded35b2f19f38c9872f505525681dd3c1d97a3e2e687d60b6ed9a7163f2e6"
+    },
+    {
+      "file": "simulated-stale-response-error-320-light.png",
+      "scenario": "simulated-stale-response-error",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 36362,
+      "sha256": "fb3f7ec1334acfff0f05b195a1239ea18b44c762661e42635ac3cc872205addd"
+    },
+    {
+      "file": "simulated-stale-response-error-390-dark.png",
+      "scenario": "simulated-stale-response-error",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41907,
+      "sha256": "86f03de344220674c69464e10b5938ef7eceaa1cb92f85b767ddf09ed70b376a"
+    },
+    {
+      "file": "simulated-stale-response-error-390-light.png",
+      "scenario": "simulated-stale-response-error",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41475,
+      "sha256": "7a29e653dcb1e870e8ea916ea5e0ba55e723a96061f7865cedcefb91e33272ee"
+    },
+    {
+      "file": "sources-stale-source-1440-dark.png",
+      "scenario": "sources-stale-source",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 97409,
+      "sha256": "d5f13e0fadaa7b22edca68a35052dc074236a98c757dc679847c4d608223bab8"
+    },
+    {
+      "file": "sources-stale-source-1440-light.png",
+      "scenario": "sources-stale-source",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 96926,
+      "sha256": "13aab044271f094604311c0b51fbf3247ed23da86e67f6f02b752969ebedff98"
+    },
+    {
+      "file": "sources-stale-source-320-dark.png",
+      "scenario": "sources-stale-source",
+      "theme": "dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 41700,
+      "sha256": "c7c109cb13080aa330ac672245d42270b7619884f04355629482f8cdf6c0060d"
+    },
+    {
+      "file": "sources-stale-source-320-light.png",
+      "scenario": "sources-stale-source",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 40871,
+      "sha256": "acf8359ffc85b2be42c5aad9abaa5343a4015e1d862e57a2a7be9f163aba3f32"
+    },
+    {
+      "file": "sources-stale-source-390-dark.png",
+      "scenario": "sources-stale-source",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 45682,
+      "sha256": "5ec34bb733334e4245562cf877a9dcc2bf580c31d3f9dcf43d93d4a81deebb1f"
+    },
+    {
+      "file": "sources-stale-source-390-light.png",
+      "scenario": "sources-stale-source",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 44916,
+      "sha256": "ed70d5a71e98d6ef99bcac5ca4a38acfee2e65fe5d1cb49c5bb5f0773223b6b8"
+    }
+  ],
+  "representative_captures": [
+    {
+      "file": "mounted-loading-390-light.png",
+      "role": "390x844 light: mounted Jobs while same-origin GET /jobs held; Showing 0 jobs + No matching jobs yet empty state, no skeleton/aria-busy/Jobs loading announcement",
+      "scenario": "mounted-loading",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41519,
+      "sha256": "7a1d1d57a90592845ef1377c47dd738ea2b283ce837fdb970199c4c1bb3f8e85",
+      "copy_sha256": "7a1d1d57a90592845ef1377c47dd738ea2b283ce837fdb970199c4c1bb3f8e85",
+      "copy_bytes": 41519,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/mounted-loading-390-light.png",
+      "source_manifest_capture": "mounted-loading-390-light",
+      "source_checks": {
+        "held_get_jobs_observed": true,
+        "held_ms_within_bound": true,
+        "loading_job_cards_zero": true,
+        "loading_jobs_screen_present": true,
+        "loading_empty_state_no_matching_jobs_visible": true,
+        "loading_jobs_list_announcement_absent": true,
+        "loading_jobs_screen_skeleton_absent": true,
+        "recovered_job_cards_two": true,
+        "recovered_header_shows_two_jobs": true,
+        "recovered_loading_announcement_absent": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "safety_text_visible": true,
+        "safety_banner_preserved": true,
+        "disclosures_present": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "mounted-loading-390-dark.png",
+      "role": "390x844 dark: same held-GET loading empty-during-loading state",
+      "scenario": "mounted-loading",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 42102,
+      "sha256": "7f10d4931f58208356cb3d4267bb24fb68a8ecda439ea062bc62fd072e74c2d6",
+      "copy_sha256": "7f10d4931f58208356cb3d4267bb24fb68a8ecda439ea062bc62fd072e74c2d6",
+      "copy_bytes": 42102,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/mounted-loading-390-dark.png",
+      "source_manifest_capture": "mounted-loading-390-dark",
+      "source_checks": {
+        "held_get_jobs_observed": true,
+        "held_ms_within_bound": true,
+        "loading_job_cards_zero": true,
+        "loading_jobs_screen_present": true,
+        "loading_empty_state_no_matching_jobs_visible": true,
+        "loading_jobs_list_announcement_absent": true,
+        "loading_jobs_screen_skeleton_absent": true,
+        "recovered_job_cards_two": true,
+        "recovered_header_shows_two_jobs": true,
+        "recovered_loading_announcement_absent": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "safety_text_visible": true,
+        "safety_banner_preserved": true,
+        "disclosures_present": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "mounted-loading-1440-light.png",
+      "role": "1440x900 light: same held-GET loading empty state on desktop",
+      "scenario": "mounted-loading",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "png_dimensions": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 96883,
+      "sha256": "7e12e3ea73ff533af010dd9b897b117bddb34fc5e93b1b8a1349c8351c1f8d5e",
+      "copy_sha256": "7e12e3ea73ff533af010dd9b897b117bddb34fc5e93b1b8a1349c8351c1f8d5e",
+      "copy_bytes": 96883,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/mounted-loading-1440-light.png",
+      "source_manifest_capture": "mounted-loading-1440-light",
+      "source_checks": {
+        "held_get_jobs_observed": true,
+        "held_ms_within_bound": true,
+        "loading_job_cards_zero": true,
+        "loading_jobs_screen_present": true,
+        "loading_empty_state_no_matching_jobs_visible": true,
+        "loading_jobs_list_announcement_absent": true,
+        "loading_jobs_screen_skeleton_absent": true,
+        "recovered_job_cards_two": true,
+        "recovered_header_shows_two_jobs": true,
+        "recovered_loading_announcement_absent": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "safety_text_visible": true,
+        "safety_banner_preserved": true,
+        "disclosures_present": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "mounted-loading-recovered-390-light.png",
+      "role": "390x844 light: after GET /jobs release, 2 job cards and Showing 2 jobs on page 1; Jobs loading announcement absent",
+      "scenario": "mounted-loading-recovered",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 46999,
+      "sha256": "e8963bcbc5eeae29846e3edb731c55ecd7f4abca566de348bc0e30cab276d484",
+      "copy_sha256": "e8963bcbc5eeae29846e3edb731c55ecd7f4abca566de348bc0e30cab276d484",
+      "copy_bytes": 46999,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/mounted-loading-recovered-390-light.png",
+      "source_manifest_capture": "mounted-loading-390-light",
+      "source_checks": {
+        "held_get_jobs_observed": true,
+        "held_ms_within_bound": true,
+        "loading_job_cards_zero": true,
+        "loading_jobs_screen_present": true,
+        "loading_empty_state_no_matching_jobs_visible": true,
+        "loading_jobs_list_announcement_absent": true,
+        "loading_jobs_screen_skeleton_absent": true,
+        "recovered_job_cards_two": true,
+        "recovered_header_shows_two_jobs": true,
+        "recovered_loading_announcement_absent": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "safety_text_visible": true,
+        "safety_banner_preserved": true,
+        "disclosures_present": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "mounted-loading-recovered-390-dark.png",
+      "role": "390x844 dark: recovered 2 job cards",
+      "scenario": "mounted-loading-recovered",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 47850,
+      "sha256": "23ccd90e74715bd8b1e2209362bccdef4aeffb0b1c45a670b38385159c1f4af2",
+      "copy_sha256": "23ccd90e74715bd8b1e2209362bccdef4aeffb0b1c45a670b38385159c1f4af2",
+      "copy_bytes": 47850,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/mounted-loading-recovered-390-dark.png",
+      "source_manifest_capture": "mounted-loading-390-dark",
+      "source_checks": {
+        "held_get_jobs_observed": true,
+        "held_ms_within_bound": true,
+        "loading_job_cards_zero": true,
+        "loading_jobs_screen_present": true,
+        "loading_empty_state_no_matching_jobs_visible": true,
+        "loading_jobs_list_announcement_absent": true,
+        "loading_jobs_screen_skeleton_absent": true,
+        "recovered_job_cards_two": true,
+        "recovered_header_shows_two_jobs": true,
+        "recovered_loading_announcement_absent": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "safety_text_visible": true,
+        "safety_banner_preserved": true,
+        "disclosures_present": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "mounted-loading-recovered-1440-dark.png",
+      "role": "1440x900 dark: recovered 2 job cards desktop with setup 5/10 Next Upload resume",
+      "scenario": "mounted-loading-recovered",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "png_dimensions": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 112481,
+      "sha256": "2cfd0c08961f093163a9be2c119f7e26d5e379e770d5d79e60bf5fe5f3e1df9d",
+      "copy_sha256": "2cfd0c08961f093163a9be2c119f7e26d5e379e770d5d79e60bf5fe5f3e1df9d",
+      "copy_bytes": 112481,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/mounted-loading-recovered-1440-dark.png",
+      "source_manifest_capture": "mounted-loading-1440-dark",
+      "source_checks": {
+        "held_get_jobs_observed": true,
+        "held_ms_within_bound": true,
+        "loading_job_cards_zero": true,
+        "loading_jobs_screen_present": true,
+        "loading_empty_state_no_matching_jobs_visible": true,
+        "loading_jobs_list_announcement_absent": true,
+        "loading_jobs_screen_skeleton_absent": true,
+        "recovered_job_cards_two": true,
+        "recovered_header_shows_two_jobs": true,
+        "recovered_loading_announcement_absent": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "safety_text_visible": true,
+        "safety_banner_preserved": true,
+        "disclosures_present": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "sources-stale-source-390-light.png",
+      "role": "390x844 light: live mounted Sources route with fixture synthetic STALE source Northstar Synthetic Board, Stale chip and visible role=status backoff alert (SOURCE_STALE_RESPONSE)",
+      "scenario": "sources-stale-source",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 44916,
+      "sha256": "ed70d5a71e98d6ef99bcac5ca4a38acfee2e65fe5d1cb49c5bb5f0773223b6b8",
+      "copy_sha256": "ed70d5a71e98d6ef99bcac5ca4a38acfee2e65fe5d1cb49c5bb5f0773223b6b8",
+      "copy_bytes": 44916,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/sources-stale-source-390-light.png",
+      "source_manifest_capture": "sources-stale-source-390-light",
+      "source_checks": {
+        "sources_ledger_present": true,
+        "source_row_present": true,
+        "source_row_names_fictional_board": true,
+        "stale_chip_present": true,
+        "summary_review_required_present": true,
+        "backoff_alert_present": true,
+        "backoff_alert_includes_last_error": true,
+        "backoff_alert_visible": true,
+        "backoff_alert_role_status": true,
+        "safety_text_visible": true,
+        "safety_banner_visible": true,
+        "disclosures_present": true,
+        "navigation_disclosure_or_sheet_used": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "sources-stale-source-390-dark.png",
+      "role": "390x844 dark: same fixture STALE Sources state",
+      "scenario": "sources-stale-source",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 45682,
+      "sha256": "5ec34bb733334e4245562cf877a9dcc2bf580c31d3f9dcf43d93d4a81deebb1f",
+      "copy_sha256": "5ec34bb733334e4245562cf877a9dcc2bf580c31d3f9dcf43d93d4a81deebb1f",
+      "copy_bytes": 45682,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/sources-stale-source-390-dark.png",
+      "source_manifest_capture": "sources-stale-source-390-dark",
+      "source_checks": {
+        "sources_ledger_present": true,
+        "source_row_present": true,
+        "source_row_names_fictional_board": true,
+        "stale_chip_present": true,
+        "summary_review_required_present": true,
+        "backoff_alert_present": true,
+        "backoff_alert_includes_last_error": true,
+        "backoff_alert_visible": true,
+        "backoff_alert_role_status": true,
+        "safety_text_visible": true,
+        "safety_banner_visible": true,
+        "disclosures_present": true,
+        "navigation_disclosure_or_sheet_used": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "sources-stale-source-1440-light.png",
+      "role": "1440x900 light: desktop Sources STALE table row + backoff alert + Source health dashboard Global sources 1 review required",
+      "scenario": "sources-stale-source",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "png_dimensions": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 96926,
+      "sha256": "13aab044271f094604311c0b51fbf3247ed23da86e67f6f02b752969ebedff98",
+      "copy_sha256": "13aab044271f094604311c0b51fbf3247ed23da86e67f6f02b752969ebedff98",
+      "copy_bytes": 96926,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/sources-stale-source-1440-light.png",
+      "source_manifest_capture": "sources-stale-source-1440-light",
+      "source_checks": {
+        "sources_ledger_present": true,
+        "source_row_present": true,
+        "source_row_names_fictional_board": true,
+        "stale_chip_present": true,
+        "summary_review_required_present": true,
+        "backoff_alert_present": true,
+        "backoff_alert_includes_last_error": true,
+        "backoff_alert_visible": true,
+        "backoff_alert_role_status": true,
+        "safety_text_visible": true,
+        "safety_banner_visible": true,
+        "disclosures_present": true,
+        "navigation_disclosure_or_sheet_used": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "simulated-stale-response-error-390-light.png",
+      "role": "390x844 light: browser-intercepted GET /sources 409 SOURCE_STALE; generic top-level role=alert Action needs attention/Error: Source response is stale. Refresh before collecting.; existing 2 job cards remain; Select a profile shown",
+      "scenario": "simulated-stale-response-error",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41475,
+      "sha256": "7a29e653dcb1e870e8ea916ea5e0ba55e723a96061f7865cedcefb91e33272ee",
+      "copy_sha256": "7a29e653dcb1e870e8ea916ea5e0ba55e723a96061f7865cedcefb91e33272ee",
+      "copy_bytes": 41475,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/simulated-stale-response-error-390-light.png",
+      "source_manifest_capture": "simulated-stale-response-error-390-light",
+      "source_checks": {
+        "intercepted_stale_response_count_one": true,
+        "generic_top_alert_visible": true,
+        "top_alert_role_alert": true,
+        "top_alert_contains_stale_message": true,
+        "top_alert_not_dedicated_jobs_error_state": true,
+        "safety_text_visible": true,
+        "safety_banner_visible": true,
+        "disclosures_present": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "simulated-stale-response-error-390-dark.png",
+      "role": "390x844 dark: same simulated 409 generic stale alert",
+      "scenario": "simulated-stale-response-error",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "png_dimensions": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41907,
+      "sha256": "86f03de344220674c69464e10b5938ef7eceaa1cb92f85b767ddf09ed70b376a",
+      "copy_sha256": "86f03de344220674c69464e10b5938ef7eceaa1cb92f85b767ddf09ed70b376a",
+      "copy_bytes": 41907,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/simulated-stale-response-error-390-dark.png",
+      "source_manifest_capture": "simulated-stale-response-error-390-dark",
+      "source_checks": {
+        "intercepted_stale_response_count_one": true,
+        "generic_top_alert_visible": true,
+        "top_alert_role_alert": true,
+        "top_alert_contains_stale_message": true,
+        "top_alert_not_dedicated_jobs_error_state": true,
+        "safety_text_visible": true,
+        "safety_banner_visible": true,
+        "disclosures_present": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    },
+    {
+      "file": "simulated-stale-response-error-1440-light.png",
+      "role": "1440x900 light: desktop simulated 409 generic stale alert, profile selector Select a profile and setup 3/10 Next: Create profile, 2 job cards remain",
+      "scenario": "simulated-stale-response-error",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "png_dimensions": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 107174,
+      "sha256": "85dea3f254ce7ff84b896d9610be418c3caa7cdd4d68f4a1c2a5829ea79e9c3c",
+      "copy_sha256": "85dea3f254ce7ff84b896d9610be418c3caa7cdd4d68f4a1c2a5829ea79e9c3c",
+      "copy_bytes": 107174,
+      "copy_matches_source": true,
+      "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-loading-stale-source-evidence/outputs/ui67-loading-stale-source-evidence-4657d5ec/screenshots/simulated-stale-response-error-1440-light.png",
+      "source_manifest_capture": "simulated-stale-response-error-1440-light",
+      "source_checks": {
+        "intercepted_stale_response_count_one": true,
+        "generic_top_alert_visible": true,
+        "top_alert_role_alert": true,
+        "top_alert_contains_stale_message": true,
+        "top_alert_not_dedicated_jobs_error_state": true,
+        "safety_text_visible": true,
+        "safety_banner_visible": true,
+        "disclosures_present": true,
+        "no_external_requests": true,
+        "read_only_requests": true,
+        "same_origin_requests_only": true,
+        "page_errors_zero": true,
+        "no_horizontal_overflow": true,
+        "physical_png_dimensions_match_viewport": true
+      }
+    }
+  ],
+  "copy_verification": {
+    "method": "SHA-256 comparison of each tracked copy against exact source file plus all 24 source screenshots and 29 SHA256SUMS entries",
+    "representative_copied": 12,
+    "all_copies_match_source": true,
+    "copied_hashes_unique": true,
+    "source_screenshots_verified": 24,
+    "source_sha256sums_verified": 29,
+    "visual_inspection": "All 12 selected source captures were visually inspected covering light/dark loading, recovered, fixture stale Sources and simulated 409 generic alert states; copies are byte-identical by SHA-256."
+  },
+  "limits": [
+    "Headless Chromium mounted-loopback captures only; no real device, touch, screen reader, 200% zoom, or full WCAG/Impeccable acceptance.",
+    "Loading state uses a bounded browser-intercepted same-origin GET /jobs hold; the real loading observation is that the current Jobs screen shows its empty state without a Jobs loading skeleton/announcement.",
+    "Stale source state uses a synthetic STALE source row in isolated temporary SQLite; no real provider, employer, network, credential, or production data was contacted or changed.",
+    "The simulated stale HTTP 409 response is a browser-level route fulfillment, not a server/provider failure; it is labeled simulated.",
+    "Shell Services degraded is the fixture readiness 503 caused by intentionally unreachable Redis/workers/mock; it is incidental and does not claim the existing setup/degraded capture scope.",
+    "No source/docs edits, commit, PR, publication, provider traffic, settings/credential changes, or external submissions were performed."
+  ]
+}

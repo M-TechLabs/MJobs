@@ -1,0 +1,997 @@
+{
+  "source_dispatch": "ctx_f4e813661b8c",
+  "source_task": "task_cf08ea766484",
+  "source_worker_session": "orca_session_id:88f8ccd5-b076-45c1-acac-1e8bbe1e1d0e",
+  "source_preview_head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_preview_tree": "606457eca21748e836be9f72447443fbbc536a55",
+  "web_tree_at_candidate": "a27617b15f1330219aeba64ca3e73b7294ce3162",
+  "subject": "fix(web): keep Profile section nav above fixed nav at 320px (item 67)",
+  "capture_generated_at_utc": "2026-12-26T08:29:00.965221+00:00",
+  "capture_local_date_note": "2026-12-26 02:29:00 America/Chicago (UTC-06:00), corresponding to generated_at_utc 2026-12-26T08:29:00.965221+00:00",
+  "source_evidence_root": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226",
+  "source_files": {
+    "manifest.json": {
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/manifest.json",
+      "bytes": 211004,
+      "sha256": "ad00dd9498a4d7eb71c4e15464bf9068da6400b762e833a7feb8f0d259d0a575"
+    },
+    "README.md": {
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/README.md",
+      "bytes": 14681,
+      "sha256": "b7e04e2dca70154d2dc51a48a55dc459eb436f496dbc4a5e1563a8fb3ffab0e8"
+    },
+    "capture_harness.py": {
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/capture_harness.py",
+      "bytes": 82251,
+      "sha256": "b789fef1ba67e71e422e24d54b47d925624a224ba1bd5cf95249649f713fe21b"
+    }
+  },
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "playwright": "1.66.1",
+    "chromium": "161.0.8219.4",
+    "node": "v27.0.0-alpha.0.0.0",
+    "npm": "12.2.3"
+  },
+  "build": {
+    "npm_ci": "npm --prefix apps/web ci --no-audit --no-fund",
+    "npm_build": "npm --prefix apps/web run build",
+    "dist_index_sha256": "fb8f0c6db7535045795ec9cb006e2b0027b8c89bf7349539f79ca0ca8232f990"
+  },
+  "protocol": {
+    "browser": "Playwright 1.66.1 headless Chromium 161.0.8219.4",
+    "reduced_motion": "reduce",
+    "viewport_theme_matrix": [
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "theme": "light",
+        "routes_states": "all Review Queue + Activity empty/populated/long-result"
+      },
+      {
+        "viewport": [
+          390,
+          844
+        ],
+        "theme": "dark",
+        "routes_states": "all Review Queue + Activity empty/long-result; Activity populated uses light alternate"
+      },
+      {
+        "viewport": [
+          320,
+          800
+        ],
+        "theme": "light",
+        "routes_states": "all Review Queue + Activity empty/long-result; Activity populated uses dark alternate"
+      }
+    ],
+    "alternate_theme_note": "Activity populated uses 1440 dark, 390 light and 320 dark to avoid duplicating the existing exact-preview audit captures at 1440 light, 390 dark and 320 light.",
+    "network": "loopback-only; non-loopback requests aborted and recorded; all non-GET requests aborted and recorded",
+    "first_run_wizard": "hidden via localStorage mjobs-first-run-wizard-hidden:fixture",
+    "navigation": "real rendered navigation via cli.ui_navigation.navigate_to_tab; focus and aria-current verified"
+  },
+  "verification": {
+    "all_captures_pass": true,
+    "issues": [],
+    "db_unchanged": true,
+    "tracked_tree_clean_after": true
+  },
+  "capture_count_source": 25,
+  "captures_by_route_state": {
+    "Review Queue": {
+      "empty": 3,
+      "populated": 4,
+      "long-result": 5
+    },
+    "Activity": {
+      "empty": 4,
+      "populated": 4,
+      "long-result": 5
+    }
+  },
+  "source_capture_hash_check": {
+    "verified": 25,
+    "total": 25,
+    "bad": []
+  },
+  "evidence_type_distinction": {
+    "review_queue_route": {
+      "type": "real isolated loopback FastAPI app backed by per-state temporary SQLite DB",
+      "detail": "Blockers derived by actual services.applications.review_queue.derive_review_blockers; daily inbox read from actual /profiles/fixture/daily-review-inbox; only GET /readiness is deterministic synthetic local JSON.",
+      "synthetic_fulfilled_endpoints": [
+        "GET /readiness"
+      ],
+      "aborted_local_endpoints": [],
+      "console_errors": []
+    },
+    "activity_route": {
+      "type": "real isolated loopback FastAPI app with mocked Activity panel GET responses plus controlled local EventSource GET abort",
+      "mocked_get_endpoints": [
+        "GET /operations",
+        "GET /operations/dead-letter-queue",
+        "GET /profiles/fixture/audit-history",
+        "GET /profiles/fixture/company-discovery/activity",
+        "GET /profiles/fixture/company-discovery/queue",
+        "GET /profiles/fixture/operations/progress",
+        "GET /profiles/fixture/search-history",
+        "GET /readiness",
+        "GET /retention/policy",
+        "GET /retention/preview",
+        "GET /worker-health"
+      ],
+      "controlled_aborted_local_endpoint": [
+        "GET /profiles/fixture/operations/progress/events"
+      ],
+      "abort_detail": "GET /profiles/fixture/operations/progress/events is intentionally aborted locally once per Activity capture so the component falls back to the fulfilled progress GET; this is the only console entry (Failed to load resource: net::ERR_FAILED) and the only non-200/aborted local request.",
+      "http_errors": 0,
+      "page_errors": 0,
+      "external_requests": 0,
+      "non_get_requests": 0,
+      "readiness_note": "Both routes receive the same deterministic synthetic local /readiness JSON (degraded; 3 unavailable: queue/worker/scheduler) for stable service labels; this is not a real local-service health claim.",
+      "sqlite_integrity": "All six scenario SQLite fixtures have identical file SHA-256 and table row counts before/after capture; db_unchanged=true."
+    }
+  },
+  "observed_states": {
+    "Review Queue empty": "0 known blockers / Nothing awaiting review; daily inbox 0 items / No daily items",
+    "Review Queue populated": "4 known blockers (AUTH_REQUIRED/MOCK login, simulated CAPTCHA, FAIL preflight with 2 missing questions, sensitive-question preflight); daily inbox 4 items",
+    "Review Queue long-result": "26 known blockers including one 20-question preflight detail and 60 question detail rows; daily inbox 25 shown with bounded-batch note",
+    "Activity empty": "0 audit/search/discovery/queue/dead-letter/operations/worker rows; all empty messages; readiness deterministic synthetic degraded with 3 unavailable (queue/worker/scheduler)",
+    "Activity populated": "22 recorded audit events, 3 search runs, 5 discovery rows, 3 discovery queue rows, 2 dead letters, 2 recorded operations, 2 progress cards, 2 worker queues",
+    "Activity long-result": "60 recorded audit events, 12 search runs, 12 discovery rows, 10 discovery queue rows, dead-letter count 9 with 8 rows shown (bounded-list note), 8 recorded operations, 8 progress cards, 5 worker queues"
+  },
+  "measured_verification": {
+    "all_25_captures_pass": true,
+    "horizontal_overflow": "0px document overflow and 0 owned-element overflow on every capture at 320/390/1440; intended internal scroll regions stay contained (e.g. Scrollable search history 356/1225px, Scrollable worker queue health 356/620px, retention table 356/480px at 390)",
+    "focus_and_navigation": "Every capture focus is MAIN#main-content after navigation and aria-current=\"page\" identifies actual selected destination (Review Queue; desktop/panel Activity or mobile More · Activity)",
+    "theme_safety": "data-theme matches requested theme; persistent Manual review only / External submission OFF visible in every capture; Review Queue footer retains External submission remains OFF",
+    "network_db_tree": "zero external requests, zero non-GET attempts, zero page errors, zero HTTP errors; six scenario SQLite fixtures byte/count unchanged; tracked tree clean before/after"
+  },
+  "source_captures_verified": [
+    {
+      "file": "review-queue/empty-1440-light.png",
+      "route": "Review Queue",
+      "state": "empty",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 100330,
+      "sha256": "96ea2343f0d8c0a5bdc650b4fe6d96819d2c454b5a87ce87fac2f1dbeaf7ec46",
+      "role": "1440x900 light empty review queue and empty daily inbox"
+    },
+    {
+      "file": "review-queue/empty-390-dark.png",
+      "route": "Review Queue",
+      "state": "empty",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 43664,
+      "sha256": "2d46853c4a946bab8f10db97082836816b51cf35487fe9621a59cf4e12cae868",
+      "role": "390x844 dark empty review queue and empty daily inbox"
+    },
+    {
+      "file": "review-queue/empty-320-light.png",
+      "route": "Review Queue",
+      "state": "empty",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 37501,
+      "sha256": "117e21864bea6d487b07f497004fb9769fe5a9b88153cf63d09dbf000607402a",
+      "role": "320x800 light empty review queue and empty daily inbox"
+    },
+    {
+      "file": "review-queue/populated-1440-light.png",
+      "route": "Review Queue",
+      "state": "populated",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 148949,
+      "sha256": "24d672744da614bf3984602ed8e8bd34293bcec368ec433e9b695312a6404bef",
+      "role": "1440x900 light populated review queue with four typed/state blockers and populated daily inbox"
+    },
+    {
+      "file": "review-queue/populated-390-dark.png",
+      "route": "Review Queue",
+      "state": "populated",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 55135,
+      "sha256": "22afebdcc508b0d3165e05b2a4fb72039d91214c60a96bd4c6d97fddbaf98f1f",
+      "role": "390x844 dark populated review queue with four blockers"
+    },
+    {
+      "file": "review-queue/populated-320-light.png",
+      "route": "Review Queue",
+      "state": "populated",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 46201,
+      "sha256": "88ec9acda3b40bb8b8ac6bb3b1895fcbbfc024872838ec2db51157226d928557",
+      "role": "320x800 light populated review queue with four blockers"
+    },
+    {
+      "file": "review-queue/populated-390-dark-inbox.png",
+      "route": "Review Queue",
+      "state": "populated",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 49182,
+      "sha256": "8a634ee882121d5249af24dd24cd2cb7ca1648348f8cd1012f55ca3bf747cd1b",
+      "role": "390x844 dark scrolled to populated Daily matched jobs inbox child"
+    },
+    {
+      "file": "review-queue/long-result-1440-light.png",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 155498,
+      "sha256": "57dda63c79171cbd1c6362dcae5440c7294a9521b54fff02d8ac8ec55d0d619c",
+      "role": "1440x900 light long-result review queue: 26 blocker applications with bounded 20-question long detail"
+    },
+    {
+      "file": "review-queue/long-result-390-dark.png",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 52963,
+      "sha256": "e739d19d1d0c8b2ce4382f021ad7d07e0249849d22e59341a7ef547cefcdf22b",
+      "role": "390x844 dark long-result review queue: 26 blocker applications"
+    },
+    {
+      "file": "review-queue/long-result-320-light.png",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 46902,
+      "sha256": "a4516b4cf559d2cedafea65a982a3954618ac1a894aeae3e4aef22bbbf1571e6",
+      "role": "320x800 light long-result review queue: 26 blocker applications"
+    },
+    {
+      "file": "review-queue/long-result-390-dark-long-details.png",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 60617,
+      "sha256": "e3d6237c22bc79de49b53d60546af8f0f1fb1fad9741f4834c89a0307ea68437",
+      "role": "390x844 dark scrolled to the long 20-question preflight detail item"
+    },
+    {
+      "file": "review-queue/long-result-390-dark-inbox.png",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 49554,
+      "sha256": "2134218a41633c1f759d5f0cf63ccc50d9f3d6d5a1d26718c04cfce15d7d6b00",
+      "role": "390x844 dark scrolled to bounded 25-shown daily inbox in long-result state"
+    },
+    {
+      "file": "activity/empty-1440-light.png",
+      "route": "Activity",
+      "state": "empty",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 94378,
+      "sha256": "97069f57bb30cb3d0ebbacd00f3b79a5a5d046ae8c6a250b77399852bc03d4ea",
+      "role": "1440x900 light Activity empty audit/search/discovery/ops/dead-letter states"
+    },
+    {
+      "file": "activity/empty-390-dark.png",
+      "route": "Activity",
+      "state": "empty",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 49273,
+      "sha256": "5e408768e6e8cb197a9a522cd20f6be1eced593613c071a7d84510558c50e7d4",
+      "role": "390x844 dark Activity empty audit/search/discovery/ops/dead-letter states"
+    },
+    {
+      "file": "activity/empty-320-light.png",
+      "route": "Activity",
+      "state": "empty",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 43989,
+      "sha256": "8ab9156f4c5770ba4ba3c0ea07a653976c947a4c9de51b4617b6d309b980e0eb",
+      "role": "320x800 light Activity empty audit/search/discovery/ops/dead-letter states"
+    },
+    {
+      "file": "activity/empty-390-dark-system.png",
+      "route": "Activity",
+      "state": "empty",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 44057,
+      "sha256": "d83abba9b6d5dc9d8292538507fa95c984eca3d3334e25fb695c5fbbdceaa7ec",
+      "role": "390x844 dark scrolled to Activity System & retention band top showing Service health empty/readiness list"
+    },
+    {
+      "file": "activity/populated-1440-dark.png",
+      "route": "Activity",
+      "state": "populated",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 113684,
+      "sha256": "b80003ec7d37025cb181e53a630f0e6536c4c2e8232383a88edcd6f5e29a8882",
+      "role": "1440x900 dark Activity populated alternate theme (audit avoids duplicate 1440 light audit capture)"
+    },
+    {
+      "file": "activity/populated-390-light.png",
+      "route": "Activity",
+      "state": "populated",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 48599,
+      "sha256": "205e3850cdeadb9220d15c52c704e40dfa78d2dd5165512242833e8ec1f6868b",
+      "role": "390x844 light Activity populated alternate theme (audit avoids duplicate 390 dark audit capture)"
+    },
+    {
+      "file": "activity/populated-320-dark.png",
+      "route": "Activity",
+      "state": "populated",
+      "theme": "dark",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 45020,
+      "sha256": "cce52e678a89c6c67183872ae639433240c3f954485e3ee1f6d999ba3ad2490f",
+      "role": "320x800 dark Activity populated alternate theme (audit avoids duplicate 320 light audit capture)"
+    },
+    {
+      "file": "activity/populated-390-light-operations.png",
+      "route": "Activity",
+      "state": "populated",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 40548,
+      "sha256": "73149a0b542a15c2b790cfe7edd3fda6cfc6f41ce5987743447af8c3f5dbab8c",
+      "role": "390x844 light scrolled to Activity Operations band top: Background operations progress card visible; recorded operations and dead-letter rows follow below fold"
+    },
+    {
+      "file": "activity/long-result-1440-light.png",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 117274,
+      "sha256": "39c2df7147f71eea96bca50706c148ac2b4b981f12dbfcf4d5888aaa992e0be0",
+      "role": "1440x900 light Activity long-result: 60 audit events, 12 search runs, 12 discovery rows, 10 queue rows, 8 dead letters/operations"
+    },
+    {
+      "file": "activity/long-result-390-dark.png",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 49632,
+      "sha256": "c51bc01f13553f24dc3be19e5d741d1f1d1988e7f317bae16cbd1b1368fc41a8",
+      "role": "390x844 dark Activity long-result: 60 audit events and long lists"
+    },
+    {
+      "file": "activity/long-result-320-light.png",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "bytes": 44324,
+      "sha256": "e96ef1eb33cb46f4de0c5dd8f9eab3dc872b31072aaa894e8422e87ce62d54e7",
+      "role": "320x800 light Activity long-result: 60 audit events and long lists"
+    },
+    {
+      "file": "activity/long-result-390-dark-audit-list.png",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 53821,
+      "sha256": "e81782fc01ebada7f53fe364bea5b6258d313fe3c185091f8b658349adaddb84",
+      "role": "390x844 dark scrolled to Activity audit history scroll region scrolled internally"
+    },
+    {
+      "file": "activity/long-result-390-dark-operations.png",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "bytes": 41156,
+      "sha256": "204adb92d28c2f516b6a77552c265b6d71cb01b8c61cc00445826d6e4e901105",
+      "role": "390x844 dark scrolled to Activity Operations band top: Background operations progress card visible; recorded operations and dead-letter long lists follow below fold"
+    }
+  ],
+  "representative_captures": [
+    {
+      "file": "review-queue/empty-390-dark.png",
+      "role": "390x844 dark empty review queue and empty daily inbox",
+      "route": "Review Queue",
+      "state": "empty",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "evidence_type": "real_fixture_api_review_queue",
+      "bytes": 43664,
+      "sha256": "2d46853c4a946bab8f10db97082836816b51cf35487fe9621a59cf4e12cae868",
+      "source_sha256": "2d46853c4a946bab8f10db97082836816b51cf35487fe9621a59cf4e12cae868",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/review-queue/empty-390-dark.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 26,
+        "get_count": 26,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /readiness"
+        ],
+        "aborted_local": [],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": []
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "Review application blockers.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpani",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(232, 240, 237)"
+      }
+    },
+    {
+      "file": "review-queue/populated-1440-light.png",
+      "role": "1440x900 light populated review queue with four typed/state blockers and populated daily inbox",
+      "route": "Review Queue",
+      "state": "populated",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "evidence_type": "real_fixture_api_review_queue",
+      "bytes": 148949,
+      "sha256": "24d672744da614bf3984602ed8e8bd34293bcec368ec433e9b695312a6404bef",
+      "source_sha256": "24d672744da614bf3984602ed8e8bd34293bcec368ec433e9b695312a6404bef",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/review-queue/populated-1440-light.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 30,
+        "get_count": 30,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /readiness"
+        ],
+        "aborted_local": [],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": []
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "Review application blockers.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpani",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(22, 38, 46)"
+      }
+    },
+    {
+      "file": "review-queue/populated-390-dark-inbox.png",
+      "role": "390x844 dark scrolled to populated Daily matched jobs inbox child",
+      "route": "Review Queue",
+      "state": "populated",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "evidence_type": "real_fixture_api_review_queue",
+      "bytes": 49182,
+      "sha256": "8a634ee882121d5249af24dd24cd2cb7ca1648348f8cd1012f55ca3bf747cd1b",
+      "source_sha256": "8a634ee882121d5249af24dd24cd2cb7ca1648348f8cd1012f55ca3bf747cd1b",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/review-queue/populated-390-dark-inbox.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 30,
+        "get_count": 30,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /readiness"
+        ],
+        "aborted_local": [],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": []
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "Review application blockers.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpani",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(232, 240, 237)"
+      }
+    },
+    {
+      "file": "review-queue/long-result-320-light.png",
+      "role": "320x800 light long-result review queue: 26 blocker applications",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "light",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "evidence_type": "real_fixture_api_review_queue",
+      "bytes": 46902,
+      "sha256": "a4516b4cf559d2cedafea65a982a3954618ac1a894aeae3e4aef22bbbf1571e6",
+      "source_sha256": "a4516b4cf559d2cedafea65a982a3954618ac1a894aeae3e4aef22bbbf1571e6",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/review-queue/long-result-320-light.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 52,
+        "get_count": 52,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /readiness"
+        ],
+        "aborted_local": [],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": []
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "Review application blockers.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpani",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(22, 38, 46)"
+      }
+    },
+    {
+      "file": "review-queue/long-result-390-dark-long-details.png",
+      "role": "390x844 dark scrolled to the long 20-question preflight detail item",
+      "route": "Review Queue",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "evidence_type": "real_fixture_api_review_queue",
+      "bytes": 60617,
+      "sha256": "e3d6237c22bc79de49b53d60546af8f0f1fb1fad9741f4834c89a0307ea68437",
+      "source_sha256": "e3d6237c22bc79de49b53d60546af8f0f1fb1fad9741f4834c89a0307ea68437",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/review-queue/long-result-390-dark-long-details.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 52,
+        "get_count": 52,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /readiness"
+        ],
+        "aborted_local": [],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": []
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "Review application blockers.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpani",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(232, 240, 237)"
+      }
+    },
+    {
+      "file": "activity/empty-390-dark-system.png",
+      "role": "390x844 dark scrolled to Activity System & retention band top showing Service health empty/readiness list",
+      "route": "Activity",
+      "state": "empty",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "evidence_type": "mocked_activity_get_plus_controlled_eventsource_abort",
+      "bytes": 44057,
+      "sha256": "d83abba9b6d5dc9d8292538507fa95c984eca3d3334e25fb695c5fbbdceaa7ec",
+      "source_sha256": "d83abba9b6d5dc9d8292538507fa95c984eca3d3334e25fb695c5fbbdceaa7ec",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/activity/empty-390-dark-system.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 35,
+        "get_count": 35,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /operations",
+          "GET /operations/dead-letter-queue",
+          "GET /profiles/fixture/audit-history",
+          "GET /profiles/fixture/company-discovery/activity",
+          "GET /profiles/fixture/company-discovery/queue",
+          "GET /profiles/fixture/operations/progress",
+          "GET /profiles/fixture/search-history",
+          "GET /readiness",
+          "GET /retention/policy",
+          "GET /retention/preview",
+          "GET /worker-health"
+        ],
+        "aborted_local": [
+          "GET /profiles/fixture/operations/progress/events"
+        ],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ]
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "See what is happening.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpanishAppe",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(232, 240, 237)"
+      }
+    },
+    {
+      "file": "activity/populated-1440-dark.png",
+      "role": "1440x900 dark Activity populated alternate theme (audit avoids duplicate 1440 light audit capture)",
+      "route": "Activity",
+      "state": "populated",
+      "theme": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "evidence_type": "mocked_activity_get_plus_controlled_eventsource_abort",
+      "bytes": 113684,
+      "sha256": "b80003ec7d37025cb181e53a630f0e6536c4c2e8232383a88edcd6f5e29a8882",
+      "source_sha256": "b80003ec7d37025cb181e53a630f0e6536c4c2e8232383a88edcd6f5e29a8882",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/activity/populated-1440-dark.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 35,
+        "get_count": 35,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /operations",
+          "GET /operations/dead-letter-queue",
+          "GET /profiles/fixture/audit-history",
+          "GET /profiles/fixture/company-discovery/activity",
+          "GET /profiles/fixture/company-discovery/queue",
+          "GET /profiles/fixture/operations/progress",
+          "GET /profiles/fixture/search-history",
+          "GET /readiness",
+          "GET /retention/policy",
+          "GET /retention/preview",
+          "GET /worker-health"
+        ],
+        "aborted_local": [
+          "GET /profiles/fixture/operations/progress/events"
+        ],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ]
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "See what is happening.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpanishAppe",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(232, 240, 237)"
+      }
+    },
+    {
+      "file": "activity/populated-390-light-operations.png",
+      "role": "390x844 light scrolled to Activity Operations band top: Background operations progress card visible; recorded operations and dead-letter rows follow below fold",
+      "route": "Activity",
+      "state": "populated",
+      "theme": "light",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "evidence_type": "mocked_activity_get_plus_controlled_eventsource_abort",
+      "bytes": 40548,
+      "sha256": "73149a0b542a15c2b790cfe7edd3fda6cfc6f41ce5987743447af8c3f5dbab8c",
+      "source_sha256": "73149a0b542a15c2b790cfe7edd3fda6cfc6f41ce5987743447af8c3f5dbab8c",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/activity/populated-390-light-operations.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 35,
+        "get_count": 35,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /operations",
+          "GET /operations/dead-letter-queue",
+          "GET /profiles/fixture/audit-history",
+          "GET /profiles/fixture/company-discovery/activity",
+          "GET /profiles/fixture/company-discovery/queue",
+          "GET /profiles/fixture/operations/progress",
+          "GET /profiles/fixture/search-history",
+          "GET /readiness",
+          "GET /retention/policy",
+          "GET /retention/preview",
+          "GET /worker-health"
+        ],
+        "aborted_local": [
+          "GET /profiles/fixture/operations/progress/events"
+        ],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ]
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "See what is happening.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpanishAppe",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(22, 38, 46)"
+      }
+    },
+    {
+      "file": "activity/long-result-1440-light.png",
+      "role": "1440x900 light Activity long-result: 60 audit events, 12 search runs, 12 discovery rows, 10 queue rows, 8 dead letters/operations",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "light",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "evidence_type": "mocked_activity_get_plus_controlled_eventsource_abort",
+      "bytes": 117274,
+      "sha256": "39c2df7147f71eea96bca50706c148ac2b4b981f12dbfcf4d5888aaa992e0be0",
+      "source_sha256": "39c2df7147f71eea96bca50706c148ac2b4b981f12dbfcf4d5888aaa992e0be0",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/activity/long-result-1440-light.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 35,
+        "get_count": 35,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /operations",
+          "GET /operations/dead-letter-queue",
+          "GET /profiles/fixture/audit-history",
+          "GET /profiles/fixture/company-discovery/activity",
+          "GET /profiles/fixture/company-discovery/queue",
+          "GET /profiles/fixture/operations/progress",
+          "GET /profiles/fixture/search-history",
+          "GET /readiness",
+          "GET /retention/policy",
+          "GET /retention/preview",
+          "GET /worker-health"
+        ],
+        "aborted_local": [
+          "GET /profiles/fixture/operations/progress/events"
+        ],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ]
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "See what is happening.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpanishAppe",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(22, 38, 46)"
+      }
+    },
+    {
+      "file": "activity/long-result-390-dark-audit-list.png",
+      "role": "390x844 dark scrolled to Activity audit history scroll region scrolled internally",
+      "route": "Activity",
+      "state": "long-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "evidence_type": "mocked_activity_get_plus_controlled_eventsource_abort",
+      "bytes": 53821,
+      "sha256": "e81782fc01ebada7f53fe364bea5b6258d313fe3c185091f8b658349adaddb84",
+      "source_sha256": "e81782fc01ebada7f53fe364bea5b6258d313fe3c185091f8b658349adaddb84",
+      "copy_matches_source": true,
+      "source_path": "H:/MJobs-Local/reports/ui67-review-activity-4657d5ec9-20261226/activity/long-result-390-dark-audit-list.png",
+      "source_manifest_entries_verified": true,
+      "request_summary": {
+        "total": 35,
+        "get_count": 35,
+        "non_get_blocked": [],
+        "external_blocked": [],
+        "synthetic_fulfilled": [
+          "GET /operations",
+          "GET /operations/dead-letter-queue",
+          "GET /profiles/fixture/audit-history",
+          "GET /profiles/fixture/company-discovery/activity",
+          "GET /profiles/fixture/company-discovery/queue",
+          "GET /profiles/fixture/operations/progress",
+          "GET /profiles/fixture/search-history",
+          "GET /readiness",
+          "GET /retention/policy",
+          "GET /retention/preview",
+          "GET /worker-health"
+        ],
+        "aborted_local": [
+          "GET /profiles/fixture/operations/progress/events"
+        ],
+        "http_errors": [],
+        "page_errors": [],
+        "console_errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ]
+      },
+      "focus": {
+        "tag": "MAIN",
+        "id": "main-content",
+        "className": "",
+        "role": "",
+        "text": "See what is happening.Services degradedActive profileSelect a profileMorgan ExampleNew profileLanguageEnglishSpanishAppe",
+        "ariaLabel": "",
+        "focusVisible": false,
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineColor": "rgb(232, 240, 237)"
+      }
+    }
+  ],
+  "copy_verification": {
+    "method": "SHA-256 comparison of each tracked copy against exact source file plus all 25 source capture hashes and source README/manifest/harness hashes",
+    "representative_copied": 10,
+    "all_copies_match_source": true,
+    "source_capture_count": 25,
+    "source_capture_count_verified": 25,
+    "visual_inspection": "All 10 representative source captures were visually inspected (and tracked copies are byte-identical by SHA-256); route headings/current destination, empty/populated/long-result counts, alternating themes, scrolled child states, safety wording and fictional sample prefixes matched roles and metrics."
+  },
+  "unresolved_and_limits": [
+    "Existing open keyboard focus-clearance finding is not re-tested or closed here; only post-navigation main-content focus and selected destination were verified.",
+    "Existing open M10 graph, Jobs, setup and other findings are outside this scope and untouched.",
+    "Activity fixtures use allowlisted fictional records and deterministic local route responses; they are not a claim about real worker/service health or production data.",
+    "Dead-letter long-result fixture sets count=9 with 8 shown rows to exercise the existing bounded-list note.",
+    "Local synthetic preview evidence only; no screen reader, physical device, 200% zoom, complete WCAG/Impeccable audit, full test suite, hosted CI, deployment, publication or merge acceptance is claimed.",
+    "No Jobs or setup captures are included; scratch/ in the source root is debug-only and not copied."
+  ]
+}

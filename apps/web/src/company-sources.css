@@ -33,6 +33,15 @@
   color: var(--color-muted);
 }
 
+.company-sources-header-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
 .company-sources-scope-note {
   margin: 0 0 var(--space-4);
   max-width: 74ch;
@@ -140,6 +149,11 @@
   margin-top: var(--space-3);
 }
 
+.company-advisor-disclosure {
+  margin-top: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
 .company-advisor-basis code {
   font-size: var(--type-xs);
   color: var(--color-text);
@@ -201,6 +215,35 @@
   color: var(--color-link);
 }
 
+.company-source-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-5);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.company-source-summary > div {
+  min-width: 0;
+}
+
+.company-source-summary dt {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.company-source-summary dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-sm);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .company-source-head-actions {
   display: flex;
   flex-wrap: wrap;
@@ -240,6 +283,18 @@
 
 .company-source-facts a {
   color: var(--color-link);
+}
+
+.company-source-facts-disclosure {
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.company-source-facts-disclosure .company-source-facts {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+  border-bottom: 0;
 }
 
 .company-source-manual-note {
@@ -774,9 +829,20 @@
   .company-source-facts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .company-source-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 780px) {
+  /* The Companies destination scrolls #companies to block:start while the
+     shared mobile topbar stays sticky (measured 193px at 320-780px). Reserve
+     that height plus a small gap so the heading and status remain visible. */
+  #companies {
+    scroll-margin-top: calc(193px + var(--space-4));
+  }
+
   .company-sources {
     margin-top: var(--space-4);
   }
@@ -821,7 +887,16 @@
     width: 100%;
   }
 
+  .company-sources-header-status {
+    justify-content: flex-start;
+  }
+
   .company-source-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .company-source-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
   }

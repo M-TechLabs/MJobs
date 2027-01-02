@@ -1,0 +1,196 @@
+{
+  "combinedPreviewBase": "46dc99ef4ddf667e206e8ec0a24875c20338b390",
+  "standaloneHead": "0d83fd987b31af68fea9fec50f5bacce913e65d5",
+  "originalRefsPreserved": {
+    "MulattoTech/ui-67-activity-presentation": "0d83fd987b31af68fea9fec50f5bacce913e65d5",
+    "MulattoTech/ui-secondary-df1e9c089d1c-desktop": "46dc99ef4ddf667e206e8ec0a24875c20338b390",
+    "MulattoTech/ui-secondary-df1e9c089d1c-preview": "b04013f9040935a1d7223b04dc0dca924a0b30c2",
+    "originalMergedBase": "3d50846432dceaab0e0c8700c1a0bb7b4d7e75a0"
+  },
+  "standalone": {
+    "320x800": {
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "topbarBottom": 193,
+      "bottomNavTop": 735,
+      "historyTop": 785,
+      "historyAboveBottomNav": false,
+      "historyWithinTestLimit": false,
+      "testHistoryLimit": 730,
+      "headerHeight": 98,
+      "scopeStripHeight": 168,
+      "jumpNavHeight": 96,
+      "ledgerTop": 360,
+      "ledgerRight": 304,
+      "documentScrollWidth": 338,
+      "documentOverflow": true,
+      "documentScrollHeight": 7814
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "topbarBottom": 193,
+      "bottomNavTop": 779,
+      "historyTop": 733,
+      "historyAboveBottomNav": true,
+      "historyWithinTestLimit": true,
+      "testHistoryLimit": 774,
+      "headerHeight": 98,
+      "scopeStripHeight": 168,
+      "jumpNavHeight": 44,
+      "ledgerTop": 360,
+      "ledgerRight": 374,
+      "documentScrollWidth": 390,
+      "documentOverflow": false,
+      "documentScrollHeight": 7340
+    },
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "topbarBottom": 130,
+      "bottomNavTop": null,
+      "historyTop": 500,
+      "historyAboveBottomNav": null,
+      "historyWithinTestLimit": null,
+      "testHistoryLimit": null,
+      "headerHeight": 59,
+      "scopeStripHeight": 74,
+      "jumpNavHeight": 36,
+      "ledgerTop": 259,
+      "ledgerRight": 1394,
+      "documentScrollWidth": 1440,
+      "documentOverflow": false,
+      "documentScrollHeight": 5165
+    }
+  },
+  "combinedBefore": {
+    "320x800": {
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "topbarBottom": 252,
+      "bottomNavTop": 735,
+      "historyTop": 844,
+      "historyAboveBottomNav": false,
+      "historyWithinTestLimit": false,
+      "testHistoryLimit": 730,
+      "headerHeight": 98,
+      "scopeStripHeight": 168,
+      "jumpNavHeight": 96,
+      "ledgerTop": 419,
+      "ledgerRight": 304,
+      "documentScrollWidth": 320,
+      "documentOverflow": false,
+      "documentScrollHeight": 7873
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "topbarBottom": 252,
+      "bottomNavTop": 779,
+      "historyTop": 792,
+      "historyAboveBottomNav": false,
+      "historyWithinTestLimit": false,
+      "testHistoryLimit": 774,
+      "headerHeight": 98,
+      "scopeStripHeight": 168,
+      "jumpNavHeight": 44,
+      "ledgerTop": 419,
+      "ledgerRight": 374,
+      "documentScrollWidth": 390,
+      "documentOverflow": false,
+      "documentScrollHeight": 7399
+    },
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "topbarBottom": 130,
+      "bottomNavTop": null,
+      "historyTop": 500,
+      "historyAboveBottomNav": null,
+      "historyWithinTestLimit": null,
+      "testHistoryLimit": null,
+      "headerHeight": 59,
+      "scopeStripHeight": 74,
+      "jumpNavHeight": 36,
+      "ledgerTop": 259,
+      "ledgerRight": 1394,
+      "documentScrollWidth": 1440,
+      "documentOverflow": false,
+      "documentScrollHeight": 5165
+    }
+  },
+  "combinedAfter": {
+    "320x800": {
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "topbarBottom": 252,
+      "bottomNavTop": 735,
+      "historyTop": 706,
+      "historyAboveBottomNav": true,
+      "historyWithinTestLimit": true,
+      "testHistoryLimit": 730,
+      "headerHeight": 82,
+      "scopeStripHeight": 130,
+      "jumpNavHeight": 44,
+      "ledgerTop": 419,
+      "ledgerRight": 304,
+      "documentScrollWidth": 320,
+      "documentOverflow": false,
+      "documentScrollHeight": 7720
+    },
+    "390x844": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "topbarBottom": 252,
+      "bottomNavTop": 779,
+      "historyTop": 689,
+      "historyAboveBottomNav": true,
+      "historyWithinTestLimit": true,
+      "testHistoryLimit": 774,
+      "headerHeight": 65,
+      "scopeStripHeight": 130,
+      "jumpNavHeight": 44,
+      "ledgerTop": 419,
+      "ledgerRight": 374,
+      "documentScrollWidth": 390,
+      "documentOverflow": false,
+      "documentScrollHeight": 7280
+    },
+    "1440x900": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "topbarBottom": 130,
+      "bottomNavTop": null,
+      "historyTop": 500,
+      "historyAboveBottomNav": null,
+      "historyWithinTestLimit": null,
+      "testHistoryLimit": null,
+      "headerHeight": 59,
+      "scopeStripHeight": 74,
+      "jumpNavHeight": 36,
+      "ledgerTop": 259,
+      "ledgerRight": 1394,
+      "documentScrollWidth": 1440,
+      "documentOverflow": false,
+      "documentScrollHeight": 5165
+    }
+  }
+}

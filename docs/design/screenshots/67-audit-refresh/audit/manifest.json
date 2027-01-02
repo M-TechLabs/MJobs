@@ -1,0 +1,146 @@
+{
+  "provenance": "Selected after-state synthetic captures from audit dispatch ctx_c542bc279210 on candidate 4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_scope": "Local headless Chromium audit captures; synthetic six-job fixture; wizard deferred; reduced motion; not final acceptance",
+  "metrics_file": {
+    "file": "docs/design/screenshots/67-audit-refresh/audit/capture-metrics.json",
+    "bytes": 49386,
+    "sha256": "e3919a7eaa8183602d979ed1290e74ae273689fd7b244ae840bdc7ccd697c700"
+  },
+  "captures": [
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Activity.png",
+      "bytes": 103187,
+      "sha256": "2f14261ae19286b47b0116e24d70d9e08fc837475914d04eadb286dbec27e649"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Applications.png",
+      "bytes": 114822,
+      "sha256": "977e02d6ab5f8305c32f61978ad6de87ad32b75a533d45252970d69454846ba2"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Dashboard.png",
+      "bytes": 118603,
+      "sha256": "0c91c47b271a8a2b228ce0c56b15654b7eeb0f208cc29a89362e4269d37ed1d5"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Diagnostics.png",
+      "bytes": 106983,
+      "sha256": "e88bafab570e225c52d8b265500717747fe715d2bef687824ad1ff9620598505"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Embedded.png",
+      "bytes": 124003,
+      "sha256": "e18772a6e2a4a49c78f70d60a50ff8ea992a877b364f24b5a32a5a6e20eae85b"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Jobs.png",
+      "bytes": 113245,
+      "sha256": "ddaf35a68a62331d1428bd64a00c0defeeca12a783d6ef9e9fce57df0af562be"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Pipeline.png",
+      "bytes": 127121,
+      "sha256": "daec1d7768851034c97759a91e77de2caf7ae90e0c25fe6b0aa42b9935baf3fa"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Profile.png",
+      "bytes": 114169,
+      "sha256": "3a4b6205d286f368f80c4899237b35720884197eb1c7724722a2524976bc450d"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-1440-Settings.png",
+      "bytes": 121732,
+      "sha256": "b08de8dd84e030b7041341d257ec98dbb189b9ad6c9ad404775e9b4001d791fd"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Activity.png",
+      "bytes": 44508,
+      "sha256": "8d5714cf25a84876e5e9d31024bc974ca6e5321e468ae3af8389f37db0fe44da"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Applications.png",
+      "bytes": 40335,
+      "sha256": "7b3713eac17c4d61c7a31ecee0b215f53b0dda70abd97a57cf18b848ac437a43"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Dashboard.png",
+      "bytes": 42814,
+      "sha256": "35191462e4205a6d48a09d940d1301e8b5636b7e66d636b55a227ce23d18b88c"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Diagnostics.png",
+      "bytes": 44205,
+      "sha256": "e3322f896845ff832bd998ee20dbd28d46728f91b3731b013ba412a672ecd95e"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Embedded.png",
+      "bytes": 41126,
+      "sha256": "427d4b53ef8d0ecdf7d588c6d573d7d57e30f7294a301df62c2c1025373cd348"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Jobs.png",
+      "bytes": 39170,
+      "sha256": "f00b37f136e38da1df342b5382f469673ff4a05fb7be2a8f0c9b7cd72751dde2"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Pipeline.png",
+      "bytes": 43246,
+      "sha256": "cf0f933ca1c2177efbb63e2bc7e1c93c35b69b4cbeaedf59828d2fa12abb55c4"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Profile.png",
+      "bytes": 43772,
+      "sha256": "2fc68d63e6b0d9b4e3a366d4dd880891256f5ba28f371b84b5e27339098f620d"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-320-Settings.png",
+      "bytes": 45295,
+      "sha256": "4e9be4bd2b77066139ca6c6cab89c142bc9136c4c63e95c06134d7e21614990b"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Activity.png",
+      "bytes": 49774,
+      "sha256": "c45df00ad5b095bb8c09cc3e70c2285539745f78ebce5241c1fb7d4daec6c7a4"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Applications.png",
+      "bytes": 43702,
+      "sha256": "d373bcdcff477ed856772924b14525ca3fe845d6ce39559308d162f6d3695ac6"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Dashboard.png",
+      "bytes": 48095,
+      "sha256": "94fef9a5e8b124c5992e93eecafb98e5da805d5009b6e13163dc6d6047592eb0"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Diagnostics.png",
+      "bytes": 49751,
+      "sha256": "f47554f264d6459118a8ecff1871073e4ccfdba353957a3997eb58de82d12e2e"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Embedded.png",
+      "bytes": 46592,
+      "sha256": "9f060f0ab2a1836e2b1fe13dffecc920b202e909fc406da38dad9e693b234abd"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Jobs.png",
+      "bytes": 44876,
+      "sha256": "68c060a3400e012053b4d50bbca4047f6c6a726817d76b376805d1a9a9569e8d"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Pipeline.png",
+      "bytes": 52024,
+      "sha256": "d53e37d32dce0059ee95cbdc07c9a03b13164e5ed4c510fa378ba00ce57109db"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Profile.png",
+      "bytes": 48096,
+      "sha256": "20930df6e2ad18ccdd74e883616ccc08277499af3883d88b844ceef3ec54568c"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/audit/after-390-Settings.png",
+      "bytes": 48191,
+      "sha256": "ccd162461a4e329a60ed3097bdb2dbe20bd095c9c86952141e1a60158884ab28"
+    }
+  ]
+}

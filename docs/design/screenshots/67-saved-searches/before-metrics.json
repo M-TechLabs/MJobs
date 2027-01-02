@@ -1,0 +1,1714 @@
+{
+  "phase": "before",
+  "viewports": {
+    "1440-light": {
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "horizontalOverflow": false,
+      "scrollHeight": 9356,
+      "manager": {
+        "top": 5448,
+        "left": 294,
+        "width": 1100,
+        "height": 3505
+      },
+      "ledger": null,
+      "rowCount": 3,
+      "quickRowCount": 0,
+      "buttons": [
+        {
+          "text": "Creating search",
+          "aria": "",
+          "expanded": null,
+          "top": 5481,
+          "left": 1288,
+          "width": 106,
+          "height": 32
+        },
+        {
+          "text": "Collect for this search",
+          "aria": "",
+          "expanded": null,
+          "top": 5622,
+          "left": 1105,
+          "width": 139,
+          "height": 32
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 5622,
+          "left": 1252,
+          "width": 81,
+          "height": 32
+        },
+        {
+          "text": "Resume search",
+          "aria": "",
+          "expanded": null,
+          "top": 5662,
+          "left": 1105,
+          "width": 103,
+          "height": 32
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 5662,
+          "left": 1216,
+          "width": 99,
+          "height": 32
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Data engineering hybrid",
+          "expanded": null,
+          "top": 5702,
+          "left": 1105,
+          "width": 95,
+          "height": 32
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 6246,
+          "left": 1105,
+          "width": 81,
+          "height": 32
+        },
+        {
+          "text": "Collect Remote platform roles from synthetic-saved-search-source",
+          "aria": "",
+          "expanded": null,
+          "top": 6313,
+          "left": 1105,
+          "width": 277,
+          "height": 48
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 6368,
+          "left": 1105,
+          "width": 81,
+          "height": 32
+        },
+        {
+          "text": "Pause search",
+          "aria": "",
+          "expanded": null,
+          "top": 6368,
+          "left": 1194,
+          "width": 92,
+          "height": 32
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 6408,
+          "left": 1105,
+          "width": 99,
+          "height": 32
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Remote platform roles",
+          "expanded": null,
+          "top": 6408,
+          "left": 1212,
+          "width": 95,
+          "height": 32
+        },
+        {
+          "text": "Hide form",
+          "aria": "",
+          "expanded": "true",
+          "top": 6810,
+          "left": 1317,
+          "width": 77,
+          "height": 32
+        },
+        {
+          "text": "Use Remote IT / Infrastructure",
+          "aria": "",
+          "expanded": null,
+          "top": 6998,
+          "left": 294,
+          "width": 186,
+          "height": 32
+        },
+        {
+          "text": "Use Texoma Local IT / Support",
+          "aria": "",
+          "expanded": null,
+          "top": 6998,
+          "left": 488,
+          "width": 188,
+          "height": 32
+        },
+        {
+          "text": "Use default technology seed",
+          "aria": "",
+          "expanded": null,
+          "top": 7663,
+          "left": 294,
+          "width": 177,
+          "height": 32
+        },
+        {
+          "text": "Clear technology preferences",
+          "aria": "",
+          "expanded": null,
+          "top": 7663,
+          "left": 479,
+          "width": 181,
+          "height": 32
+        },
+        {
+          "text": "Save search",
+          "aria": "",
+          "expanded": null,
+          "top": 8420,
+          "left": 294,
+          "width": 104,
+          "height": 40
+        },
+        {
+          "text": "Apply dates",
+          "aria": "",
+          "expanded": null,
+          "top": 8583,
+          "left": 994,
+          "width": 101,
+          "height": 40
+        },
+        {
+          "text": "Reset dates",
+          "aria": "",
+          "expanded": null,
+          "top": 8583,
+          "left": 1296,
+          "width": 98,
+          "height": 40
+        }
+      ],
+      "statuses": [
+        {
+          "text": "3 saved",
+          "top": 5481,
+          "left": 1221,
+          "width": 59,
+          "height": 32
+        },
+        {
+          "text": "Search paused",
+          "top": 5622,
+          "left": 908,
+          "width": 118,
+          "height": 26
+        },
+        {
+          "text": "View only",
+          "top": 6246,
+          "left": 908,
+          "width": 71,
+          "height": 26
+        },
+        {
+          "text": "Search enabled",
+          "top": 6313,
+          "left": 908,
+          "width": 122,
+          "height": 26
+        }
+      ],
+      "disclosures": [
+        {
+          "summary": "Start with an example",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Optional technology preferences",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Campaign configuration and limits",
+          "open": true,
+          "summaryHeight": 43
+        }
+      ],
+      "editor": {
+        "top": 6793,
+        "left": 294,
+        "width": 1100,
+        "height": 1667
+      },
+      "editorForm": {
+        "top": 6896,
+        "left": 294,
+        "width": 960,
+        "height": 1564
+      },
+      "editorHeaders": [
+        {
+          "tag": "H3",
+          "text": "Start with an example",
+          "top": 6952,
+          "left": 294,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Optional technology preferences",
+          "top": 7618,
+          "left": 294,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Campaign configuration",
+          "top": 7945,
+          "left": 294,
+          "width": 1,
+          "height": 1
+        }
+      ],
+      "fieldCount": 36,
+      "fieldMaxRight": 1254,
+      "firstRow": {
+        "top": 5610,
+        "left": 294,
+        "width": 1100,
+        "height": 624
+      },
+      "table": {
+        "top": 5569,
+        "left": 294,
+        "width": 1100,
+        "height": 1200
+      },
+      "safetyNote": null,
+      "localOnlyButtons": {
+        "newSearch": false,
+        "createOrUpdate": true,
+        "searchEnabledStatus": true,
+        "searchPausedStatus": true,
+        "viewOnlyStatus": true,
+        "pauseSearch": true,
+        "resumeSearch": true,
+        "collect": true
+      },
+      "colors": {
+        "bodyBg": "rgb(242, 244, 243)",
+        "bodyText": "rgb(22, 38, 46)",
+        "panelBorder": "rgb(213, 222, 218)",
+        "chipBg": "rgba(0, 0, 0, 0)",
+        "chipColor": "rgb(79, 97, 104)",
+        "editorBg": "rgba(0, 0, 0, 0)"
+      },
+      "quickLedger": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "horizontalOverflow": false,
+        "scrollHeight": 5053,
+        "manager": null,
+        "ledger": {
+          "top": 3059,
+          "left": 294,
+          "width": 1100,
+          "height": 687
+        },
+        "rowCount": 0,
+        "quickRowCount": 3,
+        "buttons": [
+          {
+            "text": "Manage schedules",
+            "aria": "",
+            "expanded": null,
+            "top": 3076,
+            "left": 1271,
+            "width": 123,
+            "height": 32
+          },
+          {
+            "text": "Save current filters",
+            "aria": "",
+            "expanded": null,
+            "top": 3217,
+            "left": 726,
+            "width": 149,
+            "height": 40
+          },
+          {
+            "text": "Data engineering hybridData Engineer, Analytics Engineer \u2014 Any remote, Full time, ContractStates: OK \u00b7 Cities: Tulsa \u00b7 Arrangement: Hybrid, On-site",
+            "aria": "",
+            "expanded": null,
+            "top": 3343,
+            "left": 326,
+            "width": 353,
+            "height": 85
+          },
+          {
+            "text": "Apply",
+            "aria": "",
+            "expanded": null,
+            "top": 3343,
+            "left": 1105,
+            "width": 54,
+            "height": 32
+          },
+          {
+            "text": "Edit",
+            "aria": "",
+            "expanded": null,
+            "top": 3343,
+            "left": 1167,
+            "width": 43,
+            "height": 32
+          },
+          {
+            "text": "Resume",
+            "aria": "",
+            "expanded": null,
+            "top": 3343,
+            "left": 1218,
+            "width": 65,
+            "height": 32
+          },
+          {
+            "text": "Delete",
+            "aria": "Delete saved search Data engineering hybrid",
+            "expanded": null,
+            "top": 3343,
+            "left": 1290,
+            "width": 57,
+            "height": 32
+          },
+          {
+            "text": "Python remote snapshotAny title \u2014 Any remote, Any employment type",
+            "aria": "",
+            "expanded": null,
+            "top": 3453,
+            "left": 326,
+            "width": 353,
+            "height": 45
+          },
+          {
+            "text": "Apply",
+            "aria": "",
+            "expanded": null,
+            "top": 3453,
+            "left": 1105,
+            "width": 54,
+            "height": 32
+          },
+          {
+            "text": "Edit",
+            "aria": "",
+            "expanded": null,
+            "top": 3453,
+            "left": 1167,
+            "width": 43,
+            "height": 32
+          },
+          {
+            "text": "Delete",
+            "aria": "Delete saved search Python remote snapshot",
+            "expanded": null,
+            "top": 3453,
+            "left": 1218,
+            "width": 57,
+            "height": 32
+          },
+          {
+            "text": "Remote platform rolesPlatform Engineer, Data Engineer \u2014 Remote required, Full timeRemote eligibility: OK \u00b7 States: OK, TX \u00b7 Cities: Durant \u00b7 Arrangement: RemoteOptional skills: Azure, PYTHON",
+            "aria": "",
+            "expanded": null,
+            "top": 3523,
+            "left": 326,
+            "width": 353,
+            "height": 123
+          },
+          {
+            "text": "Apply",
+            "aria": "",
+            "expanded": null,
+            "top": 3523,
+            "left": 1105,
+            "width": 54,
+            "height": 32
+          },
+          {
+            "text": "Edit",
+            "aria": "",
+            "expanded": null,
+            "top": 3523,
+            "left": 1167,
+            "width": 43,
+            "height": 32
+          },
+          {
+            "text": "Pause",
+            "aria": "",
+            "expanded": null,
+            "top": 3523,
+            "left": 1218,
+            "width": 53,
+            "height": 32
+          },
+          {
+            "text": "Delete",
+            "aria": "Delete saved search Remote platform roles",
+            "expanded": null,
+            "top": 3523,
+            "left": 1279,
+            "width": 57,
+            "height": 32
+          }
+        ],
+        "statuses": [
+          {
+            "text": "3 saved",
+            "top": 3076,
+            "left": 1204,
+            "width": 59,
+            "height": 32
+          },
+          {
+            "text": "Search paused",
+            "top": 3343,
+            "left": 908,
+            "width": 118,
+            "height": 26
+          },
+          {
+            "text": "View only",
+            "top": 3453,
+            "left": 908,
+            "width": 71,
+            "height": 26
+          },
+          {
+            "text": "Search enabled",
+            "top": 3523,
+            "left": 908,
+            "width": 122,
+            "height": 26
+          }
+        ],
+        "disclosures": [],
+        "editor": null,
+        "editorForm": null,
+        "editorHeaders": [],
+        "fieldCount": 0,
+        "fieldMaxRight": 0,
+        "firstRow": null,
+        "table": null,
+        "safetyNote": {
+          "top": 3674,
+          "left": 294,
+          "width": 466,
+          "height": 40
+        },
+        "localOnlyButtons": {
+          "newSearch": false,
+          "createOrUpdate": false,
+          "searchEnabledStatus": true,
+          "searchPausedStatus": true,
+          "viewOnlyStatus": true,
+          "pauseSearch": false,
+          "resumeSearch": false,
+          "collect": false
+        },
+        "colors": {
+          "bodyBg": "rgb(242, 244, 243)",
+          "bodyText": "rgb(22, 38, 46)",
+          "panelBorder": null,
+          "chipBg": "rgba(0, 0, 0, 0)",
+          "chipColor": "rgb(79, 97, 104)",
+          "editorBg": null
+        }
+      }
+    },
+    "390-light": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "scrollHeight": 13935,
+      "manager": {
+        "top": 8021,
+        "left": 16,
+        "width": 358,
+        "height": 5371
+      },
+      "ledger": null,
+      "rowCount": 3,
+      "quickRowCount": 0,
+      "buttons": [
+        {
+          "text": "Creating search",
+          "aria": "",
+          "expanded": null,
+          "top": 8171,
+          "left": 83,
+          "width": 106,
+          "height": 32
+        },
+        {
+          "text": "Collect for this search",
+          "aria": "",
+          "expanded": null,
+          "top": 8420,
+          "left": 28,
+          "width": 139,
+          "height": 44
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 8420,
+          "left": 175,
+          "width": 81,
+          "height": 44
+        },
+        {
+          "text": "Resume search",
+          "aria": "",
+          "expanded": null,
+          "top": 8472,
+          "left": 28,
+          "width": 103,
+          "height": 44
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 8472,
+          "left": 139,
+          "width": 99,
+          "height": 44
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Data engineering hybrid",
+          "expanded": null,
+          "top": 8472,
+          "left": 246,
+          "width": 95,
+          "height": 44
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 9272,
+          "left": 28,
+          "width": 81,
+          "height": 44
+        },
+        {
+          "text": "Collect Remote platform roles from synthetic-saved-search-source",
+          "aria": "",
+          "expanded": null,
+          "top": 9533,
+          "left": 28,
+          "width": 334,
+          "height": 48
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 9588,
+          "left": 28,
+          "width": 81,
+          "height": 44
+        },
+        {
+          "text": "Pause search",
+          "aria": "",
+          "expanded": null,
+          "top": 9588,
+          "left": 117,
+          "width": 92,
+          "height": 44
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 9588,
+          "left": 217,
+          "width": 99,
+          "height": 44
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Remote platform roles",
+          "expanded": null,
+          "top": 9640,
+          "left": 28,
+          "width": 95,
+          "height": 44
+        },
+        {
+          "text": "Hide form",
+          "aria": "",
+          "expanded": "true",
+          "top": 10183,
+          "left": 16,
+          "width": 77,
+          "height": 32
+        },
+        {
+          "text": "Use Remote IT / Infrastructure",
+          "aria": "",
+          "expanded": null,
+          "top": 10333,
+          "left": 16,
+          "width": 186,
+          "height": 32
+        },
+        {
+          "text": "Use Texoma Local IT / Support",
+          "aria": "",
+          "expanded": null,
+          "top": 10373,
+          "left": 16,
+          "width": 188,
+          "height": 32
+        },
+        {
+          "text": "Use default technology seed",
+          "aria": "",
+          "expanded": null,
+          "top": 11355,
+          "left": 16,
+          "width": 177,
+          "height": 32
+        },
+        {
+          "text": "Clear technology preferences",
+          "aria": "",
+          "expanded": null,
+          "top": 11395,
+          "left": 16,
+          "width": 181,
+          "height": 32
+        },
+        {
+          "text": "Save search",
+          "aria": "",
+          "expanded": null,
+          "top": 12538,
+          "left": 16,
+          "width": 104,
+          "height": 40
+        },
+        {
+          "text": "Apply dates",
+          "aria": "",
+          "expanded": null,
+          "top": 12778,
+          "left": 16,
+          "width": 101,
+          "height": 44
+        },
+        {
+          "text": "Reset dates",
+          "aria": "",
+          "expanded": null,
+          "top": 12778,
+          "left": 276,
+          "width": 98,
+          "height": 44
+        }
+      ],
+      "statuses": [
+        {
+          "text": "3 saved",
+          "top": 8171,
+          "left": 16,
+          "width": 59,
+          "height": 32
+        },
+        {
+          "text": "Search paused",
+          "top": 8386,
+          "left": 28,
+          "width": 118,
+          "height": 26
+        },
+        {
+          "text": "View only",
+          "top": 9238,
+          "left": 28,
+          "width": 71,
+          "height": 26
+        },
+        {
+          "text": "Search enabled",
+          "top": 9499,
+          "left": 28,
+          "width": 122,
+          "height": 26
+        }
+      ],
+      "disclosures": [
+        {
+          "summary": "Start with an example",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Optional technology preferences",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Campaign configuration and limits",
+          "open": true,
+          "summaryHeight": 43
+        }
+      ],
+      "editor": {
+        "top": 10061,
+        "left": 16,
+        "width": 358,
+        "height": 2517
+      },
+      "editorForm": {
+        "top": 10231,
+        "left": 16,
+        "width": 358,
+        "height": 2347
+      },
+      "editorHeaders": [
+        {
+          "tag": "H3",
+          "text": "Start with an example",
+          "top": 10287,
+          "left": 16,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Optional technology preferences",
+          "top": 11293,
+          "left": 16,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Campaign configuration",
+          "top": 11801,
+          "left": 16,
+          "width": 1,
+          "height": 1
+        }
+      ],
+      "fieldCount": 36,
+      "fieldMaxRight": 374,
+      "firstRow": {
+        "top": 8216,
+        "left": 16,
+        "width": 358,
+        "height": 931
+      },
+      "table": {
+        "top": 8215,
+        "left": 16,
+        "width": 358,
+        "height": 1822
+      },
+      "safetyNote": null,
+      "localOnlyButtons": {
+        "newSearch": false,
+        "createOrUpdate": true,
+        "searchEnabledStatus": true,
+        "searchPausedStatus": true,
+        "viewOnlyStatus": true,
+        "pauseSearch": true,
+        "resumeSearch": true,
+        "collect": true
+      },
+      "colors": {
+        "bodyBg": "rgb(242, 244, 243)",
+        "bodyText": "rgb(22, 38, 46)",
+        "panelBorder": "rgb(213, 222, 218)",
+        "chipBg": "rgba(0, 0, 0, 0)",
+        "chipColor": "rgb(79, 97, 104)",
+        "editorBg": "rgba(0, 0, 0, 0)"
+      },
+      "quickLedger": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "horizontalOverflow": false,
+        "scrollHeight": 6407,
+        "manager": null,
+        "ledger": {
+          "top": 3419,
+          "left": 16,
+          "width": 358,
+          "height": 1182
+        },
+        "rowCount": 0,
+        "quickRowCount": 3,
+        "buttons": [
+          {
+            "text": "Manage schedules",
+            "aria": "",
+            "expanded": null,
+            "top": 3528,
+            "left": 83,
+            "width": 123,
+            "height": 32
+          },
+          {
+            "text": "Save current filters",
+            "aria": "",
+            "expanded": null,
+            "top": 3701,
+            "left": 16,
+            "width": 358,
+            "height": 44
+          },
+          {
+            "text": "Data engineering hybridData Engineer, Analytics Engineer \u2014 Any remote, Full time, ContractStates: OK \u00b7 Cities: Tulsa \u00b7 Arrangement: Hybrid, On-site",
+            "aria": "",
+            "expanded": null,
+            "top": 3791,
+            "left": 28,
+            "width": 334,
+            "height": 85
+          },
+          {
+            "text": "Apply",
+            "aria": "",
+            "expanded": null,
+            "top": 3967,
+            "left": 28,
+            "width": 54,
+            "height": 44
+          },
+          {
+            "text": "Edit",
+            "aria": "",
+            "expanded": null,
+            "top": 3967,
+            "left": 90,
+            "width": 43,
+            "height": 44
+          },
+          {
+            "text": "Resume",
+            "aria": "",
+            "expanded": null,
+            "top": 3967,
+            "left": 141,
+            "width": 65,
+            "height": 44
+          },
+          {
+            "text": "Delete",
+            "aria": "Delete saved search Data engineering hybrid",
+            "expanded": null,
+            "top": 3967,
+            "left": 213,
+            "width": 57,
+            "height": 44
+          },
+          {
+            "text": "Python remote snapshotAny title \u2014 Any remote, Any employment type",
+            "aria": "",
+            "expanded": null,
+            "top": 4036,
+            "left": 28,
+            "width": 334,
+            "height": 45
+          },
+          {
+            "text": "Apply",
+            "aria": "",
+            "expanded": null,
+            "top": 4173,
+            "left": 28,
+            "width": 54,
+            "height": 44
+          },
+          {
+            "text": "Edit",
+            "aria": "",
+            "expanded": null,
+            "top": 4173,
+            "left": 90,
+            "width": 43,
+            "height": 44
+          },
+          {
+            "text": "Delete",
+            "aria": "Delete saved search Python remote snapshot",
+            "expanded": null,
+            "top": 4173,
+            "left": 141,
+            "width": 57,
+            "height": 44
+          },
+          {
+            "text": "Remote platform rolesPlatform Engineer, Data Engineer \u2014 Remote required, Full timeRemote eligibility: OK \u00b7 States: OK, TX \u00b7 Cities: Durant \u00b7 Arrangement: RemoteOptional skills: Azure, PYTHON",
+            "aria": "",
+            "expanded": null,
+            "top": 4242,
+            "left": 28,
+            "width": 334,
+            "height": 123
+          },
+          {
+            "text": "Apply",
+            "aria": "",
+            "expanded": null,
+            "top": 4456,
+            "left": 28,
+            "width": 54,
+            "height": 44
+          },
+          {
+            "text": "Edit",
+            "aria": "",
+            "expanded": null,
+            "top": 4456,
+            "left": 90,
+            "width": 43,
+            "height": 44
+          },
+          {
+            "text": "Pause",
+            "aria": "",
+            "expanded": null,
+            "top": 4456,
+            "left": 141,
+            "width": 53,
+            "height": 44
+          },
+          {
+            "text": "Delete",
+            "aria": "Delete saved search Remote platform roles",
+            "expanded": null,
+            "top": 4456,
+            "left": 202,
+            "width": 57,
+            "height": 44
+          }
+        ],
+        "statuses": [
+          {
+            "text": "3 saved",
+            "top": 3528,
+            "left": 16,
+            "width": 59,
+            "height": 32
+          },
+          {
+            "text": "Search paused",
+            "top": 3933,
+            "left": 28,
+            "width": 118,
+            "height": 26
+          },
+          {
+            "text": "View only",
+            "top": 4139,
+            "left": 28,
+            "width": 71,
+            "height": 26
+          },
+          {
+            "text": "Search enabled",
+            "top": 4422,
+            "left": 28,
+            "width": 122,
+            "height": 26
+          }
+        ],
+        "disclosures": [],
+        "editor": null,
+        "editorForm": null,
+        "editorHeaders": [],
+        "fieldCount": 0,
+        "fieldMaxRight": 0,
+        "firstRow": null,
+        "table": null,
+        "safetyNote": {
+          "top": 4529,
+          "left": 16,
+          "width": 358,
+          "height": 40
+        },
+        "localOnlyButtons": {
+          "newSearch": false,
+          "createOrUpdate": false,
+          "searchEnabledStatus": true,
+          "searchPausedStatus": true,
+          "viewOnlyStatus": true,
+          "pauseSearch": false,
+          "resumeSearch": false,
+          "collect": false
+        },
+        "colors": {
+          "bodyBg": "rgb(242, 244, 243)",
+          "bodyText": "rgb(22, 38, 46)",
+          "panelBorder": null,
+          "chipBg": "rgba(0, 0, 0, 0)",
+          "chipColor": "rgb(79, 97, 104)",
+          "editorBg": null
+        }
+      }
+    },
+    "1440-dark": {
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "horizontalOverflow": false,
+      "scrollHeight": 9356,
+      "manager": {
+        "top": 5448,
+        "left": 294,
+        "width": 1100,
+        "height": 3505
+      },
+      "ledger": null,
+      "rowCount": 3,
+      "quickRowCount": 0,
+      "buttons": [
+        {
+          "text": "Creating search",
+          "aria": "",
+          "expanded": null,
+          "top": 5481,
+          "left": 1288,
+          "width": 106,
+          "height": 32
+        },
+        {
+          "text": "Collect for this search",
+          "aria": "",
+          "expanded": null,
+          "top": 5622,
+          "left": 1105,
+          "width": 139,
+          "height": 32
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 5622,
+          "left": 1252,
+          "width": 81,
+          "height": 32
+        },
+        {
+          "text": "Resume search",
+          "aria": "",
+          "expanded": null,
+          "top": 5662,
+          "left": 1105,
+          "width": 103,
+          "height": 32
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 5662,
+          "left": 1216,
+          "width": 99,
+          "height": 32
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Data engineering hybrid",
+          "expanded": null,
+          "top": 5702,
+          "left": 1105,
+          "width": 95,
+          "height": 32
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 6246,
+          "left": 1105,
+          "width": 81,
+          "height": 32
+        },
+        {
+          "text": "Collect Remote platform roles from synthetic-saved-search-source",
+          "aria": "",
+          "expanded": null,
+          "top": 6313,
+          "left": 1105,
+          "width": 277,
+          "height": 48
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 6368,
+          "left": 1105,
+          "width": 81,
+          "height": 32
+        },
+        {
+          "text": "Pause search",
+          "aria": "",
+          "expanded": null,
+          "top": 6368,
+          "left": 1194,
+          "width": 92,
+          "height": 32
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 6408,
+          "left": 1105,
+          "width": 99,
+          "height": 32
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Remote platform roles",
+          "expanded": null,
+          "top": 6408,
+          "left": 1212,
+          "width": 95,
+          "height": 32
+        },
+        {
+          "text": "Hide form",
+          "aria": "",
+          "expanded": "true",
+          "top": 6810,
+          "left": 1317,
+          "width": 77,
+          "height": 32
+        },
+        {
+          "text": "Use Remote IT / Infrastructure",
+          "aria": "",
+          "expanded": null,
+          "top": 6998,
+          "left": 294,
+          "width": 186,
+          "height": 32
+        },
+        {
+          "text": "Use Texoma Local IT / Support",
+          "aria": "",
+          "expanded": null,
+          "top": 6998,
+          "left": 488,
+          "width": 188,
+          "height": 32
+        },
+        {
+          "text": "Use default technology seed",
+          "aria": "",
+          "expanded": null,
+          "top": 7663,
+          "left": 294,
+          "width": 177,
+          "height": 32
+        },
+        {
+          "text": "Clear technology preferences",
+          "aria": "",
+          "expanded": null,
+          "top": 7663,
+          "left": 479,
+          "width": 181,
+          "height": 32
+        },
+        {
+          "text": "Save search",
+          "aria": "",
+          "expanded": null,
+          "top": 8420,
+          "left": 294,
+          "width": 104,
+          "height": 40
+        },
+        {
+          "text": "Apply dates",
+          "aria": "",
+          "expanded": null,
+          "top": 8583,
+          "left": 994,
+          "width": 101,
+          "height": 40
+        },
+        {
+          "text": "Reset dates",
+          "aria": "",
+          "expanded": null,
+          "top": 8583,
+          "left": 1296,
+          "width": 98,
+          "height": 40
+        }
+      ],
+      "statuses": [
+        {
+          "text": "3 saved",
+          "top": 5481,
+          "left": 1221,
+          "width": 59,
+          "height": 32
+        },
+        {
+          "text": "Search paused",
+          "top": 5622,
+          "left": 908,
+          "width": 118,
+          "height": 26
+        },
+        {
+          "text": "View only",
+          "top": 6246,
+          "left": 908,
+          "width": 71,
+          "height": 26
+        },
+        {
+          "text": "Search enabled",
+          "top": 6313,
+          "left": 908,
+          "width": 122,
+          "height": 26
+        }
+      ],
+      "disclosures": [
+        {
+          "summary": "Start with an example",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Optional technology preferences",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Campaign configuration and limits",
+          "open": true,
+          "summaryHeight": 43
+        }
+      ],
+      "editor": {
+        "top": 6793,
+        "left": 294,
+        "width": 1100,
+        "height": 1667
+      },
+      "editorForm": {
+        "top": 6896,
+        "left": 294,
+        "width": 960,
+        "height": 1564
+      },
+      "editorHeaders": [
+        {
+          "tag": "H3",
+          "text": "Start with an example",
+          "top": 6952,
+          "left": 294,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Optional technology preferences",
+          "top": 7618,
+          "left": 294,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Campaign configuration",
+          "top": 7945,
+          "left": 294,
+          "width": 1,
+          "height": 1
+        }
+      ],
+      "fieldCount": 36,
+      "fieldMaxRight": 1254,
+      "firstRow": {
+        "top": 5610,
+        "left": 294,
+        "width": 1100,
+        "height": 624
+      },
+      "table": {
+        "top": 5569,
+        "left": 294,
+        "width": 1100,
+        "height": 1200
+      },
+      "safetyNote": null,
+      "localOnlyButtons": {
+        "newSearch": false,
+        "createOrUpdate": true,
+        "searchEnabledStatus": true,
+        "searchPausedStatus": true,
+        "viewOnlyStatus": true,
+        "pauseSearch": true,
+        "resumeSearch": true,
+        "collect": true
+      },
+      "colors": {
+        "bodyBg": "rgb(16, 28, 32)",
+        "bodyText": "rgb(232, 240, 237)",
+        "panelBorder": "rgb(64, 91, 87)",
+        "chipBg": "rgba(0, 0, 0, 0)",
+        "chipColor": "rgb(179, 195, 191)",
+        "editorBg": "rgba(0, 0, 0, 0)"
+      }
+    },
+    "390-dark": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "scrollHeight": 13935,
+      "manager": {
+        "top": 8021,
+        "left": 16,
+        "width": 358,
+        "height": 5371
+      },
+      "ledger": null,
+      "rowCount": 3,
+      "quickRowCount": 0,
+      "buttons": [
+        {
+          "text": "Creating search",
+          "aria": "",
+          "expanded": null,
+          "top": 8171,
+          "left": 83,
+          "width": 106,
+          "height": 32
+        },
+        {
+          "text": "Collect for this search",
+          "aria": "",
+          "expanded": null,
+          "top": 8420,
+          "left": 28,
+          "width": 139,
+          "height": 44
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 8420,
+          "left": 175,
+          "width": 81,
+          "height": 44
+        },
+        {
+          "text": "Resume search",
+          "aria": "",
+          "expanded": null,
+          "top": 8472,
+          "left": 28,
+          "width": 103,
+          "height": 44
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 8472,
+          "left": 139,
+          "width": 99,
+          "height": 44
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Data engineering hybrid",
+          "expanded": null,
+          "top": 8472,
+          "left": 246,
+          "width": 95,
+          "height": 44
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 9272,
+          "left": 28,
+          "width": 81,
+          "height": 44
+        },
+        {
+          "text": "Collect Remote platform roles from synthetic-saved-search-source",
+          "aria": "",
+          "expanded": null,
+          "top": 9533,
+          "left": 28,
+          "width": 334,
+          "height": 48
+        },
+        {
+          "text": "Edit search",
+          "aria": "",
+          "expanded": null,
+          "top": 9588,
+          "left": 28,
+          "width": 81,
+          "height": 44
+        },
+        {
+          "text": "Pause search",
+          "aria": "",
+          "expanded": null,
+          "top": 9588,
+          "left": 117,
+          "width": 92,
+          "height": 44
+        },
+        {
+          "text": "Hide schedule",
+          "aria": "",
+          "expanded": "true",
+          "top": 9588,
+          "left": 217,
+          "width": 99,
+          "height": 44
+        },
+        {
+          "text": "Delete search",
+          "aria": "Delete saved search Remote platform roles",
+          "expanded": null,
+          "top": 9640,
+          "left": 28,
+          "width": 95,
+          "height": 44
+        },
+        {
+          "text": "Hide form",
+          "aria": "",
+          "expanded": "true",
+          "top": 10183,
+          "left": 16,
+          "width": 77,
+          "height": 32
+        },
+        {
+          "text": "Use Remote IT / Infrastructure",
+          "aria": "",
+          "expanded": null,
+          "top": 10333,
+          "left": 16,
+          "width": 186,
+          "height": 32
+        },
+        {
+          "text": "Use Texoma Local IT / Support",
+          "aria": "",
+          "expanded": null,
+          "top": 10373,
+          "left": 16,
+          "width": 188,
+          "height": 32
+        },
+        {
+          "text": "Use default technology seed",
+          "aria": "",
+          "expanded": null,
+          "top": 11355,
+          "left": 16,
+          "width": 177,
+          "height": 32
+        },
+        {
+          "text": "Clear technology preferences",
+          "aria": "",
+          "expanded": null,
+          "top": 11395,
+          "left": 16,
+          "width": 181,
+          "height": 32
+        },
+        {
+          "text": "Save search",
+          "aria": "",
+          "expanded": null,
+          "top": 12538,
+          "left": 16,
+          "width": 104,
+          "height": 40
+        },
+        {
+          "text": "Apply dates",
+          "aria": "",
+          "expanded": null,
+          "top": 12778,
+          "left": 16,
+          "width": 101,
+          "height": 44
+        },
+        {
+          "text": "Reset dates",
+          "aria": "",
+          "expanded": null,
+          "top": 12778,
+          "left": 276,
+          "width": 98,
+          "height": 44
+        }
+      ],
+      "statuses": [
+        {
+          "text": "3 saved",
+          "top": 8171,
+          "left": 16,
+          "width": 59,
+          "height": 32
+        },
+        {
+          "text": "Search paused",
+          "top": 8386,
+          "left": 28,
+          "width": 118,
+          "height": 26
+        },
+        {
+          "text": "View only",
+          "top": 9238,
+          "left": 28,
+          "width": 71,
+          "height": 26
+        },
+        {
+          "text": "Search enabled",
+          "top": 9499,
+          "left": 28,
+          "width": 122,
+          "height": 26
+        }
+      ],
+      "disclosures": [
+        {
+          "summary": "Start with an example",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Optional technology preferences",
+          "open": true,
+          "summaryHeight": 43
+        },
+        {
+          "summary": "Campaign configuration and limits",
+          "open": true,
+          "summaryHeight": 43
+        }
+      ],
+      "editor": {
+        "top": 10061,
+        "left": 16,
+        "width": 358,
+        "height": 2517
+      },
+      "editorForm": {
+        "top": 10231,
+        "left": 16,
+        "width": 358,
+        "height": 2347
+      },
+      "editorHeaders": [
+        {
+          "tag": "H3",
+          "text": "Start with an example",
+          "top": 10287,
+          "left": 16,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Optional technology preferences",
+          "top": 11293,
+          "left": 16,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "tag": "H3",
+          "text": "Campaign configuration",
+          "top": 11801,
+          "left": 16,
+          "width": 1,
+          "height": 1
+        }
+      ],
+      "fieldCount": 36,
+      "fieldMaxRight": 374,
+      "firstRow": {
+        "top": 8216,
+        "left": 16,
+        "width": 358,
+        "height": 931
+      },
+      "table": {
+        "top": 8215,
+        "left": 16,
+        "width": 358,
+        "height": 1822
+      },
+      "safetyNote": null,
+      "localOnlyButtons": {
+        "newSearch": false,
+        "createOrUpdate": true,
+        "searchEnabledStatus": true,
+        "searchPausedStatus": true,
+        "viewOnlyStatus": true,
+        "pauseSearch": true,
+        "resumeSearch": true,
+        "collect": true
+      },
+      "colors": {
+        "bodyBg": "rgb(16, 28, 32)",
+        "bodyText": "rgb(232, 240, 237)",
+        "panelBorder": "rgb(64, 91, 87)",
+        "chipBg": "rgba(0, 0, 0, 0)",
+        "chipColor": "rgb(179, 195, 191)",
+        "editorBg": "rgba(0, 0, 0, 0)"
+      }
+    }
+  },
+  "externalRequests": [],
+  "blockedWrites": [],
+  "pageErrors": []
+}

@@ -1,0 +1,72 @@
+{
+  "phase": "before",
+  "views": {
+    "desktop-1440-light": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "bankHeight": 2493,
+      "fullHeight": 3517,
+      "revisionLabels": [
+        "Revision 1",
+        "Revision 2"
+      ],
+      "disclosures": 0,
+      "openDisclosures": 0,
+      "stateChips": [],
+      "primaryButtons": [
+        "New career story"
+      ]
+    },
+    "desktop-1440-dark": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "bankHeight": 2493,
+      "fullHeight": 3517,
+      "revisionLabels": [
+        "Revision 1",
+        "Revision 2"
+      ],
+      "disclosures": 0,
+      "openDisclosures": 0,
+      "stateChips": [],
+      "primaryButtons": [
+        "New career story"
+      ]
+    },
+    "mobile-390-light": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "bankHeight": 4313,
+      "fullHeight": 5915,
+      "revisionLabels": [
+        "Revision 1",
+        "Revision 2"
+      ],
+      "disclosures": 0,
+      "openDisclosures": 0,
+      "stateChips": [],
+      "primaryButtons": [
+        "New career story"
+      ]
+    },
+    "mobile-390-dark": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "bankHeight": 4313,
+      "fullHeight": 5915,
+      "revisionLabels": [
+        "Revision 1",
+        "Revision 2"
+      ],
+      "disclosures": 0,
+      "openDisclosures": 0,
+      "stateChips": [],
+      "primaryButtons": [
+        "New career story"
+      ]
+    }
+  },
+  "external": [],
+  "writes": [],
+  "page_errors": []
+}

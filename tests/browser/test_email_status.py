@@ -97,6 +97,9 @@ class EmailStatusBrowserTests(unittest.TestCase):
                     expect(application_card).to_be_visible()
                     application_card.click()
 
+                    page.get_by_role(
+                        "button", name="Advanced preparation", exact=True
+                    ).click()
                     review = page.get_by_role("region", name="Review email status", exact=True)
                     expect(review.get_by_role("heading", name="Review email status", exact=True)).to_be_visible()
                     draft = review.get_by_label("Paste email text", exact=True)
@@ -164,6 +167,9 @@ class EmailStatusBrowserTests(unittest.TestCase):
                     pipeline = page.get_by_role("region", name="Application pipeline", exact=True)
                     pipeline.get_by_role(
                         "button", name=re.compile(re.escape(job["title"]))).click()
+                    page.get_by_role(
+                        "button", name="Advanced preparation", exact=True
+                    ).click()
                     reloaded_review = page.get_by_role(
                         "region", name="Review email status", exact=True)
                     history = reloaded_review.get_by_role(

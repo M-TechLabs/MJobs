@@ -166,7 +166,8 @@ class PipelineScoringJourneyTests(MockRunBrowserHarness):
         self.assertEqual(len(self.posts), 1)
         self.assertIs(self.posts[0]["submit"], False)
         self.run_worker(self.operations()[0]["id"])
-        expect(self.page.get_by_role("status", name="Application state", exact=True)).to_have_text("DRY_RUN_COMPLETE")
+        expect(self.page.get_by_role("status", name="Application state", exact=True)).to_have_attribute(
+            "data-application-state", "DRY_RUN_COMPLETE")
         self.open_application()
         expect(self.panel).to_contain_text("COMPLETED")
         fresh = Store(self.store.url)

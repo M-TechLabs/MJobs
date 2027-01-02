@@ -26,6 +26,7 @@ from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -249,6 +250,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                     dismissed.check()
                     expect(hidden_card).to_be_visible()
                     page.get_by_label("Sort", exact=True).select_option("application_priority")
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Review hidden employers")
                     with page.expect_response(lambda response:
                             response.url == origin + "/search-profiles"
@@ -560,6 +562,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
                     selected_search = filters.get_by_label("Saved search profile", exact=True)
                     with page.expect_response(lambda response:
                             "/jobs?" in response.url and "search_profile_id=limited-semantic" in response.url) as limited:
@@ -731,6 +734,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                         page.get_by_label("Sort", exact=True).select_option("company")
                     self.assertEqual([job["title"] for job in sorted_jobs.value.json()["jobs"]],
                                      ["Python Developer"])
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Remote Python roles")
                     page.get_by_role("button", name="Save current filters", exact=True).click()
                     saved = filters.get_by_label("Saved search profile", exact=True)
@@ -738,6 +742,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
 
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
                     saved = filters.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="Remote Python roles")).to_have_count(1)
                     with page.expect_response(lambda response:
@@ -867,6 +872,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                     self.assertEqual(unknown_jobs.value.status, 200)
                     self.assertIn("salary_period=HOUR", page.url)
                     self.assertIn("salary_policy=ALLOW_UNKNOWN", page.url)
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Hourly salary transparency")
                     with page.expect_response(lambda response:
                             urlsplit(response.url).path == "/search-profiles"
@@ -903,6 +909,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                     # URL salary values can appear before saved-search hydration reapplies
                     # the selected search. Wait for that restoration before editing them.
                     expect(saved).to_have_value(hourly_search_id)
+                    open_job_filters(page)
                     expect(page.get_by_label("Salary unit", exact=True)).to_have_value("HOUR")
                     expect(page.get_by_label("Salary availability", exact=True)).to_have_value("ALLOW_UNKNOWN")
                     expect(page.get_by_label("Minimum hourly salary (USD)", exact=True)).to_have_value("25")

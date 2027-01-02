@@ -9,6 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from fixtures.browser_ports import bound_browser_socket
+from tests.browser.jobs_ui import open_job_tools
 from tests.integration.test_preference_weighting import app_for, configure, create_workspace, rescore, snapshot
 from tests.integration.test_scoring_draft_preview import PREVIEW_URL
 
@@ -60,6 +61,7 @@ def test_real_preview_is_read_only_and_edits_hide_previous_and_late_results(tmp_
             page.goto(origin, wait_until="domcontentloaded")
             page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
             page.reload(wait_until="domcontentloaded")
+            open_job_tools(page)
             page.get_by_label("Saved search profile", exact=True).last.select_option("preference-search")
             editor = page.locator("section").filter(has=page.get_by_role(
                 "heading", name="Role-specific scoring profile", exact=True))

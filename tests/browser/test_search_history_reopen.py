@@ -25,6 +25,7 @@ from services.discovery.sources.collect import configure_source, persist_posting
 from services.matching.company_preferences import set_company_preference
 from services.tracking.jobs import set_job_disposition
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -213,6 +214,7 @@ class SearchHistoryReopenBrowserTests(unittest.TestCase):
             for field, value in (("profile_id", OWNER), ("title", "Alpha"), ("sort", "application_priority"),
                                  ("include_dismissed", "true"), ("include_blacklisted", "false")):
                 self.assertEqual(query[field], [value])
+            open_job_filters(page)
             expect(selected).to_have_value(ALPHA)
             expect(page.get_by_label("Sort", exact=True)).to_have_value("application_priority")
             expect(page.get_by_label("Show hidden and not interested", exact=True)).to_be_checked()
@@ -269,6 +271,7 @@ class SearchHistoryReopenBrowserTests(unittest.TestCase):
             self.assertEqual(query["q"], [""])
             self.assertEqual(query["sort"], ["score"])
             self.assertEqual(query["include_blacklisted"], ["false"])
+            open_job_filters(page)
             expect(selected).to_have_value(SEMANTIC)
             expect(page.get_by_label("Job source", exact=True)).to_have_value("")
             expect(cards).to_have_count(1)

@@ -65,6 +65,38 @@ describe('AnalyticsDashboard', () => {
     expect(html).toContain('not causal');
   });
 
+  it('groups high-value outcomes above activity and supporting details without changing metric meanings', () => {
+    const html = renderToStaticMarkup(<AnalyticsDashboard status="ready" report={report}/>);
+
+    const outcomes = html.indexOf('id="analytics-outcomes-heading"');
+    const activity = html.indexOf('id="analytics-activity-heading"');
+    const details = html.indexOf('id="analytics-details-heading"');
+    expect(outcomes).toBeGreaterThanOrEqual(0);
+    expect(activity).toBeGreaterThan(outcomes);
+    expect(details).toBeGreaterThan(activity);
+
+    expect(html).toContain('<h3 id="analytics-outcomes-heading" class="analytics-group-heading">Outcomes</h3>');
+    expect(html).toContain('Activity and match');
+    expect(html).toContain('Supporting details');
+    expect(html.indexOf('Interview rate')).toBeGreaterThan(outcomes);
+    expect(html.indexOf('Interview rate')).toBeLessThan(activity);
+    expect(html.indexOf('Manual-intervention rate')).toBeLessThan(activity);
+    expect(html.indexOf('ATS success rate')).toBeLessThan(activity);
+    expect(html.indexOf('Jobs discovered')).toBeGreaterThan(activity);
+    expect(html.indexOf('Average match')).toBeGreaterThan(activity);
+    expect(html.indexOf('Jobs over time')).toBeGreaterThan(details);
+    expect(html.indexOf('Source effectiveness')).toBeGreaterThan(details);
+    expect(html.indexOf('Salary distribution')).toBeGreaterThan(details);
+
+    expect(html).toContain('<h4>Interview rate</h4>');
+    expect(html).toContain('user-reported pipeline outcomes');
+    expect(html).toContain('confirmed or unconfirmed submission outcomes');
+    expect(html).toContain('applications with recorded attempts');
+    expect(html).toContain('Reports do not affect ATS success.');
+    expect(html).toContain('analytics-timeline" aria-label="Jobs over time daily counts"');
+    expect(html).toContain('analytics-timeline-bar-track" aria-hidden="true"');
+  });
+
   it('asks for a profile before showing metrics', () => {
     const html = renderToStaticMarkup(<AnalyticsDashboard status="ready"/>);
     expect(html).toContain('Select a profile to view its analytics.');
@@ -92,6 +124,9 @@ describe('AnalyticsDashboard', () => {
     expect(html).toContain('analytics-timeline-bar-fill');
     expect(html).toContain('table-scroll');
     expect(html).toContain('tabindex="0"');
+    expect(html).toContain('role="region" aria-label="Scrollable source table"');
+    expect(html).toContain('role="region" aria-label="Scrollable company source table"');
+    expect(html).toContain('role="region" aria-label="Scrollable salary table"');
     expect(html).toContain('Last 90 days');
     expect(html).toContain('Refresh');
     expect(html).not.toContain('<h1');
@@ -103,6 +138,12 @@ describe('AnalyticsDashboard', () => {
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(css).not.toMatch(/\brgba?\(|\bhsla?\(/);
     expect(css).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
+    expect(css).not.toMatch(/text-transform\s*:\s*uppercase/);
+    expect(css).not.toContain('letter-spacing: 0.06em');
+    expect(css).toContain('.analytics-group-heading {');
+    expect(css).toContain('@media (max-width: 780px)');
+    expect(css).toContain('.analytics-summary-items {');
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
   });
 });
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ApplicationRoutePreference, type ApplicationRoutePreferenceValue } from './application-route-preference';
 import {
   ProfileApplicationRules,
@@ -233,13 +233,46 @@ export type ProfileLedgerProps = {
   onProfileRestored: (profileId: string) => void;
 };
 
+function stickyHeaderHeight() {
+  if (typeof window === 'undefined' || typeof document === 'undefined'
+      || typeof window.getComputedStyle !== 'function') return 0;
+  const header = document.querySelector<HTMLElement>('.app-topbar');
+  if (!header) return 0;
+  const position = window.getComputedStyle(header).position;
+  return position === 'sticky' || position === 'fixed' ? header.getBoundingClientRect().height : 0;
+}
+
+function activeSectionForViewport(ids: string[], fallback: string) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return fallback;
+  const viewportHeight = typeof window.innerHeight === 'number' && window.innerHeight > 0
+    ? window.innerHeight
+    : 0;
+  const probe = stickyHeaderHeight() + Math.min(viewportHeight * 0.25, 120);
+  const positions = ids.flatMap(id => {
+    const element = document.getElementById(id);
+    if (!element) return [];
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return [];
+    return [{ id, top: rect.top }];
+  }).sort((left, right) => left.top - right.top);
+  if (!positions.length) return fallback;
+  const reached = positions.filter(position => position.top <= probe);
+  return reached.length ? reached[reached.length - 1].id : positions[0].id;
+}
+
 function jumpToSection(id: string) {
   const target = document.getElementById(id);
   if (!target) return;
   const reduced = typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  const headerHeight = stickyHeaderHeight();
+  if (headerHeight > 0 && typeof window.scrollTo === 'function') {
+    const top = target.getBoundingClientRect().top + window.scrollY - headerHeight - 16;
+    window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+  } else {
+    target.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  }
   if (target instanceof HTMLElement) {
     target.focus({ preventScroll: true });
   }
@@ -308,6 +341,67 @@ export function ProfileLedger({
       { id: 'profile-preferences', label: 'Preferences' },
       { id: 'profile-data', label: 'Data & backup' },
     ];
+  const sectionIds = navItems.map(item => item.id).join(' ');
+  const [activeSection, setActiveSection] = useState(navItems[0]?.id || 'profile-facts');
+  const pendingJumpRef = useRef<{ id: string; expiresAt: number } | null>(null);
+  const profileStateLabel = loadingSelected
+    ? 'Loading profile'
+    : isNewProfile
+      ? 'New profile'
+      : unsaved
+        ? 'Unsaved changes'
+        : 'Saved profile';
+  const profileStateVariant = isNewProfile || loadingSelected ? 'attribute' : unsaved ? 'stale' : 'current';
+  const profileStateIcon = isNewProfile || loadingSelected ? undefined : unsaved ? 'warning' : 'check';
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const ids = sectionIds.split(' ').filter(Boolean);
+    const fallback = ids[0] || 'profile-facts';
+    const sync = () => {
+      const pending = pendingJumpRef.current;
+      if (pending) {
+        const target = document.getElementById(pending.id);
+        const targetRect = target?.getBoundingClientRect();
+        const headerHeight = stickyHeaderHeight();
+        const scrollMargin = target && typeof window.getComputedStyle === 'function'
+          ? Number.parseFloat(window.getComputedStyle(target).scrollMarginTop || '0') || 0
+          : 0;
+        const expectedTop = headerHeight > 0 ? headerHeight + 16 : scrollMargin;
+        const arrived = !!targetRect && Math.abs(targetRect.top - expectedTop) <= 2;
+        if (!arrived && Date.now() < pending.expiresAt) return;
+        pendingJumpRef.current = null;
+      }
+      const next = activeSectionForViewport(ids, fallback);
+      setActiveSection(current => current === next ? current : next);
+    };
+    let timer: number | undefined;
+    const schedule = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        sync();
+      }, 120);
+    };
+    const finishScroll = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+      pendingJumpRef.current = null;
+      sync();
+    };
+    sync();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('scrollend', finishScroll);
+    window.addEventListener('resize', sync);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('scrollend', finishScroll);
+      window.removeEventListener('resize', sync);
+    };
+  }, [sectionIds]);
 
   const factsSection = (
     <div id="profile-facts" className="profile-anchor-wrap" data-first-run-anchor="review-extracted-facts" tabIndex={-1}>
@@ -356,7 +450,7 @@ export function ProfileLedger({
                     </div>
                     <Button
                       type="button"
-                      variant="quiet"
+                      variant="secondary"
                       size="small"
                       disabled={busy}
                       onClick={() => onRemoveFact(index)}
@@ -460,7 +554,7 @@ export function ProfileLedger({
                     </div>
                     <Button
                       type="button"
-                      variant="quiet"
+                      variant="secondary"
                       size="small"
                       disabled={busy}
                       onClick={() => onRemoveAnswer(index)}
@@ -584,6 +678,8 @@ export function ProfileLedger({
                   onChange={event => onEditorChange({ ...editor, email: event.target.value })}
                 />
               </Field>
+            </div>
+            <div className="profile-field-grid profile-field-grid-compact profile-field-grid-four profile-contact-names">
               {NAME_FIELDS.map(field => (
                 <Field key={field.key} id={`profile-contact-${field.key}`} label={field.label}>
                   <input
@@ -607,7 +703,7 @@ export function ProfileLedger({
 
           <div className="profile-field-group">
             <h3>Mailing address</h3>
-            <div className="profile-field-grid">
+            <div className="profile-field-grid profile-field-grid-compact profile-field-grid-three">
               {ADDRESS_FIELDS.map(field => (
                 <Field key={field.key} id={`profile-contact-${field.key}`} label={field.label}>
                   {/* Existing CLI and browser acceptance selectors require exact lowercase "city". */}
@@ -624,7 +720,7 @@ export function ProfileLedger({
 
           <div className="profile-field-group">
             <h3>Links</h3>
-            <div className="profile-field-grid">
+            <div className="profile-field-grid profile-field-grid-compact profile-field-grid-three">
               {LINK_FIELDS.map(field => (
                 <Field key={field.key} id={`profile-contact-${field.key}`} label={field.label}>
                   <input
@@ -689,7 +785,7 @@ export function ProfileLedger({
               disabled={busy || loadingSelected}
               onChange={next => onPreferenceChange('shifts', next)}
             />
-            <div className="profile-field-grid">
+            <div className="profile-field-grid profile-field-grid-compact profile-field-grid-four">
               <Field id="profile-travel" label="Travel preference">
                 <input
                   value={editor.preferences?.travel_preference || ''}
@@ -764,7 +860,7 @@ export function ProfileLedger({
               application answer or authorize submission. Blank, N/A or unsure wording such as “maybe”
               or “I think” counts as not declared. To withdraw a declaration, clear it and save.
             </p>
-            <div className="profile-field-grid">
+            <div className="profile-field-grid profile-field-grid-compact profile-field-grid-three">
               {LEGAL_DECLARATIONS.map(declaration => (
                 <Field key={declaration.key} id={declaration.id} label={declaration.label}>
                   <input
@@ -883,80 +979,101 @@ export function ProfileLedger({
 
   return (
     <div className="profile-ledger">
-      <form onSubmit={onSubmit}>
-        <PageHeader
-          headingLevel={2}
-          title={isNewProfile ? 'Create profile' : (editor.name || 'Profile')}
-          description={isNewProfile
-            ? 'Enter your name and email to start a local profile. You can add facts, answers, and resumes once saved.'
-            : 'Manage approved career facts, reusable answers, resumes, contact details, and workspace preferences.'}
-          action={(
-            <Button type="submit" variant="primary" disabled={busy || loadingSelected}>
-              Save profile
-            </Button>
-          )}
-        />
+      <div className="profile-management-layout">
+        <aside className="profile-management-rail" aria-label="Profile management">
+          <div className="profile-management-rail-inner">
+            <PageHeader
+              headingLevel={2}
+              title={isNewProfile ? 'Create profile' : (editor.name || 'Profile')}
+              description={isNewProfile
+                ? 'Enter your name and email to start a local profile. You can add facts, answers, and resumes once saved.'
+                : 'Manage approved career facts, reusable answers, resumes, contact details, and workspace preferences.'}
+              action={(
+                <Button type="submit" form="profile-editor-form" variant="primary" disabled={busy || loadingSelected}>
+                  Save profile
+                </Button>
+              )}
+            />
 
-        <dl className="profile-scope-strip" aria-label="Profile summary">
-          <div>
-            <dt>Active profile</dt>
-            <dd>{isNewProfile ? 'New unsaved profile' : (editor.name || 'Selected profile')}</dd>
-          </div>
-          <div>
-            <dt>Approved facts</dt>
-            <dd className="num">{approvedFactsCount}</dd>
-          </div>
-          <div>
-            <dt>Pending facts</dt>
-            <dd className="num">{pendingFactsCount}</dd>
-          </div>
-          <div>
-            <dt>Approved answers</dt>
-            <dd className="num">{approvedAnswersCount}</dd>
-          </div>
-          <div>
-            <dt>Resumes</dt>
-            <dd className="num">{resumeList.length}</dd>
-          </div>
-        </dl>
+            <div className="profile-status-row">
+              <StatusChip variant={profileStateVariant} icon={profileStateIcon}>
+                {profileStateLabel}
+              </StatusChip>
+            </div>
 
-        <nav className="profile-section-nav" aria-label="Profile sections">
-          {navItems.map(item => (
-            <button key={item.id} type="button" onClick={() => jumpToSection(item.id)}>
-              {item.label}
-            </button>
-          ))}
-        </nav>
+            <dl className="profile-scope-strip" aria-label="Profile summary">
+              <div className="profile-scope-active">
+                <dt>Active profile</dt>
+                <dd>{isNewProfile ? 'New unsaved profile' : (editor.name || 'Selected profile')}</dd>
+              </div>
+              <div>
+                <dt>Approved facts</dt>
+                <dd className="num">{approvedFactsCount}</dd>
+              </div>
+              <div>
+                <dt>Pending facts</dt>
+                <dd className="num">{pendingFactsCount}</dd>
+              </div>
+              <div>
+                <dt>Approved answers</dt>
+                <dd className="num">{approvedAnswersCount}</dd>
+              </div>
+              <div>
+                <dt>Resumes</dt>
+                <dd className="num">{resumeList.length}</dd>
+              </div>
+            </dl>
 
-        {loadingSelected && (
-          <div className="profile-loading-banner">
-            <p role="status">Loading the selected profile before edits can be made.</p>
-            <SkeletonRows count={4} />
+            <nav className="profile-section-nav" aria-label="Profile sections">
+              {navItems.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={activeSection === item.id ? 'location' : undefined}
+                  onClick={() => {
+                    pendingJumpRef.current = { id: item.id, expiresAt: Date.now() + 1600 };
+                    setActiveSection(item.id);
+                    jumpToSection(item.id);
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
           </div>
-        )}
+        </aside>
 
-        <fieldset className="profile-editor-gate" disabled={loadingSelected}>
-          {isNewProfile ? (
-            <>
-              {contactSection}
-              {factsSection}
-              {answersSection}
-              {resumesSection}
-              {preferencesSection}
-            </>
-          ) : (
-            <>
-              {factsSection}
-              {answersSection}
-              {resumesSection}
-              {contactSection}
-              {preferencesSection}
-            </>
-          )}
-        </fieldset>
-      </form>
+        <div className="profile-management-main">
+          <form id="profile-editor-form" className="profile-editor-form" aria-label="Profile editor" onSubmit={onSubmit}>
+            {loadingSelected && (
+              <div className="profile-loading-banner">
+                <p role="status">Loading the selected profile before edits can be made.</p>
+                <SkeletonRows count={4} />
+              </div>
+            )}
 
-      <div id="profile-data" className="profile-anchor-wrap" tabIndex={-1}>
+            <fieldset className="profile-editor-gate" disabled={loadingSelected}>
+              {isNewProfile ? (
+                <>
+                  {contactSection}
+                  {factsSection}
+                  {answersSection}
+                  {resumesSection}
+                  {preferencesSection}
+                </>
+              ) : (
+                <>
+                  {factsSection}
+                  {answersSection}
+                  {resumesSection}
+                  {contactSection}
+                  {preferencesSection}
+                </>
+              )}
+            </fieldset>
+          </form>
+
+          <div id="profile-data" className="profile-anchor-wrap" tabIndex={-1}>
         <LedgerSection
           title="Data, backup, and integrations"
           description={unsaved
@@ -1048,6 +1165,8 @@ export function ProfileLedger({
             )}
           </div>
         </LedgerSection>
+          </div>
+        </div>
       </div>
     </div>
   );

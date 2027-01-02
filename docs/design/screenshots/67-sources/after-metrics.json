@@ -1,0 +1,580 @@
+{
+  "external_requests": [],
+  "page_errors": [],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+  ],
+  "metrics": {
+    "desktop": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": false,
+      "scrollHeight": 8091,
+      "positions": {
+        "addSourceButton": {
+          "top": 259,
+          "visible": true
+        },
+        "addSourceForm": {
+          "top": 595,
+          "visible": true
+        },
+        "healthDashboard": {
+          "top": 935,
+          "visible": true
+        },
+        "candidateQueue": {
+          "top": 1696,
+          "visible": true
+        },
+        "candidateFilters": {
+          "top": 1675,
+          "visible": true
+        },
+        "companySources": {
+          "top": 2056,
+          "visible": true
+        },
+        "firstCompanyCard": {
+          "top": 2368,
+          "visible": true
+        }
+      },
+      "disclosures": [
+        {
+          "summary": "Request limits and schedule jitter",
+          "className": "sources-inline-details sources-advanced-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Cadence and capabilities",
+          "className": "sources-inline-details",
+          "open": false
+        },
+        {
+          "summary": "Source health tables and measured evidence4 listed",
+          "className": "sources-disclosure sources-health-details",
+          "open": false
+        },
+        {
+          "summary": "How health metrics are measured",
+          "className": "sources-inline-details sources-health-methodology",
+          "open": false
+        },
+        {
+          "summary": "Filter source candidatesShowing 3 of 3",
+          "className": "sources-disclosure source-candidate-filters-disclosure",
+          "open": false
+        },
+        {
+          "summary": "bravo-employer.examplebravo-employer.exampleNeeds reviewDisabled",
+          "className": "source-candidate-disclosure",
+          "open": false
+        },
+        {
+          "summary": "charlie-employer.examplecharlie-employer.exampleNeeds reviewDisabled",
+          "className": "source-candidate-disclosure",
+          "open": false
+        },
+        {
+          "summary": "synthetic-board.examplesynthetic-board.exampleBlockedDisabled",
+          "className": "source-candidate-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Review history (1)",
+          "className": "sources-inline-details",
+          "open": false
+        },
+        {
+          "summary": "Source details and fields",
+          "className": "company-disclosure company-source-facts-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Monitoring and automatic collection",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Capabilities, link observations, and quality",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Quality limitations",
+          "className": "source-quality-limitations",
+          "open": false
+        },
+        {
+          "summary": "Company intelligence workspace",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Company context and generated proposals",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Recent discovery and company notes",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "View Evidence",
+          "className": "company-source-evidence",
+          "open": false
+        },
+        {
+          "summary": "Source details and fields",
+          "className": "company-disclosure company-source-facts-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Monitoring and automatic collection",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Capabilities, link observations, and quality",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Quality limitations",
+          "className": "source-quality-limitations",
+          "open": false
+        },
+        {
+          "summary": "Company intelligence workspace",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Company context and generated proposals",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Recent discovery and company notes",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "View Evidence",
+          "className": "company-source-evidence",
+          "open": false
+        },
+        {
+          "summary": "Source details and fields",
+          "className": "company-disclosure company-source-facts-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Monitoring and automatic collection",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Capabilities, link observations, and quality",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Quality limitations",
+          "className": "source-quality-limitations",
+          "open": false
+        },
+        {
+          "summary": "Company intelligence workspace",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Company context and generated proposals",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Recent discovery and company notes",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "View Evidence",
+          "className": "company-source-evidence",
+          "open": false
+        },
+        {
+          "summary": "Company advisor report and date filters",
+          "className": "company-disclosure company-advisor-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Evidence basis details",
+          "className": "company-disclosure company-advisor-basis",
+          "open": false
+        },
+        {
+          "summary": "Show relationship graph12 nodes \u00b7 9 links",
+          "className": "sources-disclosure source-relationship-graph",
+          "open": false
+        },
+        {
+          "summary": "Start with an example",
+          "className": "saved-search-disclosure",
+          "open": true
+        },
+        {
+          "summary": "Optional technology preferences",
+          "className": "saved-search-disclosure",
+          "open": true
+        },
+        {
+          "summary": "Campaign configuration and limits",
+          "className": "saved-search-disclosure",
+          "open": true
+        }
+      ],
+      "safetyCallout": "Reviewed public feeds can be monitored below. Automatic checks require an enabled search profile covering all sources. Other source types and actions marked unavailable remain unsupported. External application submission remains OFF.",
+      "statusChips": [
+        "Active",
+        "Pinned",
+        "Disabled",
+        "Review required"
+      ],
+      "addSourceLabel": "Add source",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    "desktop_filter_opened": true,
+    "mobile": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": false,
+      "scrollHeight": 11831,
+      "positions": {
+        "addSourceButton": {
+          "top": 459,
+          "visible": true
+        },
+        "addSourceForm": {
+          "top": 850,
+          "visible": true
+        },
+        "healthDashboard": {
+          "top": 1462,
+          "visible": true
+        },
+        "candidateQueue": {
+          "top": 2549,
+          "visible": true
+        },
+        "candidateFilters": {
+          "top": 2528,
+          "visible": true
+        },
+        "companySources": {
+          "top": 3081,
+          "visible": true
+        },
+        "firstCompanyCard": {
+          "top": 3585,
+          "visible": true
+        }
+      },
+      "disclosures": [
+        {
+          "summary": "Request limits and schedule jitter",
+          "className": "sources-inline-details sources-advanced-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Cadence and capabilities",
+          "className": "sources-inline-details",
+          "open": false
+        },
+        {
+          "summary": "Source health tables and measured evidence4 listed",
+          "className": "sources-disclosure sources-health-details",
+          "open": false
+        },
+        {
+          "summary": "How health metrics are measured",
+          "className": "sources-inline-details sources-health-methodology",
+          "open": false
+        },
+        {
+          "summary": "Filter source candidatesShowing 3 of 3",
+          "className": "sources-disclosure source-candidate-filters-disclosure",
+          "open": false
+        },
+        {
+          "summary": "bravo-employer.examplebravo-employer.exampleNeeds reviewDisabled",
+          "className": "source-candidate-disclosure",
+          "open": false
+        },
+        {
+          "summary": "charlie-employer.examplecharlie-employer.exampleNeeds reviewDisabled",
+          "className": "source-candidate-disclosure",
+          "open": false
+        },
+        {
+          "summary": "synthetic-board.examplesynthetic-board.exampleBlockedDisabled",
+          "className": "source-candidate-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Review history (1)",
+          "className": "sources-inline-details",
+          "open": false
+        },
+        {
+          "summary": "Source details and fields",
+          "className": "company-disclosure company-source-facts-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Monitoring and automatic collection",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Capabilities, link observations, and quality",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Quality limitations",
+          "className": "source-quality-limitations",
+          "open": false
+        },
+        {
+          "summary": "Company intelligence workspace",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Company context and generated proposals",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Recent discovery and company notes",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "View Evidence",
+          "className": "company-source-evidence",
+          "open": false
+        },
+        {
+          "summary": "Source details and fields",
+          "className": "company-disclosure company-source-facts-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Monitoring and automatic collection",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Capabilities, link observations, and quality",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Quality limitations",
+          "className": "source-quality-limitations",
+          "open": false
+        },
+        {
+          "summary": "Company intelligence workspace",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Company context and generated proposals",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Recent discovery and company notes",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "View Evidence",
+          "className": "company-source-evidence",
+          "open": false
+        },
+        {
+          "summary": "Source details and fields",
+          "className": "company-disclosure company-source-facts-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Monitoring and automatic collection",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Capabilities, link observations, and quality",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Quality limitations",
+          "className": "source-quality-limitations",
+          "open": false
+        },
+        {
+          "summary": "Company intelligence workspace",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Company context and generated proposals",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Recent discovery and company notes",
+          "className": "company-disclosure",
+          "open": false
+        },
+        {
+          "summary": "View Evidence",
+          "className": "company-source-evidence",
+          "open": false
+        },
+        {
+          "summary": "Company advisor report and date filters",
+          "className": "company-disclosure company-advisor-disclosure",
+          "open": false
+        },
+        {
+          "summary": "Evidence basis details",
+          "className": "company-disclosure company-advisor-basis",
+          "open": false
+        },
+        {
+          "summary": "Show relationship graph12 nodes \u00b7 9 links",
+          "className": "sources-disclosure source-relationship-graph",
+          "open": false
+        },
+        {
+          "summary": "Start with an example",
+          "className": "saved-search-disclosure",
+          "open": true
+        },
+        {
+          "summary": "Optional technology preferences",
+          "className": "saved-search-disclosure",
+          "open": true
+        },
+        {
+          "summary": "Campaign configuration and limits",
+          "className": "saved-search-disclosure",
+          "open": true
+        }
+      ],
+      "safetyCallout": "Reviewed public feeds can be monitored below. Automatic checks require an enabled search profile covering all sources. Other source types and actions marked unavailable remain unsupported. External application submission remains OFF.",
+      "statusChips": [
+        "Active",
+        "Pinned",
+        "Disabled",
+        "Review required"
+      ],
+      "addSourceLabel": "Add source",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    "overflow_320": true,
+    "overflow_320_offenders": [
+      {
+        "tag": "DIV",
+        "className": "persistent-safety",
+        "left": 165,
+        "right": 338
+      },
+      {
+        "tag": "SPAN",
+        "className": "",
+        "left": 199,
+        "right": 328
+      },
+      {
+        "tag": "STRONG",
+        "className": "",
+        "left": 199,
+        "right": 328
+      },
+      {
+        "tag": "SMALL",
+        "className": "",
+        "left": 199,
+        "right": 328
+      },
+      {
+        "tag": "TABLE",
+        "className": "",
+        "left": 30,
+        "right": 1314
+      },
+      {
+        "tag": "THEAD",
+        "className": "",
+        "left": 30,
+        "right": 1314
+      },
+      {
+        "tag": "TR",
+        "className": "",
+        "left": 30,
+        "right": 1314
+      },
+      {
+        "tag": "TH",
+        "className": "",
+        "left": 269,
+        "right": 413
+      },
+      {
+        "tag": "TH",
+        "className": "",
+        "left": 413,
+        "right": 520
+      },
+      {
+        "tag": "TH",
+        "className": "",
+        "left": 520,
+        "right": 627
+      },
+      {
+        "tag": "TH",
+        "className": "",
+        "left": 627,
+        "right": 705
+      },
+      {
+        "tag": "TH",
+        "className": "",
+        "left": 705,
+        "right": 812
+      }
+    ]
+  }
+}

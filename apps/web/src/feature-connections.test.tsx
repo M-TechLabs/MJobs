@@ -254,4 +254,23 @@ describe('mounted retention disclosure', () => {
     expect(container.textContent).not.toContain('Allowed by saved settings');
     expect(container.textContent).not.toContain('PRIVATE_SECRET_CANARY');
   });
+
+  it('keeps retention settings collapsed behind a native disclosure while preserving the region and controls', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(savedPolicy(1, false));
+    const request = vi.fn<(path:string)=>Promise<unknown>>().mockResolvedValueOnce(savedPreview(1, false));
+    await act(async () => root.render(<RetentionActivity request={request} policyFetcher={fetcher} />));
+    await act(async () => { await Promise.resolve(); });
+    const region = getByRole(container, 'region', {name:'Retention settings'});
+    const details = region.querySelector<HTMLDetailsElement>('details.activity-settings-disclosure');
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    const summary = details!.querySelector('summary')!;
+    expect(summary.textContent).toBe('Retention settings and cleanup consent');
+    expect(getByRole(region, 'checkbox', {name:'Enable scheduled cleanup'})).toBeTruthy();
+    expect(getByRole(region, 'button', {name:'Save retention settings'})).toBeTruthy();
+    expect(getByRole(region, 'button', {name:'Show data-flow policy'})).toBeTruthy();
+    await act(async () => { fireEvent.click(summary); });
+    expect(details!.open).toBe(true);
+    expect(getByRole(region, 'group', {name:'Data storage, external transfers, and secret handling'})).toBeTruthy();
+  });
 });

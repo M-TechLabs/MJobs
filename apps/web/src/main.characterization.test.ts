@@ -53,8 +53,11 @@ describe('web entrypoint characterization', () => {
   });
 
   it('keeps tab changes as the navigation cancellation seam', () => {
-    expect(mainSource).toMatch(
-      /function setTab\(next:Tab\) \{\s*\+\+navigationSequence\.current;\s*\+\+appSequence\.current;\s*setApplicationLoading\(null\);\s*applicationRestoreProfile\.current=profileRef\.current;\s*setTabState\(next\);[\s\S]*?\n  \}/,
+    const setTab = mainSource.match(/^  function setTab\(next:Tab, fromSetup=false\) \{([\s\S]*?)^  \}/m)?.[1] ?? '';
+    // Setup and Sources may adjust presentation, but every path must cancel before committing the tab.
+    expect(setTab.split('++navigationSequence.current', 1)[0]).not.toMatch(/\b(?:return|throw|setTabState)\b/);
+    expect(setTab).toMatch(
+      /^    \+\+navigationSequence\.current;\s*\+\+appSequence\.current;\s*setApplicationLoading\(null\);\s*applicationRestoreProfile\.current=profileRef\.current;\s*setTabState\(next\);/m,
     );
   });
 

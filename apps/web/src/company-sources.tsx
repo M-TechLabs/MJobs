@@ -345,13 +345,27 @@ export function CompanySources({
   const [openWorkspaces, setOpenWorkspaces] = useState<Record<string, boolean>>({});
   const controlsDisabled = busy || loading;
   const enrolledCount = typeof totalCount === 'number' ? totalCount : rows.length;
+  const sourceStatusCounts = rows.reduce((counts, row) => {
+    const chip = sourceStatusChip(row);
+    if (chip.variant === 'degraded') counts.attention += 1;
+    else if (chip.variant === 'stale') counts.review += 1;
+    return counts;
+  }, { attention: 0, review: 0 });
   return <section className="company-sources" aria-labelledby="company-sources-heading">
     <header className="company-sources-header">
       <div>
         <h2 id="company-sources-heading">Companies / Sources</h2>
         <p>Inspect learned employer sources and control your saved source preferences.</p>
       </div>
-      <StatusChip variant="attribute">{enrolledCount} enrolled</StatusChip>
+      <div className="company-sources-header-status">
+        {sourceStatusCounts.attention > 0 && <StatusChip variant="degraded" icon="warning">
+          {sourceStatusCounts.attention} need attention
+        </StatusChip>}
+        {sourceStatusCounts.review > 0 && <StatusChip variant="stale" icon="clock">
+          {sourceStatusCounts.review} need review
+        </StatusChip>}
+        <StatusChip variant="attribute">{enrolledCount} enrolled</StatusChip>
+      </div>
     </header>
     <p className="company-sources-scope-note">
       Jobs Found counts distinct jobs with postings linked to this exact source.
@@ -362,11 +376,6 @@ export function CompanySources({
       Reviewed public feeds can be monitored below. Automatic checks require an enabled search profile covering all sources.
       Other source types and actions marked unavailable remain unsupported. External application submission remains OFF.
     </SafetyCallout>
-    {profileSelected && selectedProfileId && <CompanyAdvisorReport
-      key={`${selectedProfileId}:advisor-report`}
-      profileId={selectedProfileId}
-      busy={controlsDisabled}
-    />}
     <LedgerSection
       title="Enrolled company sources"
       description="Rule-based monitoring preferences and provenance records for learned employer sources."
@@ -434,24 +443,37 @@ export function CompanySources({
                   onClick={() => void onSet(row, 'watch', !watched)}>{watched ? 'Unwatch' : 'Watch'}</Button>
               </div>
             </div>
-            <dl className="company-source-facts">
-              <div><dt>Company</dt><dd>{row.company_name}</dd></div>
-              <div><dt>Domain</dt><dd>{row.official_domain || 'Not verified'}</dd></div>
-              <div><dt>Career Site</dt><dd>{careerLink
-                ? <a href={careerLink} target="_blank" rel="noreferrer">{row.career_url}</a> : 'Unavailable'}</dd></div>
-              <div><dt>ATS</dt><dd>{row.provider} / {row.tenant}</dd></div>
-              <div><dt>Source Type</dt><dd>{row.collection_strategy} &#183; {row.origin}</dd></div>
-              <div><dt>Confidence</dt><dd className="num">{confidence}</dd></div>
-              <div><dt>Source Priority</dt><dd>{row.priority}</dd></div>
-              <div><dt>Status</dt><dd>{row.status}{!row.enabled && row.status !== 'DISABLED' ? ' \u00b7 DISABLED' : ''}</dd></div>
+            <dl className="company-source-summary" aria-label={`Source summary for ${row.company_name}`}>
               <div><dt>Jobs Found</dt><dd className="num">{row.jobs_found}</dd></div>
               <div><dt>Relevant Jobs</dt><dd className="num">{profileSelected ? row.relevant_jobs : 0}</dd></div>
               <div><dt>Applications</dt><dd className="num">{row.applications}</dd></div>
-              <div><dt>User Preference</dt><dd>{preference}</dd></div>
               <div><dt>Last Checked</dt><dd className="num">{timestamp(row.last_checked)}</dd></div>
               <div><dt>Next Check</dt><dd className="num">{row.next_check ? timestamp(row.next_check)
                 : row.collector?.status === 'ACTIVE' ? 'Scheduled by saved searches' : 'Not scheduled'}</dd></div>
             </dl>
+            <details className="company-disclosure company-source-facts-disclosure">
+              <summary>Source details and fields</summary>
+              <div className="company-disclosure-body">
+                <dl className="company-source-facts">
+                  <div><dt>Company</dt><dd>{row.company_name}</dd></div>
+                  <div><dt>Domain</dt><dd>{row.official_domain || 'Not verified'}</dd></div>
+                  <div><dt>Career Site</dt><dd>{careerLink
+                    ? <a href={careerLink} target="_blank" rel="noreferrer">{row.career_url}</a> : 'Unavailable'}</dd></div>
+                  <div><dt>ATS</dt><dd>{row.provider} / {row.tenant}</dd></div>
+                  <div><dt>Source Type</dt><dd>{row.collection_strategy} &#183; {row.origin}</dd></div>
+                  <div><dt>Confidence</dt><dd className="num">{confidence}</dd></div>
+                  <div><dt>Source Priority</dt><dd>{row.priority}</dd></div>
+                  <div><dt>Status</dt><dd>{row.status}{!row.enabled && row.status !== 'DISABLED' ? ' \u00b7 DISABLED' : ''}</dd></div>
+                  <div><dt>Jobs Found</dt><dd className="num">{row.jobs_found}</dd></div>
+                  <div><dt>Relevant Jobs</dt><dd className="num">{profileSelected ? row.relevant_jobs : 0}</dd></div>
+                  <div><dt>Applications</dt><dd className="num">{row.applications}</dd></div>
+                  <div><dt>User Preference</dt><dd>{preference}</dd></div>
+                  <div><dt>Last Checked</dt><dd className="num">{timestamp(row.last_checked)}</dd></div>
+                  <div><dt>Next Check</dt><dd className="num">{row.next_check ? timestamp(row.next_check)
+                    : row.collector?.status === 'ACTIVE' ? 'Scheduled by saved searches' : 'Not scheduled'}</dd></div>
+                </dl>
+              </div>
+            </details>
             {!row.discovered_automatically && <p className="company-source-manual-note">Manually added sources remain watched. Disable the source to turn off its saved enabled preference.</p>}
             <div className="company-disclosure-group">
               {(row.collector || (onMonitor && onRun)) && (
@@ -604,5 +626,15 @@ export function CompanySources({
         </div>
       )}
     </LedgerSection>
+    {profileSelected && selectedProfileId && <details className="company-disclosure company-advisor-disclosure">
+      <summary>Company advisor report and date filters</summary>
+      <div className="company-disclosure-body">
+        <CompanyAdvisorReport
+          key={`${selectedProfileId}:advisor-report`}
+          profileId={selectedProfileId}
+          busy={controlsDisabled}
+        />
+      </div>
+    </details>}
   </section>;
 }

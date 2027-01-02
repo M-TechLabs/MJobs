@@ -233,4 +233,63 @@ describe('skill gap heatmap', () => {
     expect(css).toContain('var(--color-primary)');
     expect(css).toContain('var(--color-border)');
   });
+
+  it('keeps deterministic evidence first and presents the optional AI learning plan as a secondary suggestion', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap
+      status="ready"
+      data={sample}
+      learningPlanStatus="READY"
+      learningPlan={{
+        themes: [{ stage: 'FOUNDATIONS', label: 'Foundations', skill_ids: ['python'] }],
+      }}
+      onGenerateLearningPlan={() => {}}
+    />);
+
+    expect(html.indexOf('Skills without approved profile evidence'))
+      .toBeLessThan(html.indexOf('aria-label="AI learning plan"'));
+    expect(html.indexOf('learning-footer-note'))
+      .toBeLessThan(html.indexOf('aria-label="AI learning plan"'));
+    expect(html).toContain('<section class="learning-plan-region" aria-label="AI learning plan">');
+    expect(html).toContain('<h3>Optional learning plan</h3>');
+    expect(html).toContain('Suggested improvement');
+    expect(html).toContain('This is not a capability judgment.');
+    expect(html).toContain('class="ui-button ui-button-secondary');
+    expect(html).toContain('Works without AI');
+    expect(html).toContain('Foundations learning skills');
+  });
+
+  it('keeps aggregate job counts in compact closed disclosures and separates reported history', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap status="ready" data={sample} />);
+
+    expect(html).toContain('<details class="learning-counts-details"><summary aria-label="View all job counts for Python">View all job counts</summary>');
+    expect(html).not.toContain('<details class="learning-counts-details" open');
+    expect(html).not.toContain('<details class="learning-counts-details" open="">');
+    expect(html).toContain('aria-label="Python scored-job evidence counts"');
+    expect(html).toContain('<h4>Scored-job evidence</h4>');
+    expect(html).toContain('aria-label="Python reported history counts"');
+    expect(html).toContain('<h4>Your reported history</h4>');
+    expect(html).toContain('<span class="learning-activity-label">Your reported history:</span>');
+    expect(html).toContain('Based on statuses you reported; not employer-verified.');
+    expect(html).toContain('Required mentions without approved evidence');
+    expect(html).toContain('Approved profile evidence found');
+    expect(html).toContain('Posting skill data unavailable');
+    expect(html).toContain('Applications (reported by you)');
+    expect(html).toContain('Interviews (reported by you)');
+    expect(html).toContain('This activity is based on statuses you reported; it does not verify employer receipt or interview attendance.');
+    expect(html).toContain('<details class="learning-evidence-details"><summary aria-label="View 1 job behind this skill for Python">View 1 job behind this skill</summary>');
+  });
+
+  it('keeps disclosure summaries focus-visible, touch-sized, and reduced-motion safe', () => {
+    const css = readFileSync(new URL('./learning-screen.css', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+
+    expect(css).toContain('.learning-guide summary:focus-visible');
+    expect(css).toContain('.learning-counts-details summary:focus-visible');
+    expect(css).toContain('.learning-evidence-details summary:focus-visible');
+    expect(css).toContain('outline: 3px solid var(--color-focus)');
+    expect(css).toContain('min-height: var(--height-control-touch)');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(css).toContain('transition: none !important');
+    expect(css).toContain('animation: none !important');
+  });
 });

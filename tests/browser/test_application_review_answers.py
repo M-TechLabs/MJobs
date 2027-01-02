@@ -641,8 +641,8 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     pipeline = page.get_by_role("region", name="Application pipeline")
                     pipeline.get_by_role("button", name=job["title"], exact=False).click()
                     expect(page.get_by_role(
-                        "status", name="Application state", exact=True)).to_have_text(
-                            "DRY_RUN_COMPLETE")
+                        "status", name="Application state", exact=True)).to_have_attribute(
+                            "data-application-state", "DRY_RUN_COMPLETE")
                     history_panel = page.get_by_role(
                         "region", name="Durable attempt history", exact=True)
                     with page.expect_response(lambda response:

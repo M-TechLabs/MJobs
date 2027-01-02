@@ -22,6 +22,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.tracking.applications import PIPELINE_STATUSES, set_application_pipeline_status
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +92,7 @@ class ApplicationPipelineSearchFilterBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
+                    open_job_filters(page)
 
                     status_filter = page.get_by_label(
                         re.compile(r"application pipeline status.*reported by you", re.IGNORECASE))
@@ -111,12 +113,14 @@ class ApplicationPipelineSearchFilterBrowserTests(unittest.TestCase):
                     expect(page.locator(".job-card").filter(has_text="Python Developer")).to_be_visible()
                     expect(page.locator(".job-card").filter(has_text="Data Engineer")).to_have_count(0)
 
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Applied roles")
                     page.get_by_role("button", name="Save current filters", exact=True).click()
                     saved = filters.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="Applied roles")).to_have_count(1)
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
                     saved = filters.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="Applied roles")).to_have_count(1)
                     with page.expect_response(lambda response:

@@ -159,6 +159,9 @@ class CompanyAdvisorReportConnectedTests(unittest.TestCase):
                         expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
                         page.get_by_role("button", name="Sources", exact=True).click()
 
+                        page.get_by_text(
+                            "Company advisor report and date filters", exact=True
+                        ).click()
                         report = page.get_by_role(
                             "region", name="Company advisor report", exact=True)
                         expect(report).to_be_visible()

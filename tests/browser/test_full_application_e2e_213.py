@@ -125,7 +125,8 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.run_worker(blocked_operation, expected_status="BLOCKED",
                         expected_receipt_state="BLOCKED")
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("REVIEW_REQUIRED")
+            "status", name="Application state", exact=True)).to_have_attribute(
+                "data-application-state", "REVIEW_REQUIRED")
         blocked_app = self.client_application()
         self.assertEqual(blocked_app["question_preflight"]["result"], "UNKNOWN")
         self.assertEqual(self.client_receipt(blocked_request)["state"], "BLOCKED")
@@ -227,7 +228,8 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             self.fail(f"{error}; persisted_state={failed_app['state']}; "
                       f"attempt_phases={phase_summary}")
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            "status", name="Application state", exact=True)).to_have_attribute(
+                "data-application-state", "CONFIRMED")
         final_app = self.client_application()
         self.assertEqual(final_app["state"], "CONFIRMED")
         self.assertEqual(final_app["confirmation"]["submission_count"], 1)
@@ -257,7 +259,8 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
 
         self.open_application()
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            "status", name="Application state", exact=True)).to_have_attribute(
+                "data-application-state", "CONFIRMED")
         tracking = self.page.get_by_role("region", name="Application tracking", exact=True)
         tracking.get_by_label("Manual application status", exact=True).select_option("APPLIED")
         with self.page.expect_response(
@@ -293,7 +296,8 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
 
         self.open_application()
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            "status", name="Application state", exact=True)).to_have_attribute(
+                "data-application-state", "CONFIRMED")
         expect(tracking.get_by_label(
             "Manual application status", exact=True)).to_have_value("APPLIED")
         listed = self._api_json("/applications?profile_id=fixture")

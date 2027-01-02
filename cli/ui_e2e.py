@@ -89,11 +89,55 @@ _APPLICATION_PROVIDER_LABELS = {
     "lever": "Lever",
     "mock-ats": "Fictional mock ATS",
 }
+_APPLICATION_STATE_LABELS = {
+    "PREPARED": "Prepared",
+    "DRY_RUN_COMPLETE": "Dry run complete",
+    "READY_TO_SUBMIT": "Ready to review",
+    "SUBMITTED": "Submitted",
+    "EXTERNALLY_APPLIED": "Externally applied",
+    "CONFIRMED": "Confirmed",
+    "AUTH_REQUIRED": "Needs sign-in",
+    "USER_INTERVENTION_REQUIRED": "Needs action",
+    "REVIEW_REQUIRED": "Needs review",
+    "BLOCKED": "Blocked",
+    "FAILED": "Failed",
+    "ERROR": "Failed",
+    "DEAD_LETTERED": "Failed",
+    "CANCELLED": "Cancelled",
+    "QUEUED": "Queued",
+    "RUNNING": "In progress",
+    "PREPARING": "In progress",
+    "IN_PROGRESS": "In progress",
+    "PENDING": "In progress",
+}
 
 
 def application_provider_label(provider):
     """Return only a reviewed UI label for known canonical provider IDs."""
     return _APPLICATION_PROVIDER_LABELS.get(provider) if isinstance(provider, str) else None
+
+
+def application_state_label(state):
+    """Mirror the frontend catalog label for visible application state text."""
+    return _APPLICATION_STATE_LABELS.get(state, "Unknown state")
+
+
+def application_state_status(page, expected_state, *, timeout=None):
+    label = application_state_label(expected_state)
+    status = page.get_by_role("status", name="Application state", exact=True)
+    if timeout is None:
+        expect(status).to_have_attribute("data-application-state", expected_state)
+        expect(status).to_have_text(label)
+    else:
+        expect(status).to_have_attribute("data-application-state", expected_state, timeout=timeout)
+        expect(status).to_have_text(label, timeout=timeout)
+    return status
+
+
+def application_state_matches(page, expected_state):
+    status = page.get_by_role("status", name="Application state", exact=True)
+    return (status.get_attribute("data-application-state") == expected_state
+            and status.inner_text().strip() == application_state_label(expected_state))
 
 
 def assert_mock_run_request_lineage(operation, scoped_readback, *,
@@ -551,6 +595,16 @@ def application_profile_version_matches(profile, application):
             and isinstance(profile.get("version"), str)
             and bool(profile["version"])
             and profile.get("version") == application.get("profile_version"))
+
+
+def _open_desktop_job_filters(page):
+    """Reveal the desktop filter fields before the fixture journey resets them."""
+    trigger = page.locator(".jobs-filters-trigger")
+    expect(trigger).to_be_visible()
+    if trigger.get_attribute("aria-expanded") != "true":
+        trigger.click()
+    expect(trigger).to_have_attribute("aria-expanded", "true")
+    expect(page.get_by_role("region", name="Additional job filters", exact=True)).to_be_visible()
 
 
 def reload_saved_job_readback(page, reselect_job, request, profile_id, job_id):
@@ -1642,6 +1696,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             navigation("Jobs")
             page.get_by_label("Search jobs").fill("data")
             if onboarding:
+                _open_desktop_job_filters(page)
                 page.get_by_label("Job title", exact=True).fill("")
                 page.get_by_label("Work location", exact=True).select_option("")
             card = page.get_by_role("button", name="Example Systems Inc. Data Engineer", exact=True)
@@ -2621,6 +2676,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 a_job_detail=request('/jobs/'+a_job['id']+'?profile_id='+profile_id)
                 navigation('Jobs')
                 page.get_by_label('Search jobs').fill('python')
+                _open_desktop_job_filters(page)
                 page.get_by_label('Job title',exact=True).fill('')
                 page.get_by_label('Work location',exact=True).select_option('')
                 a_card=page.get_by_role('button',name='Example Systems Inc. Python Developer',exact=True)
@@ -2696,8 +2752,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     page.get_by_role("button", name="Run dry-run", exact=True).click()
                 paused_lineage, paused_operation = operation_lineage(
                     paused_attempt.value, 44, operation_kind="APPLY_MOCK")
-                expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text(
-                    "REVIEW_REQUIRED", timeout=30000)
+                application_state_status(page, "REVIEW_REQUIRED", timeout=30000)
                 preflight = page.get_by_role("region", name="ATS question preflight", exact=True)
                 previous_profile = request("/profiles/" + profile_id)
                 paused_application = request(
@@ -2739,14 +2794,12 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     44, "The uncertain required answer paused the local attempt before any submit step.",
                     {
                         "uncertain_question_paused": _paired_evidence(
-                            page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "REVIEW_REQUIRED",
+                            application_state_matches(page, "REVIEW_REQUIRED"),
                             paused_application["question_preflight"]["is_current"] is True
                             and paused_receipt["error_code"] == "REVIEW_REQUIRED"),
                         "submit_not_attempted": _paired_evidence(
                             page.get_by_role("heading", name="Application details", exact=True).is_visible()
-                            and page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "REVIEW_REQUIRED"
+                            and application_state_matches(page, "REVIEW_REQUIRED")
                             and submit_control_gated,
                             "SUBMIT" not in paused_application.get("trace", [])
                             and paused_receipt["state"] == "BLOCKED"
@@ -2976,8 +3029,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 )
             else:
                 page.get_by_role("button", name="Run dry-run", exact=True).click()
-                expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text(
-                    "REVIEW_REQUIRED", timeout=30000)
+                application_state_status(page, "REVIEW_REQUIRED", timeout=30000)
                 paused_default = request("/profiles/" + profile_id + "/applications/" + identifier)
                 default_preflight = paused_default.get("question_preflight") or {}
                 assert default_preflight.get("reason") == "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED", default_preflight
@@ -2997,8 +3049,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     dry_run_admission.value, 46, operation_kind="APPLY_MOCK")
             else:
                 page.get_by_role("button", name="Run dry-run", exact=True).click()
-            expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text(
-                "DRY_RUN_COMPLETE", timeout=30000)
+            application_state_status(page, "DRY_RUN_COMPLETE", timeout=30000)
             dry = request("/profiles/" + profile_id + "/applications/" + identifier)
             assert "STOP_BEFORE_SUBMIT" in dry["trace"] and "SUBMIT" not in dry["trace"]
             assert dry["question_preflight"]["result"] == "PASS"
@@ -3206,8 +3257,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     46, "The reviewed application used a current reprepare after stale preflight evidence was rejected.",
                     {
                         "reviewed_application_resumed": _paired_evidence(
-                            page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "DRY_RUN_COMPLETE",
+                            application_state_matches(page, "DRY_RUN_COMPLETE"),
                             resumed["id"] == identifier
                             and resumed["profile_id"] == profile_id
                             and dry["profile_version"] == current_profile["version"]),
@@ -3222,8 +3272,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     47, "The current form preflight and generated documents were pinned to the selected B profile revision.",
                     {
                         "current_form_validated": _paired_evidence(
-                            page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "DRY_RUN_COMPLETE",
+                            application_state_matches(page, "DRY_RUN_COMPLETE"),
                             dry["question_preflight"]["result"] == "PASS"
                             and dry["question_preflight"]["is_current"] is True),
                         "profile_document_pins_match": _paired_evidence(
@@ -3239,8 +3288,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     48, "The dry-run receipt and attempt trace were persisted without an external post.",
                     {
                         "dry_run_receipt_persisted": _paired_evidence(
-                            page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "DRY_RUN_COMPLETE",
+                            application_state_matches(page, "DRY_RUN_COMPLETE"),
                             dry_receipt["state"] == "COMPLETED"
                             and dry_receipt["operation_id"] == dry_run_lineage["operation_id"]),
                         "no_external_post_recorded": _paired_evidence(
@@ -3293,7 +3341,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     f"/profiles/{profile_id}/applications/{identifier}/attempt-history"))
                 if onboarding else None,
             )
-            expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            application_state_status(page, "CONFIRMED")
             confirmed = request("/profiles/" + profile_id + "/applications/" + identifier)
             assert confirmed["target"] == "MOCK" and confirmed["confirmation"]["submission_count"] == 1
             assert request("/health")["external_submission_enabled"] is False
@@ -3321,8 +3369,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     {
                         "owned_mock_received_submit": _paired_evidence(
                             controls.get_by_role("status").filter(has_text="Operation").is_visible()
-                            and page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "CONFIRMED",
+                            and application_state_matches(page, "CONFIRMED"),
                             local_owned_run and admitted_intent["submit"] is True),
                         "external_submission_absent": _paired_evidence(
                             controls.get_by_text(
@@ -3344,8 +3391,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     50, "A scoped fixture confirmation was reconciled once to the selected B application.",
                     {
                         "authoritative_confirmation_detected": _paired_evidence(
-                            page.get_by_role("status", name="Application state", exact=True).inner_text()
-                            == "CONFIRMED",
+                            application_state_matches(page, "CONFIRMED"),
                             native_confirmation_valid and final_native_attempt.get("state") == "CONFIRMED"),
                         "confirmation_count_one": _paired_evidence(
                             page.locator("pre").filter(
@@ -3390,7 +3436,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             expect(page.get_by_label("Active profile")).to_have_value(profile_id)
             navigation("Applications")
             page.get_by_role("button", name="Example Systems Inc. Data Engineer", exact=True).click()
-            expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            application_state_status(page, "CONFIRMED")
             if acceptance_run_id is not None and onboarding:
                 tracking_ui = page.get_by_role(
                     "region", name="Application tracking", exact=True)
@@ -3415,8 +3461,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 navigation("Applications")
                 page.get_by_role(
                     "button", name="Example Systems Inc. Data Engineer", exact=True).click()
-                expect(page.get_by_role(
-                    "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+                application_state_status(page, "CONFIRMED")
                 tracking_ui = page.get_by_role(
                     "region", name="Application tracking", exact=True)
                 expect(tracking_ui.get_by_label(

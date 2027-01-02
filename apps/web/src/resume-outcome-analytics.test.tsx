@@ -121,6 +121,9 @@ describe('resume version outcome analytics', () => {
     expect(container.textContent).not.toContain('private-variant-id');
     expect(container.querySelectorAll('.table-scroll').length).toBe(1);
     expect(container.querySelector('.table-wrap')).toBeNull();
+    expect(container.querySelector(
+      '[role="region"][aria-label="Scrollable resume version table"][tabindex="0"]',
+    )).not.toBeNull();
   });
 
   it('gives distinct rendered labels to distinct resume text variants', async () => {

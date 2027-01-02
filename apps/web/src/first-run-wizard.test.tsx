@@ -52,7 +52,7 @@ it('renders all ten setup steps and keeps external submission unavailable', asyn
   />);
 
   expect(html).toContain('<ol aria-label="First-run steps">');
-  expect(html).toContain('1. Create profile');
+  expect(html).toContain('<span aria-hidden="true">1. </span>Create profile');
   expect(html).toContain('1 of 10 steps complete');
   expect(html).toContain('External submission stays off');
   expect(html).toContain('MJobs will not submit applications for you.');
@@ -138,3 +138,137 @@ it('keeps the collapsed first-run resume action a named native button', async ()
   expect(html).not.toContain('role="button"');
 });
 // @vitest-environment jsdom
+
+it('keeps Dashboard setup optional and restores keyboard focus without changing other tabs', async () => {
+  const { FirstRunWizard } = await modules['./first-run-wizard.tsx']!();
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  let focus: FrameRequestCallback | undefined;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { focus = callback; return 1; });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const page = within(host);
+  const steps = ['Create profile', 'Upload resume'].map((label, index) => ({
+    id: String(index), label, complete: index === 0, description: label,
+    action: 'navigate' as const, actionLabel: 'Open ' + label,
+  }));
+  const render = (dashboard: boolean) => act(() => root.render(<FirstRunWizard
+    dashboard={dashboard} profileId="example" steps={steps} sources={[]} searches={[]}
+    selectedSourceId="" selectedSearchId="" canRunSearch={false} busy={false}
+    onNavigate={vi.fn()} onAcknowledge={vi.fn()} onSelectSource={vi.fn()}
+    onSelectSearch={vi.fn()} onRunSearch={vi.fn()}
+  />));
+  const click = (name: RegExp) => {
+    act(() => { fireEvent.click(page.getByRole('button', { name })); });
+    act(() => focus?.(0));
+    focus = undefined;
+  };
+  try {
+    render(false);
+    expect(page.getAllByRole('listitem')).toHaveLength(2);
+    render(true);
+    const toggle = page.getByRole('button', { name: /Setup 1\/2 Next: Upload resume/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBeNull();
+    expect(page.queryByRole('list')).toBeNull();
+    click(/^Setup/);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const setupContentId = toggle.getAttribute('aria-controls');
+    expect(setupContentId).toBeTruthy();
+    expect(document.getElementById(setupContentId!)?.tagName).toBe('OL');
+    expect(document.activeElement?.textContent).toBe('2. Upload resume');
+    click(/Collapse setup/);
+    expect(toggle.getAttribute('aria-controls')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    click(/^Setup/);
+    click(/Set up later/);
+    expect(document.activeElement).toBe(page.getByRole('button', { name: /Resume first-run/ }));
+    click(/Resume first-run/);
+    expect(document.activeElement?.textContent).toBe('2. Upload resume');
+    click(/Collapse setup/);
+    render(false);
+    expect(page.getAllByRole('listitem')).toHaveLength(2);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('keeps the semantic ordered setup steps and makes only the duplicate manual number presentational', async () => {
+  const { FirstRunWizard } = await modules['./first-run-wizard.tsx']!();
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+  const labels = [
+    'Create profile', 'Upload resume', 'Review extracted facts', 'Configure desired jobs',
+    'Configure location and remote preferences', 'Configure application preferences',
+    'Configure AI', 'Enable sources', 'Choose automation level', 'Run first search',
+  ];
+  const steps = labels.map((label, index) => ({
+    id: `step-${index + 1}`,
+    label,
+    description: `Description for ${label}`,
+    complete: index === 0,
+    action: index === 9 ? 'search' as const : index === 8 ? 'acknowledge' as const : 'navigate' as const,
+    actionLabel: index === 9 ? 'Run saved search' : `Open ${label}`,
+  }));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const navigations: string[] = [];
+  const searches: string[] = [];
+  const sources: string[] = [];
+  let ranSearch = 0;
+  try {
+    await act(async () => {
+      root.render(<FirstRunWizard
+        profileId="fixture-profile"
+        steps={steps}
+        sources={[{ id: 'source-1', name: 'Harborlight Careers', provider: 'Greenhouse' }]}
+        searches={[{ id: 'search-1', name: 'Systems Administrator' }]}
+        selectedSourceId="source-1" selectedSearchId="search-1" canRunSearch busy={false}
+        onNavigate={(id: string) => navigations.push(id)}
+        onAcknowledge={vi.fn()}
+        onSelectSource={(id: string) => sources.push(id)}
+        onSelectSearch={(id: string) => searches.push(id)}
+        onRunSearch={() => { ranSearch += 1; }}
+      />);
+    });
+    const list = within(host).getByRole('list', { name: 'First-run steps' });
+    expect(list.tagName).toBe('OL');
+    const items = [...list.children].filter(child => child.tagName === 'LI');
+    expect(items).toHaveLength(labels.length);
+    expect(within(host).getAllByRole('listitem')).toHaveLength(labels.length);
+    items.forEach((item, index) => {
+      const label = item.querySelector('strong')!;
+      const number = label.querySelector('span[aria-hidden="true"]');
+      expect(number?.textContent).toBe(`${index + 1}. `);
+      expect(label.textContent).toBe(`${index + 1}. ${labels[index]}`);
+      const readableText = [...label.childNodes]
+        .filter(node => node !== number)
+        .map(node => node.textContent)
+        .join('');
+      expect(readableText).toBe(labels[index]);
+    });
+    const searchFields = host.querySelectorAll('#first-run-search-profile, #first-run-source');
+    expect(searchFields).toHaveLength(2);
+    expect(searchFields[0].closest('li')).toBe(items[9]);
+    expect(items[8].querySelector('#first-run-source')).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(items[3] as HTMLElement).getByRole('button', { name: 'Open Configure desired jobs' }));
+      fireEvent.change(host.querySelector('#first-run-search-profile')!, { target: { value: 'search-1' } });
+      fireEvent.change(host.querySelector('#first-run-source')!, { target: { value: 'source-1' } });
+      fireEvent.click(within(items[9] as HTMLElement).getByRole('button', { name: 'Run saved search' }));
+    });
+    expect(navigations).toEqual(['step-4']);
+    expect(searches).toEqual(['search-1']);
+    expect(sources).toEqual(['source-1']);
+    expect(ranSearch).toBe(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

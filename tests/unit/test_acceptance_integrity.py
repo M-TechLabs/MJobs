@@ -595,6 +595,52 @@ def test_complete_binary_batch_preserves_all_bytes_and_duplicate_object_paths(mo
     assert hashlib.sha256(result['first.bin']).digest() == hashlib.sha256(content).digest()
 
 
+def test_census_limits_batch_to_referenced_blobs_without_skipping_binary_hashes(
+        disposable_git_worktree, monkeypatch):
+    root, _, _, _ = disposable_git_worktree
+    binary = bytes(range(256)) * 2
+    contents = {"assets/unused.png": binary * 8, "used.png": binary, "assets/alias.png": binary,
+                "tests/unit/test_one.py": b"one\r\n", "tests/unit/test_two.py": b"two\n"}
+    for path, data in contents.items():
+        oid = audit._run(["git", "hash-object", "-w", "--stdin"], root, input_data=data).decode().strip()
+        audit._run(["git", "update-index", "--add", "--cacheinfo", "100644", oid, path], root)
+    revision = audit._run(["git", "write-tree"], root).decode().strip()
+    monkeypatch.setattr(audit, "MAX_COMMAND_OUTPUT_BYTES", 1024)
+    with pytest.raises(audit.AuditCommandError, match="COMMAND_OUTPUT_LIMIT"):
+        audit.git_sources(root, revision)
+
+    record = {"path": "used.png", "sha256": hashlib.sha256(binary).hexdigest().upper(),
+              "hashes": {"assets/missing.bin": "a" * 64, "assets/alias.png": "b" * 64},
+              "tests": ["tests/unit/test_one.py::test_case", "tests.unit.test_two"]}
+    canonical = {"req": {"evidence": ["record.json", "missing.json"]}}
+    target = root / "record.json"
+    target.write_text(json.dumps(record), encoding="utf-8")
+    index = audit._evidence_index(root, revision, canonical)
+    assert index["missing.json"] == {"proof": "MISSING_OR_INVALID_RECORD"}
+    assert index["record.json"] == {
+        "record_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+        **audit.evidence_identity(record, contents),
+    }
+    assert index["record.json"]["source_hashes"] == {"matched": 1, "missing": 1, "drifted": 1}
+    assert len(index["record.json"]["tests"]) == 2
+
+    record["hashes"]["assets/unused.png"] = "b" * 64
+    target.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(audit.AuditCommandError, match="COMMAND_OUTPUT_LIMIT"):
+        audit._evidence_index(root, revision, canonical)
+
+
+def test_sparse_request_still_validates_unselected_tree_and_full_input(monkeypatch, tmp_path):
+    tree = b"100644 blob " + b"a" * 40 + b"\tfirst\0" + b"100644 blob " + b"b" * 40 + b"\tsecond\0"
+    monkeypatch.setattr(audit, "_run", lambda *args, **kw: tree)
+    monkeypatch.setattr(audit, "MAX_COMMAND_INPUT_BYTES", 41)
+    with pytest.raises(audit.AuditCommandError, match="COMMAND_INPUT_LIMIT"):
+        audit.git_sources(tmp_path, "HEAD", paths={"first"})
+    tree += b"100644 blob bad\tthird\0"
+    with pytest.raises(audit.AuditCommandError, match="GIT_TREE_MALFORMED"):
+        audit.git_sources(tmp_path, "HEAD", paths={"first"})
+
+
 def test_exited_child_with_owned_pipe_still_open_has_finite_deadline(monkeypatch):
     """An owned fixture writer keeps EOF away after the actual child exits."""
     import sys

@@ -172,6 +172,7 @@ function ProfessionalContactsProfile({
   const [editingId, setEditingId] = useState('');
   const [linkDrafts, setLinkDrafts] = useState<Record<string, ProfessionalContactLinkDraft>>({});
   const [interactionDrafts, setInteractionDrafts] = useState<Record<string, ProfessionalContactInteractionDraft>>({});
+  const [openDisclosures, setOpenDisclosures] = useState<Record<string, boolean>>({});
 
   const selectedContact = contacts.find(contact => contact.id === selectedContactId) || contacts[0] || null;
   const plannedFollowUps = contacts.filter(contact => contact.follow_up_state === 'PLANNED').length;
@@ -587,141 +588,175 @@ function ProfessionalContactsProfile({
           </section>
         )}
 
-        <section className="contact-subsection" aria-label={`Linked records for ${contact.name}`}>
-          <div className="contact-subsection-head">
-            <h4>Linked companies, jobs, and applications</h4>
-            <span className="contact-subsection-count">{contact.links.length}</span>
-          </div>
-          {contact.links.length > 0 ? (
-            <ul className="contact-links-list">
-              {contact.links.map(link => (
-                <li key={link.id}>
-                  <span className="contact-link-summary">
-                    <span>{link.type}: {link.label || link.entity_id}</span>
-                    <code>{link.entity_id}</code>
-                  </span>
+        <details
+          key={`contact-links-${contact.id}`}
+          open={Boolean(openDisclosures[`${contact.id}:links`])}
+          onToggle={event => {
+            const open = event.currentTarget.open;
+            const key = `${contact.id}:links`;
+            setOpenDisclosures(previous => (previous[key] === open ? previous : {...previous, [key]: open}));
+          }}
+          className="contact-disclosure contact-links-disclosure"
+          data-contact-disclosure="links"
+        >
+          <summary className="contact-disclosure-summary">
+            <span>Linked companies, jobs, and applications</span>
+            <span className="contact-disclosure-meta">
+              <span className="contact-subsection-count">{contact.links.length}</span>
+              <Icon name="chevron" size={16} className="contact-disclosure-chevron" />
+            </span>
+          </summary>
+          <div className="contact-disclosure-body">
+            <section className="contact-subsection" aria-label={`Linked records for ${contact.name}`}>
+              {contact.links.length > 0 ? (
+                <ul className="contact-links-list">
+                  {contact.links.map(link => (
+                    <li key={link.id}>
+                      <span className="contact-link-summary">
+                        <span>{link.type}: {link.label || link.entity_id}</span>
+                        <code>{link.entity_id}</code>
+                      </span>
+                      <Button
+                        type="button"
+                        variant="quiet"
+                        size="small"
+                        disabled={saving}
+                        onClick={() => void removeLink(contact, link.id)}
+                      >
+                        Remove link
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="contacts-empty-inline">No linked companies, jobs, or applications yet.</p>
+              )}
+              <div className="contact-inline-form">
+                <div className="contact-link-grid">
+                  <Field id={`contact-link-type-${contact.id}`} label="Link type">
+                    <select
+                      value={linkDraft.type}
+                      disabled={saving}
+                      onChange={event => setLinkDraft({type: event.target.value as ProfessionalContactLinkDraft['type']})}
+                    >
+                      <option value="company">Company</option>
+                      <option value="job">Job</option>
+                      <option value="application">Application</option>
+                    </select>
+                  </Field>
+                  <Field id={`contact-link-id-${contact.id}`} label="Linked record ID">
+                    <input
+                      value={linkDraft.entity_id}
+                      disabled={saving}
+                      onChange={event => setLinkDraft({entity_id: event.target.value})}
+                    />
+                  </Field>
+                  <Field id={`contact-link-label-${contact.id}`} label="Link label">
+                    <input
+                      value={linkDraft.label}
+                      maxLength={200}
+                      disabled={saving}
+                      onChange={event => setLinkDraft({label: event.target.value})}
+                    />
+                  </Field>
+                </div>
+                <div className="contact-inline-form-actions">
                   <Button
                     type="button"
-                    variant="quiet"
+                    variant="secondary"
                     size="small"
-                    disabled={saving}
-                    onClick={() => void removeLink(contact, link.id)}
+                    disabled={saving || !linkDraft.entity_id.trim()}
+                    onClick={() => void addLink(contact)}
                   >
-                    Remove link
+                    Save link
                   </Button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="contacts-empty-inline">No linked companies, jobs, or applications yet.</p>
-          )}
-          <div className="contact-inline-form">
-            <div className="contact-link-grid">
-              <Field id={`contact-link-type-${contact.id}`} label="Link type">
-                <select
-                  value={linkDraft.type}
-                  disabled={saving}
-                  onChange={event => setLinkDraft({type: event.target.value as ProfessionalContactLinkDraft['type']})}
-                >
-                  <option value="company">Company</option>
-                  <option value="job">Job</option>
-                  <option value="application">Application</option>
-                </select>
-              </Field>
-              <Field id={`contact-link-id-${contact.id}`} label="Linked record ID">
-                <input
-                  value={linkDraft.entity_id}
-                  disabled={saving}
-                  onChange={event => setLinkDraft({entity_id: event.target.value})}
-                />
-              </Field>
-              <Field id={`contact-link-label-${contact.id}`} label="Link label">
-                <input
-                  value={linkDraft.label}
-                  maxLength={200}
-                  disabled={saving}
-                  onChange={event => setLinkDraft({label: event.target.value})}
-                />
-              </Field>
-            </div>
-            <div className="contact-inline-form-actions">
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={saving || !linkDraft.entity_id.trim()}
-                onClick={() => void addLink(contact)}
-              >
-                Save link
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        <section className="contact-subsection" aria-label={`Interaction notes for ${contact.name}`}>
-          <div className="contact-subsection-head">
-            <h4>Interaction history</h4>
-            <span className="contact-subsection-count">{contact.interactions.length}</span>
-          </div>
-          <ol className="contact-history-list" aria-label={`Interaction history for ${contact.name}`}>
-            {contact.interactions.map(entry => (
-              <li key={entry.id}>
-                <div className="contact-history-entry-head">
-                  <StatusChip variant="attribute">{interactionKindLabel(entry.kind)}</StatusChip>
-                  <time dateTime={entry.occurred_at}>{formatReadableTimestamp(entry.occurred_at)}</time>
                 </div>
-                <p className="contact-history-text">{entry.text}</p>
-              </li>
-            ))}
-          </ol>
-          {contact.interactions.length === 0 && (
-            <p className="contacts-empty-inline">No interactions recorded yet.</p>
-          )}
-          <div className="contact-inline-form">
-            <div className="contact-interaction-grid">
-              <Field id={`contact-interaction-type-${contact.id}`} label="Interaction type">
-                <select
-                  value={interactionDraft.kind}
-                  disabled={saving}
-                  onChange={event => setInteractionDraft({kind: event.target.value as ProfessionalContactInteractionDraft['kind']})}
-                >
-                  <option value="NOTE">Note</option>
-                  <option value="MEETING">Meeting</option>
-                  <option value="CALL">Call</option>
-                  <option value="EMAIL">Email</option>
-                  <option value="OTHER">Other</option>
-                </select>
-              </Field>
-              <Field id={`contact-interaction-when-${contact.id}`} label="When">
-                <input
-                  type="datetime-local"
-                  value={interactionDraft.occurred_at ? localDateTimeInput(new Date(interactionDraft.occurred_at)) : ''}
-                  disabled={saving}
-                  onChange={event => setInteractionDraft({occurred_at: toUtcTimestamp(event.target.value)})}
-                />
-              </Field>
-            </div>
-            <Field id={`contact-interaction-text-${contact.id}`} label="Note or interaction summary">
-              <textarea
-                maxLength={4000}
-                value={interactionDraft.text}
-                disabled={saving}
-                onChange={event => setInteractionDraft({text: event.target.value})}
-              />
-            </Field>
-            <div className="contact-inline-form-actions">
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={saving || !interactionDraft.text.trim() || !interactionDraft.occurred_at}
-                onClick={() => void addInteraction(contact)}
-              >
-                Add to history
-              </Button>
-            </div>
+              </div>
+            </section>
           </div>
-        </section>
+        </details>
+
+        <details
+          key={`contact-history-${contact.id}`}
+          open={Boolean(openDisclosures[`${contact.id}:history`])}
+          onToggle={event => {
+            const open = event.currentTarget.open;
+            const key = `${contact.id}:history`;
+            setOpenDisclosures(previous => (previous[key] === open ? previous : {...previous, [key]: open}));
+          }}
+          className="contact-disclosure contact-history-disclosure"
+          data-contact-disclosure="history"
+        >
+          <summary className="contact-disclosure-summary">
+            <span>Interaction history</span>
+            <span className="contact-disclosure-meta">
+              <span className="contact-subsection-count">{contact.interactions.length}</span>
+              <Icon name="chevron" size={16} className="contact-disclosure-chevron" />
+            </span>
+          </summary>
+          <div className="contact-disclosure-body">
+            <section className="contact-subsection" aria-label={`Interaction notes for ${contact.name}`}>
+              <ol className="contact-history-list" aria-label={`Interaction history for ${contact.name}`}>
+                {contact.interactions.map(entry => (
+                  <li key={entry.id}>
+                    <div className="contact-history-entry-head">
+                      <StatusChip variant="attribute">{interactionKindLabel(entry.kind)}</StatusChip>
+                      <time dateTime={entry.occurred_at}>{formatReadableTimestamp(entry.occurred_at)}</time>
+                    </div>
+                    <p className="contact-history-text">{entry.text}</p>
+                  </li>
+                ))}
+              </ol>
+              {contact.interactions.length === 0 && (
+                <p className="contacts-empty-inline">No interactions recorded yet.</p>
+              )}
+              <div className="contact-inline-form">
+                <div className="contact-interaction-grid">
+                  <Field id={`contact-interaction-type-${contact.id}`} label="Interaction type">
+                    <select
+                      value={interactionDraft.kind}
+                      disabled={saving}
+                      onChange={event => setInteractionDraft({kind: event.target.value as ProfessionalContactInteractionDraft['kind']})}
+                    >
+                      <option value="NOTE">Note</option>
+                      <option value="MEETING">Meeting</option>
+                      <option value="CALL">Call</option>
+                      <option value="EMAIL">Email</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </Field>
+                  <Field id={`contact-interaction-when-${contact.id}`} label="When">
+                    <input
+                      type="datetime-local"
+                      value={interactionDraft.occurred_at ? localDateTimeInput(new Date(interactionDraft.occurred_at)) : ''}
+                      disabled={saving}
+                      onChange={event => setInteractionDraft({occurred_at: toUtcTimestamp(event.target.value)})}
+                    />
+                  </Field>
+                </div>
+                <Field id={`contact-interaction-text-${contact.id}`} label="Note or interaction summary">
+                  <textarea
+                    maxLength={4000}
+                    value={interactionDraft.text}
+                    disabled={saving}
+                    onChange={event => setInteractionDraft({text: event.target.value})}
+                  />
+                </Field>
+                <div className="contact-inline-form-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={saving || !interactionDraft.text.trim() || !interactionDraft.occurred_at}
+                    onClick={() => void addInteraction(contact)}
+                  >
+                    Add to history
+                  </Button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </details>
       </article>
     );
   };

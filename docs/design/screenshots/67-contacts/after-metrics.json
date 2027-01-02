@@ -1,0 +1,214 @@
+{
+  "blockedActions": [],
+  "externalRequests": [],
+  "label": "after",
+  "pageErrors": [],
+  "viewports": {
+    "1440": {
+      "addContactVisible": true,
+      "addEvidenceVisible": true,
+      "afterKeyboardOpen": {
+        "addContactVisible": true,
+        "addEvidenceVisible": true,
+        "contactDetailHeight": 924,
+        "disclosureBodies": [
+          {
+            "bodyVisible": false,
+            "open": false,
+            "text": "Linked companies, jobs, and applications2"
+          },
+          {
+            "bodyVisible": true,
+            "open": true,
+            "text": "Interaction history2"
+          }
+        ],
+        "evidenceRowCount": 2,
+        "evidenceTableVisible": true,
+        "horizontalOverflow": false,
+        "ledgerHeight": 974,
+        "noOutreachCopyVisible": true,
+        "proposalsTop": 1656,
+        "reviewActionVisible": true,
+        "scrollHeight": 2188,
+        "scrollWidth": 1440,
+        "summaries": [
+          {
+            "height": 40,
+            "open": false,
+            "text": "Linked companies, jobs, and applications2",
+            "top": 959
+          },
+          {
+            "height": 40,
+            "open": true,
+            "text": "Interaction history2",
+            "top": 1020
+          }
+        ],
+        "viewport": {
+          "height": 900,
+          "width": 1440
+        },
+        "visibleButtonCount": 17,
+        "visibleInputCount": 6
+      },
+      "contactDetailHeight": 477,
+      "disclosureBodies": [
+        {
+          "bodyVisible": false,
+          "open": false,
+          "text": "Linked companies, jobs, and applications2"
+        },
+        {
+          "bodyVisible": false,
+          "open": false,
+          "text": "Interaction history2"
+        }
+      ],
+      "evidenceRowCount": 2,
+      "evidenceTableVisible": true,
+      "horizontalOverflow": false,
+      "keyboardClosed": true,
+      "keyboardOpen": {
+        "focused": {
+          "outlineStyle": "solid",
+          "outlineWidth": "3px",
+          "tag": "SUMMARY",
+          "text": "Interaction history2"
+        },
+        "historyBodyVisible": true,
+        "historyOpen": true
+      },
+      "ledgerHeight": 527,
+      "noOutreachCopyVisible": true,
+      "proposalsTop": 1208,
+      "reviewActionVisible": true,
+      "scrollHeight": 1741,
+      "scrollWidth": 1440,
+      "summaries": [
+        {
+          "height": 40,
+          "open": false,
+          "text": "Linked companies, jobs, and applications2",
+          "top": 959
+        },
+        {
+          "height": 40,
+          "open": false,
+          "text": "Interaction history2",
+          "top": 1020
+        }
+      ],
+      "viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "visibleButtonCount": 17,
+      "visibleInputCount": 6
+    },
+    "390": {
+      "addContactVisible": true,
+      "addEvidenceVisible": true,
+      "afterKeyboardOpen": {
+        "addContactVisible": true,
+        "addEvidenceVisible": true,
+        "contactDetailHeight": 1237,
+        "disclosureBodies": [
+          {
+            "bodyVisible": false,
+            "open": false,
+            "text": "Linked companies, jobs, and applications2"
+          },
+          {
+            "bodyVisible": true,
+            "open": true,
+            "text": "Interaction history2"
+          }
+        ],
+        "evidenceRowCount": 2,
+        "evidenceTableVisible": true,
+        "horizontalOverflow": false,
+        "ledgerHeight": 1686,
+        "noOutreachCopyVisible": true,
+        "proposalsTop": 2672,
+        "reviewActionVisible": true,
+        "scrollHeight": 3734,
+        "scrollWidth": 390,
+        "summaries": [
+          {
+            "height": 44,
+            "open": false,
+            "text": "Linked companies, jobs, and applications2",
+            "top": 1820
+          },
+          {
+            "height": 44,
+            "open": true,
+            "text": "Interaction history2",
+            "top": 1885
+          }
+        ],
+        "viewport": {
+          "height": 844,
+          "width": 390
+        },
+        "visibleButtonCount": 17,
+        "visibleInputCount": 6
+      },
+      "contactDetailHeight": 654,
+      "disclosureBodies": [
+        {
+          "bodyVisible": false,
+          "open": false,
+          "text": "Linked companies, jobs, and applications2"
+        },
+        {
+          "bodyVisible": false,
+          "open": false,
+          "text": "Interaction history2"
+        }
+      ],
+      "evidenceRowCount": 2,
+      "evidenceTableVisible": true,
+      "horizontalOverflow": false,
+      "keyboardClosed": true,
+      "keyboardOpen": {
+        "focused": {
+          "outlineStyle": "solid",
+          "outlineWidth": "3px",
+          "tag": "SUMMARY",
+          "text": "Interaction history2"
+        },
+        "historyBodyVisible": true,
+        "historyOpen": true
+      },
+      "ledgerHeight": 1104,
+      "noOutreachCopyVisible": true,
+      "proposalsTop": 2090,
+      "reviewActionVisible": true,
+      "scrollHeight": 3152,
+      "scrollWidth": 390,
+      "summaries": [
+        {
+          "height": 44,
+          "open": false,
+          "text": "Linked companies, jobs, and applications2",
+          "top": 1820
+        },
+        {
+          "height": 44,
+          "open": false,
+          "text": "Interaction history2",
+          "top": 1885
+        }
+      ],
+      "viewport": {
+        "height": 844,
+        "width": 390
+      },
+      "visibleButtonCount": 17,
+      "visibleInputCount": 6
+    }
+  }
+}

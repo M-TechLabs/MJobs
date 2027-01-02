@@ -86,8 +86,8 @@ class MockProfileReadmissionBrowserTests(MockRunBrowserHarness):
         expect(refresh).to_be_enabled()
         refresh.click()
         expect(self.panel).to_contain_text(expected_status)
-        expect(self.page.get_by_role("status", name="Application state", exact=True)).to_have_text(
-            expected_app_state)
+        expect(self.page.get_by_role("status", name="Application state", exact=True)).to_have_attribute(
+            "data-application-state", expected_app_state)
         return result
 
     def _api_json(self, path):

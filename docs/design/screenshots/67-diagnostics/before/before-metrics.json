@@ -1,0 +1,396 @@
+{
+  "light-1440": {
+    "innerWidth": 1440,
+    "scrollWidth": 1440,
+    "overflow": false,
+    "scrollHeight": 2382,
+    "documentHeight": 2783,
+    "scrollY": 259,
+    "rootTop": 259,
+    "topbar": {
+      "height": 130,
+      "bottom": -129,
+      "position": "static"
+    },
+    "pageHeading": {
+      "top": 0,
+      "bottom": 30,
+      "visibleBelowTopbar": true
+    },
+    "activeFailuresText": "Selected",
+    "summaryValues": [
+      "Selected",
+      "2 of 6",
+      "5",
+      "1"
+    ],
+    "categoryCount": 5,
+    "recordTables": 5,
+    "detailsCount": 3,
+    "openDetailsCount": 0,
+    "retentionNoteVisible": true,
+    "retentionDisclosureVisible": false,
+    "healthDisclosureVisible": false,
+    "healthDisclosureOpen": null,
+    "summaryTableVisible": true,
+    "firstSummaryText": "Inspect source",
+    "summaries": [
+      {
+        "text": "Inspect source",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      }
+    ],
+    "buttons": [
+      {
+        "text": "Open Sources",
+        "ariaLabel": null,
+        "height": 40,
+        "width": 118
+      },
+      {
+        "text": "Refresh diagnostics",
+        "ariaLabel": null,
+        "height": 40,
+        "width": 153
+      },
+      {
+        "text": "Review website and discover",
+        "ariaLabel": null,
+        "height": 40,
+        "width": 207
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 32,
+        "width": 74
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 32,
+        "width": 74
+      },
+      {
+        "text": "Retry",
+        "ariaLabel": "Retry AI_EVALUATE operation",
+        "height": 32,
+        "width": 51
+      },
+      {
+        "text": "Dismiss",
+        "ariaLabel": "Dismiss AI_EVALUATE operation",
+        "height": 32,
+        "width": 63
+      }
+    ],
+    "activeFailureChipText": null,
+    "pageErrors": [],
+    "overflowEls": [],
+    "theme": "light"
+  },
+  "light-390": {
+    "innerWidth": 390,
+    "scrollWidth": 390,
+    "overflow": false,
+    "scrollHeight": 3511,
+    "documentHeight": 4126,
+    "scrollY": 390,
+    "rootTop": 390,
+    "topbar": {
+      "height": 223,
+      "bottom": 223,
+      "position": "sticky"
+    },
+    "pageHeading": {
+      "top": -0.0,
+      "bottom": 30,
+      "visibleBelowTopbar": false
+    },
+    "activeFailuresText": "Selected",
+    "summaryValues": [
+      "Selected",
+      "2 of 6",
+      "5",
+      "1"
+    ],
+    "categoryCount": 5,
+    "recordTables": 5,
+    "detailsCount": 3,
+    "openDetailsCount": 0,
+    "retentionNoteVisible": true,
+    "retentionDisclosureVisible": false,
+    "healthDisclosureVisible": false,
+    "healthDisclosureOpen": null,
+    "summaryTableVisible": true,
+    "firstSummaryText": "Inspect source",
+    "summaries": [
+      {
+        "text": "Inspect source",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      }
+    ],
+    "buttons": [
+      {
+        "text": "Open Sources",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 157
+      },
+      {
+        "text": "Refresh diagnostics",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 193
+      },
+      {
+        "text": "Review website and discover",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 207
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 74
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 74
+      },
+      {
+        "text": "Retry",
+        "ariaLabel": "Retry AI_EVALUATE operation",
+        "height": 44,
+        "width": 51
+      },
+      {
+        "text": "Dismiss",
+        "ariaLabel": "Dismiss AI_EVALUATE operation",
+        "height": 44,
+        "width": 63
+      }
+    ],
+    "activeFailureChipText": null,
+    "pageErrors": [],
+    "overflowEls": [],
+    "theme": "light"
+  },
+  "dark-1440": {
+    "innerWidth": 1440,
+    "scrollWidth": 1440,
+    "overflow": false,
+    "scrollHeight": 2382,
+    "documentHeight": 2783,
+    "scrollY": 259,
+    "rootTop": 259,
+    "topbar": {
+      "height": 130,
+      "bottom": -129,
+      "position": "static"
+    },
+    "pageHeading": {
+      "top": 0,
+      "bottom": 30,
+      "visibleBelowTopbar": true
+    },
+    "activeFailuresText": "Selected",
+    "summaryValues": [
+      "Selected",
+      "2 of 6",
+      "5",
+      "1"
+    ],
+    "categoryCount": 5,
+    "recordTables": 5,
+    "detailsCount": 3,
+    "openDetailsCount": 0,
+    "retentionNoteVisible": true,
+    "retentionDisclosureVisible": false,
+    "healthDisclosureVisible": false,
+    "healthDisclosureOpen": null,
+    "summaryTableVisible": true,
+    "firstSummaryText": "Inspect source",
+    "summaries": [
+      {
+        "text": "Inspect source",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      }
+    ],
+    "buttons": [
+      {
+        "text": "Open Sources",
+        "ariaLabel": null,
+        "height": 40,
+        "width": 118
+      },
+      {
+        "text": "Refresh diagnostics",
+        "ariaLabel": null,
+        "height": 40,
+        "width": 153
+      },
+      {
+        "text": "Review website and discover",
+        "ariaLabel": null,
+        "height": 40,
+        "width": 207
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 32,
+        "width": 74
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 32,
+        "width": 74
+      },
+      {
+        "text": "Retry",
+        "ariaLabel": "Retry AI_EVALUATE operation",
+        "height": 32,
+        "width": 51
+      },
+      {
+        "text": "Dismiss",
+        "ariaLabel": "Dismiss AI_EVALUATE operation",
+        "height": 32,
+        "width": 63
+      }
+    ],
+    "activeFailureChipText": null,
+    "pageErrors": [],
+    "overflowEls": [],
+    "theme": "dark"
+  },
+  "dark-390": {
+    "innerWidth": 390,
+    "scrollWidth": 390,
+    "overflow": false,
+    "scrollHeight": 3511,
+    "documentHeight": 4126,
+    "scrollY": 390,
+    "rootTop": 390,
+    "topbar": {
+      "height": 223,
+      "bottom": 223,
+      "position": "sticky"
+    },
+    "pageHeading": {
+      "top": -0.0,
+      "bottom": 30,
+      "visibleBelowTopbar": false
+    },
+    "activeFailuresText": "Selected",
+    "summaryValues": [
+      "Selected",
+      "2 of 6",
+      "5",
+      "1"
+    ],
+    "categoryCount": 5,
+    "recordTables": 5,
+    "detailsCount": 3,
+    "openDetailsCount": 0,
+    "retentionNoteVisible": true,
+    "retentionDisclosureVisible": false,
+    "healthDisclosureVisible": false,
+    "healthDisclosureOpen": null,
+    "summaryTableVisible": true,
+    "firstSummaryText": "Inspect source",
+    "summaries": [
+      {
+        "text": "Inspect source",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      },
+      {
+        "text": "Inspect failure",
+        "rectHeight": 21
+      }
+    ],
+    "buttons": [
+      {
+        "text": "Open Sources",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 157
+      },
+      {
+        "text": "Refresh diagnostics",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 193
+      },
+      {
+        "text": "Review website and discover",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 207
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 74
+      },
+      {
+        "text": "Open Job",
+        "ariaLabel": null,
+        "height": 44,
+        "width": 74
+      },
+      {
+        "text": "Retry",
+        "ariaLabel": "Retry AI_EVALUATE operation",
+        "height": 44,
+        "width": 51
+      },
+      {
+        "text": "Dismiss",
+        "ariaLabel": "Dismiss AI_EVALUATE operation",
+        "height": 44,
+        "width": 63
+      }
+    ],
+    "activeFailureChipText": null,
+    "pageErrors": [],
+    "overflowEls": [],
+    "theme": "dark"
+  },
+  "externalRequests": [],
+  "pageErrors": []
+}

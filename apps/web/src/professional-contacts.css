@@ -1,5 +1,7 @@
-/* Career Ledger screen styles for Contacts (#1853).
- * Uses only semantic tokens defined in style.css (zero raw colors).
+/* Career Ledger screen styles for Contacts (#1853) and the item 67
+ * presentation disclosure slices. Uses only semantic tokens defined in
+ * style.css (zero raw colors); provenance, evidence and main actions stay
+ * visible while secondary contact views open on demand.
  */
 
 .professional-contacts-screen,
@@ -308,36 +310,74 @@
   gap: var(--space-2);
 }
 
-.contact-subsection {
-  display: grid;
-  gap: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-border);
+.contact-disclosure {
   min-width: 0;
+  border-top: 1px solid var(--color-border);
 }
 
-.contact-subsection:first-of-type {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.contact-subsection-head {
+.contact-disclosure > summary.contact-disclosure-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-
-.contact-subsection-head h4 {
-  margin: 0;
+  min-height: var(--height-control);
+  padding: var(--space-2) 0;
+  border-radius: var(--radius-row);
+  cursor: pointer;
   font-size: var(--type-detail);
   font-weight: var(--weight-title);
   color: var(--color-text);
+  list-style: none;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.contact-disclosure > summary.contact-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.contact-disclosure > summary.contact-disclosure-summary:hover {
+  background: var(--color-hover);
+}
+
+.contact-disclosure > summary.contact-disclosure-summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.contact-disclosure-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
+.contact-disclosure-chevron {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  transition: transform 180ms ease;
+}
+
+.contact-disclosure[open] > summary.contact-disclosure-summary .contact-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+.contact-disclosure-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-1);
+  min-width: 0;
+}
+
+.contact-subsection {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .contact-subsection-count {
   font-size: var(--type-xs);
   color: var(--color-muted);
+  font-weight: var(--weight-control);
   font-variant-numeric: tabular-nums;
 }
 
@@ -576,6 +616,24 @@
     flex: 1 1 auto;
   }
 
+  .contact-disclosure > summary.contact-disclosure-summary {
+    min-height: var(--height-control-touch);
+    font-size: var(--type-sm);
+  }
+
+  .contacts-table .record-row,
+  .proposal-table .record-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .contacts-table .record-row > .record-cell,
+  .proposal-table .record-row > .record-cell {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    min-width: 0;
+  }
+
   .contacts-table .record-row > .contacts-cell-source,
   .proposal-table .record-row > .proposal-cell-action {
     justify-content: flex-start;
@@ -583,6 +641,7 @@
 
   .proposal-table .proposal-cell-action .ui-button {
     white-space: normal;
+    width: 100%;
   }
 
   .contacts-dialog-actions .ui-button,
@@ -600,11 +659,19 @@
   border-radius: var(--radius-group);
 }
 
-.proposal-source-results h3 {
+.proposal-source-results-disclosure {
+  margin-top: var(--space-4);
+}
+
+.proposal-source-results-disclosure .contact-disclosure-body {
+  padding-bottom: 0;
+}
+
+.proposal-source-results-disclosure .proposal-source-results {
   margin: 0;
-  font-size: var(--type-sm);
-  font-weight: var(--weight-label);
-  color: var(--color-text);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 .proposal-source-results ul {
@@ -715,5 +782,20 @@
 @media (max-width: 780px) {
   .proposal-source-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .proposal-source-results li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .proposal-source-results li .status-chip {
+    justify-self: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contact-disclosure > summary.contact-disclosure-summary,
+  .contact-disclosure-chevron {
+    transition: none;
   }
 }

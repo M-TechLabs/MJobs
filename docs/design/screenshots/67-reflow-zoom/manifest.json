@@ -1,0 +1,76 @@
+{
+  "candidate_commit": "b7d8ce7c0247838ef4ffaa4830da7dd14a0a2318",
+  "candidate_tree": "5c7b23ccf82e54d9e0f26238b814f598c475a31e",
+  "files": [
+    {
+      "path": "applications-200-1440x900-dark.png",
+      "bytes": 72495,
+      "sha256": "86339564182185fd34fe1c1d005f5417433ca7491777f21a139e9ae9c7b8bf68"
+    },
+    {
+      "path": "applications-200-1440x900-light-full.png",
+      "bytes": 507104,
+      "sha256": "03dbb2ccb9cff0df80610770ef7d43ba6e25df70807af782fb65441058b7154a"
+    },
+    {
+      "path": "applications-200-1440x900-light.png",
+      "bytes": 72237,
+      "sha256": "dd27b4273a797bdf908657d306f73506063ea18b2b3f470711292e2bd20a0061"
+    },
+    {
+      "path": "dashboard-200-1440x900-dark.png",
+      "bytes": 75587,
+      "sha256": "c637198e2007e72bc97845869328abbeb2dc02e6c2f4162d505cf055dac8e63a"
+    },
+    {
+      "path": "dashboard-200-1440x900-light-full.png",
+      "bytes": 539762,
+      "sha256": "8d1cb5ee956f613f66d20064929fcd2682596fecf6cf975092b76ce5744457bd"
+    },
+    {
+      "path": "dashboard-200-1440x900-light.png",
+      "bytes": 75227,
+      "sha256": "1211fbab2e209df2bbf4dab82be85c6195ee68f1741c8f34f3d43d531333f768"
+    },
+    {
+      "path": "exploratory-short-height-390x320-dashboard-light.png",
+      "bytes": 19677,
+      "sha256": "2a4e5bd8342dc56cad08c4c339937e13af8d387dd336479fccf0e8f4e69d623f"
+    },
+    {
+      "path": "jobs-200-1440x900-dark.png",
+      "bytes": 71887,
+      "sha256": "b29094e93a1a8e47c03f8219360b90e9e4ac0f384a79ec14a1bed6653a387e97"
+    },
+    {
+      "path": "jobs-200-1440x900-light-full.png",
+      "bytes": 424184,
+      "sha256": "f2a8f8cde93d3e8a921d9f228b619f4e0f8a54c0449e825bc77b6ad9ba411513"
+    },
+    {
+      "path": "jobs-200-1440x900-light.png",
+      "bytes": 71462,
+      "sha256": "566a9aec0e0d9945dff4b6c1042eb6df5df59410d317d9c0a4245b523d69dfee"
+    },
+    {
+      "path": "metrics.json",
+      "bytes": 97960,
+      "sha256": "886e6d131bfd2063b1f225a9846a7d61c39b620cfb0dcf9173c4c5b9f7ea70e7"
+    },
+    {
+      "path": "settings-200-1440x900-dark.png",
+      "bytes": 82818,
+      "sha256": "50af542f679c10c71b55e3db1bb033b65b3ca1fcf32450d029030d3b0e428463"
+    },
+    {
+      "path": "settings-200-1440x900-light-full.png",
+      "bytes": 1078112,
+      "sha256": "2e472aa9f0ddf1c362f710fc85c82067c0f3f56c667f50aa7d359bc996d4e0e7"
+    },
+    {
+      "path": "settings-200-1440x900-light.png",
+      "bytes": 82720,
+      "sha256": "f81fcd3c0955af16869d4fff804bd0564b102fc9f0a7dc79ece7a75d461978e9"
+    }
+  ]
+}

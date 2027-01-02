@@ -25,6 +25,7 @@ from tests.integration import test_reviewed_greenhouse_enrollment as reviewed_co
 from tests.integration import test_lever_autodiscovery as lever_contract
 from tests.unit.test_lever_source import posting
 from workers.tasks import execute_operation
+from tests.browser.jobs_ui import open_job_filters
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -173,6 +174,7 @@ class GreenhouseAutodiscoveryBrowserTests(unittest.TestCase):
                     # only the Lever fixture uses Senior Python Engineer.
                     expected_title = 'Senior Python Engineer' if lever_region else 'Python Engineer'
                     expect(page.locator('.job-list').get_by_text(expected_title, exact=True)).to_be_visible()
+                    open_job_filters(page)
                     if lever_region:
                         expect(page.get_by_label('Application provider',exact=True).locator('option[value="lever"]')).to_have_count(1,timeout=1000)
                         page.get_by_label('Application provider',exact=True).select_option('lever')

@@ -1,11 +1,8 @@
-.documents-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2, 0.5rem);
-}
+/* Documents screen refresh (UI/UX item 67): clear primary actions, secondary
+   tools on demand, touch-safe narrow controls, visible focus and reduced motion.
+   Documents-owned rules only; shared Career Ledger tokens come from style.css. */
 
+/* Preserve the shared shell language control styling used by the app top bar. */
 .documents-language-control {
   display: inline-flex;
   align-items: center;
@@ -19,15 +16,352 @@
   max-width: 10rem;
 }
 
-@media (max-width: 48rem) {
+.documents-screen .documents-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.documents-screen .documents-language-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: var(--type-sm);
+  white-space: nowrap;
+}
+
+.documents-screen .documents-language-control select {
+  width: auto;
+  min-height: var(--height-control);
+  max-width: 10rem;
+  font-size: var(--type-sm);
+}
+
+.documents-screen > .page-header .page-header-action {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.documents-screen > .page-header .page-header-action .ui-button-primary {
+  min-height: var(--height-control);
+}
+
+/* Focus moves to the upload form from the primary header action. Keep the
+   anchor clear of the sticky mobile top bar. */
+.documents-screen #documents-upload {
+  scroll-margin-top: var(--space-4);
+}
+
+/* Provenance is available on demand per revision, but keep its summary and
+   hash readable at every width. */
+.documents-screen .documents-disclosure {
+  margin-top: var(--space-2);
+}
+
+.documents-screen .documents-disclosure summary {
+  min-height: var(--height-control);
+  cursor: pointer;
+  padding: var(--space-2) 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+.documents-screen .documents-disclosure summary:hover {
+  color: var(--color-text);
+}
+
+.documents-screen .documents-disclosure summary:focus-visible,
+.documents-screen .document summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-row);
+}
+
+.documents-screen .documents-disclosure code,
+.documents-screen .documents-hash {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--type-xs);
+}
+
+/* Nested compatibility rules, evidence references and source hashes must wrap
+   fully inside the narrow column without clipping or ellipsis. */
+.documents-screen .documents-tool-section,
+.documents-screen .documents-disclosure {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.documents-screen .documents-tool-section :is(ul, ol, li, p, code, .documents-hash),
+.documents-screen .documents-disclosure :is(ul, ol, li, p, code, .documents-hash) {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.documents-screen .documents-tool-section ul,
+.documents-screen .documents-disclosure ul {
+  padding-left: var(--space-5);
+}
+
+/* Secondary verification settings stay one deliberate step away instead of
+   competing with the library and archive. */
+.documents-screen .documents-tools-disclosure {
+  margin: 0 0 var(--space-5);
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.documents-screen .documents-tools-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--height-control);
+  padding: var(--space-3) 0;
+  list-style: none;
+  cursor: pointer;
+  color: var(--color-text);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+}
+
+.documents-screen .documents-tools-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.documents-screen .documents-tools-disclosure > summary svg {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  transform: rotate(-90deg);
+}
+
+.documents-screen .documents-tools-disclosure[open] > summary svg {
+  transform: rotate(0deg);
+}
+
+.documents-screen .documents-tools-disclosure > summary:hover {
+  color: var(--color-primary);
+}
+
+.documents-screen .documents-tools-disclosure > summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-row);
+}
+
+.documents-screen .documents-tools-body {
+  min-width: 0;
+  padding: 0 0 var(--space-4);
+}
+
+.documents-screen .documents-tool-description {
+  margin: 0 0 var(--space-3);
+  max-width: 72ch;
+  color: var(--color-muted);
+  font-size: var(--type-sm);
+}
+
+.documents-screen .documents-tool-section-embedded {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+/* Row actions must wrap inside the document column instead of widening the
+   page on narrow viewports. */
+.documents-screen .documents-row-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.documents-screen .documents-upload-submit input[type="file"] {
+  max-width: 100%;
+}
+
+/* The archive filter group clips its own overflow; keep the focus ring visible
+   inside the segmented control. */
+.documents-screen .documents-filter-btn {
+  min-height: var(--height-control);
+  transition: none;
+}
+
+.documents-screen .documents-filter-btn:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+
+/* Motion answers opening the secondary tools or hovering a control, and is
+   removed when the person prefers reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .documents-screen .documents-tools-disclosure > summary svg,
+  .documents-screen .documents-filter-btn,
+  .documents-screen .documents-language-control select {
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      transform 160ms ease-out;
+  }
+
+  .documents-screen .documents-tools-body {
+    animation: documents-tools-reveal 160ms ease-out;
+  }
+}
+
+@keyframes documents-tools-reveal {
+  from {
+    opacity: 0.7;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .documents-screen .documents-tools-body {
+    animation: none !important;
+  }
+
+  .documents-screen .documents-tools-disclosure > summary svg,
+  .documents-screen .documents-filter-btn,
+  .documents-screen .documents-language-control select {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 780px) {
   .documents-screen > .page-header {
     flex-direction: column;
     align-items: stretch;
+    gap: var(--space-3);
+    margin-top: 0;
   }
 
-  .documents-screen .page-header-action,
-  .documents-header-actions {
+  .documents-screen > .page-header .page-header-action {
+    width: 100%;
+  }
+
+  .documents-screen .documents-header-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: var(--space-2);
+  }
+
+  /* DOM, visual and keyboard order all put the primary action first. */
+  .documents-screen .documents-header-actions .ui-button {
+    width: 100%;
+    min-height: var(--height-control-touch);
+  }
+
+  .documents-screen > .page-header .page-header-action .ui-button-primary {
+    min-height: var(--height-control-touch);
+  }
+
+  .documents-screen .documents-header-actions .documents-language-control {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .documents-screen .documents-language-control select {
+    flex: 0 1 12rem;
+    width: auto;
+    max-width: 12rem;
+    min-height: var(--height-control-touch);
+  }
+
+  .documents-screen .documents-row-actions {
+    flex: 1 1 100%;
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .documents-screen .documents-row-actions .button-link,
+  .documents-screen .documents-row-actions .ui-button {
+    flex: 1 1 10rem;
+    min-width: 0;
+    min-height: var(--height-control-touch);
+    justify-content: center;
+    text-align: center;
+  }
+
+  .documents-screen .documents-filter-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .documents-screen .documents-filter-btn {
+    min-height: var(--height-control-touch);
+    padding: 0 var(--space-2);
+    white-space: normal;
+  }
+
+  .documents-screen .documents-disclosure summary,
+  .documents-screen .documents-tools-disclosure > summary {
+    min-height: var(--height-control-touch);
+  }
+
+  .documents-screen .documents-archive-action button {
+    min-height: var(--height-control-touch);
+  }
+}
+
+/* Short landscape viewports cannot fit the stacked heading and focused
+   Document type control between the shell bars. Keep them side by side. */
+@media (min-width: 600px) and (max-width: 780px) and (max-height: 480px) {
+  .documents-screen .documents-library:has(> .documents-upload-bar) {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+    column-gap: var(--space-4);
+  }
+
+  .documents-screen .documents-library > :not(.ledger-section-heading, .documents-upload-bar) {
+    grid-column: 1 / -1;
+  }
+
+  .documents-screen .documents-library:has(> .documents-upload-bar) > .ledger-section-heading {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-self: start;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0;
+  }
+
+  .documents-screen .documents-library:has(> .documents-upload-bar) .ledger-section-heading > div:first-child {
+    display: contents;
+  }
+
+  .documents-screen .documents-library:has(> .documents-upload-bar) .ledger-section-heading p {
+    grid-area: 2 / 1 / 3 / -1;
+    margin: 0;
+    font-size: var(--type-sm);
+    line-height: var(--line-row);
+  }
+
+  .documents-screen .documents-library .ledger-section-action button {
+    min-height: var(--height-control-touch);
+  }
+
+  .documents-screen .documents-upload-bar {
+    padding-top: var(--space-6);
   }
 }

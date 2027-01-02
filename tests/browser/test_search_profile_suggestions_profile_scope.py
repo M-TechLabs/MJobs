@@ -20,6 +20,7 @@ from services.discovery.pipeline import discover
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -160,6 +161,7 @@ class SearchProfileSuggestionsProfileScopeBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_tools(page)
 
                     selector = page.get_by_label("Search profile for suggested titles", exact=True)
                     with page.expect_response(lambda response:

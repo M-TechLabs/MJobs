@@ -58,7 +58,14 @@ class ExternalApplicationCaptureBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications").click()
-                    page.get_by_label("External application company", exact=True).fill(
+                    company = page.get_by_label("External application company", exact=True)
+                    expect(company).not_to_be_visible()
+                    page.get_by_role(
+                        "button", name="Log an application completed outside MJobs", exact=True
+                    ).click()
+                    expect(company).to_be_visible()
+                    expect(company).to_be_focused()
+                    company.fill(
                         "Synthetic Referral Employer")
                     page.get_by_label("External application title", exact=True).fill(
                         "Systems Administrator")

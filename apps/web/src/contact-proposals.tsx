@@ -652,38 +652,6 @@ export function ContactProposals({profileId, client}: {profileId: string; client
           />
         ) : (
           <>
-            {sourceResults.length > 0 && (
-              <section className="proposal-source-results" aria-label="Public source results">
-                <h3>Public source results</h3>
-                <p className="contacts-dialog-note">
-                  Disabled, blocked, and failed sources were never retried and no outbound action was taken.
-                </p>
-                <ul>
-                  {sourceResults.map(source => (
-                    <li key={source.source_id}>
-                      <div className="proposal-source-result-main">
-                        <strong>{source.source_id}</strong>
-                        <span>{sourceTypeLabel(source.source_type)}</span>
-                      </div>
-                      <StatusChip variant={sourceStatusVariant(source.status)}>
-                        {sourceStatusLabel(source.status)}
-                      </StatusChip>
-                      <div className="proposal-source-result-detail">
-                        {source.url && isSafeReferenceUrl(source.url)
-                          ? <a href={source.url} rel="noreferrer">{source.url}</a>
-                          : <span>{source.url ? 'Source URL was not stored for safety.' : 'Source URL was not stored.'}</span>}
-                        {source.status === 'FETCHED' && (
-                          <span>{source.observations} observation(s)</span>
-                        )}
-                        {source.reason && (
-                          <span>{describeSourceReason(source.reason)} ({source.reason})</span>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
             {proposals.length > 0 && (
               <RecordTable label="Evidence-bound contact proposals">
                 <div className="proposal-table">
@@ -801,6 +769,51 @@ export function ContactProposals({profileId, client}: {profileId: string; client
                   ))}
                 </div>
               </RecordTable>
+            )}
+            {sourceResults.length > 0 && (
+              <details
+                className="contact-disclosure proposal-source-results-disclosure"
+                data-contact-disclosure="public-source-results"
+              >
+                <summary className="contact-disclosure-summary">
+                  <span>Public source results</span>
+                  <span className="contact-disclosure-meta">
+                    <span className="contact-subsection-count">{sourceResults.length}</span>
+                    <Icon name="chevron" size={16} className="contact-disclosure-chevron" />
+                  </span>
+                </summary>
+                <div className="contact-disclosure-body">
+                  <section className="proposal-source-results" aria-label="Public source results">
+                    <p className="contacts-dialog-note">
+                      Disabled, blocked, and failed sources were never retried and no outbound action was taken.
+                    </p>
+                    <ul>
+                      {sourceResults.map(source => (
+                        <li key={source.source_id}>
+                          <div className="proposal-source-result-main">
+                            <strong>{source.source_id}</strong>
+                            <span>{sourceTypeLabel(source.source_type)}</span>
+                          </div>
+                          <StatusChip variant={sourceStatusVariant(source.status)}>
+                            {sourceStatusLabel(source.status)}
+                          </StatusChip>
+                          <div className="proposal-source-result-detail">
+                            {source.url && isSafeReferenceUrl(source.url)
+                              ? <a href={source.url} rel="noreferrer">{source.url}</a>
+                              : <span>{source.url ? 'Source URL was not stored for safety.' : 'Source URL was not stored.'}</span>}
+                            {source.status === 'FETCHED' && (
+                              <span>{source.observations} observation(s)</span>
+                            )}
+                            {source.reason && (
+                              <span>{describeSourceReason(source.reason)} ({source.reason})</span>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </div>
+              </details>
             )}
           </>
         )}

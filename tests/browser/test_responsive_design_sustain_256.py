@@ -156,6 +156,16 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                                 detail = page.locator(".job-detail")
                                 expect(detail.locator(":scope > h2")).to_have_text(
                                     second.locator(".job-card-title").inner_text())
+                                mobile = width <= 780
+                                if mobile:
+                                    workspace = page.locator(".jobs-workspace.is-mobile-detail")
+                                    expect(workspace).to_be_visible()
+                                    expect(page.locator(".jobs-list-pane")).to_be_hidden()
+                                    back = page.get_by_role("button", name="Back to jobs", exact=True)
+                                    expect(back).to_be_focused()
+                                    page.keyboard.press("Enter")
+                                    expect(workspace).to_have_count(0)
+                                    expect(second).to_be_focused()
                                 page.keyboard.press("Shift+Tab")
                                 page.keyboard.press("Shift+Tab")
                                 expect(first).to_be_focused()
@@ -166,8 +176,14 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                                 expect(first).to_have_class(re.compile(r"\bselected\b"))
                                 expect(detail.locator(":scope > h2")).to_have_text(
                                     first.locator(".job-card-title").inner_text())
+                                if mobile:
+                                    expect(page.locator(".jobs-workspace.is-mobile-detail")).to_be_visible()
+                                    expect(page.get_by_role("button", name="Back to jobs", exact=True)).to_be_focused()
 
-                                expect(page.locator(".job-list")).to_be_visible()
+                                if mobile:
+                                    expect(page.locator(".jobs-list-pane")).to_be_hidden()
+                                else:
+                                    expect(page.locator(".job-list")).to_be_visible()
                                 expect(detail).to_be_visible()
                                 actual_columns = page.locator(".job-grid").evaluate(
                                     "el => getComputedStyle(el).gridTemplateColumns.split(' ').length")

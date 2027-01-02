@@ -194,18 +194,32 @@ export function AutomationScreen({
             </dd>
           </div>
         </dl>
-        <div className="automation-scope-notes">
-          <p>Queue depth, pending applications, and daily submission count cover the {countScope}.</p>
-          <p>Daily count includes only real submissions with a confirmed receipt. Mock and user-reported applications are excluded; unavailable means the saved evidence could not establish an exact count.</p>
-        </div>
+        <details className="automation-disclosure automation-scope-disclosure">
+          <summary>
+            <Icon name="chevron" size={16} className="automation-disclosure-icon" />
+            <span>Count scope and definitions</span>
+          </summary>
+          <div className="automation-scope-notes">
+            <p>Queue depth, pending applications, and daily submission count cover the {countScope}.</p>
+            <p>Daily count includes only real submissions with a confirmed receipt. Mock and user-reported applications are excluded; unavailable means the saved evidence could not establish an exact count.</p>
+          </div>
+        </details>
       </div>
 
       <div className="automation-primary-grid">
-        <AutomationGlobalSwitches
-          profileId={profileId}
-          profileName={profileName}
-          disabled={busy}
-        />
+        <div className="automation-primary-main">
+          <AutomationGlobalSwitches
+            profileId={profileId}
+            profileName={profileName}
+            disabled={busy}
+          />
+
+          <SourceSubmissionPolicyEditor
+            profileId={profileId}
+            profileName={profileName}
+            disabled={busy}
+          />
+        </div>
 
         <div className="automation-side-column">
           <LedgerSection
@@ -240,10 +254,16 @@ export function AutomationScreen({
             </dl>
           </LedgerSection>
 
-          <LedgerSection
-            title="Automation rules"
-            description="Guardrails applied to every scheduled run."
-          >
+          <details className="automation-disclosure automation-rules-disclosure">
+            <summary>
+              <span className="automation-disclosure-copy">
+                <span className="automation-disclosure-title">Automation rules</span>
+                <span className="automation-disclosure-hint">
+                  Guardrails applied to every scheduled run.
+                </span>
+              </span>
+              <Icon name="chevron" size={16} className="automation-disclosure-icon" />
+            </summary>
             <ul className="automation-rules-list" aria-label="Automation rules">
               <li>
                 <Icon name="clock" size={16} />
@@ -258,15 +278,9 @@ export function AutomationScreen({
                 <span>External submission is disabled; schedules cannot bypass user review or approved profile facts.</span>
               </li>
             </ul>
-          </LedgerSection>
+          </details>
         </div>
       </div>
-
-      <SourceSubmissionPolicyEditor
-        profileId={profileId}
-        profileName={profileName}
-        disabled={busy}
-      />
 
       <LedgerSection
         title="Source schedule"
@@ -390,7 +404,9 @@ export function AutomationScreen({
             />
           </div>
         ) : (
-          <div className="automation-table-wrap automation-table-companies">
+          <div
+            className={`automation-table-wrap automation-table-companies${onToggleCompanyPause ? ' has-actions' : ''}`}
+          >
             <RecordTable label="Company discovery schedule">
               <RecordHeader
                 columns={onToggleCompanyPause
@@ -434,7 +450,7 @@ export function AutomationScreen({
                     </span>
                   </RecordCell>
                   {onToggleCompanyPause && (
-                    <RecordCell>
+                    <RecordCell className="automation-company-action">
                       <span className="automation-cell-label">Action</span>
                       <Button
                         variant="secondary"

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ActivityLedger, type ActivityLedgerProps } from './activity-ledger';
+import { ActivityLedger, filterAuditEvents, type ActivityLedgerProps } from './activity-ledger';
 
 const baseProps: ActivityLedgerProps = {
   profileId: 'profile-fixture',
@@ -154,6 +154,41 @@ describe('ActivityLedger (Career Ledger #1856)', () => {
     expect(html.slice(recordedStart)).toContain('RAW_ERROR_BOUNDARY_CHECK');
   });
 
+  it('filters audit records by summary, subject, company, or event type without mutating the source', () => {
+    const events = [
+      { id: 'evt-1', timestamp: '2026-12-20T01:00:00Z', summary: 'Job match scored', subject: 'Data Engineer', company: 'Example Systems Inc.', type: 'MATCH_SCORED' },
+      { id: 'evt-2', timestamp: '2026-12-20T02:00:00Z', summary: 'Company discovered for this profile', subject: 'Profile', company: 'Northwind Example', type: 'COMPANY_DISCOVERED' },
+    ];
+    const snapshot = JSON.stringify(events);
+    expect(filterAuditEvents(events, '', 'all').map(event => event.id)).toEqual(['evt-1', 'evt-2']);
+    expect(filterAuditEvents(events, 'northwind', 'all').map(event => event.id)).toEqual(['evt-2']);
+    expect(filterAuditEvents(events, 'data engineer', 'MATCH_SCORED').map(event => event.id)).toEqual(['evt-1']);
+    expect(filterAuditEvents(events, '', 'COMPANY_DISCOVERED').map(event => event.id)).toEqual(['evt-2']);
+    expect(filterAuditEvents(events, 'missing', 'all')).toEqual([]);
+    expect(JSON.stringify(events)).toBe(snapshot);
+  });
+
+  it('renders labeled audit filters, available event types, and a keyboard-reachable audit scroll region', () => {
+    const html = renderToStaticMarkup(
+      <ActivityLedger
+        {...baseProps}
+        auditEvents={[
+          ...baseProps.auditEvents,
+          { id: 'evt-2', timestamp: '2026-12-20T02:00:00Z', summary: 'Company discovered for this profile', subject: 'Profile', company: 'Northwind Example', type: 'COMPANY_DISCOVERED' },
+        ]}
+      />,
+    );
+    expect(html).toContain('role="search" aria-label="Filter audit history"');
+    expect(html).toContain('for="activity-audit-query"');
+    expect(html).toContain('id="activity-audit-query"');
+    expect(html).toContain('for="activity-audit-type"');
+    expect(html).toContain('All event types');
+    expect(html).toContain('COMPANY_DISCOVERED');
+    expect(html).toContain('MATCH_SCORED');
+    expect(html).toContain('aria-label="Scrollable audit history"');
+    expect(html).toContain('tabindex="0"');
+  });
+
   it('keeps activity-screen.css strictly token-only with zero raw colors or negated CSS functions', () => {
     const css = readFileSync(fileURLToPath(new URL('./activity-screen.css', import.meta.url)), 'utf8');
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
@@ -163,5 +198,11 @@ describe('ActivityLedger (Career Ledger #1856)', () => {
     expect(css).toContain('.activity-worker-list li strong');
     expect(css).toContain('overflow-wrap: anywhere');
     expect(css).toContain('word-break: break-word');
+    expect(css).toContain('.activity-audit-filters');
+    expect(css).toContain('.activity-settings-disclosure > summary');
+    expect(css).toContain('min-width: 960px');
+    expect(css).toContain('min-width: 620px');
+    expect(css).toContain('@media (max-width: 360px)');
+    expect(css).toMatch(/\.activity-scope-strip > div:first-child\s*\{[^}]*display:\s*flex/s);
   });
 });

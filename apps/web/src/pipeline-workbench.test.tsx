@@ -237,4 +237,85 @@ describe('PipelineWorkbenchView',()=>{
     expect(()=>parsePipelineWorkbench({...workbench,items:[item({stage:'SUBMITTED' as never})]},'profile-a')).toThrow('PIPELINE_RESPONSE_INVALID');
     expect(()=>parsePipelineWorkbench({...workbench,items:[item({blockers:[{code:'UNKNOWN',message:'private raw error'}]})]},'profile-a')).toThrow('PIPELINE_RESPONSE_INVALID');
   });
+
+  it('exposes readiness stage counts as keyboard-operable filters and announces filtered scope',()=>{
+    const onStageFilter=vi.fn();
+    const elementText=(element:TestElement)=>React.Children.toArray(element.props.children)
+      .map(child=>typeof child==='string'||typeof child==='number'?String(child):'').join('').trim();
+    const tree=PipelineWorkbenchView({profileId:'profile-a',workbench,loading:false,error:false,
+      onRetry:vi.fn(),onPrepare:vi.fn(),onRefreshScores:vi.fn(),onStageFilter});
+    const readyFilter=findElement(tree,element=>element.type==='button'&&
+      element.props.className?.includes('pipeline-stage-count-item')&&elementText(element)==='Ready to prepare: 1');
+    expect(readyFilter).not.toBeNull();
+    expect(readyFilter?.props['aria-pressed']).toBe(false);
+    readyFilter?.props.onClick();
+    expect(onStageFilter).toHaveBeenCalledExactlyOnceWith('READY_TO_PREPARE');
+    const allHtml=renderToStaticMarkup(tree);
+    expect(allHtml).toContain('role="group"');
+    expect(allHtml).toContain('aria-label="Filter by readiness stage"');
+    expect(allHtml).toContain('aria-label="Group by readiness"');
+    expect(allHtml).toContain('Ready to prepare: 1');
+    expect(allHtml).not.toContain('pipeline-filter-status');
+    const activeTree=PipelineWorkbenchView({profileId:'profile-a',workbench,loading:false,error:false,
+      onRetry:vi.fn(),onPrepare:vi.fn(),onRefreshScores:vi.fn(),onStageFilter,
+      stageFilter:'READY_TO_PREPARE'});
+    const active=findElement(activeTree,element=>element.type==='button'&&
+      element.props.className?.includes('pipeline-stage-count-item')&&elementText(element)==='Ready to prepare: 1');
+    expect(active?.props['aria-pressed']).toBe(true);
+    active?.props.onClick();
+    expect(onStageFilter).toHaveBeenLastCalledWith('ALL');
+    const activeHtml=renderToStaticMarkup(activeTree);
+    expect(activeHtml).toContain('pipeline-filter-status');
+    expect(activeHtml).toContain('Showing 1 of 3 displayed jobs in Ready to prepare.');
+  });
+
+  it('keeps readiness diagnostics on demand while preserving blocker truth in native details',()=>{
+    const diagnosticWorkbench:PipelineWorkbenchResponse={...workbench,items:[
+      item({job_id:'private-closed-job',title:'Technical Writer',company:'Fieldnote Studio',stage:'NEEDS_REVIEW',
+        score:64,blockers:[
+          {code:'JOB_CLOSED',message:'This job is marked closed, filled, expired, or removed.'},
+          {code:'ROUTE_REVIEW_REQUIRED',message:'Choose the application route that matches this posting.'},
+        ],can_prepare:false,fingerprint:null,route_id:null,next_action:'REVIEW_ROUTE'}),
+      workbench.items[1],
+      workbench.items[2],
+    ],counts:{total:3,by_stage:{NEEDS_REVIEW:2,DISCOVERED:1}}};
+    const tree=PipelineWorkbenchView({profileId:'profile-a',workbench:diagnosticWorkbench,loading:false,error:false,
+      onRetry:vi.fn(),onPrepare:vi.fn(),onOpenApplication:vi.fn(),onRefreshScores:vi.fn()});
+    const html=renderToStaticMarkup(tree);
+    expect(html).toContain('<details class="pipeline-diagnostics">');
+    expect(html).toContain('<summary>');
+    expect(html).not.toContain('<details class="pipeline-diagnostics" open');
+    expect(html).toContain('Readiness details');
+    expect(html).toContain('1 reason');
+    expect(html).toContain('2 reasons');
+    expect(html).toContain('for Technical Writer');
+    expect(html).toContain('aria-label="Readiness reasons for Cloud Administrator"');
+    expect(html).toContain('Choose the application route that matches this posting.');
+    expect(html).toContain('This job needs a current profile score.');
+    expect(html).toContain('This job is marked closed, filled, expired, or removed.');
+    expect(html).toContain('Unknown score — not treated as zero');
+    expect(html).toContain('Queue acceptance is not employer submission or confirmation.');
+    expect(html).toContain('No new source collection or employer submission.');
+    const passed=renderToStaticMarkup(<PipelineWorkbenchView profileId="profile-a"
+      workbench={{...workbench,items:[item()],counts:{total:1,by_stage:{READY_TO_PREPARE:1}}}}
+      loading={false} error={false} onRetry={vi.fn()} onPrepare={vi.fn()}/>);
+    expect(passed).toContain('Readiness checks passed for the current profile version.');
+    expect(passed).not.toContain('<details class="pipeline-diagnostics">');
+  });
+
+  it('preserves failed, blocked, cancelled and no-submission truth labels',()=>{
+    for(const state of ['QUEUED','RUNNING','COMPLETED','FAILED','BLOCKED','CANCELLED','DEAD_LETTERED','DISCARDED'] as const){
+      const notice=pipelinePreparationNotice(state);
+      expect(notice.includes('No employer submission was made.')||notice.includes('It has not been submitted.')).toBe(true);
+    }
+    expect(pipelinePreparationNotice('FAILED')).toContain('Preparation failed.');
+    expect(pipelinePreparationNotice('BLOCKED')).toContain('Preparation is blocked.');
+    expect(pipelineScoringNotice('FAILED')).toContain('Score refresh did not complete.');
+    expect(pipelineScoringNotice('CANCELLED')).toContain('Score refresh did not complete.');
+    const failedHtml=renderToStaticMarkup(<PipelineWorkbenchView profileId="profile-a"
+      workbench={{...workbench,scoring_operation:{operation_id:'op',state:'FAILED'}}}
+      loading={false} error={false} onRetry={vi.fn()} onPrepare={vi.fn()}/>);
+    expect(failedHtml).toContain('Score refresh did not complete. Review readiness, then refresh scores again when ready.');
+    expect(failedHtml).toContain('Queue acceptance is not employer submission or confirmation.');
+  });
 });

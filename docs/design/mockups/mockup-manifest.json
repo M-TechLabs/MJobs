@@ -1,0 +1,277 @@
+{
+  "generated_at_utc": "2026-12-26T07:50:00Z",
+  "source_candidate": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "origin_note": "Tracked copies of H:/MJobs-Local/reports/ui-mockups; original external files remain unchanged. HTML/CSS/py text files are stored LF-normalized in Git; screenshot PNGs are byte-identical.",
+  "files": {
+    "dashboard.html": {
+      "file": "docs/design/mockups/dashboard.html",
+      "bytes": 14422,
+      "sha256": "38bc08ad53d6dd0338a0bf74f8af5b5513c398f60bbbb7505ddcb83a1cb39f87",
+      "origin": "H:/MJobs-Local/reports/ui-mockups/dashboard.html",
+      "origin_sha256": "e179e437c6ebe6d2bac5961a0e5ba91b2e9ce573d433b257528f0d0f120e3b74"
+    },
+    "jobs.html": {
+      "file": "docs/design/mockups/jobs.html",
+      "bytes": 17655,
+      "sha256": "55cc908164c1468f3fc60ed48e9a1ea4020ea366e87163feb3ff22a0a4c83793",
+      "origin": "H:/MJobs-Local/reports/ui-mockups/jobs.html",
+      "origin_sha256": "45aaf8246a82b78454257261951163521b5f8266d0aaa69ea8427378250d2d2d",
+      "local_change": "Dashboard link corrected from ../ui-mockups/dashboard.html to dashboard.html"
+    },
+    "mockup.css": {
+      "file": "docs/design/mockups/mockup.css",
+      "bytes": 23085,
+      "sha256": "45fcf85a1f00100f3a4955baae2be3b77aa127674c950bb69da8df02740f4a42",
+      "origin": "H:/MJobs-Local/reports/ui-mockups/mockup.css",
+      "origin_sha256": "475dc31498fed4470a78c3747a633bba1bfe2887c35c9d2517bd758152f0e969"
+    },
+    "capture_mockups.py": {
+      "file": "docs/design/mockups/capture_mockups.py",
+      "bytes": 4649,
+      "sha256": "884a10750995408bcc53556c497b30d40b7e22cdf5e34f0f625c97bc5d016457",
+      "origin": "H:/MJobs-Local/reports/ui-mockups/capture_mockups.py",
+      "origin_sha256": "64bd4c4122b83627bab510d88474c525a3ca529ef6bb540370e99658a7e337fd",
+      "local_change": "Script-relative root, optional --out, CHROME_PATH/Playwright Chromium fallback"
+    }
+  },
+  "screenshots": [
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-dark-desktop.png",
+      "bytes": 86750,
+      "sha256": "c60a0ae916de687cf1e0ca3813bc5d6f4b532a9ab83c8d1b369b58aae543868c",
+      "source_sha256": "c60a0ae916de687cf1e0ca3813bc5d6f4b532a9ab83c8d1b369b58aae543868c"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-dark-mobile.png",
+      "bytes": 43777,
+      "sha256": "7dec1aef94cf1d7ab5eec74a75d82b0516d0aa79d8a56eebbfb67799389ef996",
+      "source_sha256": "7dec1aef94cf1d7ab5eec74a75d82b0516d0aa79d8a56eebbfb67799389ef996"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-desktop.png",
+      "bytes": 85665,
+      "sha256": "fc6df7e2d9217f43b167e85d76499b81a5f76fd100421831c52480312b4c5b6b",
+      "source_sha256": "fc6df7e2d9217f43b167e85d76499b81a5f76fd100421831c52480312b4c5b6b"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-mobile.png",
+      "bytes": 43324,
+      "sha256": "a9488781362ca8526f01fcf54640164b666814ad70939c785112efa5bc21cc59",
+      "source_sha256": "a9488781362ca8526f01fcf54640164b666814ad70939c785112efa5bc21cc59"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-more-active-desktop.png",
+      "bytes": 85665,
+      "sha256": "fc6df7e2d9217f43b167e85d76499b81a5f76fd100421831c52480312b4c5b6b",
+      "source_sha256": "fc6df7e2d9217f43b167e85d76499b81a5f76fd100421831c52480312b4c5b6b"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-more-active-mobile.png",
+      "bytes": 44031,
+      "sha256": "0070689a2a26d3868980eff34276895ededb139bba3b7ba3149ff6cd4591aba1",
+      "source_sha256": "0070689a2a26d3868980eff34276895ededb139bba3b7ba3149ff6cd4591aba1"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-more-sheet-desktop.png",
+      "bytes": 94637,
+      "sha256": "5477a380321e6c6c3ab378d534007b75c74a5b569d5d142d92f4e4059111329f",
+      "source_sha256": "5477a380321e6c6c3ab378d534007b75c74a5b569d5d142d92f4e4059111329f"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-more-sheet-mobile.png",
+      "bytes": 30221,
+      "sha256": "17625d46faa2363a3ff582dade2ee6ef2e8a8081f676ea00c71080ea073cbe4f",
+      "source_sha256": "17625d46faa2363a3ff582dade2ee6ef2e8a8081f676ea00c71080ea073cbe4f"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-no-profile-desktop.png",
+      "bytes": 82168,
+      "sha256": "91ee00d73705f23fb5c5acc647e39938e4501d7d52aaff14480ebd343ce4312a",
+      "source_sha256": "91ee00d73705f23fb5c5acc647e39938e4501d7d52aaff14480ebd343ce4312a"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-no-profile-mobile.png",
+      "bytes": 41124,
+      "sha256": "057692d9ecd49ce3e8d4c318c35652fe9f8ab46698eb0e408dab3b5e29a0c934",
+      "source_sha256": "057692d9ecd49ce3e8d4c318c35652fe9f8ab46698eb0e408dab3b5e29a0c934"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-services-degraded-desktop.png",
+      "bytes": 89232,
+      "sha256": "8529bfa8c39ed0e169632124789c91817d9287bb59e7518a8286ddbe7b53ff55",
+      "source_sha256": "8529bfa8c39ed0e169632124789c91817d9287bb59e7518a8286ddbe7b53ff55"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-services-degraded-mobile.png",
+      "bytes": 43724,
+      "sha256": "4830f5974dde984a71bb0e30225810363eade5a4eb8072652138040e6327c558",
+      "source_sha256": "4830f5974dde984a71bb0e30225810363eade5a4eb8072652138040e6327c558"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-0-of-10-desktop.png",
+      "bytes": 85285,
+      "sha256": "86ed4ccd24bcc639c54cbd3e91bff077aa3ef5654f9af9968b2c98cf1b97ba58",
+      "source_sha256": "86ed4ccd24bcc639c54cbd3e91bff077aa3ef5654f9af9968b2c98cf1b97ba58"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-0-of-10-mobile.png",
+      "bytes": 43314,
+      "sha256": "40fd4647e4771f91693e0f196cb61c40aea6b5be4e0a510dd90894d321b009ce",
+      "source_sha256": "40fd4647e4771f91693e0f196cb61c40aea6b5be4e0a510dd90894d321b009ce"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-blocked-desktop.png",
+      "bytes": 85849,
+      "sha256": "084bd6e87ee39e68e5fed8a73a01ce9bbca39d503d0aebf37f525628e22233d3",
+      "source_sha256": "084bd6e87ee39e68e5fed8a73a01ce9bbca39d503d0aebf37f525628e22233d3"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-blocked-mobile.png",
+      "bytes": 43238,
+      "sha256": "859d6985cec9f486ce68f545a9529bb1e4ef44ccca971d392c0eb22dec32011d",
+      "source_sha256": "859d6985cec9f486ce68f545a9529bb1e4ef44ccca971d392c0eb22dec32011d"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-expand-desktop.png",
+      "bytes": 85285,
+      "sha256": "86ed4ccd24bcc639c54cbd3e91bff077aa3ef5654f9af9968b2c98cf1b97ba58",
+      "source_sha256": "86ed4ccd24bcc639c54cbd3e91bff077aa3ef5654f9af9968b2c98cf1b97ba58"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-expand-mobile.png",
+      "bytes": 43314,
+      "sha256": "40fd4647e4771f91693e0f196cb61c40aea6b5be4e0a510dd90894d321b009ce",
+      "source_sha256": "40fd4647e4771f91693e0f196cb61c40aea6b5be4e0a510dd90894d321b009ce"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-expanded-desktop.png",
+      "bytes": 82342,
+      "sha256": "1a7faf88ccc17a6b2f0efeef1694962b2d95333e66890611fc191585e0edf02b",
+      "source_sha256": "1a7faf88ccc17a6b2f0efeef1694962b2d95333e66890611fc191585e0edf02b"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-expanded-full.png",
+      "bytes": 141673,
+      "sha256": "8065c315ac8584a69e2e1545f308408dbcaf63e32a01acc00fe0d126b457e428",
+      "source_sha256": "8065c315ac8584a69e2e1545f308408dbcaf63e32a01acc00fe0d126b457e428"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/dashboard-setup-expanded-mobile.png",
+      "bytes": 44311,
+      "sha256": "45b392a2eb5a738dd230b1e637e56cec4a7f05fad011b7f6027e7a4d2604e57b",
+      "source_sha256": "45b392a2eb5a738dd230b1e637e56cec4a7f05fad011b7f6027e7a4d2604e57b"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-dark-desktop.png",
+      "bytes": 105592,
+      "sha256": "eacd24c377b86514e3c120a41875cebe195dcda0ce1089b2fe9a45c62d01a84f",
+      "source_sha256": "eacd24c377b86514e3c120a41875cebe195dcda0ce1089b2fe9a45c62d01a84f"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-dark-mobile.png",
+      "bytes": 38817,
+      "sha256": "60683ec032118390550f84ebb7f4f65333feacff554b7055c7a55e6a8f6623fa",
+      "source_sha256": "60683ec032118390550f84ebb7f4f65333feacff554b7055c7a55e6a8f6623fa"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-desktop.png",
+      "bytes": 104390,
+      "sha256": "e0b4d3ec0a32d1f8abd269016dd64e22aef4efe76e2b0862e6c9b15c89b8bd6e",
+      "source_sha256": "e0b4d3ec0a32d1f8abd269016dd64e22aef4efe76e2b0862e6c9b15c89b8bd6e"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-detail-desktop.png",
+      "bytes": 104390,
+      "sha256": "e0b4d3ec0a32d1f8abd269016dd64e22aef4efe76e2b0862e6c9b15c89b8bd6e",
+      "source_sha256": "e0b4d3ec0a32d1f8abd269016dd64e22aef4efe76e2b0862e6c9b15c89b8bd6e"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-detail-mobile.png",
+      "bytes": 48402,
+      "sha256": "f4acdd8c5e449f89ec2aaef0a0ef9f74bfbfd123a97561f62a49d0ca81a322aa",
+      "source_sha256": "f4acdd8c5e449f89ec2aaef0a0ef9f74bfbfd123a97561f62a49d0ca81a322aa"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-empty-desktop.png",
+      "bytes": 61556,
+      "sha256": "3590fc8a031bce4df724119d28619002cda254e5d477534de99a387dded8fb33",
+      "source_sha256": "3590fc8a031bce4df724119d28619002cda254e5d477534de99a387dded8fb33"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-empty-mobile.png",
+      "bytes": 37289,
+      "sha256": "6ed5a5df1835651515f9e4d2ce9bdf47ec00fcafe8c4b1f98258ddf7644d4484",
+      "source_sha256": "6ed5a5df1835651515f9e4d2ce9bdf47ec00fcafe8c4b1f98258ddf7644d4484"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-invalid-search-desktop.png",
+      "bytes": 104154,
+      "sha256": "71473bf3ae36a7e5d3335f0a8f4146ca152060287d85d8c1f05536af29486dc5",
+      "source_sha256": "71473bf3ae36a7e5d3335f0a8f4146ca152060287d85d8c1f05536af29486dc5"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-invalid-search-mobile.png",
+      "bytes": 40544,
+      "sha256": "9342f9b6c1ef8c548dbd287465eebdc15ceb7ec034b8a31f71ffa86c114a22ec",
+      "source_sha256": "9342f9b6c1ef8c548dbd287465eebdc15ceb7ec034b8a31f71ffa86c114a22ec"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-loading-desktop.png",
+      "bytes": 67526,
+      "sha256": "2a7c5c16d0b63a8f4bc0e0e90e7dcb759ee848782bb4ca9116440ec1f259e07e",
+      "source_sha256": "2a7c5c16d0b63a8f4bc0e0e90e7dcb759ee848782bb4ca9116440ec1f259e07e"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-loading-mobile.png",
+      "bytes": 32193,
+      "sha256": "5dbbdd41aa426869bdc54ca79f76eba1d37140c8378e2b22bdf519e262008b9e",
+      "source_sha256": "5dbbdd41aa426869bdc54ca79f76eba1d37140c8378e2b22bdf519e262008b9e"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-long-data-desktop.png",
+      "bytes": 98197,
+      "sha256": "38683de678e8f4494e5f7d8f2d8a7d144f55e0e19e2cc7d9e618edb8ebc75fd7",
+      "source_sha256": "38683de678e8f4494e5f7d8f2d8a7d144f55e0e19e2cc7d9e618edb8ebc75fd7"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-long-data-mobile.png",
+      "bytes": 41122,
+      "sha256": "1bbfbea9e6b2d53a489d11ac6a3bf4b48e4fe6fb1a9cb503d74d7805423549f7",
+      "source_sha256": "1bbfbea9e6b2d53a489d11ac6a3bf4b48e4fe6fb1a9cb503d74d7805423549f7"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-mobile.png",
+      "bytes": 38423,
+      "sha256": "7e900625de38c0bfed2c17680ca810baa3f1aa989f5a67c0702e44269ca76975",
+      "source_sha256": "7e900625de38c0bfed2c17680ca810baa3f1aa989f5a67c0702e44269ca76975"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-services-degraded-desktop.png",
+      "bytes": 105586,
+      "sha256": "c7ecef12b5f2372407a8c1fee708fc20d14bcbe99fede385af80d6b6f4b1cd1f",
+      "source_sha256": "c7ecef12b5f2372407a8c1fee708fc20d14bcbe99fede385af80d6b6f4b1cd1f"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-services-degraded-mobile.png",
+      "bytes": 39880,
+      "sha256": "a4a2b4635c09169e05d9ada07668544657571737b0b6f45c30309b5a9a175c66",
+      "source_sha256": "a4a2b4635c09169e05d9ada07668544657571737b0b6f45c30309b5a9a175c66"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-source-stale-desktop.png",
+      "bytes": 105691,
+      "sha256": "381b90b1f57585b3d074e740de026fc802ad6e3ae47bdc5852b2980302af88fb",
+      "source_sha256": "381b90b1f57585b3d074e740de026fc802ad6e3ae47bdc5852b2980302af88fb"
+    },
+    {
+      "file": "docs/design/mockups/screenshots/jobs-source-stale-mobile.png",
+      "bytes": 39293,
+      "sha256": "2b8f4d1a2e08c7ace2fb8323f54548190c794d727f6e60b30f8e0f2f75d38b64",
+      "source_sha256": "2b8f4d1a2e08c7ace2fb8323f54548190c794d727f6e60b30f8e0f2f75d38b64"
+    }
+  ],
+  "verification": {
+    "copied_screenshots_byte_identical": 39,
+    "render_check": "python docs/design/mockups/capture_mockups.py --out <temp> reproduced 39/39 screenshots byte-identically; zero overflow or page errors reported"
+  }
+}

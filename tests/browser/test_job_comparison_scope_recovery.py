@@ -22,6 +22,7 @@ from sqlalchemy import select
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
+from tests.browser.jobs_ui import open_job_tools
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -224,6 +225,7 @@ class JobComparisonScopeRecoveryBrowserTests(unittest.TestCase):
                     search = page.get_by_label("Saved search profile", exact=True)
                     expect(search.locator('option[value="cloud-search"]')).to_have_count(1)
                     search.select_option("cloud-search")
+                    open_job_tools(page)
                     expect(page.locator(".job-card").filter(has_text="Cloud Systems Engineer")).to_be_visible()
                     expect(page.locator(".job-card").filter(has_text="Cloud Platform Engineer")).to_be_visible()
 

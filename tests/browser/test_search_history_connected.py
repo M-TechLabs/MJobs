@@ -29,6 +29,7 @@ from services.documents.uploads import save_resume
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from cli.ui_navigation import navigate_to_tab
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -235,6 +236,7 @@ class SearchHistoryConnectedBrowserTests(unittest.TestCase):
                         page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         page.reload(wait_until="domcontentloaded")
                         expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                        open_job_tools(page)
 
                         # Select a real saved search before starting a local discovery run.
                         expect(page.get_by_label("Saved search profile", exact=True).locator(
@@ -249,6 +251,7 @@ class SearchHistoryConnectedBrowserTests(unittest.TestCase):
                         expect(page.get_by_role("status").filter(
                             has_text="Saved title and keyword filters")).to_be_visible()
                         page.reload(wait_until="domcontentloaded")
+                        open_job_tools(page)
                         page.get_by_label("Saved search profile", exact=True).select_option(saved_search_id)
                         expect(page.get_by_label("Included job titles", exact=True)).to_have_value("Python Developer")
                         before = page.request.get(

@@ -1,0 +1,4 @@
+/* Keep the 3px Pipeline stage-chip focus ring clear of wrapped sibling chips on mobile. */
+@media(max-width:780px){
+  .pipeline-workbench .pipeline-stage-count-item:focus-visible{outline:3px solid var(--color-focus);outline-offset:0}
+}

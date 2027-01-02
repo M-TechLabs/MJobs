@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { formatMatchScore } from './match-category';
 import { api } from './api';
 import { Button, EmptyState, ErrorState, Field, PageHeader, SkeletonRows, StatusChip } from './ui/components';
+import './pipeline-workbench.css';
 
 export const PIPELINE_STAGES = [
   'DISCOVERED','NEEDS_SCORING','NEEDS_REVIEW','READY_TO_PREPARE','PREPARING','PREPARED','TRACKING',
@@ -314,16 +315,22 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
           </select>
         </Field>
       </div>
-      {populatedStages.length>0&&<div className="pipeline-stage-counts" aria-label="Readiness counts">
+      {populatedStages.length>0&&<div className="pipeline-stage-counts" role="group" aria-label="Filter by readiness stage">
         {populatedStages.map(stage=>{
           const count=workbench.counts.by_stage[stage]||0;
           const active=stageFilter===stage;
-          return <span className={`pipeline-stage-count-item num${active?' is-active':''}`} key={stage}>
+          return <button type="button" key={stage}
+            className={`pipeline-stage-count-item num${active?' is-active':''}`}
+            aria-pressed={active} disabled={!onStageFilter}
+            onClick={()=>onStageFilter?.(active?'ALL':stage)}>
             {STAGE_LABELS[stage]}: {count}
-          </span>;
+          </button>;
         })}
       </div>}
     </div>
+    {stageFilter!=='ALL'&&<p className="pipeline-filter-status" role="status" aria-live="polite">
+      Showing {visible.length} of {workbench.items.length} displayed jobs in {STAGE_LABELS[stageFilter]}.
+    </p>}
     {!visible.length?<EmptyState
       title={workbench.items.length===0?'No jobs in this pipeline yet':'No jobs in this readiness group'}
       reason={workbench.items.length===0
@@ -365,9 +372,16 @@ export function PipelineWorkbenchView({profileId,workbench,loading,error,notice,
               <div className="pipeline-cell-action-detail">
                 <p className="pipeline-next-action"><span className="pipeline-sr-only">Next action: </span>{NEXT_ACTION_LABELS[item.next_action]}</p>
                 {item.blockers.length
-                  ?<ul className="pipeline-blockers" aria-label={`Readiness reasons for ${item.title}`}>
-                    {item.blockers.map((blocker,index)=><li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}
-                  </ul>
+                  ?<details className="pipeline-diagnostics">
+                    <summary>
+                      Readiness details
+                      <span className="pipeline-diagnostics-count num"> · {item.blockers.length} {item.blockers.length===1?'reason':'reasons'}</span>
+                      <span className="pipeline-sr-only"> for {item.title}</span>
+                    </summary>
+                    <ul className="pipeline-blockers" aria-label={`Readiness reasons for ${item.title}`}>
+                      {item.blockers.map((blocker,index)=><li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}
+                    </ul>
+                  </details>
                   : item.can_prepare
                     ?<p className="pipeline-reason">Readiness checks passed for the current profile version.</p>
                     :<p className="pipeline-reason">No additional readiness reason was recorded.</p>}

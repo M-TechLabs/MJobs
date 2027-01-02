@@ -297,4 +297,134 @@ describe('ErrorManagementDiagnostics', () => {
       container.remove();
     }
   });
+
+  it('prioritizes urgent failure status and remediation while keeping secondary notes on demand', () => {
+    const props = baseProps();
+    const retryable: DiagnosticOperation = {
+      id: 'dead-ai', entity_id: 'profile-one', kind: 'AI_EVALUATE', state: 'DEAD_LETTERED',
+      error: 'AI_PROVIDER_UNAVAILABLE', error_category: 'AI_PROVIDER_UNAVAILABLE',
+      attempt_count: 3, updated_at: '2026-12-02T00:00:00Z', retryable: true,
+      params: { job_id: 'job-one' },
+    };
+    props.operations = [
+      retryable,
+      {
+        id: 'browser-one', entity_id: 'profile-one', kind: 'APPLICATION_DRY_RUN',
+        state: 'FAILED', error: 'BROWSER_TIMEOUT', error_category: 'BROWSER_FAILURE',
+        attempt_count: 1, updated_at: '2026-12-01T00:00:00Z',
+      },
+    ];
+    props.deadLetters = [retryable];
+    props.sources = [{
+      id: 'source-one', name: 'Public jobs', provider: 'greenhouse', tenant: 'sample',
+      enabled: true, health_status: 'FAILED', last_error: 'SOURCE_RATE_LIMITED',
+    }];
+
+    const html = renderToStaticMarkup(<ErrorManagementDiagnostics {...props} />);
+    const rendered = new DOMParser().parseFromString(html, 'text/html');
+    const summaryLabels = Array.from(rendered.querySelectorAll('[aria-label="Diagnostics summary"] dt'))
+      .map(label => label.textContent);
+    expect(summaryLabels).toEqual([
+      'Active failures', 'Retry available', 'Monitored workflows clear', 'Profile scope',
+    ]);
+    const urgent = rendered.querySelector('.diagnostics-summary-stat.is-urgent');
+    expect(urgent?.querySelector('dt')?.textContent).toBe('Active failures');
+    expect(urgent?.querySelector('dd')?.textContent).toBe('3');
+    expect(rendered.querySelector('[aria-label="Diagnostics summary"] dd')?.textContent).toBe('3');
+
+    const retry = rendered.querySelector('[aria-label="Retry AI_EVALUATE operation"]');
+    const dismiss = rendered.querySelector('[aria-label="Dismiss AI_EVALUATE operation"]');
+    expect(retry?.className).toContain('ui-button-primary');
+    expect(dismiss?.className).toContain('ui-button-quiet');
+
+    const retention = rendered.querySelector('details.diagnostics-retention-disclosure');
+    expect(retention).not.toBeNull();
+    expect(retention?.hasAttribute('open')).toBe(false);
+    expect(retention?.querySelector('summary')?.textContent).toBe('Record limits and retention');
+    expect(retention?.textContent).toContain(
+      'Operation, company request, and discovery activity lists are bounded to recent records.',
+    );
+    expect(retention?.textContent).toContain(
+      'Older retained failures remain available in Activity and their source workflows.',
+    );
+
+    const health = rendered.querySelector('details.diagnostics-health-disclosure');
+    expect(health).not.toBeNull();
+    expect(health?.hasAttribute('open')).toBe(false);
+    expect(health?.querySelector('summary')?.textContent).toBe('Show 4 clear workflows');
+    expect(health?.querySelectorAll('.diagnostics-summary-row').length).toBe(4);
+    expect(rendered.querySelectorAll('details.diagnostics-details').length).toBe(3);
+    expect(Array.from(rendered.querySelectorAll('.diagnostics-failure-row [data-label]'))
+      .map(cell => cell.getAttribute('data-label'))).toEqual(expect.arrayContaining([
+        'Operation', 'Code and attempts', 'Details', 'Actions',
+        'Source', 'Status', 'Error',
+      ]));
+  });
+
+  it('keeps workflow health directly visible when no failures remain', () => {
+    const html = renderToStaticMarkup(<ErrorManagementDiagnostics {...baseProps()} />);
+    const rendered = new DOMParser().parseFromString(html, 'text/html');
+
+    expect(rendered.querySelector('details.diagnostics-health-disclosure')).toBeNull();
+    expect(rendered.querySelectorAll('.diagnostics-summary-row').length).toBe(7);
+    expect(rendered.body.textContent).toContain('Workflow health');
+    const retention = rendered.querySelector('details.diagnostics-retention-disclosure');
+    expect(retention?.hasAttribute('open')).toBe(false);
+  });
+
+  it('renders redacted failure details inside collapsed native row disclosures', () => {
+    const props = baseProps();
+    props.operations = [{
+      id: 'browser-one', entity_id: 'profile-one', kind: 'APPLICATION_DRY_RUN',
+      state: 'FAILED', error: 'BROWSER_TIMEOUT', error_category: 'BROWSER_FAILURE',
+      attempt_count: 1, updated_at: '2026-12-01T00:00:00Z',
+    }];
+    props.sources = [{
+      id: 'source-one', name: 'Public jobs', provider: 'greenhouse', tenant: 'sample',
+      enabled: true, health_status: 'FAILED', last_error: 'https://private.invalid/?token=private-token',
+    }];
+
+    const html = renderToStaticMarkup(<ErrorManagementDiagnostics {...props} />);
+    const rendered = new DOMParser().parseFromString(html, 'text/html');
+    const disclosures = Array.from(rendered.querySelectorAll('details.diagnostics-details'));
+    expect(disclosures.length).toBe(2);
+    expect(disclosures.every(details => !details.hasAttribute('open'))).toBe(true);
+    expect(disclosures.map(details => details.querySelector('summary')?.textContent))
+      .toEqual(['Inspect source', 'Inspect failure']);
+    expect(rendered.querySelector('code.diagnostics-code')?.textContent).toBe('BROWSER_TIMEOUT');
+    expect(rendered.body.textContent).not.toContain('private.invalid');
+    expect(rendered.body.textContent).not.toContain('private-token');
+  });
+
+  it('tracks the actual sticky shell topbar height for anchor spacing', async () => {
+    const topbar = document.createElement('div');
+    topbar.className = 'app-topbar';
+    topbar.style.position = 'sticky';
+    let topbarHeight = 282;
+    topbar.getBoundingClientRect = () => ({
+      x: 0, y: 0, top: 0, left: 0, right: 390, bottom: topbarHeight,
+      width: 390, height: topbarHeight, toJSON: () => undefined,
+    });
+    document.body.append(topbar);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ErrorManagementDiagnostics {...baseProps()} />));
+      const view = container.querySelector('#diagnostics') as HTMLElement;
+      expect(view.style.getPropertyValue('--diagnostics-topbar-offset')).toBe('282px');
+
+      topbarHeight = 310;
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      expect(view.style.getPropertyValue('--diagnostics-topbar-offset')).toBe('310px');
+
+      topbar.style.position = 'static';
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      expect(view.style.getPropertyValue('--diagnostics-topbar-offset')).toBe('');
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      topbar.remove();
+    }
+  });
 });

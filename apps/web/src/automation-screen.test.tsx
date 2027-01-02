@@ -294,4 +294,90 @@ describe('Career Ledger Automation screen (#1855)', () => {
     expect(onToggleCompanyPause).toHaveBeenNthCalledWith(1, 'co-1', true);
     expect(onToggleCompanyPause).toHaveBeenNthCalledWith(2, 'co-2', false);
   });
+
+  it('keeps safety, status, policy, and limits visible while secondary notes and rules are closed disclosures', () => {
+    const html = renderToStaticMarkup(<AutomationScreen {...baseProps()} />);
+    const doc = new JSDOM(html).window.document;
+    const overview = doc.querySelector('section#automation');
+    expect(overview).toBeTruthy();
+
+    // Critical safety refusal and manual alternative remain visible, never inside a disclosure.
+    const safety = overview?.querySelector('.safety-callout');
+    expect(safety).toBeTruthy();
+    expect(safety?.closest('details')).toBeNull();
+    expect(safety?.textContent).toContain('Auto-submit is unavailable in MJobs 1.0.');
+    expect(safety?.textContent).toContain('submit it yourself');
+    expect(safety?.textContent).toContain('Schedules cannot send applications.');
+    expect(safety?.textContent).toContain('External submission OFF');
+
+    // Audit/safety status, limits, and policy/consent stay visible outside closed details.
+    const statusStrip = overview?.querySelector('dl[aria-label="Automation status and counts"]');
+    expect(statusStrip?.closest('details')).toBeNull();
+    expect(overview?.querySelector('dl[aria-label="Automation limits"]')?.closest('details')).toBeNull();
+    const policySection = [...(overview?.querySelectorAll('.ledger-section') ?? [])]
+      .find(section => section.querySelector('h2')?.textContent === 'Source submission policy');
+    expect(policySection).toBeTruthy();
+    expect(policySection?.closest('details')).toBeNull();
+
+    // Secondary informational content stays in the DOM with native, closed-by-default disclosures.
+    const disclosures = [...(overview?.querySelectorAll('details') ?? [])];
+    expect(disclosures).toHaveLength(2);
+    for (const disclosure of disclosures) {
+      expect(disclosure.hasAttribute('open')).toBe(false);
+      expect(disclosure.querySelector('summary')).toBeTruthy();
+    }
+    const scopeDisclosure = disclosures[0];
+    expect(scopeDisclosure.querySelector('summary')?.textContent).toContain('Count scope and definitions');
+    expect(scopeDisclosure.textContent).toContain(
+      'Queue depth, pending applications, and daily submission count cover the selected profile.',
+    );
+    expect(scopeDisclosure.textContent).toContain(
+      'Daily count includes only real submissions with a confirmed receipt.',
+    );
+    const rulesDisclosure = disclosures[1];
+    expect(rulesDisclosure.querySelector('summary')?.textContent).toContain('Automation rules');
+    expect(rulesDisclosure.querySelector('summary')?.textContent).toContain(
+      'Guardrails applied to every scheduled run.',
+    );
+    expect(rulesDisclosure.querySelector('ul[aria-label="Automation rules"]')?.textContent).toContain(
+      'does not submit applications',
+    );
+  });
+
+  it('declares a six-column company schedule row only when the pause action is rendered', () => {
+    const withoutAction = new JSDOM(renderToStaticMarkup(
+      <AutomationScreen {...baseProps()} />,
+    )).window.document;
+    expect(withoutAction.querySelector('.automation-table-companies.has-actions')).toBeNull();
+    expect(
+      withoutAction.querySelectorAll('.automation-table-companies .record-header [role="columnheader"]'),
+    ).toHaveLength(5);
+
+    const withAction = new JSDOM(renderToStaticMarkup(
+      <AutomationScreen {...baseProps({ onToggleCompanyPause: vi.fn() })} />,
+    )).window.document;
+    expect(withAction.querySelector('.automation-table-companies.has-actions')).toBeTruthy();
+    const headers = [
+      ...withAction.querySelectorAll('.automation-table-companies .record-header [role="columnheader"]'),
+    ].map(cell => cell.textContent);
+    expect(headers).toEqual(['Company', 'Status', 'State', 'Cadence', 'Next check', 'Action']);
+    expect(withAction.querySelector('.automation-company-action')?.textContent).toContain('Pause company');
+
+    const hasActionsColumns = css.match(
+      /\.automation-table-companies\.has-actions \.record-row\s*\{[^}]*grid-template-columns:\s*([^;]+);/,
+    )?.[1];
+    expect(hasActionsColumns).toBeTruthy();
+    expect(hasActionsColumns?.match(/minmax\(/g)).toHaveLength(6);
+  });
+
+  it('reduces disclosure motion and keeps small controls touch-sized on mobile', () => {
+    const reducedMotion = css.match(
+      /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/,
+    )?.[1] ?? '';
+    expect(reducedMotion).toContain('.automation-disclosure-icon');
+    expect(reducedMotion).toContain('transition: none;');
+    const mobile = css.match(/@media \(max-width: 780px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(mobile).toContain('.automation-ledger .ui-button-small');
+    expect(mobile).toContain('min-height: var(--height-control-touch);');
+  });
 });

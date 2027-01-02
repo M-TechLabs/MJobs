@@ -7,6 +7,7 @@ import React from 'react';
 import type { CompanySourceView } from './company-sources';
 import { Button, EmptyState, ErrorState, LedgerSection, SkeletonRows, StatusChip } from './ui/components';
 import { sourceHealthChipVariant } from './sources-overview';
+import './sources-disclosure.css';
 
 export type GlobalSourceHealth = {
   id: string;
@@ -197,6 +198,60 @@ function companyHealthRows(sources: CompanySourceHealth[]): CompanyHealthRow[] {
   }));
 }
 
+type StatusSummary = {
+  active: number;
+  review: number;
+  attention: number;
+  disabled: number;
+  unknown: number;
+};
+
+function summarizeStatus(sources: { enabled: boolean; status: string }[]): StatusSummary {
+  return sources.reduce((summary, source) => {
+    if (!source.enabled) {
+      summary.disabled += 1;
+      return summary;
+    }
+    const normalized = (source.status || '').trim().toUpperCase();
+    if (normalized.includes('FAIL') || normalized.includes('BLOCK') || normalized.includes('ERROR')) {
+      summary.attention += 1;
+    } else if (normalized.includes('REVIEW') || normalized.includes('REDISCOVERY')
+      || normalized.includes('DEGRADED') || normalized.includes('STALE') || normalized.includes('BACKOFF')) {
+      summary.review += 1;
+    } else if (normalized === 'HEALTHY' || normalized === 'OK' || normalized === 'ACTIVE'
+      || normalized === 'ENABLED') {
+      summary.active += 1;
+    } else {
+      summary.unknown += 1;
+    }
+    return summary;
+  }, { active: 0, review: 0, attention: 0, disabled: 0, unknown: 0 });
+}
+
+function StatusSummaryRow({ label, summary, empty }: {
+  label: string;
+  summary: StatusSummary;
+  empty: string;
+}) {
+  const any = summary.active + summary.review + summary.attention + summary.disabled + summary.unknown;
+  return <p className="sources-health-summary-row">
+    <strong>{label}</strong>
+    {any === 0 ? <span className="muted">{empty}</span> : <>
+      {summary.active > 0 && <StatusChip variant="current" icon="check">{summary.active} active</StatusChip>}
+      {summary.attention > 0 && <StatusChip variant="degraded" icon="warning">
+        {summary.attention} need attention
+      </StatusChip>}
+      {summary.review > 0 && <StatusChip variant="stale" icon="clock">
+        {summary.review} review required
+      </StatusChip>}
+      {summary.disabled > 0 && <StatusChip variant="attribute">{summary.disabled} disabled</StatusChip>}
+      {summary.unknown > 0 && <StatusChip variant="attribute" icon="service">
+        {summary.unknown} unknown
+      </StatusChip>}
+    </>}
+  </p>;
+}
+
 const companyColumns = [
   ['company', 'Company'], ['ats', 'ATS'], ['priority', 'Priority'],
   ['jobs', 'Jobs'], ['relevantJobs', 'Relevant Jobs'],
@@ -275,21 +330,55 @@ export function SourceHealthDashboard({globalSources, companySources, companyPag
   const emptyCompanyHealth = hasOtherPages && typeof totalCount === 'number'
     ? `No direct employer sources on this page (${totalCount} total enrolled).`
     : 'No direct employer sources enrolled.';
+  const globalSummary = summarizeStatus(globalSources.map(source => ({
+    enabled: source.enabled, status: source.health_status,
+  })));
+  const companySummary = summarizeStatus(companySources.map(source => ({
+    enabled: source.enabled, status: source.status,
+  })));
   return <LedgerSection
     title="Source health dashboard"
     description="Read-only snapshot from configured sources. Unmeasured fields are not zero. For global sources, Next Run shows policy eligibility or current collection activity. For company sources, it shows the recorded next check. Dispatch can occur on a later scheduler tick."
   >
     <div className="sources-health-dashboard" aria-label="Source health dashboard">
-      <HealthTable label="Global Sources" rows={globalRows(globalSources)}
-        empty="No global sources configured."/>
+      <div className="sources-health-summary" aria-label="Source status summary">
+        <StatusSummaryRow label="Global sources" summary={globalSummary}
+          empty="No global sources configured."/>
+        <StatusSummaryRow label={companyPagination ? 'Company sources (this page)' : 'Company sources'}
+          summary={companySummary} empty="No company sources enrolled."/>
+      </div>
       {companyPagination && (
         <p className="muted sources-health-note" role="status">
           Company source tables show Page {pageNumber} ({companySources.length} of {typeof totalCount === 'number' ? totalCount : companySources.length} total enrolled).
         </p>
       )}
-      <HealthTable label="Company Sources" rows={companyRows(companySources)}
-        empty={emptyCompanySources}/>
-      <CompanyHealthTable sources={companySources} empty={emptyCompanyHealth}/>
+      <details className="sources-disclosure sources-health-details">
+        <summary className="sources-disclosure-summary">
+          <span className="sources-disclosure-label">Source health tables and measured evidence</span>
+          <StatusChip variant="attribute">
+            {globalSources.length + companySources.length} listed
+          </StatusChip>
+        </summary>
+        <div className="sources-health-details-body">
+          <HealthTable label="Global Sources" rows={globalRows(globalSources)}
+            empty="No global sources configured."/>
+          <HealthTable label="Company Sources" rows={companyRows(companySources)}
+            empty={emptyCompanySources}/>
+          <CompanyHealthTable sources={companySources} empty={emptyCompanyHealth}/>
+          <details className="sources-inline-details sources-health-methodology">
+            <summary>How health metrics are measured</summary>
+            <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
+              shows currently discovered jobs only. For Global Sources, New Jobs, Duplicates, and Duration come from the
+              latest qualifying observed global batch: New Jobs means newly persisted source posting identities,
+              Duplicates means exact same-batch repeats, and Duration measures observed collection and ingestion time
+              through the snapshot. Partial batches include their rejected count; these are
+              not profile match totals or full-feed totals. For Company Sources, New Jobs, Duplicates, and Duration
+              cover the last successful monitored refresh and import in observed batch scope only; these are not
+              profile match totals or full-feed totals, and unpreserved parser repeats or missing history stay unknown.
+              Failed or unqualified runs preserve the prior evidence.</p>
+          </details>
+        </div>
+      </details>
       {showPagination && companyPagination && (
         <div className="sources-pagination" role="region" aria-label="Source health company pagination">
           {pageError && (
@@ -325,18 +414,6 @@ export function SourceHealthDashboard({globalSources, companySources, companyPag
           </div>
         </div>
       )}
-      <details className="sources-inline-details sources-health-methodology">
-        <summary>How health metrics are measured</summary>
-        <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
-          shows currently discovered jobs only. For Global Sources, New Jobs, Duplicates, and Duration come from the
-          latest qualifying observed global batch: New Jobs means newly persisted source posting identities,
-          Duplicates means exact same-batch repeats, and Duration measures observed collection and ingestion time
-          through the snapshot. Partial batches include their rejected count; these are
-          not profile match totals or full-feed totals. For Company Sources, New Jobs, Duplicates, and Duration
-          cover the last successful monitored refresh and import in observed batch scope only; these are not
-          profile match totals or full-feed totals, and unpreserved parser repeats or missing history stay unknown.
-          Failed or unqualified runs preserve the prior evidence.</p>
-      </details>
     </div>
   </LedgerSection>;
 }

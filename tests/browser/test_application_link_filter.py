@@ -18,6 +18,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 ROOT = Path(os.environ.get("MJOBS_BROWSER_APP_ROOT", Path(__file__).resolve().parents[2]))
 
@@ -102,6 +103,7 @@ class ApplicationLinkFilterBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
 
                     availability = page.get_by_label("Application link", exact=True)
                     expect(availability.locator("option")).to_have_count(3)
@@ -131,6 +133,7 @@ class ApplicationLinkFilterBrowserTests(unittest.TestCase):
                                      & {"browser-application-link-unknown", "browser-application-link-missing"},
                                      {"browser-application-link-unknown", "browser-application-link-missing"})
 
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Available application links")
                     availability.select_option("AVAILABLE")
                     page.get_by_role("button", name="Save current filters", exact=True).click()
@@ -139,6 +142,7 @@ class ApplicationLinkFilterBrowserTests(unittest.TestCase):
 
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
                     saved = filters.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="Available application links")).to_have_count(1)
                     selected_value = saved.locator(

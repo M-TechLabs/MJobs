@@ -1,0 +1,52 @@
+{
+  "blockedActions": [],
+  "externalRequests": [],
+  "label": "before",
+  "pageErrors": [],
+  "viewports": {
+    "1440": {
+      "addContactVisible": true,
+      "addEvidenceVisible": true,
+      "contactDetailHeight": 1154,
+      "disclosureBodies": [],
+      "evidenceRowCount": 2,
+      "evidenceTableVisible": true,
+      "horizontalOverflow": false,
+      "ledgerHeight": 1204,
+      "noOutreachCopyVisible": true,
+      "proposalsTop": 1886,
+      "reviewActionVisible": true,
+      "scrollHeight": 2418,
+      "scrollWidth": 1440,
+      "summaries": [],
+      "viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "visibleButtonCount": 17,
+      "visibleInputCount": 6
+    },
+    "390": {
+      "addContactVisible": true,
+      "addEvidenceVisible": true,
+      "contactDetailHeight": 1693,
+      "disclosureBodies": [],
+      "evidenceRowCount": 2,
+      "evidenceTableVisible": true,
+      "horizontalOverflow": true,
+      "ledgerHeight": 1984,
+      "noOutreachCopyVisible": true,
+      "proposalsTop": 2970,
+      "reviewActionVisible": true,
+      "scrollHeight": 4090,
+      "scrollWidth": 392,
+      "summaries": [],
+      "viewport": {
+        "height": 844,
+        "width": 390
+      },
+      "visibleButtonCount": 17,
+      "visibleInputCount": 6
+    }
+  }
+}

@@ -84,6 +84,7 @@ describe('SavedSearchQuickLedger', () => {
     expect(html).toContain('Optional skills: Azure');
     expect(html).toContain('aria-current="true"');
     expect(html).toContain('Manual review only. Saved searches discover postings locally and never submit applications.');
+    expect(html.indexOf('>Status<')).toBeLessThan(html.indexOf('>Scope<'));
   });
 
   it('renders loading, empty, and error states without falling back to bare text', () => {
@@ -207,6 +208,19 @@ describe('SavedSearchesManagerSection', () => {
     // Semantic landmarks preserved for existing browser suites
     expect(container.querySelector('section.panel.saved-searches-manager')).not.toBeNull();
     expect(container.querySelector('.document.saved-search-entry[role="rowgroup"]')).not.toBeNull();
+    expect(
+      [...container.querySelectorAll('.record-header [role="columnheader"]')].map(cell => cell.textContent),
+    ).toEqual(['Search and criteria', 'Status', 'Scope', 'Actions']);
+    expect(
+      [...container.querySelector('.saved-search-entry')!.querySelectorAll('.saved-search-row-actions button')].map(button =>
+        button.textContent?.trim()),
+    ).toEqual([
+      'Collect Remote data and platform roles from Loopback Fixture',
+      'Pause search',
+      'Edit search',
+      'Hide schedule',
+      'Delete search',
+    ]);
     // Editor and schedule region stay open by default so existing contracts remain visible
     expect(container.querySelector('form[aria-label="Search editor form"]')).not.toBeNull();
     expect(html).toContain('Interval (seconds)');
@@ -221,18 +235,115 @@ describe('SavedSearchesManagerSection', () => {
     });
     expect(container.innerHTML).toContain('Interval (seconds)');
 
+    const hideForm = within(container).getByRole('button', { name: 'Hide form' });
+    expect(hideForm.getAttribute('aria-controls')).toBe('saved-search-editor-body');
+    expect(container.querySelector('#saved-search-editor-body form[aria-label="Search editor form"]')).not.toBeNull();
     act(() => {
-      fireEvent.click(within(container).getByRole('button', { name: 'Hide form' }));
+      fireEvent.click(hideForm);
     });
     expect(container.querySelector('form[aria-label="Search editor form"]')).toBeNull();
+    const showForm = within(container).getByRole('button', { name: 'Show form' });
+    expect(showForm.getAttribute('aria-expanded')).toBe('false');
+    expect(showForm.getAttribute('aria-controls')).toBeNull();
+    expect(container.querySelector('#saved-search-editor-body')).toBeNull();
 
     act(() => {
-      fireEvent.click(within(container).getByRole('button', { name: 'Show form' }));
+      fireEvent.click(showForm);
     });
     expect(container.querySelector('form[aria-label="Search editor form"]')).not.toBeNull();
+    expect(within(container).getByRole('button', { name: 'Hide form' }).getAttribute('aria-controls'))
+      .toBe('saved-search-editor-body');
 
     act(() => root.unmount());
     container.remove();
+  });
+
+  it('keeps explicit create, search, pause controls and run state visible while compact viewports disclose schedules and the editor on demand', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onNewSearch = vi.fn();
+    let editorMounts = 0;
+    function EditorProbe() {
+      editorMounts += 1;
+      return <form aria-label="Search editor form"><button type="submit">Save search</button></form>;
+    }
+    try {
+      act(() => {
+        root.render(
+          <SavedSearchesManagerSection
+            profileId="profile-1"
+            searchProfiles={[
+              scheduledSearch,
+              { ...scheduledSearch, id: 'search-3', name: 'Paused platform roles', enabled: false },
+              snapshotSearch,
+            ]}
+            editingSearchId=""
+            unresolvedNotices={[]}
+            searchScheduleDrafts={{}}
+            getSavedSchedule={() => ({ enabled: true, interval: 3600, window: null })}
+            getCollectionState={() => defaultCollection}
+            onSelectCollectionSource={() => {}}
+            onCollectSearch={() => {}}
+            onEditSearch={() => {}}
+            onToggleEnabled={() => {}}
+            onDeleteSearch={() => {}}
+            onScheduleDraftChange={() => {}}
+            onSaveSchedule={() => {}}
+            onNewSearch={onNewSearch}
+            editorSlot={<EditorProbe />}
+          />,
+        );
+      });
+
+      expect(within(container).getByText('Search enabled')).toBeTruthy();
+      expect(within(container).getByText('Search paused')).toBeTruthy();
+      expect(within(container).getByText('View only')).toBeTruthy();
+      expect(within(container).getByRole('button', { name: 'New search profile' })).toBeTruthy();
+      expect(within(container).getAllByRole('button', { name: /^Collect / }).length).toBeGreaterThan(0);
+      expect(within(container).getByRole('button', { name: 'Pause search' })).toBeTruthy();
+      expect(container.querySelector('form[aria-label="Search editor form"]')).toBeNull();
+      expect(container.innerHTML).not.toContain('Interval (seconds)');
+      expect(editorMounts).toBe(0);
+      expect(container.querySelector('#saved-search-editor-body')).toBeNull();
+      const collapsedToggle = within(container).getByRole('button', { name: 'Show form' });
+      expect(collapsedToggle.getAttribute('aria-expanded')).toBe('false');
+      expect(collapsedToggle.getAttribute('aria-controls')).toBeNull();
+
+      const [scheduleButton] = within(container).getAllByRole('button', { name: 'Schedule' });
+      expect(scheduleButton.getAttribute('aria-expanded')).toBe('false');
+      act(() => {
+        fireEvent.click(scheduleButton);
+      });
+      expect(scheduleButton.getAttribute('aria-expanded')).toBe('true');
+      expect(container.innerHTML).toContain('Interval (seconds)');
+
+      act(() => {
+        fireEvent.click(within(container).getByRole('button', { name: 'New search profile' }));
+      });
+      expect(onNewSearch).toHaveBeenCalledOnce();
+      expect(container.querySelector('form[aria-label="Search editor form"]')).not.toBeNull();
+      expect(editorMounts).toBe(1);
+      const hideForm = within(container).getByRole('button', { name: 'Hide form' });
+      expect(hideForm.getAttribute('aria-expanded')).toBe('true');
+      expect(hideForm.getAttribute('aria-controls')).toBe('saved-search-editor-body');
+      expect(container.querySelector('#saved-search-editor-body form[aria-label="Search editor form"]')).not.toBeNull();
+      act(() => {
+        fireEvent.click(hideForm);
+      });
+      expect(container.querySelector('form[aria-label="Search editor form"]')).toBeNull();
+      const reopenedToggle = within(container).getByRole('button', { name: 'Show form' });
+      expect(reopenedToggle.getAttribute('aria-expanded')).toBe('false');
+      expect(reopenedToggle.getAttribute('aria-controls')).toBeNull();
+      expect(container.querySelector('#saved-search-editor-body')).toBeNull();
+      expect(editorMounts).toBe(1);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalWidth });
+    }
   });
 
   it('uses only semantic Career Ledger tokens in saved-searches.css (no raw hex values)', () => {
@@ -242,5 +353,8 @@ describe('SavedSearchesManagerSection', () => {
     const css = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(css).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
     expect(css).not.toMatch(/rgba?\(/);
+    expect(css).toContain('.saved-search-schedule-grid');
+    expect(css).toContain('.saved-search-editor-form > .saved-search-disclosure + .saved-search-disclosure');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });

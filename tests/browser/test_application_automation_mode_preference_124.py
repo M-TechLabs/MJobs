@@ -119,6 +119,9 @@ class ApplicationAutomationModePreferenceBrowserTests(unittest.TestCase):
                 expect(card).to_be_visible()
                 card.click()
 
+                page.get_by_role(
+                    "button", name="Advanced preparation", exact=True
+                ).click()
                 preference = page.get_by_role("region", name="Application automation preference", exact=True)
                 mode = preference.get_by_label("Preferred application mode", exact=True)
                 expect(mode).to_have_value("")
@@ -168,6 +171,9 @@ class ApplicationAutomationModePreferenceBrowserTests(unittest.TestCase):
                 navigate_to_tab(page, "Applications")
                 pipeline = page.get_by_role("region", name="Application pipeline", exact=True)
                 pipeline.get_by_role("button", name=f"{job['company']} {job['title']}", exact=True).click()
+                page.get_by_role(
+                    "button", name="Advanced preparation", exact=True
+                ).click()
                 persisted = page.get_by_role("region", name="Application automation preference", exact=True)
                 expect(persisted.get_by_label("Preferred application mode", exact=True)).to_have_value("ASSISTED")
                 expect(persisted).to_contain_text(

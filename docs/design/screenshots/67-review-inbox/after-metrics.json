@@ -1,0 +1,473 @@
+{
+  "desktop-1440-dark": {
+    "clientWidth": 1440,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 0,
+    "evidenceRects": [
+      {
+        "height": 122,
+        "width": 1048,
+        "x": 196,
+        "y": 324
+      },
+      {
+        "height": 84,
+        "width": 1048,
+        "x": 196,
+        "y": 565
+      },
+      {
+        "height": 84,
+        "width": 1048,
+        "x": 196,
+        "y": 768
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 3,
+    "externalRequests": [],
+    "fullPageHeight": 1038,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      240,
+      202,
+      202
+    ],
+    "itemRects": [
+      {
+        "height": 240,
+        "width": 1080,
+        "x": 180,
+        "y": 223
+      },
+      {
+        "height": 202,
+        "width": 1080,
+        "x": 180,
+        "y": 463
+      },
+      {
+        "height": 202,
+        "width": 1080,
+        "x": 180,
+        "y": 666
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 938,
+    "scrollWidth": 1440,
+    "theme": "dark",
+    "toggleCount": 0,
+    "toggleStates": [],
+    "toggleVisibleCount": 0,
+    "viewport": {
+      "height": 900,
+      "width": 1440
+    }
+  },
+  "desktop-1440-light": {
+    "clientWidth": 1440,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze",
+      "Mark reviewed",
+      "Snooze"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 0,
+    "evidenceRects": [
+      {
+        "height": 122,
+        "width": 1048,
+        "x": 196,
+        "y": 324
+      },
+      {
+        "height": 84,
+        "width": 1048,
+        "x": 196,
+        "y": 565
+      },
+      {
+        "height": 84,
+        "width": 1048,
+        "x": 196,
+        "y": 768
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 3,
+    "externalRequests": [],
+    "fullPageHeight": 1038,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      240,
+      202,
+      202
+    ],
+    "itemRects": [
+      {
+        "height": 240,
+        "width": 1080,
+        "x": 180,
+        "y": 223
+      },
+      {
+        "height": 202,
+        "width": 1080,
+        "x": 180,
+        "y": 463
+      },
+      {
+        "height": 202,
+        "width": 1080,
+        "x": 180,
+        "y": 666
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 938,
+    "scrollWidth": 1440,
+    "theme": "light",
+    "toggleCount": 0,
+    "toggleStates": [],
+    "toggleVisibleCount": 0,
+    "viewport": {
+      "height": 900,
+      "width": 1440
+    }
+  },
+  "mobile-390-dark": {
+    "clientWidth": 390,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale5 details",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale2 details",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale3 details"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 3,
+    "evidenceRects": [
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 0,
+    "externalRequests": [],
+    "fullPageHeight": 1212,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      218,
+      218,
+      218
+    ],
+    "itemRects": [
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 396
+      },
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 614
+      },
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 833
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 1128,
+    "scrollWidth": 390,
+    "theme": "dark",
+    "toggleCount": 3,
+    "toggleStates": [
+      {
+        "controls": "_r_0_",
+        "expanded": "false",
+        "text": "Show supporting rationale5 details",
+        "visible": true
+      },
+      {
+        "controls": "_r_1_",
+        "expanded": "false",
+        "text": "Show supporting rationale2 details",
+        "visible": true
+      },
+      {
+        "controls": "_r_2_",
+        "expanded": "false",
+        "text": "Show supporting rationale3 details",
+        "visible": true
+      }
+    ],
+    "toggleVisibleCount": 3,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  "mobile-390-light": {
+    "clientWidth": 390,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale5 details",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale2 details",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale3 details"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 3,
+    "evidenceRects": [
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 0,
+    "externalRequests": [],
+    "fullPageHeight": 1212,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      218,
+      218,
+      218
+    ],
+    "itemRects": [
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 396
+      },
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 614
+      },
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 833
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "pageErrors": [],
+    "regionHeight": 1128,
+    "scrollWidth": 390,
+    "theme": "light",
+    "toggleCount": 3,
+    "toggleStates": [
+      {
+        "controls": "_r_0_",
+        "expanded": "false",
+        "text": "Show supporting rationale5 details",
+        "visible": true
+      },
+      {
+        "controls": "_r_1_",
+        "expanded": "false",
+        "text": "Show supporting rationale2 details",
+        "visible": true
+      },
+      {
+        "controls": "_r_2_",
+        "expanded": "false",
+        "text": "Show supporting rationale3 details",
+        "visible": true
+      }
+    ],
+    "toggleVisibleCount": 3,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  "mobile-expanded": {
+    "clientWidth": 390,
+    "controls": [
+      "Refresh daily inbox",
+      "Mark reviewed",
+      "Snooze",
+      "Hide supporting rationale5 details",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale2 details",
+      "Mark reviewed",
+      "Snooze",
+      "Show supporting rationale3 details"
+    ],
+    "cutoffText": true,
+    "dueTimezoneText": true,
+    "evidenceCount": 3,
+    "evidenceHiddenCount": 2,
+    "evidenceRects": [
+      {
+        "height": 250,
+        "width": 334,
+        "x": 28,
+        "y": 609
+      },
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "height": 0,
+        "width": 0,
+        "x": 0,
+        "y": 0
+      }
+    ],
+    "evidenceTextPresent": true,
+    "evidenceVisibleCount": 1,
+    "fullPageHeight": 1474,
+    "horizontalOverflow": false,
+    "itemCount": 3,
+    "itemHeights": [
+      480,
+      218,
+      218
+    ],
+    "itemRects": [
+      {
+        "height": 480,
+        "width": 358,
+        "x": 16,
+        "y": 396
+      },
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 876
+      },
+      {
+        "height": 218,
+        "width": 358,
+        "x": 16,
+        "y": 1095
+      }
+    ],
+    "manualOnlyText": true,
+    "notesVisible": true,
+    "regionHeight": 1390,
+    "scrollWidth": 390,
+    "theme": "light",
+    "toggleCount": 3,
+    "toggleStates": [
+      {
+        "controls": "_r_0_",
+        "expanded": "true",
+        "text": "Hide supporting rationale5 details",
+        "visible": true
+      },
+      {
+        "controls": "_r_1_",
+        "expanded": "false",
+        "text": "Show supporting rationale2 details",
+        "visible": true
+      },
+      {
+        "controls": "_r_2_",
+        "expanded": "false",
+        "text": "Show supporting rationale3 details",
+        "visible": true
+      }
+    ],
+    "toggleVisibleCount": 3,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  "mobile-focus": {
+    "activeClass": "daily-inbox-rationale-toggle",
+    "activeText": "Show supporting rationale5 details",
+    "expanded": "false",
+    "outlineStyle": "solid",
+    "outlineWidth": "3px"
+  }
+}

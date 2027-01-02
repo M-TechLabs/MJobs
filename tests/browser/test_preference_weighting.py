@@ -11,6 +11,7 @@ import uvicorn
 
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
+from tests.browser.jobs_ui import open_job_tools
 from tests.browser.visit_oracle import VisitOracle
 from tests.integration.test_preference_weighting import (
     CONFIG_URL, app_for, create_workspace, criteria, rescore,
@@ -62,6 +63,7 @@ def test_preferences_save_reload_and_show_real_persisted_contributions(tmp_path)
             page.goto(origin, wait_until="domcontentloaded")
             page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
             page.reload(wait_until="domcontentloaded")
+            open_job_tools(page)
             page.get_by_label("Saved search profile", exact=True).last.select_option("preference-search")
             editor = page.locator("section").filter(has=page.get_by_role(
                 "heading", name="Role-specific scoring profile", exact=True))
@@ -80,6 +82,7 @@ def test_preferences_save_reload_and_show_real_persisted_contributions(tmp_path)
             rescore(store)
 
             page.reload(wait_until="domcontentloaded")
+            open_job_tools(page)
             with page.expect_response(lambda r: urlsplit(r.url).path == "/jobs") as listed:
                 page.get_by_label("Saved search profile", exact=True).last.select_option("preference-search")
             assert [row["id"] for row in listed.value.json()["jobs"]] == ["aligned-job", "unknown-job", "mismatch-job"]

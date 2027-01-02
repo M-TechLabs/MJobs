@@ -244,6 +244,10 @@ describe('ProfessionalContacts', () => {
       duplicate_candidates: [{id: 'contact-2', name: 'Morgan E.'}]});
     const client = memoryClient([initial]);
     const ui = await mount({profileId: 'profile-A', client});
+    const linksDetails = container!.querySelector('details.contact-links-disclosure') as HTMLDetailsElement;
+    expect(linksDetails.open).toBe(false);
+    act(() => { fireEvent.click(linksDetails.querySelector('summary')!); });
+    expect(linksDetails.open).toBe(true);
     // Enter a synthetic linked record ID without contacting a provider.
     fireEvent.change(ui.getByLabelText('Linked record ID'), {target: {value: 'company-A'}});
     fireEvent.change(ui.getByLabelText('Link label'), {target: {value: 'Employer'}});
@@ -258,6 +262,10 @@ describe('ProfessionalContacts', () => {
     expect(client.removeLink).toHaveBeenCalledWith('profile-A', 'contact-1', 'link-1');
     expect(container!.textContent).not.toContain('company: Employer');
 
+    const historyDetails = container!.querySelector('details.contact-history-disclosure') as HTMLDetailsElement;
+    expect(historyDetails.open).toBe(false);
+    act(() => { fireEvent.click(historyDetails.querySelector('summary')!); });
+    expect(historyDetails.open).toBe(true);
     fireEvent.change(ui.getByLabelText('Note or interaction summary'), {target: {value: 'Met at a synthetic event.'}});
     fireEvent.click(ui.getByRole('button', {name: 'Add to history'}));
     await flush();
@@ -752,6 +760,12 @@ describe('ContactProposals', () => {
     expect(status.textContent).toContain('Public-source proposals saved for review: 1 proposal(s) from 1 fetched source(s); 2 source(s) were not fetched.');
     expect(status.textContent).toContain('No contact or outreach action was performed.');
 
+    const resultsDetails = container!.querySelector('details.proposal-source-results-disclosure') as HTMLDetailsElement;
+    expect(resultsDetails).toBeTruthy();
+    expect(resultsDetails.open).toBe(false);
+    expect(resultsDetails.querySelector('summary')?.textContent).toContain('Public source results');
+    act(() => { fireEvent.click(resultsDetails.querySelector('summary')!); });
+    expect(resultsDetails.open).toBe(true);
     const results = document.querySelector('section[aria-label="Public source results"]') as HTMLElement;
     expect(results).toBeTruthy();
     const resultsUi = within(results);

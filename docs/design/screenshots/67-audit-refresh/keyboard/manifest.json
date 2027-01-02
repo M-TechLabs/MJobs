@@ -1,0 +1,171 @@
+{
+  "provenance": "Selected keyboard focus evidence from audit dispatch ctx_c542bc279210 on candidate 4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "method": "Headless Chromium, synthetic six-job fixture, wizard deferred, reduced motion, scroll at top, focus main then forward Tab through visible controls without manual scrolling; tab numbers include profile selector as first stop. Center-point hit test via elementFromPoint.",
+  "status": "OPEN high-severity finding; fixed bottom navigation covers focused controls at 320 and 390; fresh corrected evidence required before closure.",
+  "metrics_file": {
+    "file": "docs/design/screenshots/67-audit-refresh/keyboard/focus-metrics.json",
+    "bytes": 47095,
+    "sha256": "f2442cb6fd1471069fc360657bf755df8b9c75b992dbc183dde0f9191fc4791f"
+  },
+  "screenshots": [
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/keyboard/after-320-Applications-tab7.png",
+      "bytes": 40331,
+      "sha256": "2987069fb3e64521c71609679eb486f018b96c1f17198e738e340a3918dc1b76"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/keyboard/after-320-Pipeline-tab11.png",
+      "bytes": 43246,
+      "sha256": "cf0f933ca1c2177efbb63e2bc7e1c93c35b69b4cbeaedf59828d2fa12abb55c4"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/keyboard/after-390-Applications-tab22.png",
+      "bytes": 48061,
+      "sha256": "9f245f5cfaaa2006c386ffe03a4e511a0d2d24ecac534d93a34fec6540172332"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/keyboard/after-390-Pipeline-tab12.png",
+      "bytes": 52077,
+      "sha256": "1e63657bfc54f6149ae85dbb6423aacac5588975c9a0bc952afe7ec2f1fd313b"
+    },
+    {
+      "file": "docs/design/screenshots/67-audit-refresh/keyboard/after-390-Profile-tab21.png",
+      "bytes": 37987,
+      "sha256": "90ef34acf3ddbe16e5b5d2f8ad107fb248544025a85161d27dd4ccc47fb96f07"
+    }
+  ],
+  "open_finding_rows": {
+    "after-320-Applications": [
+      {
+        "tab": 7,
+        "tag": "BUTTON",
+        "className": "app-view-btn is-active",
+        "text": "List view",
+        "y": 751.75,
+        "bottom": 795.75,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      },
+      {
+        "tab": 8,
+        "tag": "BUTTON",
+        "className": "app-view-btn",
+        "text": "Board view",
+        "y": 751.75,
+        "bottom": 795.75,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      },
+      {
+        "tab": 13,
+        "tag": "BUTTON",
+        "className": "ui-button ui-button-secondary ui-button-small",
+        "text": "Refresh readiness",
+        "y": 734.046875,
+        "bottom": 778.046875,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      }
+    ],
+    "after-320-Pipeline": [
+      {
+        "tab": 11,
+        "tag": "BUTTON",
+        "className": "pipeline-stage-count-item num",
+        "text": "Ready to prepare: 2",
+        "y": 742.484375,
+        "bottom": 786.484375,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      },
+      {
+        "tab": 15,
+        "tag": "SUMMARY",
+        "className": "",
+        "text": "Readiness details \u00b7 2 rea",
+        "y": 764.4375,
+        "bottom": 800.4375,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      },
+      {
+        "tab": 19,
+        "tag": "SUMMARY",
+        "className": "",
+        "text": "Readiness details \u00b7 1 rea",
+        "y": 763.890625,
+        "bottom": 799.890625,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      }
+    ],
+    "after-320-Settings": [
+      {
+        "tab": 14,
+        "tag": "SELECT",
+        "className": "",
+        "text": "Disabled\nOllama (local)",
+        "y": 728,
+        "bottom": 772,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      }
+    ],
+    "after-390-Applications": [
+      {
+        "tab": 19,
+        "tag": "SUMMARY",
+        "className": "",
+        "text": "Readiness details \u00b7 1 rea",
+        "y": 808.15625,
+        "bottom": 844.15625,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      },
+      {
+        "tab": 22,
+        "tag": "SUMMARY",
+        "className": "",
+        "text": "Readiness details \u00b7 2 rea",
+        "y": 794.71875,
+        "bottom": 830.71875,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      }
+    ],
+    "after-390-Pipeline": [
+      {
+        "tab": 12,
+        "tag": "SUMMARY",
+        "className": "",
+        "text": "Readiness details \u00b7 2 rea",
+        "y": 798.671875,
+        "bottom": 834.671875,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      },
+      {
+        "tab": 16,
+        "tag": "SUMMARY",
+        "className": "",
+        "text": "Readiness details \u00b7 2 rea",
+        "y": 797.125,
+        "bottom": 833.125,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      }
+    ],
+    "after-390-Profile": [
+      {
+        "tab": 21,
+        "tag": "BUTTON",
+        "className": "ui-button ui-button-secondary ui-button-small",
+        "text": "Remove",
+        "y": 778.5,
+        "bottom": 810.5,
+        "outlineWidth": "3px",
+        "centerHitInsideActive": false
+      }
+    ]
+  }
+}
