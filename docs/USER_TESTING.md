@@ -387,7 +387,14 @@ external application submission.
   `AI_BUDGET_WARNING` for the configured scope, and a ceiling stops the next
   call before transport. Unknown cost provenance stops the scoped process-local
   budget instead of counting as zero.
-- `MJOBS_AI_RATE_LIMIT_GLOBAL`, `MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE` and
+- `MJOBS_AI_CONCURRENCY_GLOBAL` sets the global AI telemetry concurrency cap
+  (positive integer; unset or empty keeps the default `8`).
+  `MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS` is a JSON object mapping provider names
+  to positive integer concurrency caps, for example
+  `{"openai-compatible": 2, "ollama": 1}`.
+- `MJOBS_AI_RATE_LIMIT_GLOBAL`, `MJOBS_AI_RATE_LIMIT_OLLAMA`,
+  `MJOBS_AI_RATE_LIMIT_OPENAI`, `MJOBS_AI_RATE_LIMIT_LOCAL`,
+  `MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE` and
   `MJOBS_AI_RATE_LIMIT_AZURE_OPENAI` accept positive integer request counts per
   window; unset or empty leaves the corresponding limit unlimited.
   `MJOBS_AI_RATE_WINDOW_SECONDS` is the positive finite window length in

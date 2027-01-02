@@ -15,6 +15,7 @@ import {
 import { AIEvaluationUsageSummary, type AIEvaluationUsage } from './ai-cost-funnel';
 import { CredentialConnectionFeedback } from './credential-connection-feedback';
 import { DurableAIEvaluation } from './durable-ai-evaluation';
+import { ConnectedLLMTelemetryDashboard } from './llm-telemetry-dashboard';
 import { ProfileAIEvaluationUsage } from './profile-ai-usage';
 import { Button, EmptyState, ErrorState, Field, PageHeader, SkeletonRows, StatusChip } from './ui/components';
 
@@ -776,6 +777,10 @@ export function AISettingsScreen(props: AISettingsScreenProps) {
 
         <div className="ai-subsection">
           <ProfileAIEvaluationUsage profileId={profileId} refreshToken={aiUsageRefresh} />
+        </div>
+
+        <div className="ai-subsection">
+          <ConnectedLLMTelemetryDashboard profileId={profileId} refreshToken={aiUsageRefresh} />
         </div>
 
         <section className="ai-subsection ai-evaluation-history" aria-label="AI evaluation history">
