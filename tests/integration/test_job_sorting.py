@@ -14,7 +14,7 @@ from sqlalchemy import insert, select, update
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
 from tests.integration.test_database_indexes_sustain_165 import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
@@ -109,6 +109,9 @@ def test_postgres_newest_spills_only_sort_keys_and_reloads_applicant_fields(newe
     _insert_newest_jobs(connection, [*legacy_jobs, ("normalized", {"reported_posted_at": "2026-10-06T00:00:00Z"})])
     job_id = "legacy-100"
     connection.execute(insert(m.profiles).values(id="fixture", name="Fixture", email="", version="v1"))
+    connection.execute(insert(m.profile_versions).values(
+        id=identity("fixture", "v1"), profile_id="fixture", version="v1", contact={}, answers={},
+    ))
     connection.execute(insert(m.matches).values(
         id="match-fixture", profile_id="fixture", profile_version="v1", job_id=job_id,
         score=75, components={"synthetic-skill": 10}, missing=["synthetic-qualification"],
